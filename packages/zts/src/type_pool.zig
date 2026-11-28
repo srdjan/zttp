@@ -743,37 +743,58 @@ pub const TypePool = struct {
         var survivors: std.ArrayListUnmanaged(TypeIndex) = .empty;
         defer survivors.deinit(allocator);
 
-        // Steps 2 and 3.
-        for (flat.items) |member| {
-            if (member == null_type_idx) continue;
-            if (member == self.idx_never) continue;
-            var duplicate = false;
-            for (survivors.items) |kept| {
-                if (type_key.structurallyEqual(self, allocator, kept, member)) {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (duplicate) continue;
-            survivors.append(allocator, member) catch return self.failIndex(error.OutOfMemory);
-        }
+        const only_string_literals = for (flat.items) |member| {
+            if (member == null_type_idx or member == self.idx_never) continue;
+            if (self.getTag(member) != .t_literal_string or self.isNominal(member)) break false;
+        } else true;
 
-        // Steps 4 and 5, over the deduped list so the pairwise pass is bounded.
-        // A member is dropped when another member subsumes it; when two subsume
-        // each other, the earlier one stays, which is what "the first written"
-        // means.
-        var kept_count: usize = 0;
-        outer: for (survivors.items, 0..) |member, i| {
-            for (survivors.items, 0..) |other, j| {
-                if (i == j) continue;
-                if (!self.unionMemberSubsumes(other, member)) continue;
-                if (self.unionMemberSubsumes(member, other) and j > i) continue;
-                continue :outer;
+        if (only_string_literals) {
+            // Distinct plain string literals cannot subsume each other. Exact
+            // value deduplication therefore completes steps 3 through 5.
+            var seen: std.StringHashMapUnmanaged(void) = .empty;
+            defer seen.deinit(allocator);
+
+            for (flat.items) |member| {
+                if (member == null_type_idx or member == self.idx_never) continue;
+                const value = self.getLiteralStringValue(member) orelse unreachable;
+                // The map borrows stable pool storage for this normalization.
+                const entry = seen.getOrPut(allocator, value) catch return self.failIndex(error.OutOfMemory);
+                if (entry.found_existing) continue;
+                survivors.append(allocator, member) catch return self.failIndex(error.OutOfMemory);
             }
-            survivors.items[kept_count] = member;
-            kept_count += 1;
+        } else {
+            // Steps 2 and 3.
+            for (flat.items) |member| {
+                if (member == null_type_idx) continue;
+                if (member == self.idx_never) continue;
+                var duplicate = false;
+                for (survivors.items) |kept| {
+                    if (type_key.structurallyEqual(self, allocator, kept, member)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) continue;
+                survivors.append(allocator, member) catch return self.failIndex(error.OutOfMemory);
+            }
+
+            // Steps 4 and 5, over the deduped list so the pairwise pass is bounded.
+            // A member is dropped when another member subsumes it; when two subsume
+            // each other, the earlier one stays, which is what "the first written"
+            // means.
+            var kept_count: usize = 0;
+            outer: for (survivors.items, 0..) |member, i| {
+                for (survivors.items, 0..) |other, j| {
+                    if (i == j) continue;
+                    if (!self.unionMemberSubsumes(other, member)) continue;
+                    if (self.unionMemberSubsumes(member, other) and j > i) continue;
+                    continue :outer;
+                }
+                survivors.items[kept_count] = member;
+                kept_count += 1;
+            }
+            survivors.items.len = kept_count;
         }
-        survivors.items.len = kept_count;
 
         // Step 7.
         if (survivors.items.len == 0) return self.idx_never;
@@ -2540,6 +2561,33 @@ test "addUnion collapses duplicate members" {
 
     const idx = pool.addUnion(allocator, &.{ pool.idx_string, pool.idx_string });
     try std.testing.expectEqual(pool.idx_string, idx);
+}
+
+test "addUnion preserves exact string literal order and mixed normalization" {
+    const allocator = std.testing.allocator;
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+
+    const beta = pool.addLiteralString(allocator, "beta");
+    const alpha = pool.addLiteralString(allocator, "alpha");
+    const gamma = pool.addLiteralString(allocator, "gamma");
+    const literals = pool.addUnion(allocator, &.{ beta, alpha, beta, gamma, alpha });
+
+    try std.testing.expectEqualSlices(TypeIndex, &.{ beta, alpha, gamma }, pool.getUnionMembers(literals));
+    try std.testing.expectEqual(pool.idx_string, pool.addUnion(allocator, &.{ beta, pool.idx_string, alpha }));
+}
+
+test "addUnion records string literal dedup allocation failure" {
+    const allocator = std.testing.allocator;
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+
+    const alpha = pool.addLiteralString(allocator, "alpha");
+    const beta = pool.addLiteralString(allocator, "beta");
+    var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 1 });
+
+    try std.testing.expectEqual(null_type_idx, pool.addUnion(failing.allocator(), &.{ alpha, beta }));
+    try std.testing.expectError(error.OutOfMemory, pool.ensureHealthy());
 }
 
 test "addUnion overflow fallback keeps every flattened member" {
