@@ -88,6 +88,7 @@ pub const LiveReloadState = struct {
     current_source: ?[]u8,
     previous_stamp: u64,
     watch_paths: []const []const u8,
+    source_dirs: []const []const u8,
     /// Last source-bytes sha logged to .zttp/proofs.jsonl. Suppresses
     /// duplicate appends when the watcher fires for a no-op save (or when
     /// our own ledger write trips the recursive directory walk).
@@ -102,6 +103,7 @@ pub const LiveReloadState = struct {
         server: *Server,
         handler_path: []const u8,
         watch_paths: []const []const u8,
+        source_dirs: []const []const u8,
         config: LiveReloadConfig,
     ) LiveReloadState {
         // Engage the contract/proof_cache read-lock on the server's request
@@ -117,6 +119,7 @@ pub const LiveReloadState = struct {
             .current_source = null,
             .previous_stamp = 0,
             .watch_paths = watch_paths,
+            .source_dirs = source_dirs,
             .last_ledger_sha = null,
             .proof_trace_json = null,
         };
@@ -130,7 +133,7 @@ pub const LiveReloadState = struct {
 
     /// Run the watch-reload loop. Blocks until the server stops.
     pub fn run(self: *LiveReloadState, io: std.Io) !void {
-        self.previous_stamp = try computeStamp(io, self.watch_paths);
+        self.previous_stamp = try computeStamp(io, self.watch_paths, self.source_dirs);
         // The server begins fail-closed while catalog analysis is pending.
         // Always extract and install the initial contract before requests can
         // leave that state, even when the proof HUD is disabled.
@@ -139,7 +142,7 @@ pub const LiveReloadState = struct {
         while (self.server.running.load(.acquire)) {
             try std.Io.sleep(io, .fromMilliseconds(self.config.poll_interval_ms), .awake);
 
-            const next_stamp = try computeStamp(io, self.watch_paths);
+            const next_stamp = try computeStamp(io, self.watch_paths, self.source_dirs);
             if (next_stamp == self.previous_stamp) continue;
             self.previous_stamp = next_stamp;
 
@@ -680,13 +683,15 @@ fn buildSpecStates(
     return out;
 }
 
-/// Compute a hash over all watched paths (files and directory contents).
-/// Replicates the recursive directory walking from zttp_cli.foldPathIntoHash
-/// to detect changes in subdirectories.
-fn computeStamp(io: std.Io, paths: []const []const u8) !u64 {
+/// Compute a hash over all watched paths (files and directory contents) and
+/// over the compile inputs of each source directory.
+fn computeStamp(io: std.Io, paths: []const []const u8, source_dirs: []const []const u8) !u64 {
     var hash = std.hash.Wyhash.init(0);
     for (paths) |path| {
         try foldPathIntoHash(io, &hash, path);
+    }
+    for (source_dirs) |dir| {
+        foldSourceDirIntoHash(io, &hash, dir);
     }
     return hash.final();
 }
@@ -710,6 +715,26 @@ fn foldPathIntoHash(io: std.Io, hash: *std.hash.Wyhash, path: []const u8) !void 
     defer walker.deinit();
 
     while (walker.next(io) catch null) |entry| {
+        const entry_stat = std.Io.Dir.statFile(entry.dir, io, entry.basename, .{}) catch continue;
+        hash.update(entry.path);
+        hash.update(std.mem.asBytes(&entry_stat.mtime.nanoseconds));
+        hash.update(std.mem.asBytes(&entry_stat.size));
+    }
+}
+
+/// Fold the compile inputs under a lone handler directory (see
+/// `shared.isCompileInput`). The directory's own stat and its subdirectories'
+/// stats are left out: a create or delete of a database, WAL, or log file
+/// moves a directory mtime, and that is not a compile input.
+fn foldSourceDirIntoHash(io: std.Io, hash: *std.hash.Wyhash, path: []const u8) void {
+    var dir = std.Io.Dir.openDir(std.Io.Dir.cwd(), io, path, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+
+    var walker = dir.walk(std.heap.smp_allocator) catch return;
+    defer walker.deinit();
+
+    while (walker.next(io) catch null) |entry| {
+        if (entry.kind != .file or !shared.isCompileInput(entry.basename)) continue;
         const entry_stat = std.Io.Dir.statFile(entry.dir, io, entry.basename, .{}) catch continue;
         hash.update(entry.path);
         hash.update(std.mem.asBytes(&entry_stat.mtime.nanoseconds));
@@ -1135,4 +1160,50 @@ test "factsFromContract projects intent and behavior summary" {
     try std.testing.expectEqual(false, facts.intent_dynamic);
     try std.testing.expectEqual(@as(usize, 2), facts.behavior_path_count);
     try std.testing.expectEqual(@as(usize, 1), facts.failure_path_count);
+}
+
+test "stamp of a lone handler directory changes when an imported module changes" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "import { a } from \"./utils.ts\";" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "utils.ts", .data = "export const a = 1;" });
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(dir);
+
+    const before = try computeStamp(std.testing.io, &.{}, &.{dir});
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "utils.ts", .data = "export const a = 12345;" });
+    const after = try computeStamp(std.testing.io, &.{}, &.{dir});
+    try std.testing.expect(before != after);
+}
+
+test "stamp of a lone handler directory ignores database and log files" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "export const a = 1;" });
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(dir);
+
+    const before = try computeStamp(std.testing.io, &.{}, &.{dir});
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "todo.sqlite", .data = "db" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "todo.sqlite-wal", .data = "wal" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "todo.sqlite-shm", .data = "shm" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "watch.log", .data = "log" });
+    const after = try computeStamp(std.testing.io, &.{}, &.{dir});
+    try std.testing.expectEqual(before, after);
+}
+
+test "stamp of a lone handler directory changes when a sql schema changes" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "schema.sql", .data = "CREATE TABLE t (a INTEGER);" });
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(dir);
+
+    const before = try computeStamp(std.testing.io, &.{}, &.{dir});
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "schema.sql", .data = "CREATE TABLE t (a INTEGER, b TEXT);" });
+    const after = try computeStamp(std.testing.io, &.{}, &.{dir});
+    try std.testing.expect(before != after);
 }

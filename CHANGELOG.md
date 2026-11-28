@@ -33,6 +33,12 @@ For releases prior to v0.16 see git tags and
   per return. On a generated handler with 4000 routes, `zttp check` peaked at
   1.7 GB instead of 20-23 GB and took 0.34-0.38 s instead of 2.7-3.1 s. The
   `zttp check --json` output is byte-identical on the tested handlers.
+- **Watch reload for a lone handler (`packages/runtime/src/live_reload.zig`):**
+  `--watch` and `zttp dev` reload a lone handler only when a `.ts` or `.sql`
+  file in its directory changes. A database write, its `-wal` and `-shm`
+  files, or a log file in that directory no longer recompiles and swaps the
+  handler. A schema change inside a `.sqlite` file needs a handler save to
+  reload, as in project mode.
 
 ## [0.27.2] - 2026-11-26
 

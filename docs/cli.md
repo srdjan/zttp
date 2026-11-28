@@ -109,6 +109,13 @@ Common `dev` and `serve` flags:
 `serve --watch` takes `--prove` and `--force-swap` (apply a breaking swap
 anyway) instead.
 
+For a handler file with no `zttp.json`, `--watch` watches the handler
+directory. It reloads only when a `.ts` file or a `.sql` file in that
+directory changes. A write to another file does not reload the handler. This
+includes a SQLite database with its `-wal` and `-shm` files, and a log file.
+The compile reads only the schema of a `.sqlite` file, so a schema change in
+that file does not reload the handler. Save the handler to reload it.
+
 Without `--lifecycle`, only properties promoted from an accepted deployed
 certificate can relax the pool's recycling policy: `reuse` requires `read_only`,
 `deterministic`, and `state_isolated`; `ttl` requires `read_only` and `state_isolated`;

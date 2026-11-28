@@ -340,6 +340,7 @@ pub fn serveCommandWithEnviron(
             &server,
             handler_path,
             watch_set.paths,
+            watch_set.source_dirs,
             .{
                 .prove = feature_flags.prove_enabled,
                 .force_swap = feature_flags.force_swap,

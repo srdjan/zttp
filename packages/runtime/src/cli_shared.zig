@@ -214,20 +214,25 @@ pub fn parseSize(str: []const u8) !usize {
     return std.math.mul(usize, num, multiplier) catch return error.InvalidSize;
 }
 
+/// The file names that the compile reads from a lone handler directory: the
+/// `.ts` handler and its `./` imports (`file_resolver` probes only `.ts`) and
+/// a `.sql` schema file that `--sqlite` names. Every other file is not a
+/// compile input, so a write to it must not reload the handler.
+pub fn isCompileInput(name: []const u8) bool {
+    return std.mem.endsWith(u8, name, ".ts") or std.mem.endsWith(u8, name, ".sql");
+}
+
 pub const WatchSet = struct {
+    /// Paths folded whole: every file and directory entry under them counts.
     paths: []const []const u8,
+    /// Directories folded by their compile inputs only (see `isCompileInput`).
+    source_dirs: []const []const u8,
 
     pub fn deinit(self: *WatchSet, allocator: std.mem.Allocator) void {
         for (self.paths) |path| allocator.free(path);
         allocator.free(self.paths);
-    }
-
-    pub fn computeStamp(self: *const WatchSet, io: std.Io) !u64 {
-        var hash = std.hash.Wyhash.init(0);
-        for (self.paths) |path| {
-            try foldPathIntoHash(io, &hash, path);
-        }
-        return hash.final();
+        for (self.source_dirs) |path| allocator.free(path);
+        allocator.free(self.source_dirs);
     }
 };
 
@@ -245,6 +250,11 @@ pub fn buildWatchSet(allocator: std.mem.Allocator, argv: []const []const u8) !Wa
         for (paths.items) |path| allocator.free(path);
         paths.deinit(allocator);
     }
+    var source_dirs = std.ArrayList([]const u8).empty;
+    errdefer {
+        for (source_dirs.items) |path| allocator.free(path);
+        source_dirs.deinit(allocator);
+    }
 
     if (project) |*cfg| {
         try paths.append(allocator, try allocator.dupe(u8, cfg.manifest_path));
@@ -260,41 +270,23 @@ pub fn buildWatchSet(allocator: std.mem.Allocator, argv: []const []const u8) !Wa
             const abs = try std.fs.path.resolve(allocator, &.{path});
             const dir_name = std.fs.path.dirname(abs) orelse ".";
             defer allocator.free(abs);
-            try paths.append(allocator, try allocator.dupe(u8, dir_name));
+            try source_dirs.append(allocator, try allocator.dupe(u8, dir_name));
         }
     }
 
-    if (paths.items.len == 0) {
+    if (paths.items.len == 0 and source_dirs.items.len == 0) {
         try paths.append(allocator, try std.fs.path.resolve(allocator, &.{"."}));
     }
 
-    return .{ .paths = try paths.toOwnedSlice(allocator) };
-}
-
-pub fn foldPathIntoHash(io: std.Io, hash: *std.hash.Wyhash, path: []const u8) !void {
-    const stat = std.Io.Dir.statFile(std.Io.Dir.cwd(), io, path, .{}) catch |err| switch (err) {
-        error.FileNotFound, error.NotDir => return,
-        else => return err,
-    };
-
-    hash.update(path);
-    hash.update(std.mem.asBytes(&stat.mtime.nanoseconds));
-    hash.update(std.mem.asBytes(&stat.size));
-
-    if (stat.kind != .directory) return;
-
-    var dir = try std.Io.Dir.openDir(std.Io.Dir.cwd(), io, path, .{ .iterate = true });
-    defer dir.close(io);
-
-    var walker = try dir.walk(std.heap.smp_allocator);
-    defer walker.deinit();
-
-    while (try walker.next(io)) |entry| {
-        const entry_stat = try std.Io.Dir.statFile(entry.dir, io, entry.basename, .{});
-        hash.update(entry.path);
-        hash.update(std.mem.asBytes(&entry_stat.mtime.nanoseconds));
-        hash.update(std.mem.asBytes(&entry_stat.size));
+    const owned_paths = try paths.toOwnedSlice(allocator);
+    errdefer {
+        for (owned_paths) |path| allocator.free(path);
+        allocator.free(owned_paths);
     }
+    return .{
+        .paths = owned_paths,
+        .source_dirs = try source_dirs.toOwnedSlice(allocator),
+    };
 }
 
 test "findPositionalPath skips the value of --_debug-panic-path" {
@@ -447,4 +439,22 @@ test "inline refusal line carries the eval name, position, and message" {
         defer allocator.free(line);
         try std.testing.expectEqualStrings(case.line, line);
     }
+}
+
+test "watch set for a lone handler folds its directory by compile inputs only" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "" });
+
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+    const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(dir_path);
+    var watch_set = try buildWatchSet(allocator, &.{handler_path});
+    defer watch_set.deinit(allocator);
+
+    try std.testing.expectEqual(@as(usize, 0), watch_set.paths.len);
+    try std.testing.expectEqual(@as(usize, 1), watch_set.source_dirs.len);
+    try std.testing.expectEqualStrings(dir_path, watch_set.source_dirs[0]);
 }

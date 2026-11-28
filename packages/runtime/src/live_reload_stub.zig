@@ -16,11 +16,13 @@ pub const LiveReloadState = struct {
         server: *Server,
         handler_path: []const u8,
         watch_paths: []const []const u8,
+        source_dirs: []const []const u8,
         options: Options,
     ) LiveReloadState {
         _ = server;
         _ = handler_path;
         _ = watch_paths;
+        _ = source_dirs;
         _ = options;
         return .{ .allocator = allocator };
     }
