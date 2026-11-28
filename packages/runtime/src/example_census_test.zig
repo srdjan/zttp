@@ -18,6 +18,7 @@ const std = @import("std");
 const zq = @import("zts");
 const pool_mod = @import("runtime_pool.zig");
 const runtime_config_mod = @import("runtime_config.zig");
+const http_parser = @import("http_parser.zig");
 
 const HandlerPool = pool_mod.HandlerPool;
 const LifetimeGuardCase = pool_mod.LifetimeGuardCase;
@@ -32,7 +33,7 @@ const Setup = enum {
     /// The handler needs nothing beyond its source.
     none,
     /// The handler reads and writes `zttp:sql`. The census creates a SQLite
-    /// file from `examples/sql/schema.sql` and allows the handler's two queries.
+    /// file from `examples/sql/schema.sql` and allows the handler's queries.
     sql_todos,
 };
 
@@ -172,6 +173,12 @@ fn guardCase(row: Row, source: []const u8) LifetimeGuardCase {
     };
 }
 
+const todo_queries = [_]zq.handler_policy.SqlQueryInfo{
+    zq.handler_policy.normalizedSqlQuery("listTodos", true),
+    zq.handler_policy.normalizedSqlQuery("listTodosAfter", true),
+    zq.handler_policy.normalizedSqlQuery("createTodo", false),
+};
+
 /// Create the SQLite file for a `sql_todos` row and return the runtime config
 /// that points at it. The caller frees `db_path`.
 fn sqlConfig(allocator: std.mem.Allocator, sub_path: []const u8, db_path_out: *[]u8) !runtime_config_mod.RuntimeConfig {
@@ -189,10 +196,7 @@ fn sqlConfig(allocator: std.mem.Allocator, sub_path: []const u8, db_path_out: *[
         .dev_capability_policy = .{
             .sql = .{
                 .enabled = true,
-                .queries = &.{
-                    zq.handler_policy.normalizedSqlQuery("listTodos", true),
-                    zq.handler_policy.normalizedSqlQuery("createTodo", false),
-                },
+                .queries = &todo_queries,
             },
         },
     };
@@ -254,6 +258,136 @@ fn listHas(paths: []const []u8, file: []const u8) bool {
         if (std.mem.eql(u8, path, file)) return true;
     }
     return false;
+}
+
+fn seedTodos(allocator: std.mem.Allocator, db_path: []const u8, statement: []const u8) !void {
+    var db = try zq.sqlite.Db.openReadWriteCreate(allocator, db_path);
+    defer db.close();
+    try db.exec(allocator, statement);
+}
+
+fn getSqlExample(pool: *HandlerPool, url: []const u8) !HandlerPool.ResponseHandle {
+    const allocator = std.testing.allocator;
+    const path_end = std.mem.findScalar(u8, url, '?') orelse url.len;
+    const query = try http_parser.parseQueryString(allocator, url[@min(path_end + 1, url.len)..], http_parser.DEFAULT_MAX_QUERY_LENGTH);
+    defer if (query.storage) |storage| allocator.free(storage);
+    defer if (query.decoded_storage) |storage| allocator.free(storage);
+    return pool.executeHandlerBorrowed(.{
+        .method = "GET",
+        .url = url,
+        .path = url[0..path_end],
+        .query_params = query.params,
+        .headers = .empty,
+        .body = null,
+    });
+}
+
+fn expectSqlExampleResponse(pool: *HandlerPool, url: []const u8, status: u16, expected_body: []const u8) !void {
+    var handle = try getSqlExample(pool, url);
+    defer handle.deinit();
+    try std.testing.expectEqual(status, handle.response.status);
+    try std.testing.expectEqualStrings(expected_body, handle.response.body);
+}
+
+fn expectSqlExamplePage(pool: *HandlerPool, url: []const u8, first_id: i64, last_id: i64) !void {
+    const allocator = std.testing.allocator;
+    var handle = try getSqlExample(pool, url);
+    defer handle.deinit();
+    try std.testing.expectEqual(@as(u16, 200), handle.response.status);
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, handle.response.body, .{});
+    defer parsed.deinit();
+    const items_value = parsed.value.object.get("items") orelse return error.MissingItems;
+    try std.testing.expect(items_value == .array);
+    const items = items_value.array.items;
+    try std.testing.expectEqual(@as(usize, 100), items.len);
+    const first = items[0].object.get("id") orelse return error.MissingId;
+    const last = items[99].object.get("id") orelse return error.MissingId;
+    try std.testing.expectEqual(first_id, first.integer);
+    try std.testing.expectEqual(last_id, last.integer);
+}
+
+test "SQL todo example pages ordered signed IDs at the exact JS boundary" {
+    const allocator = std.testing.allocator;
+    const source = try readExample(allocator, "examples/sql/sql-crud.ts");
+    defer allocator.free(source);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var db_path: []u8 = &.{};
+    const config = try sqlConfig(allocator, &tmp.sub_path, &db_path);
+    defer allocator.free(db_path);
+    try seedTodos(
+        allocator,
+        db_path,
+        "INSERT INTO todos (id, title, done) VALUES " ++
+            "(-9007199254740992, 'minimum', 0), " ++
+            "(0, 'zero', 1), " ++
+            "(9007199254740992, 'maximum', 0)",
+    );
+    var pool = try HandlerPool.init(allocator, config, source, "examples/sql/sql-crud.ts", 1, 0);
+    defer pool.deinit();
+
+    try expectSqlExampleResponse(
+        &pool,
+        "/",
+        200,
+        "{\"items\":[{\"id\":-9007199254740992,\"title\":\"minimum\",\"done\":0},{\"id\":0,\"title\":\"zero\",\"done\":1},{\"id\":9007199254740992,\"title\":\"maximum\",\"done\":0}]}",
+    );
+    try expectSqlExampleResponse(
+        &pool,
+        "/?after=-9007199254740992",
+        200,
+        "{\"items\":[{\"id\":0,\"title\":\"zero\",\"done\":1},{\"id\":9007199254740992,\"title\":\"maximum\",\"done\":0}]}",
+    );
+    try expectSqlExampleResponse(&pool, "/?after=9007199254740992", 200, "{\"items\":[]}");
+}
+
+test "SQL todo example rejects rounded cursors before SQL parameter binding" {
+    const allocator = std.testing.allocator;
+    const source = try readExample(allocator, "examples/sql/sql-crud.ts");
+    defer allocator.free(source);
+    const config = runtime_config_mod.RuntimeConfig{
+        .arena_size = guard_arena_size,
+        .dev_capability_policy = .{
+            .sql = .{
+                .enabled = true,
+                .queries = &todo_queries,
+            },
+        },
+    };
+    var pool = try HandlerPool.init(allocator, config, source, "examples/sql/sql-crud.ts", 1, 0);
+    defer pool.deinit();
+
+    try expectSqlExampleResponse(
+        &pool,
+        "/?after=9007199254740993",
+        400,
+        "{\"error\":\"after must be an exact integer from -9007199254740992 to 9007199254740992\"}",
+    );
+}
+
+test "SQL todo example pages a fixture beyond the sqlMany row limit" {
+    const allocator = std.testing.allocator;
+    const source = try readExample(allocator, "examples/sql/sql-crud.ts");
+    defer allocator.free(source);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var db_path: []u8 = &.{};
+    const config = try sqlConfig(allocator, &tmp.sub_path, &db_path);
+    defer allocator.free(db_path);
+    try seedTodos(
+        allocator,
+        db_path,
+        "WITH RECURSIVE rows(id) AS (" ++
+            "SELECT 1 UNION ALL SELECT id + 1 FROM rows WHERE id < 65536" ++
+            ") INSERT INTO todos (id, title, done) SELECT id, 'todo', 0 FROM rows",
+    );
+    var pool = try HandlerPool.init(allocator, config, source, "examples/sql/sql-crud.ts", 1, 0);
+    defer pool.deinit();
+
+    try expectSqlExamplePage(&pool, "/", 1, 100);
+    try expectSqlExamplePage(&pool, "/?after=100", 101, 200);
+    try expectSqlExampleResponse(&pool, "/?after=65536", 200, "{\"items\":[]}");
 }
 
 test "example census: every example handler keeps lifetime_allocs flat or carries a reason" {

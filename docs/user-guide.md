@@ -365,6 +365,11 @@ Add a `LIMIT` clause to the query. To read more rows, page the query with
 `LIMIT` and `OFFSET`, or with a key filter such as `WHERE id > :after`, and call
 `sqlMany` once for each page.
 
+The todo example returns up to 100 rows in `items`. Use the last item's `id`
+as `?after=<id>` to request the next page. An empty page means there are no more
+rows. The example returns HTTP 400 for a cursor that cannot round-trip as an
+exact decimal integer.
+
 ## Compile-Time Proofs
 
 `zttp dev`, `zttp test`, `zttp check`, and build-time precompile paths run

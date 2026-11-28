@@ -36,12 +36,35 @@ schemaCompile(
   '{"type":"object","required":["title"],"properties":{"title":{"type":"string","minLength":1,"maxLength":120}}}',
 );
 
-sql("listTodos", "SELECT id, title, done FROM todos ORDER BY id ASC");
+sql("listTodos", "SELECT id, title, done FROM todos ORDER BY id ASC LIMIT 100");
+sql(
+  "listTodosAfter",
+  "SELECT id, title, done FROM todos WHERE id > :after ORDER BY id ASC LIMIT 100",
+);
 sql("createTodo", "INSERT INTO todos (title, done) VALUES (:title, 0)");
 
 function handler(req: Request): CrudGuarantees<Response> {
   if (req.method === "GET") {
-    return Response.json({ items: sqlMany("listTodos") });
+    const rawAfter: string | number | undefined = req.query.after;
+    if (rawAfter === undefined) {
+      return Response.json({ items: sqlMany("listTodos") });
+    }
+
+    const cursor = String(rawAfter);
+    const after = Number(cursor);
+    if (
+      !Number.isInteger(after) ||
+      after < -9007199254740992 ||
+      after > 9007199254740992 ||
+      String(after) !== cursor
+    ) {
+      return Response.json(
+        { error: "after must be an exact integer from -9007199254740992 to 9007199254740992" },
+        { status: 400 },
+      );
+    }
+
+    return Response.json({ items: sqlMany("listTodosAfter", { after: after }) });
   }
 
   const parsed = validateJson("todo.create", req.body ?? "");
