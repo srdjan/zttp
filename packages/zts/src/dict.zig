@@ -125,6 +125,53 @@ pub fn remove(ctx: *context.Context, dict: *const JSObject, key: JSValue) !*JSOb
     return out;
 }
 
+/// The keys of a Dict under construction, for duplicate checks that must agree
+/// with `sameValueZero` without a scan of the whole Dict per key.
+///
+/// A number hashes by its f64 value with every NaN as one value and -0 as +0,
+/// so integer 1 and float 1.0 meet in one slot. A string hashes by its bytes,
+/// the view `strictEquals` compares. Any other key kind (objects, Bytes,
+/// booleans, null, undefined) keeps the linear `sameValueZero` check over the
+/// keys of those kinds only. String keys are borrowed: the caller keeps them
+/// alive and unmoved while the set is in use.
+pub const KeySet = struct {
+    numbers: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    strings: std.StringHashMapUnmanaged(void) = .empty,
+    others: std.ArrayList(JSValue) = .empty,
+
+    pub fn deinit(self: *KeySet, allocator: std.mem.Allocator) void {
+        self.numbers.deinit(allocator);
+        self.strings.deinit(allocator);
+        self.others.deinit(allocator);
+    }
+
+    /// Adds `key`. Returns false, and changes nothing, when an equal key is
+    /// already in the set.
+    pub fn insert(self: *KeySet, allocator: std.mem.Allocator, key: JSValue) !bool {
+        if (key.isNumber()) {
+            if (key.toNumber()) |n| {
+                const slot = try self.numbers.getOrPut(allocator, canonicalNumberBits(n));
+                return !slot.found_existing;
+            }
+        }
+        if (JSValue.stringBytes(key)) |bytes| {
+            const slot = try self.strings.getOrPut(allocator, bytes);
+            return !slot.found_existing;
+        }
+        for (self.others.items) |seen| {
+            if (sameValueZero(seen, key)) return false;
+        }
+        try self.others.append(allocator, key);
+        return true;
+    }
+};
+
+fn canonicalNumberBits(n: f64) u64 {
+    if (std.math.isNan(n)) return @bitCast(std.math.nan(f64));
+    if (n == 0) return 0;
+    return @bitCast(n);
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

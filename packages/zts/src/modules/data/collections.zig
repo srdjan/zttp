@@ -143,8 +143,14 @@ fn dictFromEntriesNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue)
     const entries = JSObject.fromValue(args[0]);
     if (entries.class_id != .array) return helpers.createResultErr(ctx, JSValue.undefined_val);
 
-    var out = try dict.empty(ctx);
+    // Built in place, as `json_mod.zig` builds an object: `dict.set` would scan
+    // and copy the whole Dict per entry. `seen` answers the duplicate question
+    // with the `sameValueZero` rule in one hash lookup.
+    const out = try dict.empty(ctx);
+    var seen: dict.KeySet = .{};
+    defer seen.deinit(ctx.scratchAllocator());
     const len = entries.getArrayLength();
+    var written: u32 = 0;
     var i: u32 = 0;
     while (i < len) : (i += 1) {
         const pair_val = entries.getIndex(i) orelse JSValue.undefined_val;
@@ -159,8 +165,10 @@ fn dictFromEntriesNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue)
         }
         const key = pair.getIndex(0) orelse JSValue.undefined_val;
         const val = pair.getIndex(1) orelse JSValue.undefined_val;
-        if (dict.has(out, key)) return duplicateKeyError(ctx, key);
-        out = try dict.set(ctx, out, key, val);
+        if (!try seen.insert(ctx.scratchAllocator(), key)) return duplicateKeyError(ctx, key);
+        try out.setDictEntry(ctx.allocator, written, key, val);
+        written += 1;
+        out.setDictCount(written);
     }
     return helpers.createResultOk(ctx, JSValue.fromPtr(out));
 }
@@ -242,13 +250,17 @@ fn dictMapValuesNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue) a
     const callback = helpers.getCallbackArg(args[1..]) orelse return JSValue.undefined_val;
     const call_fn = helpers.getCallFn(ctx) orelse return JSValue.undefined_val;
 
-    var out = try dict.empty(ctx);
+    // The input keys are unique, so each result entry is appended in place.
+    // No collection runs inside the callback (`minorGC` runs between
+    // requests), and the GC scans every slot of a Dict whatever its count.
+    const out = try dict.empty(ctx);
     const total = dict.count(d);
     var i: u32 = 0;
     while (i < total) : (i += 1) {
         const key = dict.keyAt(d, i);
         const mapped = try helpers.invokeCallback(ctx, call_fn, callback, &.{ dict.valueAt(d, i), key });
-        out = try dict.set(ctx, out, key, mapped);
+        try out.setDictEntry(ctx.allocator, i, key, mapped);
+        out.setDictCount(i + 1);
     }
     return JSValue.fromPtr(out);
 }
@@ -259,7 +271,8 @@ fn dictFilterNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue) anye
     const callback = helpers.getCallbackArg(args[1..]) orelse return JSValue.undefined_val;
     const call_fn = helpers.getCallFn(ctx) orelse return JSValue.undefined_val;
 
-    var out = try dict.empty(ctx);
+    const out = try dict.empty(ctx);
+    var kept: u32 = 0;
     const total = dict.count(d);
     var i: u32 = 0;
     while (i < total) : (i += 1) {
@@ -269,7 +282,9 @@ fn dictFilterNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue) anye
         const keep_bool = keep.toConditionBool() orelse
             return util.throwError(ctx, "TypeError", "dictFilter predicate must return boolean");
         if (keep_bool) {
-            out = try dict.set(ctx, out, key, val);
+            try out.setDictEntry(ctx.allocator, kept, key, val);
+            kept += 1;
+            out.setDictCount(kept);
         }
     }
     return JSValue.fromPtr(out);
@@ -306,4 +321,325 @@ test "dictFromEntries handles sparse array safely without OOB" {
     const res = try dictFromEntriesNative(ctx, JSValue.undefined_val, &.{sparse.toValue()});
     const res_obj = JSObject.fromValue(res);
     try std.testing.expect(res_obj.inline_slots[JSObject.Slots.RESULT_IS_OK].isFalse());
+}
+
+// ---------------------------------------------------------------------------
+// Behavior pins and the growth check
+// ---------------------------------------------------------------------------
+
+const http_types = @import("../../http.zig");
+const gc_types = @import("../../gc.zig");
+
+/// Counts what a caller asks of the allocator. The growth test reads the
+/// counters before and after one export call and compares two input sizes.
+const CountingAllocator = struct {
+    backing: std.mem.Allocator,
+    bytes: usize = 0,
+    calls: usize = 0,
+
+    fn allocator(self: *CountingAllocator) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable = std.mem.Allocator.VTable{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+
+    fn alloc(ptr: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ptr));
+        self.bytes += len;
+        self.calls += 1;
+        return self.backing.rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn resize(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ptr));
+        return self.backing.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ptr));
+        return self.backing.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ptr));
+        self.backing.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+const Harness = struct {
+    arena: std.heap.ArenaAllocator,
+    counter: CountingAllocator,
+    gc_state: gc_types.GC,
+    ctx: *context.Context,
+};
+
+fn newHarness() !*Harness {
+    const h = try std.testing.allocator.create(Harness);
+    errdefer std.testing.allocator.destroy(h);
+    h.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    errdefer h.arena.deinit();
+    h.counter = .{ .backing = h.arena.allocator() };
+    h.gc_state = try gc_types.GC.init(h.arena.allocator(), .{ .nursery_size = 8192 });
+    errdefer h.gc_state.deinit();
+    h.ctx = try context.Context.init(h.counter.allocator(), &h.gc_state, .{});
+    return h;
+}
+
+fn freeHarness(h: *Harness) void {
+    h.ctx.deinit();
+    h.gc_state.deinit();
+    h.arena.deinit();
+    std.testing.allocator.destroy(h);
+}
+
+fn pairOf(ctx: *context.Context, key: JSValue, val: JSValue) !JSValue {
+    const pair = helpers.createArrayWithPrototype(ctx).?;
+    try pair.setIndex(ctx.allocator, 0, key);
+    try pair.setIndex(ctx.allocator, 1, val);
+    return JSValue.fromPtr(pair);
+}
+
+fn entriesOf(ctx: *context.Context, items: []const JSValue) !JSValue {
+    const arr = helpers.createArrayWithPrototype(ctx).?;
+    for (items, 0..) |item, i| try arr.setIndex(ctx.allocator, @intCast(i), item);
+    return JSValue.fromPtr(arr);
+}
+
+/// `n` distinct integer keys, entry `i` is `[i, i]`.
+fn sequentialEntries(ctx: *context.Context, n: u32) !JSValue {
+    const arr = helpers.createArrayWithPrototype(ctx).?;
+    var i: u32 = 0;
+    while (i < n) : (i += 1) {
+        const v = JSValue.fromInt(@intCast(i));
+        try arr.setIndex(ctx.allocator, i, try pairOf(ctx, v, v));
+    }
+    return JSValue.fromPtr(arr);
+}
+
+fn callFromEntries(ctx: *context.Context, entries: JSValue) !JSValue {
+    return dictFromEntriesNative(@ptrCast(ctx), JSValue.undefined_val, &.{entries});
+}
+
+/// `ok` for an Ok result, else `<kind>` or `<kind>@<index>` of the error.
+fn describeResult(ctx: *context.Context, result: JSValue) ![]u8 {
+    const outer = helpers.getObject(result).?;
+    if (outer.inline_slots[JSObject.Slots.RESULT_IS_OK].isTrue()) return std.testing.allocator.dupe(u8, "ok");
+    const payload = helpers.getObject(outer.inline_slots[JSObject.Slots.RESULT_VALUE]).?;
+    const pool = ctx.hidden_class_pool.?;
+    const kind = payload.getProperty(pool, try ctx.atoms.intern("kind")).?;
+    const kind_text = helpers.getStringDataCtx(kind, ctx).?;
+    const index = payload.getProperty(pool, try ctx.atoms.intern("index")) orelse
+        return std.testing.allocator.dupe(u8, kind_text);
+    return std.fmt.allocPrint(std.testing.allocator, "{s}@{d}", .{ kind_text, index.getInt() });
+}
+
+fn renderKey(buf: *std.ArrayList(u8), key: JSValue) !void {
+    if (helpers.getStringData(key)) |text| {
+        try buf.appendSlice(std.testing.allocator, text);
+    } else {
+        try buf.print(std.testing.allocator, "{d}", .{key.toNumber().?});
+    }
+}
+
+/// `k=v,k=v` for the Dict in insertion order.
+fn renderDict(d: *const JSObject) ![]u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    errdefer buf.deinit(std.testing.allocator);
+    var i: u32 = 0;
+    while (i < dict.count(d)) : (i += 1) {
+        if (i > 0) try buf.append(std.testing.allocator, ',');
+        try renderKey(&buf, dict.keyAt(d, i));
+        try buf.append(std.testing.allocator, '=');
+        try renderKey(&buf, dict.valueAt(d, i));
+    }
+    return buf.toOwnedSlice(std.testing.allocator);
+}
+
+fn renderResultDict(result: JSValue) ![]u8 {
+    const outer = helpers.getObject(result).?;
+    return renderDict(dict.asDict(outer.inline_slots[JSObject.Slots.RESULT_VALUE]).?);
+}
+
+fn expectDescribed(h: *Harness, expected: []const u8, entries: JSValue) !void {
+    const text = try describeResult(h.ctx, try callFromEntries(h.ctx, entries));
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
+}
+
+test "dictFromEntries treats two NaN keys as one duplicate" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    const nan = JSValue.fromFloat(std.math.nan(f64));
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, nan, JSValue.fromInt(0)),
+        try pairOf(ctx, nan, JSValue.fromInt(1)),
+    }));
+}
+
+test "dictFromEntries treats integer 1 and float 1.0 as one key" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, JSValue.fromInt(1), JSValue.fromInt(0)),
+        try pairOf(ctx, JSValue.fromFloat(1.0), JSValue.fromInt(1)),
+    }));
+}
+
+test "dictFromEntries treats +0 and -0 as one key" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, JSValue.fromFloat(0.0), JSValue.fromInt(0)),
+        try pairOf(ctx, JSValue.fromFloat(-0.0), JSValue.fromInt(1)),
+    }));
+}
+
+test "dictFromEntries treats equal strings as one key and distinct strings as two" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(0)),
+        try pairOf(ctx, try ctx.createString("b"), JSValue.fromInt(1)),
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(2)),
+    }));
+    try expectDescribed(h, "ok", try entriesOf(ctx, &.{
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(0)),
+        try pairOf(ctx, try ctx.createString("A"), JSValue.fromInt(1)),
+        try pairOf(ctx, JSValue.fromInt(7), JSValue.fromInt(2)),
+        try pairOf(ctx, try ctx.createString("7"), JSValue.fromInt(3)),
+    }));
+}
+
+test "dictFromEntries reports a malformed entry before a later duplicate" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    try expectDescribed(h, "malformed-entry@1", try entriesOf(ctx, &.{
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(0)),
+        try ctx.createString("oops"),
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(1)),
+    }));
+}
+
+test "dictFromEntries reports a duplicate before a later malformed entry" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(0)),
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(1)),
+        try ctx.createString("oops"),
+    }));
+}
+
+test "dictFromEntries keeps insertion order" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    const entries = try entriesOf(ctx, &.{
+        try pairOf(ctx, try ctx.createString("b"), JSValue.fromInt(1)),
+        try pairOf(ctx, JSValue.fromInt(9), JSValue.fromInt(2)),
+        try pairOf(ctx, try ctx.createString("a"), JSValue.fromInt(3)),
+    });
+    const text = try renderResultDict(try callFromEntries(ctx, entries));
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("b=1,9=2,a=3", text);
+}
+
+const call_stub = struct {
+    fn times10(_: *context.Context, _: *JSObject, args: []const JSValue) anyerror!JSValue {
+        return JSValue.fromInt(args[0].getInt() * 10);
+    }
+    fn greaterThanOne(_: *context.Context, _: *JSObject, args: []const JSValue) anyerror!JSValue {
+        return if (args[0].getInt() > 1) JSValue.true_val else JSValue.false_val;
+    }
+};
+
+fn threeEntryDict(ctx: *context.Context) !*JSObject {
+    var d = try dict.empty(ctx);
+    d = try dict.set(ctx, d, try ctx.createString("c"), JSValue.fromInt(1));
+    d = try dict.set(ctx, d, try ctx.createString("a"), JSValue.fromInt(3));
+    d = try dict.set(ctx, d, try ctx.createString("b"), JSValue.fromInt(2));
+    return d;
+}
+
+test "dictMapValues keeps entry order" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    http_types.setCallFunctionCallback(ctx, call_stub.times10);
+    defer http_types.clearCallFunctionCallback(ctx);
+    const callback = try ctx.createObject(null);
+    callback.flags.is_callable = true;
+
+    const d = try threeEntryDict(ctx);
+    const result = try dictMapValuesNative(@ptrCast(ctx), JSValue.undefined_val, &.{ JSValue.fromPtr(d), callback.toValue() });
+    const text = try renderDict(dict.asDict(result).?);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("c=10,a=30,b=20", text);
+}
+
+test "dictFilter keeps the order of the kept entries" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    http_types.setCallFunctionCallback(ctx, call_stub.greaterThanOne);
+    defer http_types.clearCallFunctionCallback(ctx);
+    const callback = try ctx.createObject(null);
+    callback.flags.is_callable = true;
+
+    const d = try threeEntryDict(ctx);
+    const result = try dictFilterNative(@ptrCast(ctx), JSValue.undefined_val, &.{ JSValue.fromPtr(d), callback.toValue() });
+    const text = try renderDict(dict.asDict(result).?);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("a=3,b=2", text);
+}
+
+/// Bytes the allocator is asked for by one `dictFromEntries` call over `n`
+/// distinct keys. The entries are built before the counter is read.
+fn bytesForFromEntries(n: u32) !usize {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const entries = try sequentialEntries(h.ctx, n);
+    const before = h.counter.bytes;
+    const text = try describeResult(h.ctx, try callFromEntries(h.ctx, entries));
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("ok", text);
+    return h.counter.bytes - before;
+}
+
+test "dictFromEntries allocation grows linearly with the entry count" {
+    const small = try bytesForFromEntries(1000);
+    const large = try bytesForFromEntries(2000);
+    // Doubling the input doubles linear work. Quadratic work quadruples it.
+    // The bound is large * 100 <= small * 300, a ratio of at most 3.
+    try std.testing.expect(large * 100 <= small * 300);
+}
+
+test "dictFromEntries compares object, null, and boolean keys by strictEquals" {
+    const h = try newHarness();
+    defer freeHarness(h);
+    const ctx = h.ctx;
+    const first = try ctx.createObject(null);
+    const second = try ctx.createObject(null);
+    try expectDescribed(h, "ok", try entriesOf(ctx, &.{
+        try pairOf(ctx, first.toValue(), JSValue.fromInt(0)),
+        try pairOf(ctx, second.toValue(), JSValue.fromInt(1)),
+        try pairOf(ctx, JSValue.null_val, JSValue.fromInt(2)),
+        try pairOf(ctx, JSValue.true_val, JSValue.fromInt(3)),
+        try pairOf(ctx, JSValue.false_val, JSValue.fromInt(4)),
+    }));
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, first.toValue(), JSValue.fromInt(0)),
+        try pairOf(ctx, second.toValue(), JSValue.fromInt(1)),
+        try pairOf(ctx, first.toValue(), JSValue.fromInt(2)),
+    }));
+    try expectDescribed(h, "duplicate-key", try entriesOf(ctx, &.{
+        try pairOf(ctx, JSValue.null_val, JSValue.fromInt(0)),
+        try pairOf(ctx, JSValue.null_val, JSValue.fromInt(1)),
+    }));
 }

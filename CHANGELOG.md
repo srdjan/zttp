@@ -23,6 +23,11 @@ For releases prior to v0.16 see git tags and
   requests per second of the rollback journal. WAL keeps `-wal` and `-shm`
   files beside the database; see the user guide for backups and read-only
   locations.
+- **Dict bulk builders (`packages/zts/src/modules/data/collections.zig`):**
+  `dictFromEntries`, `dictMapValues`, and `dictFilter` build their result in
+  place. Each entry formerly copied the whole Dict, so the cost grew with the
+  square of the entry count. At 1000 entries a request took about 0.1-0.2 ms
+  instead of 5-14 ms. Duplicate-key rules and result order are unchanged.
 
 ## [0.27.2] - 2026-11-26
 
