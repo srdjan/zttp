@@ -39,6 +39,9 @@ For releases prior to v0.16 see git tags and
   files, or a log file in that directory no longer recompiles and swaps the
   handler. A schema change inside a `.sqlite` file needs a handler save to
   reload, as in project mode.
+- **Expert SQL guidance (`packages/pi/src/skills/sql-query.md`):** the skill
+  tells the model to add a `CREATE INDEX` when a query filters on a column that
+  is not the primary key. An unindexed lookup scans the whole table per query.
 
 ## [0.27.2] - 2026-11-26
 

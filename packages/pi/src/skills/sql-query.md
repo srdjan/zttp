@@ -8,6 +8,7 @@ Add a SQL query using `zttp:sql`:
 3. Use named SQL parameters such as `:id` and pass an object like `{ id }`. Positional `?` parameters are rejected.
 4. Use `sqlOne(name, params?)` for one optional row, `sqlMany(name, params?)` for arrays, and `sqlExec(name, params?)` for writes.
 5. Stateful SQL handlers need a narrow `Proof<T, P>`; do not claim `read_only`, `idempotent`, or `retry_safe` for mutation paths.
+6. When a query filters on a column that is not the primary key, add a `CREATE INDEX` for that column to the schema.
 
 ```ts
 import { sql, sqlOne, sqlExec } from "zttp:sql";
