@@ -28,6 +28,11 @@ For releases prior to v0.16 see git tags and
   place. Each entry formerly copied the whole Dict, so the cost grew with the
   square of the entry count. At 1000 entries a request took about 0.1-0.2 ms
   instead of 5-14 ms. Duplicate-key rules and result order are unchanged.
+- **Flow analysis memory (`packages/zts/src/flow_interp.zig`):** the analysis
+  joins each `return` into one owned state instead of copying the whole state
+  per return. On a generated handler with 4000 routes, `zttp check` peaked at
+  1.7 GB instead of 20-23 GB and took 0.34-0.38 s instead of 2.7-3.1 s. The
+  `zttp check --json` output is byte-identical on the tested handlers.
 
 ## [0.27.2] - 2026-11-26
 

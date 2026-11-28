@@ -5841,3 +5841,55 @@ test "the callback index carries the structure of the receiver" {
         try std.testing.expectEqual(case.clean, report.properties.no_secret_leakage);
     }
 }
+
+/// A handler with `returns` sequential `if (req.path === ...) return Response.text(...)` routes.
+fn sequentialReturnSource(allocator: std.mem.Allocator, returns: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "function handler(req: Request): Response {\n");
+    for (1..returns + 1) |i| {
+        const route = try std.fmt.allocPrint(allocator, "  if (req.path === \"/r{d}\") {{\n    return Response.text(\"MARK {d}\");\n  }}\n", .{ i, i });
+        defer allocator.free(route);
+        try out.appendSlice(allocator, route);
+    }
+    try out.appendSlice(allocator, "  return Response.text(\"MARK 0\");\n}\n");
+    return out.toOwnedSlice(allocator);
+}
+
+/// Bytes that the flow analysis of a handler with `returns` returns takes from its allocator.
+fn flowAnalysisBytes(returns: usize) !usize {
+    const allocator = std.testing.allocator;
+    const source = try sequentialReturnSource(allocator, returns);
+    defer allocator.free(source);
+    var parser = try engine.parser.JsParser.initAdmission(allocator, allocator, source, .compile);
+    var atoms = atom_table.AtomTable.init(allocator);
+    defer atoms.deinit();
+    parser.setAtomTable(&atoms);
+    defer parser.deinit();
+    const root = try parser.parse();
+    try lowerIntrinsics(allocator, &parser, &atoms, "/app/flow-growth.ts");
+    const ir_view = IrView.fromIRStore(&parser.nodes, &parser.constants);
+    const handler_fn = handler_function_mod.findHandlerFunction(ir_view, root) orelse
+        return error.HandlerNotFound;
+
+    var counted = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer counted.deinit();
+    var checker = FlowChecker.init(counted.allocator(), ir_view, &atoms);
+    checker.scopes = &parser.scopes;
+    defer checker.deinit();
+    _ = try checker.check(handler_fn);
+    return counted.queryCapacity();
+}
+
+/// Bytes for `large` returns as a percentage of the bytes for `small` returns.
+fn flowGrowthPercent(small: usize, large: usize) !usize {
+    return (try flowAnalysisBytes(large)) * 100 / (try flowAnalysisBytes(small));
+}
+
+test "flow analysis memory grows in proportion to the number of returns" {
+    // Doubling the returns doubles the bytes in a linear analysis (200%). A fold that
+    // copies its accumulator on each return makes the bytes grow with the square (about 440%).
+    // The bytes are the capacity of the analysis arena, which grows in chunks, so the bound
+    // sits between the two ratios and not at 200%.
+    try std.testing.expect(try flowGrowthPercent(400, 800) <= 300);
+}

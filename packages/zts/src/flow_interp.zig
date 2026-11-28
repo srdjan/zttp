@@ -100,6 +100,7 @@ const samePath = flow_value.samePath;
 const State = flow_value.State;
 const cloneState = flow_value.cloneState;
 const joinStates = flow_value.joinStates;
+const joinInto = flow_value.joinInto;
 const valueEql = flow_value.valueEql;
 const optValueEql = flow_value.optValueEql;
 const stateEql = flow_value.stateEql;
@@ -637,9 +638,10 @@ pub const FlowInterp = struct {
             self.completions = .empty;
             try self.bindParams(function, &.{request}, &entry);
             try self.exec(function.body, &entry);
-            var exit = entry;
+            // One clone owns the accumulator, so each return joins into it in place.
+            var exit = if (self.completions.items.len > 0) try cloneState(self.mem(), entry) else entry;
             for (self.completions.items) |completion| {
-                exit = try joinStates(self.mem(), exit, completion.state);
+                try joinInto(self.mem(), &exit, completion.state);
                 all_returned = try joinOpt(self.mem(), all_returned, completion.value);
             }
             if (entry.reachable) all_returned = try joinOpt(self.mem(), all_returned, Value.clean);
@@ -727,7 +729,11 @@ pub const FlowInterp = struct {
         // Module `.ret` discards its value but preserves its heap. A failed
         // initializer assertion can therefore update globals subsequently
         // read by the selected handler and by later modules.
-        for (self.completions.items) |completion| st.* = try joinStates(self.mem(), st.*, completion.state);
+        if (self.completions.items.len > 0) {
+            var joined = try cloneState(self.mem(), st.*);
+            for (self.completions.items) |completion| try joinInto(self.mem(), &joined, completion.state);
+            st.* = joined;
+        }
     }
 
     fn globalSite(atom: u16) SiteKey {
@@ -921,11 +927,11 @@ pub const FlowInterp = struct {
         var exit = State.bottom;
         for (self.completions.items) |completion| {
             returned = try joinOpt(arena, returned, completion.value);
-            exit = try joinStates(arena, exit, completion.state);
+            try joinInto(arena, &exit, completion.state);
         }
         if (fallthrough.reachable) {
             returned = try joinOpt(arena, returned, Value.clean);
-            exit = try joinStates(arena, exit, fallthrough);
+            try joinInto(arena, &exit, fallthrough);
         }
         const completions = try self.completions.toOwnedSlice(arena);
         const unresolved = try self.unresolved_list.toOwnedSlice(arena);

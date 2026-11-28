@@ -719,6 +719,39 @@ pub fn joinStates(arena: std.mem.Allocator, a: State, b: State) Error!State {
     };
 }
 
+/// Joins `b` into `acc`, with the result of `joinStates(acc.*, b)`. The caller owns the maps of
+/// `acc`: they were cloned by this caller and nothing else points at them. A completion state
+/// shares its maps with other states, so this function reads `b` and never writes it.
+pub fn joinInto(arena: std.mem.Allocator, acc: *State, b: State) Error!void {
+    if (!acc.reachable) {
+        acc.* = try cloneState(arena, b);
+        return;
+    }
+    if (!b.reachable) return;
+
+    var env_it = b.env.iterator();
+    while (env_it.next()) |entry| {
+        const slot = try acc.env.getOrPut(arena, entry.key_ptr.*);
+        slot.value_ptr.* = if (slot.found_existing)
+            try joinValue(arena, slot.value_ptr.*, entry.value_ptr.*)
+        else
+            entry.value_ptr.*;
+    }
+
+    var heap_it = b.heap.iterator();
+    while (heap_it.next()) |entry| {
+        const slot = try acc.heap.getOrPut(arena, entry.key_ptr.*);
+        slot.value_ptr.* = if (slot.found_existing)
+            try joinCells(arena, slot.value_ptr.*, entry.value_ptr.*)
+        else
+            entry.value_ptr.*;
+    }
+
+    acc.top_cell = try joinCells(arena, acc.top_cell, b.top_cell);
+    acc.path = if (samePath(acc.path, b.path)) acc.path else .{ .complete = false };
+    acc.varying_control = smallerSite(acc.varying_control, b.varying_control);
+}
+
 // --- equality, for the loop fixpoint ---
 
 fn sliceEql(
