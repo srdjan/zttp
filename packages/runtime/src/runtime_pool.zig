@@ -2361,6 +2361,50 @@ test "HandlerPool request memory does not reach the lifetime arena" {
     }
 }
 
+fn expectResponseBufferRelease(method: []const u8, small_body: []const u8, large_len: usize) !void {
+    var backing: std.heap.DebugAllocator(.{ .enable_memory_limit = true }) = .{};
+    defer std.testing.expectEqual(.ok, backing.deinit()) catch unreachable;
+
+    const source =
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  const text = "x".repeat(req.path === "/large" ? 1048576 : 1) ?? "";
+        \\  if (req.method === "GET") {
+        \\    return Response.json([text, text, text, text, text, text, text, text]);
+        \\  }
+        \\  return Response.html(renderToString(h("p", {}, text, text, text, text, text, text, text, text)));
+        \\}
+    ;
+    var pool = try HandlerPool.init(backing.allocator(), .{ .arena_size = 4 * 1024 * 1024 }, source, "writer-retention.ts", 1, 0);
+    defer pool.deinit();
+
+    const small: HttpRequestView = .{ .method = method, .url = "/", .path = "/", .headers = .empty, .body = null };
+    {
+        var response = try pool.executeHandlerBorrowed(small);
+        defer response.deinit();
+        try std.testing.expectEqual(@as(u16, 200), response.response.status);
+        try std.testing.expectEqualStrings(small_body, response.response.body);
+    }
+    const warmed_bytes = backing.total_requested_bytes;
+    {
+        var response = try pool.executeHandlerBorrowed(.{ .method = method, .url = "/large", .path = "/large", .headers = .empty, .body = null });
+        defer response.deinit();
+        try std.testing.expectEqual(@as(u16, 200), response.response.status);
+        try std.testing.expectEqual(large_len, response.response.body.len);
+    }
+    {
+        var response = try pool.executeHandlerBorrowed(small);
+        defer response.deinit();
+        try std.testing.expectEqual(@as(u16, 200), response.response.status);
+        try std.testing.expectEqualStrings(small_body, response.response.body);
+    }
+    try std.testing.expectEqual(warmed_bytes, backing.total_requested_bytes);
+}
+
+test "large response buffers do not stay allocated in a reused runtime" {
+    try expectResponseBufferRelease("GET", "[\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]", 8388633);
+    try expectResponseBufferRelease("POST", "<p>xxxxxxxx</p>", 8388615);
+}
+
 fn runTwiceOnOneRuntime(case: LifetimeGuardCase) !void {
     const allocator = std.testing.allocator;
     var pool = try HandlerPool.init(allocator, .{ .arena_size = case.arena_size }, case.handler, "<handler>", 1, 0);

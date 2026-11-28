@@ -213,6 +213,9 @@ pub const LockFreePool = struct {
             // Module stores outlive requests. They free through `backing`, because
             // a free into the lifetime arena returns nothing until teardown.
             ctx.state_allocator = backing;
+            // These writers can also release storage before the runtime ends.
+            ctx.json_writer.allocator = backing;
+            ctx.render_writer.allocator = backing;
 
             // Install builtins before hybrid allocator is attached so they persist across arena resets.
             try builtins.initBuiltins(ctx);

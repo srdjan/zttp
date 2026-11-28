@@ -454,12 +454,10 @@ pub fn renderToString(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value
     ctx.render_in_use = true;
     defer ctx.render_in_use = false;
 
-    // Use per-context reusable buffer to avoid allocation per call
-    var aw = &ctx.render_writer;
-    aw.clearRetainingCapacity();
+    const aw = &ctx.render_writer;
+    defer resetSerializationWriter(aw);
     try renderNode(ctx, args[0], &aw.writer, 0);
-    const result = try ctx.createString(aw.written());
-    return result;
+    return try ctx.createString(aw.written());
 }
 
 const RenderError = std.Io.Writer.Error || error{ OutOfMemory, ArenaObjectEscape, NoHiddenClassPool, JsonDepthExceeded, RenderDepthExceeded, ComponentFailed, RequestTimeout, NonStringDictKey };
@@ -859,24 +857,24 @@ fn writeInt(writer: *std.Io.Writer, val: i32) RenderError!void {
     try writer.writeAll(buf[i..]);
 }
 
-/// Convert a JSValue to JSON in a reusable buffer (valid until next call).
-fn valueToJsonScratch(ctx: *context.Context, val: value.JSValue) ![]const u8 {
-    const estimated = estimateJsonSize(val);
-    var aw = &ctx.json_writer;
-    aw.clearRetainingCapacity();
-    try aw.ensureTotalCapacity(estimated);
-    try writeJsonDepth(ctx, val, &aw.writer, 0);
-    return aw.written();
+fn resetSerializationWriter(aw: *std.Io.Writer.Allocating) void {
+    const retain_limit = 64 * 1024;
+    if (aw.writer.buffer.len <= retain_limit) {
+        aw.clearRetainingCapacity();
+        return;
+    }
+    const allocator = aw.allocator;
+    aw.deinit();
+    aw.* = .init(allocator);
 }
 
 /// Convert a JSValue to a JS string using the reusable JSON buffer.
 pub fn valueToJsonString(ctx: *context.Context, val: value.JSValue) !*string.JSString {
-    const json = try valueToJsonScratch(ctx, val);
-    // Copy into JSString storage (buffer reused for subsequent calls).
-    // Use arena when hybrid mode is enabled.
-    const js_str = try ctx.createStringPtr(json);
-    ctx.json_writer.clearRetainingCapacity();
-    return js_str;
+    const aw = &ctx.json_writer;
+    defer resetSerializationWriter(aw);
+    try aw.ensureTotalCapacity(estimateJsonSize(val));
+    try writeJsonDepth(ctx, val, &aw.writer, 0);
+    return try ctx.createStringPtr(aw.written());
 }
 
 const JSON_MAX_DEPTH: u32 = 512;
