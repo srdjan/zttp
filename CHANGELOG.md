@@ -48,6 +48,10 @@ For releases prior to v0.16 see git tags and
   advises `LIMIT` or paging. Before, the handler failed with a bare
   `RuntimeFailure`. The runtime writes the name and message of a thrown module
   error to stderr as `Handler threw ...`. The 500 body stays generic.
+- **Own-key listing (`packages/zts/src/object.zig`):** `Object.keys`,
+  `Object.values`, `Object.entries`, and `routerMatch` read each property flag
+  by its slot instead of searching all names for each key. A `routerMatch`
+  request on 1000 routes took 123-140 us instead of 227-239 us.
 
 ## [0.27.2] - 2026-11-26
 

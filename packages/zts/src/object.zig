@@ -8,6 +8,7 @@ const bytecode = @import("bytecode.zig");
 const value = @import("value.zig");
 const string = @import("string.zig");
 const arena_mod = @import("arena.zig");
+const compat = @import("zts-base").compat;
 
 /// Atom - interned property name identifier
 pub const Atom = enum(u32) {
@@ -1250,6 +1251,21 @@ pub const HiddenClassPool = struct {
         return null;
     }
 
+    /// Property flags of a class, parallel to `propertyNames`. The slice is
+    /// empty when the class has no properties or its rows are out of range.
+    pub fn propertyFlagsOf(self: *const HiddenClassPool, idx: HiddenClassIndex) []const PropertyFlags {
+        if (idx.isNone()) return &.{};
+        const i = idx.toInt();
+        if (i >= self.count) return &.{};
+
+        const prop_count = self.property_counts.items[i];
+        if (prop_count == 0) return &.{};
+
+        const start = self.properties_starts.items[i];
+        if (start + prop_count > self.property_flags.items.len) return &.{};
+        return self.property_flags.items[start..][0..prop_count];
+    }
+
     /// Iterator for property names in a class
     pub fn propertyNames(self: *const HiddenClassPool, idx: HiddenClassIndex) []const Atom {
         if (idx.isNone()) return &.{};
@@ -2122,9 +2138,11 @@ pub const JSObject = extern struct {
         }
 
         const prop_names = pool.propertyNames(self.hidden_class_idx);
-        for (prop_names) |name| {
+        const prop_flags = pool.propertyFlagsOf(self.hidden_class_idx);
+        // A class whose rows are out of range lists no keys, as before.
+        if (prop_flags.len != prop_names.len) return keys.toOwnedSlice(allocator);
+        for (prop_names, prop_flags) |name, flags| {
             if (self.class_id == .result and isResultCoreProperty(name)) continue;
-            const flags = pool.getPropertyFlags(self.hidden_class_idx, name) orelse continue;
             if (flags.enumerable) {
                 try keys.append(allocator, name);
             }
@@ -2833,6 +2851,59 @@ test "JSObject getOwnEnumerableKeys" {
 
     try std.testing.expectEqual(@as(usize, 1), keys.len);
     try std.testing.expectEqual(Atom.length, keys[0]);
+}
+
+test "JSObject getOwnEnumerableKeys keeps insertion order" {
+    const allocator = std.testing.allocator;
+
+    var pool = try HiddenClassPool.init(allocator);
+    defer pool.deinit();
+
+    var obj = try JSObject.create(allocator, pool.getEmptyClass(), null, pool);
+    defer obj.destroy(allocator);
+
+    try obj.setProperty(allocator, pool, .name, value.JSValue.fromInt(1));
+    try obj.setProperty(allocator, pool, .length, value.JSValue.fromInt(2));
+    try obj.setProperty(allocator, pool, .message, value.JSValue.fromInt(3));
+
+    const keys = try obj.getOwnEnumerableKeys(allocator, pool);
+    defer allocator.free(keys);
+
+    try std.testing.expectEqualSlices(Atom, &.{ .name, .length, .message }, keys);
+}
+
+test "JSObject getOwnEnumerableKeys on a wide object runs in linear time" {
+    const allocator = std.testing.allocator;
+    const property_count = 2000;
+    const first_dynamic_atom = 1000;
+
+    var pool = try HiddenClassPool.init(allocator);
+    defer pool.deinit();
+
+    var class_idx = pool.getEmptyClass();
+    for (0..property_count) |i| {
+        class_idx = try pool.addProperty(class_idx, @fromBackingInt(@intCast(first_dynamic_atom + i)));
+    }
+    const obj = try JSObject.create(allocator, class_idx, null, pool);
+    defer obj.destroy(allocator);
+
+    // The quadratic form costs several milliseconds here. The linear form
+    // costs well under 100 microseconds. The bound sits between them, and the
+    // minimum of several calls keeps host load from failing the test.
+    // The call runs on an arena so that the leak-checking test allocator does
+    // not add its own cost to the linear form.
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    var best_ns: u64 = std.math.maxInt(u64);
+    for (0..5) |_| {
+        _ = arena.reset(.retain_capacity);
+        const timer = try compat.Timer.start();
+        const keys = try obj.getOwnEnumerableKeys(arena.allocator(), pool);
+        const elapsed = timer.read();
+        try std.testing.expectEqual(@as(usize, property_count), keys.len);
+        best_ns = @min(best_ns, elapsed);
+    }
+    try std.testing.expect(best_ns < 500_000);
 }
 
 test "PropertyIterator" {
