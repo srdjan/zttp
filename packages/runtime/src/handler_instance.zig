@@ -165,6 +165,10 @@ pub const HandlerInstance = struct {
     /// it out on the error path, because the server builds the 500 body after
     /// this runtime is already released.
     last_fault_location: ?zq.bytecode.LineEntry = null,
+    /// "name: message" of the error that a module threw, such as a SqlError, set
+    /// when the handler fails with HandlerError. The 500 body stays generic.
+    thrown_error_buf: [192]u8 = undefined,
+    thrown_error_len: usize = 0,
     http_state: http.HttpState,
     // Trace recording support
     trace_file: ?std.c.fd_t,
@@ -1218,6 +1222,23 @@ pub const HandlerInstance = struct {
         return self.executeHandlerInternal(request, request_id, true);
     }
 
+    /// The error that a module threw during the last failed request, as
+    /// "name: message", or an empty string. It is cut to fit a fixed buffer.
+    pub fn lastThrownError(self: *const Self) []const u8 {
+        return self.thrown_error_buf[0..self.thrown_error_len];
+    }
+
+    fn captureThrownError(self: *Self) void {
+        self.thrown_error_len = 0;
+        if (!self.ctx.hasException() or !self.ctx.exception.isObject()) return;
+        const pool = self.ctx.hidden_class_pool orelse return;
+        const obj = self.ctx.exception.toPtr(zq.JSObject);
+        const name = getStringDataCtx(obj.getOwnProperty(pool, .name) orelse return, self.ctx) orelse return;
+        const message = getStringDataCtx(obj.getOwnProperty(pool, .message) orelse return, self.ctx) orelse return;
+        const text = std.fmt.bufPrint(&self.thrown_error_buf, "{s}: {s}", .{ name, message }) catch return;
+        self.thrown_error_len = text.len;
+    }
+
     /// Record a soundness incident: a runtime fault on a path the compiler proved
     /// safe (every guarding chip discharged, yet the handler faulted). Loud log
     /// always (outside tests); JSONL append when --incident-log is configured.
@@ -1370,7 +1391,11 @@ pub const HandlerInstance = struct {
             // one. Reporting it as 500 would blame the handler for something
             // its author has not written yet.
             if (self.ctx.hole_reached) return error.HandlerNotImplemented;
-            if (!builtin.is_test) std.log.err("Handler execution failed: {}", .{err});
+            self.captureThrownError();
+            if (!builtin.is_test) {
+                if (self.thrown_error_len > 0) std.log.err("Handler threw {s}", .{self.lastThrownError()});
+                std.log.err("Handler execution failed: {}", .{err});
+            }
             // Preserve the fault class in the error value so the 500 site can
             // map it to the proof chip that guards it (see fault_explain.zig).
             // TypeError/NotCallable are what optional_safe/result_safe guard.

@@ -4562,3 +4562,85 @@ test "nominal construction retains nested generic call arguments" {
     try std.testing.expectEqual(@as(u16, 200), response.status);
     try std.testing.expectEqualStrings("typed", response.body);
 }
+
+test "sqlMany at the 65535-row array cap returns every row" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try allocator.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const db_path = try allocator.print("{s}/cap.db", .{dir});
+
+    const policy = zq.RuntimePolicy{
+        .sql = .{
+            .enabled = true,
+            .queries = &.{zq.handler_policy.normalizedSqlQuery("countTo", true)},
+        },
+    };
+    var request = HttpRequestOwned{
+        .method = try allocator.dupe(u8, "GET"),
+        .url = try allocator.dupe(u8, "/"),
+        .headers = .empty,
+        .body = null,
+    };
+    defer request.deinit(allocator);
+
+    const rt = try HandlerInstance.init(allocator, .{
+        .sqlite_path = db_path,
+        .dev_capability_policy = policy,
+    });
+    defer rt.deinit();
+    try rt.loadCode(
+        \\import { sql, sqlMany } from "zttp:sql";
+        \\sql("countTo", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 65535) SELECT n FROM c");
+        \\function handler(req) {
+        \\  return Response.json({ count: sqlMany("countTo").length });
+        \\}
+    , "<sql-many-at-cap>");
+    var response = try rt.executeHandler(request.asView());
+    defer response.deinit();
+    try std.testing.expectEqual(@as(u16, 200), response.status);
+    try std.testing.expectEqualStrings("{\"count\":65535}", response.body);
+}
+
+test "sqlMany past the 65535-row array cap fails the handler with a SqlError that names the cap" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try allocator.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const db_path = try allocator.print("{s}/over-cap.db", .{dir});
+
+    const policy = zq.RuntimePolicy{
+        .sql = .{
+            .enabled = true,
+            .queries = &.{zq.handler_policy.normalizedSqlQuery("countTo", true)},
+        },
+    };
+    var request = HttpRequestOwned{
+        .method = try allocator.dupe(u8, "GET"),
+        .url = try allocator.dupe(u8, "/"),
+        .headers = .empty,
+        .body = null,
+    };
+    defer request.deinit(allocator);
+
+    const rt = try HandlerInstance.init(allocator, .{
+        .sqlite_path = db_path,
+        .dev_capability_policy = policy,
+    });
+    defer rt.deinit();
+    try rt.loadCode(
+        \\import { sql, sqlMany } from "zttp:sql";
+        \\sql("countTo", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 65536) SELECT n FROM c");
+        \\function handler(req) {
+        \\  return Response.json({ count: sqlMany("countTo").length });
+        \\}
+    , "<sql-many-over-cap>");
+    try std.testing.expectError(error.HandlerError, rt.executeHandler(request.asView()));
+    try std.testing.expectEqualStrings("SqlError: sqlMany returned more than 65535 rows; add a LIMIT or page the query", rt.lastThrownError());
+}

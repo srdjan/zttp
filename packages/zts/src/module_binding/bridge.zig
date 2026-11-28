@@ -688,6 +688,12 @@ pub const sdk_bridge = struct {
     }
 };
 
+// The SDK array cap must equal the engine dense array cap.
+comptime {
+    if (@import("zttp-sdk").max_array_len != object.JSObject.MAX_DENSE_ARRAY_LEN)
+        @compileError("zttp-sdk max_array_len differs from JSObject.MAX_DENSE_ARRAY_LEN");
+}
+
 // The SDK bridge is part of the binary ABI.
 comptime {
     _ = sdk_bridge;

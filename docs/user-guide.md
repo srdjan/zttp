@@ -347,6 +347,24 @@ run `PRAGMA journal_mode=DELETE` on it.
 Each pooled runtime holds its own connection to the database. Concurrent
 writers still wait up to 5 seconds for the lock.
 
+### Row limit of `sqlMany`
+
+`sqlMany` returns the rows of a query as one array. A JS array holds at most
+65535 elements. A query that returns more rows makes `sqlMany` throw a
+`SqlError` with this message:
+
+```
+sqlMany returned more than 65535 rows; add a LIMIT or page the query
+```
+
+The handler then fails with `500 Internal Server Error`. The response body stays
+generic. The runtime writes the `SqlError` name and message to stderr as
+`Handler threw SqlError: ...`.
+
+Add a `LIMIT` clause to the query. To read more rows, page the query with
+`LIMIT` and `OFFSET`, or with a key filter such as `WHERE id > :after`, and call
+`sqlMany` once for each page.
+
 ## Compile-Time Proofs
 
 `zttp dev`, `zttp test`, `zttp check`, and build-time precompile paths run

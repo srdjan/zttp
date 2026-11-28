@@ -82,6 +82,7 @@ pub const arrayGet = array.arrayGet;
 pub const arraySet = array.arraySet;
 pub const createArray = array.createArray;
 pub const arrayPush = array.arrayPush;
+pub const max_array_len = array.max_array_len;
 
 pub const throwError = result.throwError;
 pub const resultOk = result.resultOk;

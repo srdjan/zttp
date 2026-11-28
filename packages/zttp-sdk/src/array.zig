@@ -38,6 +38,10 @@ pub fn createArray(handle: *ModuleHandle) RuntimeError!JSValue {
     return out;
 }
 
+/// The most elements a JS array can hold. `arrayPush` fails past this length.
+/// The runtime bridge asserts at compile time that this equals the engine cap.
+pub const max_array_len: u32 = 65535;
+
 /// Append a value to the end of a JS array.
 pub fn arrayPush(handle: *ModuleHandle, arr: JSValue, val: JSValue) RuntimeError!void {
     if (!zttpSdkArrayPush(handle, arr, val)) return error.RuntimeFailure;

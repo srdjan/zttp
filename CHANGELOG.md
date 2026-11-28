@@ -42,6 +42,11 @@ For releases prior to v0.16 see git tags and
 - **Expert SQL guidance (`packages/pi/src/skills/sql-query.md`):** the skill
   tells the model to add a `CREATE INDEX` when a query filters on a column that
   is not the primary key. An unindexed lookup scans the whole table per query.
+- **`sqlMany` row limit (`packages/modules/src/data/sql.zig`):** a query that
+  returns more than 65535 rows now throws a `SqlError` that names the limit and
+  advises `LIMIT` or paging. Before, the handler failed with a bare
+  `RuntimeFailure`. The runtime writes the name and message of a thrown module
+  error to stderr as `Handler threw ...`. The 500 body stays generic.
 
 ## [0.27.2] - 2026-11-26
 

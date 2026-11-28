@@ -302,14 +302,19 @@ fn executeOne(handle: *sdk.ModuleHandle, stmt: *sdk.SqliteStmt) !sdk.JSValue {
     return buildRowObject(handle, stmt);
 }
 
+const row_cap_message = std.fmt.comptimePrint("sqlMany returned more than {d} rows; add a LIMIT or page the query", .{sdk.max_array_len});
+
 fn executeMany(handle: *sdk.ModuleHandle, stmt: *sdk.SqliteStmt) !sdk.JSValue {
     const result = try sdk.createArray(handle);
+    var count: u32 = 0;
     while (true) {
         const rc = sdk.sqliteStep(stmt);
         if (rc == sdk.sqlite_done) break;
         if (rc != sdk.sqlite_row) return sdk.throwError(handle, "SqlError", sdk.sqliteStmtErrmsg(stmt));
+        if (count >= sdk.max_array_len) return sdk.throwError(handle, "SqlError", row_cap_message);
         const row = try buildRowObject(handle, stmt);
         try sdk.arrayPush(handle, result, row);
+        count += 1;
     }
     return result;
 }
