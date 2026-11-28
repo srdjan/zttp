@@ -335,21 +335,22 @@ fn listCommand(allocator: std.mem.Allocator, stdout: *std.Io.Writer) !void {
     try stdout.writeAll(list_header);
     const max_rows: usize = 10;
     const start: usize = if (events.len > max_rows) events.len - max_rows else 0;
-    try printRows(allocator, stdout, events, start);
+    try printRows(allocator, stdout, events, start, null);
 }
 
 const list_header = "Time              Kind    Sha       Verdict     Surface\n";
 
 /// Print one row per event in `events[start_idx..]`, using each row's
-/// preceding event (`events[idx - 1]`) as the baseline for delta classification.
+/// preceding event as the baseline for delta classification.
 fn printRows(
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     events: []const proof_ledger.Event,
     start_idx: usize,
+    previous: ?*const review.ReviewFacts,
 ) !void {
     for (events[start_idx..], start_idx..) |ev, idx| {
-        try writeListRow(allocator, stdout, &ev, if (idx == 0) null else &events[idx - 1].facts);
+        try writeListRow(allocator, stdout, &ev, if (idx == 0) previous else &events[idx - 1].facts);
     }
 }
 
@@ -439,21 +440,33 @@ fn watchCommand(allocator: std.mem.Allocator, stdout: *std.Io.Writer) !void {
     defer io_backend.deinit();
     const io = io_backend.io();
 
-    var seen: usize = 0;
+    var follower = proof_ledger.Follower{};
+    defer follower.deinit(allocator);
+    var previous: ?proof_ledger.Event = null;
+    defer if (previous) |*event| event.deinit(allocator);
     var printed_header = false;
 
     while (true) {
-        const events = try proof_ledger.readEvents(allocator);
-        defer proof_ledger.freeEvents(allocator, events);
+        {
+            var result = try follower.poll(allocator);
+            defer result.deinit(allocator);
 
-        if (!printed_header and events.len > 0) {
-            try stdout.writeAll(list_header);
-            printed_header = true;
-        }
-        if (events.len > seen) {
-            try printRows(allocator, stdout, events, seen);
-            try stdout.flush();
-            seen = events.len;
+            if (result.reset) {
+                if (previous) |*event| event.deinit(allocator);
+                previous = null;
+            }
+
+            if (result.events.items.len > 0) {
+                if (!printed_header) {
+                    try stdout.writeAll(list_header);
+                    printed_header = true;
+                }
+                try printRows(allocator, stdout, result.events.items, 0, if (previous) |*event| &event.facts else null);
+                try stdout.flush();
+
+                if (previous) |*event| event.deinit(allocator);
+                previous = result.events.pop();
+            }
         }
 
         try std.Io.sleep(io, .fromMilliseconds(500), .awake);
@@ -1388,7 +1401,7 @@ test "printRows: prints only events from start_idx onward" {
     defer out.deinit();
 
     // start_idx=2 should print only the third event.
-    try printRows(testing.allocator, &out.writer, events, 2);
+    try printRows(testing.allocator, &out.writer, events, 2, null);
     const text = out.writer.buffered();
     try testing.expect(std.mem.find(u8, text, "sha-ccc") != null);
     try testing.expect(std.mem.find(u8, text, "sha-aaa") == null);
@@ -1421,11 +1434,34 @@ test "printRows: start_idx=0 includes baseline=null for the first row" {
     var out = std.Io.Writer.Allocating.init(testing.allocator);
     defer out.deinit();
 
-    try printRows(testing.allocator, &out.writer, events, 0);
+    try printRows(testing.allocator, &out.writer, events, 0, null);
     const text = out.writer.buffered();
     // First-row classification has no baseline -> verdict safe regardless of facts.
     try testing.expect(std.mem.find(u8, text, "safe") != null);
     try testing.expect(std.mem.find(u8, text, "sha-only") != null);
+}
+
+test "watch compares the first append with the previous event" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try chdirTmpForTest(&tmp);
+    defer testing.allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    var before = try buildFactsForTest(testing.allocator, "sha-before", false);
+    defer before.deinit(testing.allocator);
+    var after = try buildFactsForTest(testing.allocator, "sha-after", true);
+    defer after.deinit(testing.allocator);
+    try proof_ledger.appendEvent(testing.allocator, .{ .kind = .deploy, .facts = &before, .handler_path = "h.ts", .now_unix_ms = 1 });
+    try proof_ledger.appendEvent(testing.allocator, .{ .kind = .swap, .facts = &after, .handler_path = "h.ts", .now_unix_ms = 2 });
+
+    const events = try proof_ledger.readEvents(testing.allocator);
+    defer proof_ledger.freeEvents(testing.allocator, events);
+    var out = std.Io.Writer.Allocating.init(testing.allocator);
+    defer out.deinit();
+
+    try printRows(testing.allocator, &out.writer, events[1..], 0, &events[0].facts);
+    try testing.expect(std.mem.find(u8, out.writer.buffered(), "safe_with_additions") != null);
 }
 
 test "export: default md format renders verdict, properties, and changes" {

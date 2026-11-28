@@ -10,6 +10,7 @@
 //! the ledger inherits that contract.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const zts = @import("zts");
 const review = @import("proofs/review.zig");
 const json_util = @import("proofs/json_util.zig");
@@ -173,6 +174,238 @@ pub fn freeEvents(allocator: std.mem.Allocator, events: []Event) void {
 }
 
 const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
+
+pub const PollResult = struct {
+    events: std.ArrayList(Event) = .empty,
+    reset: bool = false,
+
+    pub fn deinit(self: *PollResult, allocator: std.mem.Allocator) void {
+        for (self.events.items) |*event| event.deinit(allocator);
+        self.events.deinit(allocator);
+        self.* = .{};
+    }
+};
+
+const FileIdentity = struct {
+    device: u64,
+    inode: u64,
+    size: u64,
+
+    fn sameFile(a: FileIdentity, b: FileIdentity) bool {
+        return a.device == b.device and a.inode == b.inode;
+    }
+};
+
+/// Reads the bounded initial history once, then reads only appended bytes.
+/// `poll` returns owned events in chronological order.
+pub const Follower = struct {
+    identity: ?FileIdentity = null,
+    offset: u64 = 0,
+    partial: std.ArrayList(u8) = .empty,
+    awaiting_initial_delimiter: bool = false,
+
+    pub fn deinit(self: *Follower, allocator: std.mem.Allocator) void {
+        self.partial.deinit(allocator);
+        self.* = .{};
+    }
+
+    pub fn poll(self: *Follower, allocator: std.mem.Allocator) !PollResult {
+        const fd = openLedgerForRead() catch |err| switch (err) {
+            error.FileNotFound => {
+                const reset = self.identity != null;
+                if (reset) self.resetState();
+                return .{ .reset = reset };
+            },
+            else => return err,
+        };
+        defer std.Io.Threaded.closeFd(fd);
+
+        const current = try statIdentity(fd);
+        const replaced = if (self.identity) |identity| !identity.sameFile(current) else false;
+        const truncated = if (self.identity) |_| current.size < self.offset else false;
+        if (self.identity == null or replaced or truncated) {
+            const reset = self.identity != null;
+            self.resetState();
+            self.identity = current;
+            var result = PollResult{ .reset = reset };
+            errdefer result.deinit(allocator);
+            try self.readInitial(allocator, fd, current.size, &result.events);
+            return result;
+        }
+
+        var result = PollResult{};
+        errdefer result.deinit(allocator);
+        try self.readAppended(allocator, fd, current.size, &result.events);
+        self.identity = current;
+        return result;
+    }
+
+    fn resetState(self: *Follower) void {
+        self.identity = null;
+        self.offset = 0;
+        self.partial.clearRetainingCapacity();
+        self.awaiting_initial_delimiter = false;
+    }
+
+    fn readInitial(
+        self: *Follower,
+        allocator: std.mem.Allocator,
+        fd: std.c.fd_t,
+        file_size: u64,
+        events: *std.ArrayList(Event),
+    ) !void {
+        const start = file_size -| MAX_LEDGER_BYTES;
+        const bytes = try readFdRange(allocator, fd, start, file_size);
+        defer allocator.free(bytes);
+
+        var data: []const u8 = bytes;
+        if (start > 0) {
+            const newline = std.mem.findScalar(u8, data, '\n') orelse {
+                self.offset = file_size;
+                return;
+            };
+            data = data[newline + 1 ..];
+        }
+
+        var line_start: usize = 0;
+        while (std.mem.findScalar(u8, data[line_start..], '\n')) |relative_newline| {
+            const newline = line_start + relative_newline;
+            const line = data[line_start..newline];
+            const trimmed = std.mem.trim(u8, line, " \t\r");
+            if (trimmed.len > 0) {
+                var event = try parseLine(allocator, trimmed);
+                errdefer event.deinit(allocator);
+                try events.append(allocator, event);
+            }
+            line_start = newline + 1;
+        }
+
+        const trailing = data[line_start..];
+        const trimmed = std.mem.trim(u8, trailing, " \t\r");
+        if (trimmed.len > 0) {
+            var event = parseLine(allocator, trimmed) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => {
+                    try self.appendPartial(allocator, trailing);
+                    self.offset = file_size;
+                    return;
+                },
+            };
+            errdefer event.deinit(allocator);
+            try events.append(allocator, event);
+            self.awaiting_initial_delimiter = true;
+        } else if (trailing.len > 0) {
+            try self.appendPartial(allocator, trailing);
+        }
+        self.offset = file_size;
+    }
+
+    fn readAppended(
+        self: *Follower,
+        allocator: std.mem.Allocator,
+        fd: std.c.fd_t,
+        file_size: u64,
+        events: *std.ArrayList(Event),
+    ) !void {
+        const read_end = @min(file_size, self.offset +| @as(u64, MAX_LEDGER_BYTES));
+        var chunk: [4096]u8 = undefined;
+        while (self.offset < read_end) {
+            const wanted: usize = @intCast(@min(read_end - self.offset, chunk.len));
+            const count = try preadSome(fd, chunk[0..wanted], self.offset);
+            if (count == 0) break;
+            try self.consumeAppended(allocator, chunk[0..count], events);
+            self.offset += count;
+        }
+    }
+
+    fn consumeAppended(
+        self: *Follower,
+        allocator: std.mem.Allocator,
+        bytes: []const u8,
+        events: *std.ArrayList(Event),
+    ) !void {
+        var remaining = bytes;
+        if (self.awaiting_initial_delimiter) {
+            const newline = std.mem.findScalar(u8, remaining, '\n') orelse {
+                try self.appendPartial(allocator, remaining);
+                return;
+            };
+            try self.appendPartial(allocator, remaining[0..newline]);
+            if (std.mem.trim(u8, self.partial.items, " \t\r").len != 0) return error.InvalidLedgerLine;
+            self.partial.clearRetainingCapacity();
+            self.awaiting_initial_delimiter = false;
+            remaining = remaining[newline + 1 ..];
+        }
+
+        while (std.mem.findScalar(u8, remaining, '\n')) |newline| {
+            try self.appendPartial(allocator, remaining[0..newline]);
+            const trimmed = std.mem.trim(u8, self.partial.items, " \t\r");
+            if (trimmed.len > 0) {
+                var event = try parseLine(allocator, trimmed);
+                errdefer event.deinit(allocator);
+                try events.append(allocator, event);
+            }
+            self.partial.clearRetainingCapacity();
+            remaining = remaining[newline + 1 ..];
+        }
+        try self.appendPartial(allocator, remaining);
+    }
+
+    fn appendPartial(self: *Follower, allocator: std.mem.Allocator, bytes: []const u8) !void {
+        if (bytes.len > MAX_LEDGER_BYTES - self.partial.items.len) return error.FileTooBig;
+        try self.partial.appendSlice(allocator, bytes);
+    }
+};
+
+fn openLedgerForRead() !std.c.fd_t {
+    return try std.posix.openat(std.posix.AT.FDCWD, ledgerPath(), .{ .ACCMODE = .RDONLY }, 0);
+}
+
+fn statIdentity(fd: std.c.fd_t) !FileIdentity {
+    if (builtin.target.os.tag == .linux) {
+        const linux = std.os.linux;
+        while (true) {
+            var stat = std.mem.zeroes(linux.Statx);
+            const result = linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .INO = true, .SIZE = true }, &stat);
+            switch (linux.errno(result)) {
+                .SUCCESS => return .{
+                    .device = (@as(u64, stat.dev_major) << 32) | @as(u64, stat.dev_minor),
+                    .inode = stat.ino,
+                    .size = stat.size,
+                },
+                .INTR => continue,
+                else => return error.StatFailed,
+            }
+        }
+    }
+    while (true) {
+        var stat: std.c.Stat = undefined;
+        const result = std.c.fstat(fd, &stat);
+        if (result == 0) return .{ .device = @intCast(stat.dev), .inode = @intCast(stat.ino), .size = @intCast(stat.size) };
+        if (std.c.errno(result) != .INTR) return error.StatFailed;
+    }
+}
+
+fn readFdRange(allocator: std.mem.Allocator, fd: std.c.fd_t, start: u64, end: u64) ![]u8 {
+    const length: usize = @intCast(end - start);
+    const bytes = try allocator.alloc(u8, length);
+    errdefer allocator.free(bytes);
+    var read: usize = 0;
+    while (read < bytes.len) {
+        const count = try preadSome(fd, bytes[read..], start + @as(u64, @intCast(read)));
+        if (count == 0) break;
+        read += count;
+    }
+    return if (read == bytes.len) bytes else try allocator.realloc(bytes, read);
+}
+
+fn preadSome(fd: std.c.fd_t, bytes: []u8, offset: u64) !usize {
+    while (true) {
+        const result = std.c.pread(fd, bytes.ptr, bytes.len, @intCast(offset));
+        if (result >= 0) return @intCast(result);
+        if (std.posix.errno(result) != .INTR) return error.ReadFailed;
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Ref resolution
@@ -579,6 +812,151 @@ const old_perf_row =
 const old_equivalence_row =
     \\{"ts":1700000003000,"kind":"equivalence","handlerPath":"handler.ts","facts":{"contractSha":"d110210a2a5bf2eecc5ea09a01258cddae408c663986d87f2ba7ffc990982b24","proofLevel":"none","envKeys":[],"egressEndpoints":[],"cacheNamespaces":[],"capabilities":[],"routes":[],"properties":{"retrySafe":false,"readOnly":false,"deterministic":true,"injectionSafe":true,"idempotent":false,"stateIsolated":true,"noSecretLeakage":true,"noCredentialLeakage":true,"inputValidated":true,"piiContained":true,"resultsSafe":false,"faultCovered":false},"declaredSpecs":[],"intentAssertionCount":0,"intentDynamic":false,"behaviorPathCount":0,"failurePathCount":0},"equivalence":{"beforeContractHash":"d110210a2a5bf2eecc5ea09a01258cddae408c663986d87f2ba7ffc990982b24","afterContractHash":"d110210a2a5bf2eecc5ea09a01258cddae408c663986d87f2ba7ffc990982b24","classification":"equivalent","lawsFired":[],"behaviorDiff":{"preserved":1,"responseChanged":0,"added":0,"removed":0},"claimScope":"pure","sig":"eyJhbGciOiJFZERTQSIsInR5cCI6Inp0dHAtZXF1aXZhbGVuY2UrandzIn0.enR0cC1lcXVpdmFsZW5jZS12MQpkMTEwMjEwYTJhNWJmMmVlY2M1ZWEwOWEwMTI1OGNkZGFlNDA4YzY2Mzk4NmQ4N2YyYmE3ZmZjOTkwOTgyYjI0CmQxMTAyMTBhMmE1YmYyZWVjYzVlYTA5YTAxMjU4Y2RkYWU0MDhjNjYzOTg2ZDg3ZjJiYTdmZmM5OTA5ODJiMjQKZXF1aXZhbGVudApwdXJlCjEKMAowCjA.uyIK6MazyH96t8-7z-N6HanREgdUfcAwZY8JtBQyaEAupdOWkUG5KVfulL0iXnG6_2CZVzYCApv7TC24ERU2Bg"}}
 ;
+
+fn appendBytesForTest(bytes: []const u8) !void {
+    const fd = try zts.file_io.openAppend(testing.allocator, ledgerPath());
+    defer std.Io.Threaded.closeFd(fd);
+    var written: usize = 0;
+    while (written < bytes.len) {
+        const result = std.c.write(fd, bytes[written..].ptr, bytes.len - written);
+        if (result < 0) {
+            if (std.posix.errno(result) == .INTR) continue;
+            return error.WriteFailure;
+        }
+        if (result == 0) return error.WriteFailure;
+        written += @intCast(result);
+    }
+}
+
+test "follower emits an initial EOF row once and waits for split appends" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try chdirTmpForTest(&tmp);
+    defer testing.allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try ensureLedgerDir();
+    try zts.file_io.writeFile(testing.allocator, ledgerPath(), old_perf_row);
+
+    var follower = Follower{};
+    defer follower.deinit(testing.allocator);
+
+    var initial = try follower.poll(testing.allocator);
+    defer initial.deinit(testing.allocator);
+    try testing.expect(!initial.reset);
+    try testing.expectEqual(@as(usize, 1), initial.events.items.len);
+    try testing.expectEqual(EventKind.perf, initial.events.items[0].kind);
+
+    try appendBytesForTest("\n");
+    var delimiter = try follower.poll(testing.allocator);
+    defer delimiter.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), delimiter.events.items.len);
+
+    const split = old_equivalence_row.len / 2;
+    try appendBytesForTest(old_equivalence_row[0..split]);
+    var partial = try follower.poll(testing.allocator);
+    defer partial.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), partial.events.items.len);
+
+    try appendBytesForTest(old_equivalence_row[split..]);
+    var still_partial = try follower.poll(testing.allocator);
+    defer still_partial.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), still_partial.events.items.len);
+
+    try appendBytesForTest("\n");
+    var complete = try follower.poll(testing.allocator);
+    defer complete.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 1), complete.events.items.len);
+    try testing.expectEqual(EventKind.equivalence, complete.events.items[0].kind);
+}
+
+test "follower waits for the delimiter of an incomplete initial row" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try chdirTmpForTest(&tmp);
+    defer testing.allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try ensureLedgerDir();
+    const split = old_perf_row.len / 2;
+    try zts.file_io.writeFile(testing.allocator, ledgerPath(), old_perf_row[0..split]);
+
+    var follower = Follower{};
+    defer follower.deinit(testing.allocator);
+    var initial = try follower.poll(testing.allocator);
+    defer initial.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), initial.events.items.len);
+
+    try appendBytesForTest(old_perf_row[split..]);
+    var incomplete = try follower.poll(testing.allocator);
+    defer incomplete.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), incomplete.events.items.len);
+
+    try appendBytesForTest("\n");
+    var complete = try follower.poll(testing.allocator);
+    defer complete.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 1), complete.events.items.len);
+    try testing.expectEqual(EventKind.perf, complete.events.items[0].kind);
+}
+
+test "follower resets on replacement and observed truncation" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try chdirTmpForTest(&tmp);
+    defer testing.allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try ensureLedgerDir();
+    try zts.file_io.writeFile(testing.allocator, ledgerPath(), old_perf_row ++ "\n");
+
+    var follower = Follower{};
+    defer follower.deinit(testing.allocator);
+    var initial = try follower.poll(testing.allocator);
+    defer initial.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 1), initial.events.items.len);
+
+    try zts.file_io.writeFile(testing.allocator, ledgerPath(), old_equivalence_row ++ "\n");
+    var replacement = try follower.poll(testing.allocator);
+    defer replacement.deinit(testing.allocator);
+    try testing.expect(replacement.reset);
+    try testing.expectEqual(@as(usize, 1), replacement.events.items.len);
+    try testing.expectEqual(EventKind.equivalence, replacement.events.items[0].kind);
+
+    const fd = try zts.file_io.openAppend(testing.allocator, ledgerPath());
+    try testing.expectEqual(@as(c_int, 0), std.c.ftruncate(fd, 0));
+    std.Io.Threaded.closeFd(fd);
+
+    var truncation = try follower.poll(testing.allocator);
+    defer truncation.deinit(testing.allocator);
+    try testing.expect(truncation.reset);
+    try testing.expectEqual(@as(usize, 0), truncation.events.items.len);
+
+    try appendBytesForTest(old_perf_row ++ "\n");
+    var appended = try follower.poll(testing.allocator);
+    defer appended.deinit(testing.allocator);
+    try testing.expect(!appended.reset);
+    try testing.expectEqual(@as(usize, 1), appended.events.items.len);
+    try testing.expectEqual(EventKind.perf, appended.events.items[0].kind);
+}
+
+test "follower rejects a fully delimited malformed append" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try chdirTmpForTest(&tmp);
+    defer testing.allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try ensureLedgerDir();
+    try zts.file_io.writeFile(testing.allocator, ledgerPath(), old_perf_row ++ "\n");
+
+    var follower = Follower{};
+    defer follower.deinit(testing.allocator);
+    var initial = try follower.poll(testing.allocator);
+    defer initial.deinit(testing.allocator);
+
+    try appendBytesForTest("[1,2,3]\n");
+    try testing.expectError(error.InvalidLedgerLine, follower.poll(testing.allocator));
+}
 
 test "an old kind=perf row still loads" {
     var tmp = testing.tmpDir(.{});
