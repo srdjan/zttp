@@ -96,7 +96,7 @@ Common `dev` and `serve` flags:
 | `--incident-log <file>` | Append runtime soundness incidents as JSONL. Off by default. |
 | `--replay <file>` | Replay recorded traces. |
 | `--test <file>` | Run JSONL handler tests. |
-| `--sqlite <file>` | SQLite database for `zttp:sql`. |
+| `--sqlite <file>` | SQLite database for `zttp:sql`. The runtime opens it in WAL mode and keeps `-wal` and `-shm` files beside it. |
 | `--outbound-http` / `--outbound-host <host>` | Enable outbound HTTP. The host allowlist matches on host only, not port. |
 | `--outbound-timeout-ms <ms>` | Outbound fetch deadline in milliseconds (default 10000). Must be greater than 0. One budget covers the connect, the TLS handshake, and the exchange; name resolution is not bounded. Implies `--outbound-http`. |
 | `--outbound-max-response <size>` | Outbound response body cap (default 1m). Implies `--outbound-http`. |

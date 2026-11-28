@@ -2495,6 +2495,118 @@ fn countRows(allocator: std.mem.Allocator, path: []const u8) usize {
     return rows;
 }
 
+fn journalMode(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
+    var db = try zq.sqlite.Db.openReadOnly(allocator, path);
+    defer db.close();
+    var stmt = try db.prepare("PRAGMA journal_mode");
+    defer stmt.finalize();
+    if (stmt.step() != zq.sqlite.c.SQLITE_ROW) return error.SqliteExecFailed;
+    const text = zq.sqlite.c.sqlite3_column_text(stmt.handle, 0) orelse return error.SqliteExecFailed;
+    const length: usize = @intCast(zq.sqlite.c.sqlite3_column_bytes(stmt.handle, 0));
+    return allocator.dupe(u8, text[0..length]);
+}
+
+test "a handler database opens in WAL mode" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try allocator.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const db_path = try allocator.print("{s}/wal.db", .{dir});
+
+    const policy = zq.RuntimePolicy{
+        .sql = .{
+            .enabled = true,
+            .queries = &.{
+                zq.handler_policy.normalizedSqlQuery("makeTable", false),
+                zq.handler_policy.normalizedSqlQuery("insertRow", false),
+            },
+        },
+    };
+    var request = HttpRequestOwned{
+        .method = try allocator.dupe(u8, "GET"),
+        .url = try allocator.dupe(u8, "/"),
+        .headers = .empty,
+        .body = null,
+    };
+    defer request.deinit(allocator);
+
+    {
+        const rt = try HandlerInstance.init(allocator, .{
+            .sqlite_path = db_path,
+            .dev_capability_policy = policy,
+        });
+        defer rt.deinit();
+        try rt.loadCode(
+            \\import { sql, sqlExec } from "zttp:sql";
+            \\function handler(req) {
+            \\  sql("makeTable", "CREATE TABLE t (n INTEGER)");
+            \\  sql("insertRow", "INSERT INTO t VALUES (1)");
+            \\  sqlExec("makeTable");
+            \\  sqlExec("insertRow");
+            \\  return Response.json({ wrote: true });
+            \\}
+        , "<sql-wal>");
+        var response = try rt.executeHandler(request.asView());
+        defer response.deinit();
+    }
+    try std.testing.expectEqualStrings("wal", try journalMode(allocator, db_path));
+    try std.testing.expectEqual(@as(usize, 1), countRows(allocator, db_path));
+}
+
+test "a read-only handler database still serves reads in rollback mode" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try allocator.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const db_path = try allocator.print("{s}/ro.db", .{dir});
+
+    {
+        var db = try zq.sqlite.Db.openReadWriteCreate(allocator, db_path);
+        defer db.close();
+        try db.exec(allocator, "CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (7);");
+    }
+    const db_path_z = try allocator.dupeSentinel(u8, db_path, 0);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(db_path_z, 0o444));
+
+    const policy = zq.RuntimePolicy{
+        .sql = .{
+            .enabled = true,
+            .queries = &.{zq.handler_policy.normalizedSqlQuery("listRows", true)},
+        },
+    };
+    var request = HttpRequestOwned{
+        .method = try allocator.dupe(u8, "GET"),
+        .url = try allocator.dupe(u8, "/"),
+        .headers = .empty,
+        .body = null,
+    };
+    defer request.deinit(allocator);
+
+    const rt = try HandlerInstance.init(allocator, .{
+        .sqlite_path = db_path,
+        .dev_capability_policy = policy,
+    });
+    defer rt.deinit();
+    try rt.loadCode(
+        \\import { sql, sqlMany } from "zttp:sql";
+        \\sql("listRows", "SELECT n FROM t");
+        \\function handler(req) {
+        \\  return Response.json({ rows: sqlMany("listRows") });
+        \\}
+    , "<sql-read-only-file>");
+    var response = try rt.executeHandler(request.asView());
+    defer response.deinit();
+    try std.testing.expectEqual(@as(u16, 200), response.status);
+    try std.testing.expectEqualStrings("{\"rows\":[{\"n\":7}]}", response.body);
+    try std.testing.expectEqualStrings("delete", try journalMode(allocator, db_path));
+}
+
 test "fetchSync sends request data and exposes response helpers" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

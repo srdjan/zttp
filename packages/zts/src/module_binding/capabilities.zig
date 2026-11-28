@@ -328,7 +328,12 @@ pub fn openSqliteDbChecked(
     defer request_allocator.free(canonical);
     if (!ctx.allowsSdkSqlitePathCanonical(canonical)) return error.SqlitePathNotAllowed;
     // The database handle lives in the module store across requests.
-    return sqlite_runtime.Db.openReadWriteCreate(ctx.state_allocator, canonical);
+    var db = try sqlite_runtime.Db.openReadWriteCreate(ctx.state_allocator, canonical);
+    errdefer db.close();
+    // WAL is an optimization. A read-only file or directory, or a lock held by another
+    // process, keeps the rollback journal, as before this change.
+    db.exec(ctx.state_allocator, "PRAGMA journal_mode=WAL;") catch {};
+    return db;
 }
 
 pub fn hmacSha256ForActiveModule(

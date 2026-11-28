@@ -46,6 +46,8 @@ share them. `rateCheck` uses a fixed window per key.
 - Exhausted runtime pools return `503`.
 - Concurrent `zttp:sql` writers wait up to 5 seconds for the SQLite database
   lock. A write that still cannot get the lock returns `500`.
+  The runtime opens the database in WAL mode when the file system allows it.
+  Each pooled runtime holds its own connection.
 - A handler panic is caught by a setjmp/longjmp boundary around each handler
   invocation, returns `500`, and quarantines the pool slot. The server and other
   workers keep running. A panic in server infrastructure outside that boundary

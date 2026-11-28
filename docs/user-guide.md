@@ -325,9 +325,27 @@ Common runtime flags:
 
 | Need | Flag |
 |---|---|
-| SQLite queries | `--sqlite <file>` (concurrent writers wait up to 5 seconds for the lock, then return `500`) |
+| SQLite queries | `--sqlite <file>` (WAL journal; concurrent writers wait up to 5 seconds for the lock, then return `500`) |
 | Outbound HTTP | `--outbound-http` or `--outbound-host <host>` |
 | Skip env startup check in development | `--no-env-check` |
+
+### SQLite journal mode
+
+The runtime asks SQLite for WAL (write-ahead log) mode when it opens the
+`--sqlite` file. WAL lets readers and the writer work at the same time. The
+runtime keeps the default journal when the file, the directory, or a lock
+prevents the change. The `synchronous` setting stays at the SQLite default.
+
+WAL keeps two extra files beside the database: `<file>-wal` and `<file>-shm`.
+A backup must copy all three files, or run a checkpoint first. WAL does not
+work on a network filesystem. Keep the database on a local disk.
+
+WAL mode stays in the database file. A WAL database needs its `-shm` file or
+write access to its directory, even for reads. Before you copy a database to a read-only location,
+run `PRAGMA journal_mode=DELETE` on it.
+
+Each pooled runtime holds its own connection to the database. Concurrent
+writers still wait up to 5 seconds for the lock.
 
 ## Compile-Time Proofs
 

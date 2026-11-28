@@ -14,6 +14,16 @@ For releases prior to v0.16 see git tags and
 
 ## [Unreleased]
 
+### Changed
+
+- **SQLite journal mode (`packages/zts/src/module_binding/capabilities.zig`):**
+  the runtime opens a `--sqlite` database in WAL mode, and keeps the default
+  journal when the file, the directory, or a lock prevents the change. On
+  macOS, POST writes to `examples/sql/sql-crud.ts` served 1.9 to 3.3 times the
+  requests per second of the rollback journal. WAL keeps `-wal` and `-shm`
+  files beside the database; see the user guide for backups and read-only
+  locations.
+
 ## [0.27.2] - 2026-11-26
 
 ### Highlights

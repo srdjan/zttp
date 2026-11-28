@@ -160,3 +160,18 @@ test "readDatabaseSchema leaves out sqlite_sequence and orders an index after it
         schema,
     );
 }
+
+test "readDatabaseSchema reads a database that a handler left in WAL mode" {
+    const testing = std.testing;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root_z = try std.Io.Dir.realPathFileAlloc(tmp.dir, testing.io, ".", testing.allocator);
+    defer testing.allocator.free(root_z);
+    const path = try std.fs.path.join(testing.allocator, &.{ root_z, "wal.db" });
+    defer testing.allocator.free(path);
+    try execSqlite(testing.allocator, path, "PRAGMA journal_mode=WAL;CREATE TABLE a(x INTEGER);INSERT INTO a VALUES (1);");
+
+    const schema = try readDatabaseSchema(testing.allocator, path);
+    defer testing.allocator.free(schema);
+    try testing.expectEqualStrings("CREATE TABLE a(x INTEGER);\n", schema);
+}
