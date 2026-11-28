@@ -30,9 +30,10 @@ For releases prior to v0.16 see git tags and
   instead of 5-14 ms. Duplicate-key rules and result order are unchanged.
 - **Flow analysis memory (`packages/zts/src/flow_interp.zig`):** the analysis
   joins each `return` into one owned state instead of copying the whole state
-  per return. On a generated handler with 4000 routes, `zttp check` peaked at
-  1.7 GB instead of 20-23 GB and took 0.34-0.38 s instead of 2.7-3.1 s. The
-  `zttp check --json` output is byte-identical on the tested handlers.
+  per return. Each branch also links its path constraints to the earlier ones
+  instead of copying them. On a generated handler with 4000 routes, `zttp check`
+  peaked at 498 MB instead of 20-23 GB and took 0.19-0.21 s instead of 2.7-3.1 s.
+  The `zttp check --json` output is byte-identical on the tested handlers.
 - **Watch reload for a lone handler (`packages/runtime/src/live_reload.zig`):**
   `--watch` and `zttp dev` reload a lone handler only when a `.ts` or `.sql`
   file in its directory changes. A database write, its `-wal` and `-shm`

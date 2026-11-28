@@ -72,6 +72,12 @@ The join keeps the argument order of `joinStates`: the existing entry first, the
 - The test "flow analysis memory grows in proportion to the number of returns" in `packages/zts/src/flow_checker_tests.zig` bounds the arena-capacity ratio between 400 and 800 returns at 300%. It read 441% before the fix and 118% after. The arena grows in chunks, so a 200-to-400 ratio still reads about 427% after the fix. Do not move the bound to smaller sizes.
 - When a change touches a fold or a join over many items, look for a clone of an accumulator inside the loop.
 
+## Second fix: branch constraints
+
+Flow memory was still superlinear after the join fix: 221 MB at 1000 routes and 1720 MB at 4000. `FlowInterp.branchEvidence` allocated a new constraint slice at every branch and copied the earlier constraints into it. An instrumented count gave 20, 80, 320, and 1280 MB at 500, 1000, 2000, and 4000 routes, exactly 4 times per doubling.
+
+The commit "flow: link path constraints instead of copying them" makes `PathEvidence.constraints` a parent-linked list (`flow_value.ConstraintLink`). Each branch adds one arena node. `PathEvidence.flatConstraints` builds the oldest-first slice only when a diagnostic needs a witness. `samePath` compares the head node, which keeps the identity that the slice pointer gave. Peak RSS became 145 MB at 1000 routes and 498 MB at 4000, and the `--json` output stayed byte-identical on 36 handlers. The test "flow analysis requests memory in proportion to the number of branches" read a ratio of 3.45 before and 2.19 after, against a bound of 3. The capacity-based returns test passed before this fix, so it could not catch it.
+
 ## Remaining
 
-Flow memory is still superlinear after this fix: 222 MB at 1000 routes and 1720 MB at 4000. `FlowInterp.branchEvidence` allocates a new constraint slice at every branch and copies the earlier constraints into it. An instrumented count gave 20, 80, 320, and 1280 MB at 500, 1000, 2000, and 4000 routes, exactly 4 times per doubling. The probable rest is `flow_value.mergeSorted`, which is not yet measured. A parent-linked constraint list would make each branch cost constant memory. This fix is pending.
+`flow_value.mergeSorted` still grows with the square of the branch count: 6 MB at 1000 routes and 96 MB at 4000 (17% of the arena), from an instrumented build. A projection, not a measurement, puts it above the linear rest at about 8000 branches. No fix is scheduled.

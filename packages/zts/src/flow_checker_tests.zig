@@ -5856,9 +5856,8 @@ fn sequentialReturnSource(allocator: std.mem.Allocator, returns: usize) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
-/// Bytes that the flow analysis of a handler with `returns` returns takes from its allocator.
-fn flowAnalysisBytes(returns: usize) !usize {
-    const allocator = std.testing.allocator;
+/// Run the flow analysis of a handler with `returns` returns. The checker takes its memory from `allocator`.
+fn analyzeSequentialReturns(allocator: std.mem.Allocator, checker_allocator: std.mem.Allocator, returns: usize) !void {
     const source = try sequentialReturnSource(allocator, returns);
     defer allocator.free(source);
     var parser = try engine.parser.JsParser.initAdmission(allocator, allocator, source, .compile);
@@ -5872,13 +5871,60 @@ fn flowAnalysisBytes(returns: usize) !usize {
     const handler_fn = handler_function_mod.findHandlerFunction(ir_view, root) orelse
         return error.HandlerNotFound;
 
-    var counted = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer counted.deinit();
-    var checker = FlowChecker.init(counted.allocator(), ir_view, &atoms);
+    var checker = FlowChecker.init(checker_allocator, ir_view, &atoms);
     checker.scopes = &parser.scopes;
     defer checker.deinit();
     _ = try checker.check(handler_fn);
+}
+
+/// Bytes that the flow analysis of a handler with `returns` returns takes from its allocator.
+fn flowAnalysisBytes(returns: usize) !usize {
+    var counted = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer counted.deinit();
+    try analyzeSequentialReturns(std.testing.allocator, counted.allocator(), returns);
     return counted.queryCapacity();
+}
+
+/// Counts the bytes that the analysis asks of its allocator, whatever the arena then keeps.
+const RequestCounter = struct {
+    backing: std.mem.Allocator,
+    bytes: usize = 0,
+
+    fn allocator(self: *RequestCounter) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable = std.mem.Allocator.VTable{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+
+    fn alloc(ptr: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *RequestCounter = @ptrCast(@alignCast(ptr));
+        self.bytes += len;
+        return self.backing.rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn resize(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *RequestCounter = @ptrCast(@alignCast(ptr));
+        if (new_len > memory.len) self.bytes += new_len - memory.len;
+        return self.backing.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *RequestCounter = @ptrCast(@alignCast(ptr));
+        if (new_len > memory.len) self.bytes += new_len - memory.len;
+        return self.backing.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *RequestCounter = @ptrCast(@alignCast(ptr));
+        self.backing.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+/// Bytes that the analysis of a handler with `returns` returns requests from its allocator.
+fn flowRequestedBytes(returns: usize) !usize {
+    var counter: RequestCounter = .{ .backing = std.testing.allocator };
+    try analyzeSequentialReturns(std.testing.allocator, counter.allocator(), returns);
+    return counter.bytes;
 }
 
 /// Bytes for `large` returns as a percentage of the bytes for `small` returns.
@@ -5892,4 +5938,13 @@ test "flow analysis memory grows in proportion to the number of returns" {
     // The bytes are the capacity of the analysis arena, which grows in chunks, so the bound
     // sits between the two ratios and not at 200%.
     try std.testing.expect(try flowGrowthPercent(400, 800) <= 300);
+}
+
+test "flow analysis requests memory in proportion to the number of branches" {
+    // Doubling the branches doubles the requested bytes in a linear analysis. A path that
+    // copies all earlier constraints at each branch quadruples them. The bound is
+    // large * 100 <= small * 300, a ratio of at most 3.
+    const small = try flowRequestedBytes(750);
+    const large = try flowRequestedBytes(1500);
+    try std.testing.expect(large * 100 <= small * 300);
 }

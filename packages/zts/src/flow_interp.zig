@@ -536,10 +536,7 @@ pub const FlowInterp = struct {
             st.path.complete = false;
             return;
         }
-        const joined = try self.mem().alloc(counterexample.WitnessConstraint, st.path.constraints.len + predicate.constraints.len);
-        @memcpy(joined[0..st.path.constraints.len], st.path.constraints);
-        @memcpy(joined[st.path.constraints.len..], predicate.constraints);
-        st.path.constraints = joined;
+        st.path = try st.path.withBranch(self.mem(), predicate.constraints);
     }
 
     fn noteVisited(self: *FlowInterp, tag: NodeTag) void {
@@ -1256,9 +1253,10 @@ pub const FlowInterp = struct {
         if (!cleared and event.path.complete and event.reached.witness_complete and !event.reached.labels.unknown) {
             const property = report_types.propertyTagForKind(diagnostic.kind) orelse return diagnostic;
             const position: counterexample.SourceSpan = .{ .line = if (loc) |at| at.line else 0, .column = if (loc) |at| at.column else 0 };
-            var solved = try counterexample.solve(self.mem(), .{ .property = property, .origin = position, .sink = position, .summary = diagnostic.message, .constraints = event.path.constraints, .io_calls = event.path.io_calls });
+            const constraints = try event.path.flatConstraints(self.mem());
+            var solved = try counterexample.solve(self.mem(), .{ .property = property, .origin = position, .sink = position, .summary = diagnostic.message, .constraints = constraints, .io_calls = event.path.io_calls });
             defer solved.deinit(self.mem());
-            if (try flow_evidence.candidateSatisfies(self.mem(), event.path.constraints, solved)) diagnostic.witness = .{ .path_constraints = event.path.constraints, .io_calls = event.path.io_calls };
+            if (try flow_evidence.candidateSatisfies(self.mem(), constraints, solved)) diagnostic.witness = .{ .path_constraints = constraints, .io_calls = event.path.io_calls };
         }
         return diagnostic;
     }

@@ -594,10 +594,47 @@ pub fn weakWriteCells(arena: std.mem.Allocator, cells: Cells, name: ?u16, v: Val
 const EnvMap = std.AutoHashMapUnmanaged(u32, Value);
 const HeapMap = std.AutoHashMapUnmanaged(SiteKey, Cells);
 
+/// One branch's constraints, linked to the constraints before it. A link holds the
+/// predicate's own slice without a copy, so a path of N branches costs N links.
+pub const ConstraintLink = struct {
+    parent: ?*const ConstraintLink,
+    items: []const counterexample.WitnessConstraint,
+    /// The constraints in this link and every parent link.
+    total: usize,
+};
+
 pub const PathEvidence = struct {
     complete: bool = true,
-    constraints: []const counterexample.WitnessConstraint = &.{},
+    /// The newest link. Two paths with one head are the same constraints.
+    constraints: ?*const ConstraintLink = null,
     io_calls: []const counterexample.TrackedIoCall = &.{},
+
+    pub fn constraintCount(self: PathEvidence) usize {
+        return if (self.constraints) |head| head.total else 0;
+    }
+
+    /// Append one branch. A path that holds no constraint and a predicate that holds none
+    /// stay the same path. Any other branch gives the path a new identity, as a copy would.
+    pub fn withBranch(self: PathEvidence, arena: std.mem.Allocator, items: []const counterexample.WitnessConstraint) std.mem.Allocator.Error!PathEvidence {
+        if (self.constraints == null and items.len == 0) return self;
+        const link = try arena.create(ConstraintLink);
+        link.* = .{ .parent = self.constraints, .items = items, .total = self.constraintCount() + items.len };
+        var next = self;
+        next.constraints = link;
+        return next;
+    }
+
+    /// The constraints in order, oldest first, in one slice that `arena` owns.
+    pub fn flatConstraints(self: PathEvidence, arena: std.mem.Allocator) std.mem.Allocator.Error![]const counterexample.WitnessConstraint {
+        const flat = try arena.alloc(counterexample.WitnessConstraint, self.constraintCount());
+        var end = flat.len;
+        var link = self.constraints;
+        while (link) |node| : (link = node.parent) {
+            end -= node.items.len;
+            @memcpy(flat[end..][0..node.items.len], node.items);
+        }
+        return flat;
+    }
 };
 
 fn sameOrigin(a: ?flow_evidence.Origin, b: ?flow_evidence.Origin) bool {
@@ -607,8 +644,8 @@ fn sameOrigin(a: ?flow_evidence.Origin, b: ?flow_evidence.Origin) bool {
 }
 
 pub fn samePath(a: PathEvidence, b: PathEvidence) bool {
-    return a.complete and b.complete and a.constraints.len == b.constraints.len and a.io_calls.len == b.io_calls.len and
-        (a.constraints.len == 0 or a.constraints.ptr == b.constraints.ptr) and (a.io_calls.len == 0 or a.io_calls.ptr == b.io_calls.ptr);
+    return a.complete and b.complete and a.constraints == b.constraints and a.io_calls.len == b.io_calls.len and
+        (a.io_calls.len == 0 or a.io_calls.ptr == b.io_calls.ptr);
 }
 
 /// A control decision: the module and the IR node of the decision, in the numbering of that
