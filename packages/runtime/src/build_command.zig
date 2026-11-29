@@ -552,13 +552,25 @@ fn writeArtifactTail(
             // accept whichever policy it happens to be handed.
             .runtime_policy_digest = runtime_policy_digest,
         }) catch |err| {
-            if (!builtin.is_test) {
-                std.log.err(
-                    "failed to build the proof certificate ({s}); refusing to write an artifact that claims more than it carries",
-                    .{@errorName(err)},
-                );
+            switch (err) {
+                error.ModuleNotClassified => {
+                    reportBuildRefusal("the handler's Result bindings could not be classified into the proof certificate (limit is 64 Result bindings per certificate)");
+                    return error.ProofAcceptanceFailed;
+                },
+                error.GraphResultsNotProved => {
+                    reportBuildRefusal("the handler holds Result events that the proof checker cannot prove guarded");
+                    return error.ProofAcceptanceFailed;
+                },
+                else => {
+                    if (!builtin.is_test) {
+                        std.log.err(
+                            "failed to build the proof certificate ({s}); refusing to write an artifact that claims more than it carries",
+                            .{@errorName(err)},
+                        );
+                    }
+                    return err;
+                },
             }
-            return err;
         }
     else
         null;
@@ -1865,6 +1877,100 @@ test "a graph whose dependency binds more Results than the lowering classifies i
         .emit_contract = true,
         .emit_proof_evidence = true,
     }));
+}
+
+test "a single-module handler with 65 Result bindings is refused at certificate build and artifact tail" {
+    const allocator = std.testing.allocator;
+    // 65 bindings in one module: past max_result_bindings = 64, so lowering
+    // leaves results_classified = false and emits zero Result IR events.
+    const source =
+        \\import { validateJson } from "zttp:validate";
+        \\export function handler(req: Request): Response {
+    ++ graph_many_results_body ++ graph_more_results_body ++
+        \\  return Response.text("ok");
+        \\}
+        \\
+    ;
+
+    var compiled = try precompile.compileHandler(allocator, source, "handler.ts", .{
+        .emit_verify = true,
+        .emit_contract = true,
+        .emit_proof_evidence = true,
+    });
+    defer compiled.deinit(allocator);
+    try std.testing.expect(!compiled.verify_failed);
+    const evidence = compiled.proof_evidence orelse return error.TestUnexpectedResult;
+    const contract = compiled.contract orelse return error.TestUnexpectedResult;
+    try std.testing.expect(!evidence.proof.results_classified);
+    try std.testing.expect(!evidence.results_proved);
+    try std.testing.expect(!zts.proofHasResultEvents(evidence.proof));
+
+    // Must not silently emit a `.tested` certificate over zero Result events.
+    try std.testing.expectError(error.ModuleNotClassified, GraphCertificate.init(
+        allocator,
+        &compiled,
+        &evidence,
+        dischargedProperties(&contract),
+        null,
+    ));
+
+    // Both `zttp build` and `zttp deploy` pass through `writeArtifactTail`;
+    // it must refuse before creating any output binary.
+    var probe = ProductionAcceptanceProbe{};
+    try std.testing.expectError(error.ProofAcceptanceFailed, writeArtifactTail(allocator, .{
+        .runtime_binary = "runtime",
+        .output_path = "artifact.bin",
+        .attest_requested = false,
+        .bytecode = compiled.bytecode,
+        .dep_bytecodes = compiled.dep_bytecodes orelse &.{},
+        .contract = &contract,
+        .proof_evidence = &evidence,
+    }, probe.capabilities()));
+    try std.testing.expectEqual(@as(usize, 0), probe.create_calls);
+}
+
+test "a single-module handler with unproved Result events gets no certificate" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\import { validateJson } from "zttp:validate";
+        \\export function handler(req: Request): Response {
+        \\  const r = validateJson("todo", "{}");
+        \\  return Response.json({ title: r.value }, { status: 200 });
+        \\}
+        \\
+    ;
+
+    var compiled = try precompile.compileHandler(allocator, source, "handler.ts", .{
+        .emit_verify = false,
+        .emit_contract = true,
+        .emit_proof_evidence = true,
+    });
+    defer compiled.deinit(allocator);
+    const evidence = compiled.proof_evidence orelse return error.TestUnexpectedResult;
+    const contract = compiled.contract orelse return error.TestUnexpectedResult;
+    try std.testing.expect(evidence.proof.results_classified);
+    try std.testing.expect(zts.proofHasResultEvents(evidence.proof));
+    try std.testing.expect(!evidence.results_proved);
+
+    try std.testing.expectError(error.GraphResultsNotProved, GraphCertificate.init(
+        allocator,
+        &compiled,
+        &evidence,
+        .{ .results_checked = true },
+        null,
+    ));
+
+    var probe = ProductionAcceptanceProbe{};
+    try std.testing.expectError(error.ProofAcceptanceFailed, writeArtifactTail(allocator, .{
+        .runtime_binary = "runtime",
+        .output_path = "artifact.bin",
+        .attest_requested = false,
+        .bytecode = compiled.bytecode,
+        .dep_bytecodes = compiled.dep_bytecodes orelse &.{},
+        .contract = &contract,
+        .proof_evidence = &evidence,
+    }, probe.capabilities()));
+    try std.testing.expectEqual(@as(usize, 0), probe.create_calls);
 }
 
 test "the folded evidence numbers its functions as the artifact does" {

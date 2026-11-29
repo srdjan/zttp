@@ -28,8 +28,11 @@ pub const Error = error{
     /// The proof IR carries no function, so there is no entry function for the
     /// totality obligation to be about.
     NoEntryFunction,
-    /// A handler with file imports holds Result events that the producer's copy
-    /// of the consumer's pass does not accept.
+    /// The handler's Result bindings could not be classified by the proof IR
+    /// (for example, more than 64 Result bindings or a non-named builtin import).
+    ModuleNotClassified,
+    /// A handler holds Result events that the producer's copy of the consumer's
+    /// pass does not accept.
     GraphResultsNotProved,
     TooManyMembers,
     TooManyFunctions,
@@ -230,12 +233,16 @@ pub fn build(allocator: std.mem.Allocator, inputs: Inputs) Error!Built {
 
     const entry = inputs.evidence.proof.handler_function orelse return error.NoEntryFunction;
     if (entry >= nodes.len or nodes[entry].tag != .function) return error.NoEntryFunction;
-    // The certificate of a graph holds no `tested` results edge, because that
-    // edge meets the production floor with no check by the consumer. The
-    // consumer derives the Result events again, or the build stops. A graph with
-    // no Result event has nothing to derive.
-    if (inputs.artifact.dep_bytecodes.len > 0 and
-        zts.proofHasResultEvents(inputs.evidence.proof) and
+    // A certificate never downgrades unclassified or unproved Result handling
+    // to a `.tested` edge, because that edge meets the production floor with no
+    // check by the consumer. Refuse unclassified lowering (e.g., >64 Result
+    // bindings) and unproved Result events unconditionally, matching
+    // multi-module `foldEvidence`. Only a classified handler with zero Result
+    // events has nothing for the consumer to derive.
+    if (!inputs.evidence.proof.results_classified) {
+        return error.ModuleNotClassified;
+    }
+    if (zts.proofHasResultEvents(inputs.evidence.proof) and
         !inputs.evidence.results_proved)
     {
         return error.GraphResultsNotProved;
@@ -281,8 +288,11 @@ pub fn build(allocator: std.mem.Allocator, inputs: Inputs) Error!Built {
             });
             // The compiler's copy of the consumer's results pass accepted the
             // Result events, and the contract holds `result_safe`: the claim is
-            // proved, and the consumer re-derives it from the events. Any other
-            // case keeps the tested or not-established row.
+            // proved, and the consumer re-derives it from the events. Because
+            // unclassified lowering and unproved Result events were refused
+            // above, reaching the else arm for `results_checked` means either a
+            // classified handler with zero Result bindings (`.tested` when
+            // `holds`) or an undischarged `result_safe` (`.not_established`).
             const holds = inputs.properties.holds(property);
             if (property == .results_checked and holds and inputs.evidence.results_proved) {
                 try builder.note(.{
