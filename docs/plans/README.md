@@ -6,6 +6,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
+| [Foundation reset, 2026-11-28](2026-11-28-foundation-reset-plan.md) | Approved revision 2, 2026-11-28, after a Fable and a Codex astra review: test oracles, two defects, one definition for each doubled fact, and four CLI removals | Owner answered "as recommended" on 2026-11-28: option (a) of Decisions 1 to 6 and of R1 to R3; design units return for review before dispatch; commit on local main, no push |
 | [Expert contract card and required properties, 2026-11-14](2026-11-14-expert-contract-card-plan.md) | Complete on 2026-11-14: F2 as a `requiredProperties` pin in `zttp.json`, held by the expert proof, and a `/contract` card | U1 to U5 done on local main, not pushed; open items in the U5 result |
 | [Native stack limit for script recursion, 2026-11-14](2026-11-14-script-recursion-native-stack-plan.md) | Complete on 2026-11-14: a Debug-build crash on deep recursion, fixed by a native stack floor at each script call | U1 to U4 done on local main, not pushed; open items in the U4 result |
 | [Expert result card and test run, 2026-11-14](2026-11-14-expert-result-card-plan.md) | Approved revision 2, 2026-11-14, after a Fable and a Codex astra review: units U1 to U4 complete on local main, not released | Owner answered "a" on 2026-11-14: option (a) of D3R, D4, and D6; commit on local main, no push |

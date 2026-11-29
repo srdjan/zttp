@@ -1,0 +1,674 @@
+# Foundation reset plan
+
+Status: revision 2, approved by the owner on 2026-11-28 ("as recommended": option (a) of R1, R2, and R3).
+No unit has started.
+Base: local `main` at `5f74f5a7`.
+
+Revision 2 folds in a Fable review (14 findings) and a Codex astra fact-check (10 findings) of
+revision 1. The section "Review record" at the end gives the disposition of each finding.
+
+## Authority
+
+On 2026-11-28 the owner answered "as recommended" to Decisions 1 to 6 of the foundation
+reset proposal. The answer selects option (a) of each decision:
+
+1. Scope: the test, defect, and structure units now; each feature removal decided on its own.
+2. F1: `zttp serve` runs the strict check.
+3. F2: a scripted in-memory model client replaces the stand-in HTTP server.
+4. F3: one JSON evidence record, checked by the replay, replaces the evidence publishing stack.
+5. F4: remove the `proofs` subverbs `watch`, `badge`, and `export`, the TUI proof card, the
+   `prove-behavior` command, the `edit-simulate` command, and the autoloop.
+6. F5 and F6: the model-visible expert features and the interaction surface wait for the
+   next re-record window.
+
+Research after that answer changed two F4 items. Decisions R1 and R2 at the end of this plan
+ask the owner again. The owner chose (a) of both: the TUI card and `proofs watch` stay.
+
+What approval of this revision authorizes: the units marked "ready" in the unit table. The
+units marked "design" (T3 file units, S2, S3b, S4, F3) get a written design in this plan
+first. Fable and Codex astra review each design before its dispatch. The lead reports each
+design to the owner, who can stop it.
+
+## Standing constraints
+
+- D-004: the interpreter stays the only execution path.
+- D-005: `packages/proof-checker` stays independent and a leaf. No unit edits it.
+- D-006: CHECK keeps its separate imported-file fault traversal and its reader paths.
+- D-012: no unit moves model-visible output. The offline replay in `zig build test-expert-app`
+  is the gate. A unit that must move model-visible output stops and reports. That work joins
+  F5. Frozen texts include the tool descriptions in `pi_goal_candidate.zig` and
+  `zts_expert_canonicalize.zig`, and `semanticsHash()` in `semantics.zig`.
+- D-017: stored user data keeps a reader after its writer leaves: old contracts, session
+  journals and their event kinds, and ledgers.
+- A unit that fixes a defect writes the failing test first. The commit message records that
+  the test failed without the fix.
+- A unit that strengthens a test adds a T2 row whose `killed_by` list names the new test, and
+  shows that the old test did not kill it.
+- A literal expected value states the rule that justifies it: a row of
+  `docs/ts-restrictions.md`, a section of `docs/verification.md`, or a spec section. When the
+  present output disagrees with that rule, the unit reports a defect and does not pin it.
+- Each unit runs `bash scripts/verify.sh` before its commit, with an empty private
+  `ZIG_LOCAL_CACHE_DIR`, and with `DEEPSEEK_API_KEY` unset.
+- A unit that deletes or adds a `zig build` step updates `agents.json` and
+  `build/step_coverage.zig` in the same commit, and runs `zig build check-spine` after `git add`.
+- A unit that changes user-visible behavior adds a `CHANGELOG.md` entry under `[Unreleased]`.
+- Units run in sequence on local `main`. Two units run in parallel only in worktrees made from
+  local `main` by hand, and only when their file sets are disjoint.
+- An executor stops at its turn budget and hands back changed files, check results, and open
+  items. It does not hand back file contents or full logs.
+
+## Measurements
+
+M1 (serve refuses strict errors). Probe: in `handler_instance.zig`, `pipeline.resolve` ran with
+`.strict = true`, and a strict error returned `error.SoundModeViolation`. `-e` stayed untyped.
+`zig build test` with an empty cache took 728 s and failed 117 of 11,896 tests in 5 of 219
+steps. `test-cli` failed 52 tests (server, pool, replay, and test-runner fixtures). The example
+`examples/handler/feature-probes.ts` failed 9 of 9 of its tests. This count is a lower bound,
+because typed `-e` adds ZTS601 for each untyped virtual source.
+
+`test-zruntime` under M1 did not fail. It hung. The test "resolved scope outside policy denies
+before the socket" waited 2 h 09 min at 0% CPU in `TestHttpServer.join`, while its server
+thread waited in `accept` for a request that never came. After the kill, the build runner
+restarted the test binary, and "a denial names the guard, not the request's own bytes" hung in
+the same place. Only `finish` sends the wake-up connection, and `join` waits without a bound.
+A test that cannot get its request must fail, not hang. F1b fixes this first.
+
+With a `join` that sends the wake-up connection, `test-zruntime` under M1 failed 119 of 382
+tests in 37 s with a warm cache, and 116 of those report `error.SoundModeViolation`. The
+control run, with the waking `join` and without M1, passed. `smoke-v1` under M1 passed in 25 s.
+Both counts keep `-e` and inline source untyped, so they are lower bounds for F1d.
+
+M2 (Fable's boolean mutant). In `bool_checker.zig`, `requireBoolean` returned true for every
+typed operand. `zig build test-zts` failed 9 of 3,895 tests in 357 s with an empty cache. All 9
+are in `pipeline_tests.zig`. None of the 126 tests in `bool_checker.zig` failed.
+`zig build test-diagnostic-corpus` failed in 502 s: seven bad cases reported no diagnostic,
+and ZTS100 and ZTS101 became uncovered.
+
+The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are not kept.
+
+## Units
+
+| Unit | Model | State | Depends on |
+|---|---|---|---|
+| A0 baseline | Opus | ready | none |
+| T2 analyzer mutants | Sonnet | ready | A0 |
+| T1a zts oracles | Sonnet | ready | T2 |
+| T1b tools oracles | Sonnet | ready | T2 |
+| T1c runtime and pi oracles | Sonnet | ready | T2 |
+| D1 literals inside types | Sonnet | ready | T2 |
+| D2 argument collector | Sonnet | ready | none |
+| C1 unreferenced declarations | Sonnet | ready | none |
+| S1 AOT fast path | Sonnet | ready | T1a |
+| S5 one Result classifier | Sonnet | ready | T2 |
+| F4a to F4d CLI removals | Sonnet | ready | none |
+| F2 scripted model client | Sonnet | ready | none |
+| F3 one evidence record | Opus, then Sonnet | design | F2 |
+| F1a, F1b1, F1b2, F1c, F1d serve runs the check | Sonnet | ready | none |
+| T4 frontend verdicts | Sonnet | ready | T2 |
+| T3a fixture typing and count | Opus | ready | F1 |
+| T3 file units | Sonnet | design | T3a |
+| S2 one driver | Opus, then Sonnet | design | T1b, F1 |
+| S3a specialization measurement | Opus | ready | F1 |
+| S3b one specialization rule | Sonnet | design | S3a, S2 |
+| S4 boolean lattice | Sonnet | design | T3 for bool_checker, S3b |
+| S7 one copy of each lexical rule | Sonnet | ready | D1, T4 |
+| V1 adversarial review | Opus, Fable, Codex | ready | all above |
+| V2 docs and decisions | Sonnet | ready | V1 |
+
+Order: A0; T2; T1a, T1b, T1c, D1, with D2 and C1 beside them; S1; S5; F4a to F4d; F2; F3;
+F1a, F1b1, F1b2, F1c, F1d; T4; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
+
+## Phase A: tests and defects
+
+### A0. Baseline (Opus)
+
+Record at `5f74f5a7`: the exit status and duration of `bash scripts/verify.sh`, the test count
+of `zig build test`, and the names of the arithmetic benchmarks in `zig build bench`.
+Budget: 10 tool calls.
+
+Result: `bash scripts/verify.sh` exited 0 in 2,329 s with an empty cache. Another session's
+browser tests ran at the same time, and the load average rose from 9 to 27, so this time is not
+a quiet-host figure. `verify.sh` prints no test count. The M1 run of `zig build test`, at the
+same base with an empty cache and no test change, ran 11,896 tests with 4 skipped. In
+`packages/runtime/bench/benchmark.zig`, `intArithmetic` is the arithmetic benchmark.
+`recursion`, `forOfLoop`, and `functionCalls` also run number operations.
+
+### T2. Committed mutants for the analyzers (Sonnet)
+
+Goal: a mutant table that shows, for each production branch of the analyzers, which named
+tests catch its mutant.
+
+The existing runner (`packages/tools/src/proof_checker_mutants.zig`, table
+`proof_checker_mutants.zon`, step wiring in `build/proof_gates.zig`) copies one package and runs
+`zig test`. That method cannot build `packages/zts`, which has five build roots with build-time
+imports. Generalize the runner:
+- A table names its copy root (the tracked repository files) and its command (a list of
+  `zig build` steps). One cache directory serves all runs of one table, because Zig keys the
+  cache by content.
+- A row is `{id, file, old, new, killed_by, equivalent}`. `killed_by` is the literal list of
+  test names that must fail.
+- The runner reads the failed test names from the step output. A row is killed only when every
+  name in `killed_by` failed. A failed step with no failed test name is `no_compile`, and the
+  row is invalid. A timeout is an error, not a kill. An `old` text must match exactly once.
+- A survivor fails the gate unless the row has an `equivalent` reason. A killed equivalent row
+  fails the gate.
+- Write an early return as `if (true) return;`, because Zig refuses unreachable code after a
+  plain `return`.
+- The step `test-analyzer-mutants` is a manual route, as `test-proof-checker-mutants` is.
+  Add it to `agents.json`.
+
+First rows, one for each production branch:
+- `bool_checker.zig`, `requireBoolean`: replace
+  `break :blk checker.env.isAssignableTo(inferred, checker.env.pool.idx_boolean);` with
+  `break :blk true;`. `killed_by`: the nine `pipeline_tests.zig` tests that M2 observed.
+- `handler_verifier.zig`, `reportTypedAbsentReads`: `if (true) return;` at entry.
+- `pipeline.zig`, `CheckedModule.init`: delete `flow.scopes = resolved.parsed.scopes;`.
+- `strict_checker.zig`, `StrictChecker.check`: `if (true) return 0;` before the walk, or the
+  form that its return type needs.
+For each of the last three rows, run the mutant first, and put the observed failing test names
+in `killed_by`. A row with no failing test is a survivor: record it as an open item for T1 or
+T3, with a temporary `equivalent` text that starts with `OPEN:`.
+
+Acceptance: `zig build test-analyzer-mutants` runs every row and reports each row by id;
+`zig build test-proof-checker-mutants` still passes. Record the time per row with a warm cache.
+T1 sets its row count from that time. Budget: 70 tool calls.
+
+### T1. Exact oracles (Sonnet, three units)
+
+Each unit replaces the named assertions with the literal expected list or value, under the
+oracle rule in the standing constraints. Each changed test gets a T2 row that the old test did
+not kill.
+
+T1a, `packages/zts`:
+- `pipeline_tests.zig`: 20 lines of the form `> 0)`, `>= 1)`, or `!= 0)`. This file is the
+  only suite that kills the M2 mutant.
+- `parser/root.zig` and `parser/parse.zig`: 14 parse calls whose result the test discards with
+  `catch {}` or `catch 0`, and 43 rejection blocks that assert `hasErrors` and no code. Assert
+  the refusal and the exact diagnostic code.
+- `http.zig`, test "cached status text matches canonical lookup": assert the literal cached
+  set 200, 201, 204, 301, 302, 400, 401, 403, 404, 500.
+- T5 in the same unit: delete one copy of each identical pair. In `bool_checker.zig`:
+  "sound: if (0) fails", "sound: if string fails", "sound: if undefined fails". In
+  `parser/trivia.zig`: "a single newline between declarations is not a blank run". In
+  `type_checker.zig`: "predicate position: a module-level function declaration predicate is
+  admitted and narrows".
+The 11 absence-only lines in `strict_checker.zig` move to the T3 file unit for that file,
+because T3 rewrites its fixtures.
+Gate: `zig build test-zts`. Budget: 80 tool calls.
+
+T1b, `packages/tools/src/precompile_check_tests.zig`: 21 assertions of the form `> 0`, `>= 1`,
+or `!= 0`. Examples: "formatProofCard: strict canonical diagnostics are visible in text mode"
+(the source gives exactly one ZTS604) and "runCheckOnlyFromSource keeps diagnostics off stderr
+in test mode" (the source gives ZTS600 and ZTS629). Gate: `zig build test-precompile`.
+Budget: 50 tool calls.
+
+T1c, runtime and pi:
+- `packages/runtime/src/build_command.zig`, test "a handler that does not always return is not
+  accepted": today it asserts nothing when compile fails with any error, or succeeds without
+  proof evidence. Assert the exact refusal that `docs/verification.md` requires for a handler
+  that does not always return.
+- `packages/runtime/src/runtime_http.zig`, test "the egress allowlist is case-insensitive on
+  the host": the assertion runs only when a violation exists. Assert the exact return value.
+- `packages/pi/src/test_support/lockdown.zig`: a missing scan root fails the test.
+Gates: `zig build test-cli`, `zig build test-zruntime`, `zig build test-expert-app`.
+Budget: 40 tool calls.
+
+### D1. Literals inside types (Sonnet)
+
+Defect, reproduced at `5f74f5a7` with `zts check`:
+- `type T = "a\q" | "b";` passes. A value literal gets ZTS013.
+- `type T = 017 | 2;` passes, and `const s: T = 17` is accepted. A value literal gets ZTS012.
+- `type T = "\x41"; const s: T = "A";` gives ZTS200, although both strings are equal.
+- A `match` over `"\x41"` in the type with the arm `"A"` gives ZTS216 and ZTS603: a false
+  refusal, not an unsound accept.
+- `const s: "c" = "a\nb\"q"` prints the decoded value without escapes, so the ZTS200 text
+  holds a real line break.
+
+Cause: `type_syntax_parser.zig` reads a string literal type as raw text between the quotes,
+and `type_syntax_lowering.zig` passes that raw text to `addLiteralString`. The value side is
+decoded. `literalEquals` in `type_pool.zig` compares bytes. The number path accepts the legacy
+octal form. The literal type printer writes decoded bytes without escapes.
+
+Steps:
+1. Add each probe above as a `tests/corpus` case. Write each golden with
+   `zig build diagnostic-corpus-write -- NAME`, confirm that it shows the defect, and raise
+   `minimum_cases` in `diagnostic_corpus_gate.zig`.
+2. Decode and validate type literals with `decodeStringLiteralContent` in
+   `type_syntax_scan.zig`, which reports ZTS013 and ZTS045 through
+   `Parser.unescapedStringOrDiagnostic`. Refuse a legacy octal number type with ZTS012 by the
+   rule of `Parser.numericFault`.
+3. Make the literal type printer escape a string literal as the source form writes it.
+4. Regenerate the goldens and confirm the new verdicts. A good case also enters the inputs of
+   `bytecode_identity_golden.zig`; regenerate that golden if it moves.
+
+Gates: `zig build test-diagnostic-corpus`, `zig build test-ts-restrictions`,
+`zig build test-zts`, `zig build test-bytecode-identity`, and the replay in
+`zig build test-expert-app` (the D-012 gate). Budget: 60 tool calls.
+
+### D2. Argument collector leak (Sonnet)
+
+`packages/tools/src/zts_cli.zig` has its own `collectArgs`. On an append failure it frees the
+outer list and leaks the duplicated strings. `precompile_args.zig` has a `collectArgs` that
+frees both, and `zts_cli.zig` already imports `precompile_args`. Write an allocation-failure
+test through the public collector first. If a test cannot build a `std.process.Args`, record
+that in the commit, and test the shared element-copy step instead. Then delete the
+`zts_cli.zig` copy and call the shared one. The runtime copy in `cli_shared.zig` is out of
+scope. Gates: `zig build test-zts-cli`, `zig build test-precompile`. Budget: 25 tool calls.
+
+### C1. Unreferenced declarations (Sonnet)
+
+Delete four declarations with no reference: `PolicyFormatError` in `self_extract.zig`,
+`entryFileImports` in `precompile_graph_check.zig`, `loadPreparedEvalWithCaching` in
+`handler_instance.zig`, and `Parser.decodeUnicodeEscape` in `parser/parse.zig`. Delete the two
+orphan reason blocks in `scripts/manual-scripts.allow`. Gate: `zig build test`. Budget: 20
+tool calls.
+
+### T4. Frontend tests assert verdicts (Sonnet)
+
+`packages/zts/src/typed_frontend_tests.zig` has 177 tests and 470 references to the private
+`type_store`. Keep its 23 allocation-failure sweeps. Replace the store-shape assertions (12
+`len > 0` comparisons in 8 assertions) and the tests that assert only store shape with
+`tests/corpus` cases or literal check results. First add T2 rows for the verdicts that these
+tests reach, so that no verdict loses its only test. New good corpus cases enter the
+bytecode-identity inputs, and the corpus floor rises. Gates: `zig build test-zts`,
+`zig build test-diagnostic-corpus`, `zig build test-bytecode-identity`,
+`zig build test-analyzer-mutants`. Budget: 80 tool calls.
+
+### T3. Analyzer tests through the production analysis (Opus measure, then Sonnet per file)
+
+The in-file tests of the analyzers run a standalone mode with no type checker. M2 showed the
+effect. The untyped handler form `function handler(req)` occurs 991 times in 31 files under
+`packages/zts/src` and `packages/tools/src`, and 1,221 times in 47 files across all tracked Zig
+files. These are text occurrences, not a count of distinct fixtures. The largest:
+`flow_checker_tests.zig` 307, `flow_interp.zig` 165, `path_generator.zig` 98,
+`handler_verifier.zig` 89, `fault_coverage.zig` 62, `strict_checker.zig` 49, `proof_ir.zig`
+43, `pipeline_tests.zig` 34, `contract_builder.zig` 31, `effect_inference.zig` 30.
+
+T3 runs after F1, because before F1 the untyped mode has a production caller (`serve -e`).
+T3 converts tests only. F1 deletes the untyped mode when it removes its last production caller.
+
+The harness is `ModuleAnalysisSession.initFull` in `pipeline.zig`, on an
+`initAdmission(.compile)` parse with `.strict = true`. `packages/zts` cannot call the tools
+entry `runCheckOnlyFromSourceWithOptions`. The five `zts` test roots restrict each root to
+lower-tier imports (`build/packages.zig`), so an analyzer file cannot import `pipeline.zig` in
+its own tests. Converted tests live in a test file of the pipeline tier, registered in the root
+that owns `pipeline.zig`.
+
+T3a (Opus): in a worktree, add `req: Request` and `: Response` to the fixtures by one
+mechanical edit, move one file's tests to the harness, and count the failing tests per file.
+Name the test owner file and the build wiring. Confirm the arrangement with the unfiltered
+step. Then write each file unit in this plan: its fixtures, its exact assertions under the
+oracle rule, its T2 rows, its budget, and its end condition. `pipeline_tests.zig` asserts
+`owned_facts` state; T3a says how that test changes. The 11 `strict_checker.zig` absence-only
+lines from T1a join the `strict_checker.zig` file unit.
+
+## Phase B: one definition for each fact
+
+### S1. Remove the AOT fast path (Sonnet)
+
+The compiler never attaches the pattern table to bytecode, so each build writes a pattern count
+of 0. Only the cache reader can set it. No runtime code reads `prebuilt_response` or the
+contract `aot` field.
+
+Delete:
+- In `handler_analyzer.zig`: the calls that fill the fast path (the `exact_match_map` and
+  prebuilt-response block). Keep the route extraction walk and the pattern data that
+  `contract_builder.zig` reads to build `contract.routes`.
+- In `bytecode.zig`: the `prebuilt_response` field, `buildPrebuiltResponse`, and the pattern
+  region.
+- In `bytecode_cache.zig`: the pattern section and its copy in `SpanWalker.skipPatternDispatch`.
+- In `object.zig`: the free of the table.
+- `AotInfo` in `contract_types.zig` and its re-export in `handler_contract.zig`; the route `aot`
+  flag; `countAotPatterns`; and the `has_default_response` plumbing. Owners: `pipeline.zig`,
+  `contract_builder.zig`, `contract_schema.zig`, `contract_json_writer.zig`,
+  `contract_json_parser.zig`, `contract_census.zig`, `contract_diff.zig`, `root.zig`, and
+  `packages/tools/src/precompile.zig` and `precompile_contract.zig`.
+- The `aot` key in runtime test fixtures: `build_command.zig`, `contract_runtime.zig`,
+  `proofs/review.zig`, `server.zig`, and `server_test.zig`.
+
+Raise `self_extract.FORMAT_VERSION` from 7 to 8. Keep
+`packages/zts/src/fixtures/contract/full_v1.json` and `full_v2.json` unchanged as old-contract
+inputs (embedded by `contract_census.zig`), and add a test that both still parse. The cache
+bytes change, so `bytecode_identity_golden.txt` regenerates; the commit gives that reason.
+
+Gates: `zig build test-zts`, `zig build test-contract-golden`,
+`zig build test-bytecode-identity`, `zig build test-zruntime`, `zig build test-meta-drift`,
+`zig build test-expert-app`. Budget: 80 tool calls.
+
+### S5. One Result classifier (Sonnet)
+
+Three hand-written classifiers decide whether a call returns a Result:
+`BoolChecker.isResultCall` (a slot list filled by `scanImports`), `HandlerVerifier.resultCallee`
+with `resultReference`, and `Lowerer.isResultCall` with `referenceOf` in `proof_ir.zig`. All
+three use `returns == .result` from `builtin_modules.findExport`. `BoolChecker` does not know
+the globals `requestJson` and `requestText`; the other two share `result_globals`.
+
+Steps:
+1. Add a census test: each export of `builtin_modules.all` with `returns == .result`, and each
+   name in `result_globals`, by a literal table of binding shapes (direct import, aliased
+   import, a shadowing local of the same name, a call through a local `const`). The table gives
+   the expected answer of each cell. The test records each classifier's answer.
+2. Add one classifier in `module_facts.zig`, and make the three callers use it. The census
+   then checks the one classifier against the literal table.
+3. "Changes a verdict" means that a `.diag` golden, a contract golden, or a proof-ratchet row
+   moves. If that happens, stop and report.
+
+Gates: `zig build test-zts`, `zig build test-diagnostic-corpus`, `zig build test-proof-ratchet`,
+`zig build test-proof-checker`, `zig build test-contract-golden`,
+`zig build test-bytecode-identity`, `zig build test-expert-app`. Budget: 60 tool calls.
+
+### F1. `zttp serve` refuses what `zttp check` refuses (Sonnet, five units)
+
+Rule: `zttp serve` runs the same check as `zttp check` once, before it creates the handler
+pool. It refuses when the check counts any error, as `zttp dev` does
+(`check.totalErrors() > 0` in `dev_command.zig`). It prints the diagnostics as `zttp check`
+prints them. Every source form gets typed analysis: a file, `-e`, `.inline_code`, and
+`.prepared_eval`.
+
+Today: `validateSourceAuthority` in `runtime_cli.zig` calls `extractContract` with
+`.strict = false`. `handler_instance.zig` calls `pipeline.resolve` with `.strict = false`.
+`compileAndRunFileImports` in `handler_instance.zig` uses `GraphFrontendValidation`, which has
+no strict checker and sets `check_types` false for prepared source. `handler_loader.zig` names
+inline and prepared source `<eval>`. `source_frontend.zig` classifies `<...>` paths as
+`.virtual_javascript`, and `extractPreparedEvalContract` in `pipeline.zig` sets
+`source_types = .omitted`.
+
+F1a to F1c convert fixtures first. Each converted fixture is typed and passes `zttp check`, so
+the suites stay green before and after the rule. F1d then changes the rule.
+- F1a: the `test-cli` fixtures (52 failures in M1) and `examples/handler/feature-probes.ts`.
+  An example that `zttp check` refuses is a defect in the example, unless the refused form is
+  a documented feature; then report it.
+- F1b: first, make `TestHttpServer.join` in `zruntime_tests.zig` send the wake-up connection
+  that `finish` sends, so that a test whose request never arrives fails (M1). Check: a probe
+  handler that never fetches makes the test fail within the step, not hang. Then convert
+  the `test-zruntime` fixtures and the 21 untyped sources in
+  `packages/runtime/bench/compile_benchmark.zig`. Compare `zig build bench-check` with the
+  baseline after the change.
+- F1c: the `scripts/*.sh` heredocs, the `smoke-v1` sources, and the remaining fixtures of M1.
+- F1d: the rule. Run the check in `validateSourceAuthority`. Make `-e`, inline, and prepared
+  source typed. Make `type_env` a required field of `ResolveOptions`, so that the compiler
+  shows each caller. Make `GraphFrontendValidation` check types for every source. Delete the
+  untyped analysis mode where no production caller remains. Delete `ResolveOptions.strict` if
+  `kernel_identity.zig` is its last `false` caller and its result does not depend on strict
+  diagnostics; otherwise keep it and record why.
+
+F1d acceptance: a table of literal cases in the runtime suite. Rows: a file; a file with one
+import whose fault is in the import; `-e`; `.inline_code`. Columns: ZTS601 (untyped), ZTS613,
+ZTS629. In each cell, `zttp serve` exits non-zero, stderr holds the code, and no request is
+served. Add one `smoke-v1` case.
+
+F1d docs: replace the `docs/cli.md` sentence "A handler that `zttp check` refuses can still run
+under `zttp serve`." Update the `-e` examples in `docs/cli.md`, `docs/user-guide.md`,
+`docs/internals/api-reference.md` (the embedding API), the serve help text in `runtime_cli.zig`,
+and `scripts/release.sh`. Record D-021 in `docs/decisions.md`: serve refuses what check
+refuses; it supersedes Decision 23 (a) of the 2026-11-15 ts-restrictions enforcement plan; the
+runtime `JSON` object stays until a later engine pruning.
+
+Gates: `bash scripts/verify.sh`, `zig build test-expert-app`. Budgets from M1: F1a 80 tool
+calls (61 failures). F1b has 119 failures, so it is two units of 80 tool calls: F1b1 is the
+`join` fix and the first half of the failing `zruntime_tests.zig` tests in file order, and F1b2
+is the rest and the benchmark sources. F1c 40 (the `smoke-v1` sources passed under M1). F1d 80.
+
+### S2. One driver for check and compile (design)
+
+Facts: `compileHandler` in `precompile.zig` and `runCheckOnParsedSource` in
+`precompile_check_run.zig` run the same analysis stages for single-file sources. Only compile
+does single-file codegen, bytecode verification, serialization, proof evidence, route analysis,
+and test generation. Only check does source refusals, policy diagnostics, canonical
+diagnostics, and the proof trace. For module graphs, check already compiles: `GraphCheck.run` in
+`precompile_graph_check.zig` calls `ModuleCompiler.compileAll` and keeps the result. `runBuild`
+in `build_command.zig` calls compile and then check on the same source. Two of the 59 callers
+of `compileHandler` are production code. Compile returns at the first failing class (boolean,
+then type, then strict); check reports all three. Compile calls `collectImportedFailableCalls`
+with a `null` reader; check passes a revision reader (D-006).
+
+The design must say: the shared analysis record for the single-file and the graph paths; the
+order of stderr output; how both D-006 reader paths stay; the change to the `caps` interface of
+`runBuild`, which 26 tests in `build_command.zig` use; and which parity tests the merge deletes.
+
+S2a, before the merge: commit a differential baseline test. For each `tests/corpus` case and
+each example: the compile exit status, the compile stderr bytes, the contract JSON bytes, and
+the bytecode digest. The merge keeps each value.
+
+Gates: `zig build test-precompile`, `zig build test-diagnostic-corpus`,
+`zig build test-contract-golden`, `zig build test-proof-ratchet`,
+`zig build test-bytecode-identity`, `zig build test-cli`, `zig build test-expert-app`, and the
+S2a baseline.
+
+### S3. One specialization rule (Opus measure, then design)
+
+Three production sites build bytecode: `precompile.zig` (single-file build),
+`ModuleCompiler` in `modules/internal/compiler.zig` (module graphs), and `generateParsed` in
+`parser/root.zig` (serve, dev, test, `-e`, and `zig build bench`). Only the first passes
+`node_types` to codegen, which then emits eight specialized opcodes (`add_num` to `gte_num`).
+Multi-file builds and the benchmarks never use them.
+
+S3a (Opus): in a worktree, add a temporary `setNodeTypes` call on the benchmark load path. Run
+each arithmetic benchmark (named in A0) ten times with and without it. Decision rule: keep the
+specialization when the median of any arithmetic benchmark improves by 5% or more with it;
+otherwise stop emitting it. Record the medians in this plan.
+
+S3b (design), if the specialization goes: codegen stops emitting the eight opcodes, and the
+`setNodeTypes` path goes. The opcode declarations, their interpreter handlers, and their
+entries in `semantics.zig` stay, because `semanticsHash()` reaches model-visible
+canonicalization output (D-012). Their removal joins F5, with `docs/spec/semantics.spec.ts`.
+
+S3b, if the specialization stays: all three routes take it from
+`TypeChecker.inferTypeWithoutDiagnostics`. A differential test then checks that each source of
+the semantics corpus gives the same output with and without `node_types`.
+
+Either way: `bytecode_identity_golden.txt` regenerates with the reason in the commit, and the
+commit names each `docs/performance.md` claim that moves. Gates: `zig build test-bytecode-identity`,
+`zig build test-zruntime`, `zig build test-server`, `zig build bench-check`,
+`zig build test-expert-app`.
+
+### S4. Fold the boolean lattice into the type checker (design)
+
+Precondition: every analysis site has a type checker. After F1 this must hold for
+`ResolveOptions`, for `GraphFrontendValidation` (its `check_booleans` path), and for
+`kernel_identity.zig`. The S4 design confirms each site first.
+
+Then delete the nine-member `ExprType` lattice in `node_types.zig`, `unifyTypes`,
+`exprTypeOfDeclared`, and the `declared_params` switch in `bool_checker.zig`. ZTS100 to ZTS103
+stay, at the same nodes, with the same text and order. Other readers of `node_types` change with
+it: the display count in `precompile_check_run.zig`, a test in `pipeline_tests.zig`, the export
+in `engine_root.zig`, and its row in `scripts/zts-tiers.allow`. The `zts check` summary line
+`OK ({d} specializations)` and the `bool_specializations` field change. No recorded session or
+corpus file holds that text; the commit records the change.
+
+Gates: `zig build test-diagnostic-corpus`, `zig build test-ts-restrictions`,
+`zig build test-zts`, `zig build test-analyzer-mutants`, `zig build test-expert-app`.
+
+### S7. One copy of each lexical rule (Sonnet)
+
+The type parser and scanner keep their own `isIdentifierStart`, `isIdentifierContinue`,
+whitespace and trivia skippers, and 13 quote-scanning functions in `type_syntax_scan.zig` (the
+count includes wrappers). Move each shared rule to `packages/zts/src/parser/lexical.zig`, used
+by the tokenizer, the type parser, and the scanner, with its row in `scripts/zts-tiers.allow` and
+the re-exports in `type_syntax.zig`. The full move of the type parser onto the token stream is
+not in this plan, because type positions decide the columns of admission codes ZTS041 to ZTS069.
+Gates: `zig build test-zts`, `zig build test-diagnostic-corpus`,
+`zig build test-ts-restrictions`, and the frontend fuzz test. Budget: 60 tool calls.
+
+## Phase C: approved feature removals
+
+### F4. CLI features (Sonnet, four units)
+
+Each unit updates the docs that name its feature, adds a `CHANGELOG.md` entry, and runs
+`zig build test-cli`, `zig build test-cli-abuse`, `zig build test-expert-app`,
+`zig build test-docs-drift`, then `bash scripts/verify.sh`. Budget: 40 tool calls each.
+
+F4a, `prove-behavior`: delete `packages/tools/src/prove_behavior.zig` (256 lines), its row in
+the `zts_cli.zig` command registry (this removes both the `zts` and the `zttp` form), and its
+abuse case in `cli_abuse_check.zig`. `contract_diff.zig` and `behavior_canonical.zig` stay,
+because live reload, the PR gate, the expert, and canonicalize use them. The 57 tests named
+`prove-behavior:` test `contract_diff` and stay unchanged. Docs: `docs/cli.md`,
+`docs/proofs-and-receipts.md`, `docs/verification.md`. Run `zig build test-module-boundary`, and
+remove an allowlist row only if the gate reports it unused.
+
+F4b, `edit-simulate`: delete the command part of `edit_simulate.zig` (`runWithArgs`,
+`runWithArgsWriter`, `readStdinJson`, `printHelp`, `writeProjectContextFailure`, and their two
+tests) and its registry row. Keep `simulate`, `writeResultJson`, `discoverProjectPaths`,
+`readAllStdin`, and `max_stdin_json_bytes`. Edit the `cli_help.zig` test that requires the text
+"zttp edit-simulate". Do not change the tool descriptions in `pi_goal_candidate.zig` and
+`zts_expert_canonicalize.zig` (D-012). Docs: `docs/cli.md`.
+
+F4c, autoloop: delete `packages/pi/src/autoloop.zig`; the `--handler`, `--goal`, and
+`--max-iters` flags and `runAutoloop` in `app.zig`; the flag tests in
+`packages/runtime/src/cli_args.zig`; the help lines in `cli_help.zig`; the golden in
+`build/goldens.zig` that expects "autoloop verdict: achieved"; and the root entry in
+`tests.zig`. Keep `property_goals.zig`, because `pi_goal_check` and `pi_repair_plan` import it.
+Keep the reader of the `autoloop_outcome` session event for old journals (D-017), and delete
+its writer. Check each import of `autoloop.zig` for a module that becomes unused. Keep
+`examples/autoloop/handler.ts` and change its README text. Docs: `docs/cli.md`,
+`docs/user-guide.md`, `docs/internals/zts-expert-contract.md`, `docs/roadmap.md`,
+`STRATEGY.md`, `examples/README.md`, `packages/pi/README.md`. Website: change the `--goal`
+claim in `../ZTTP-WEBSITE/static/index.html` and the date in `static/sitemap.xml`, run
+`deno task verify` there, and commit on the website's local main.
+
+F4d, `proofs badge` and `proofs export`: delete the two commands and `renderMarkdown`,
+`renderHtml`, and `renderSvg` in `proofs_cli.zig`, with their tests, when no kept command uses
+them. Edit the public `proofs` argument list in `dev_cli.zig` and the `proof_surface` rule in
+`tooling/release_check.zig`, which requires the text "badge". `watch`, the ledger follower, and
+the TUI card stay (R1 and R2).
+
+### F2. Scripted model client (Sonnet)
+
+`packages/pi/src/standin/` has 9 files and 5,818 lines, plus `standin_tests.zig` (16 tests)
+and `standin_range_tests.zig` (20 tests). The expert loop calls `loop.ModelClient`. `loop.zig`
+already has the test clients `CannedClient` and `SequenceClient`.
+
+Steps:
+1. For each seed class, a scripted client returns the same turns as the playbook arm. Every
+   literal assertion of the seed tests stays unchanged (`veto_retry_count`, `roundtrips == 4`,
+   `compiler_authored_apply`, the final file bytes).
+2. Add one assertion for each arm: the request that the client receives on the retry call
+   holds the seed's diagnostic code. Today the stand-in refuses when the ask names a seeded
+   diagnostic but the file is not that seed's source; this assertion keeps that check.
+3. Port the two-fill hole test (the second published frame shows the first edit).
+4. Keep the unseeded-rules census and its `[seed-coverage]` output in
+   `standin_range_tests.zig`, unchanged in both directions, because
+   `scripts/check-residual-guards.sh` and `scripts/check-convergence-emitter.sh` name that file.
+   Keep the step name `test-standin` and the `"stand-in"` test filter in `build/host_tests.zig`;
+   each new test name holds "stand-in". Add an explicit case floor to the seed test.
+5. Keep one loopback socket test of the local client's success path in
+   `providers/local/client.zig`, because the stand-in is today the only such test.
+6. Delete `server.zig`, `request.zig`, `playbook.zig`, `range.zig`, `prompt_grammar.zig`,
+   `source_grammar.zig`, `main.zig`, `standin_main.zig`, the range tests other than the census,
+   `packages/pi/docs/standin-range.md`, and the `zttp-standin` step (`build/tooling.zig`,
+   `build.zig`). Keep `defect_seeds.zig` and `hole_seeds.zig` unchanged.
+7. Leave every evidence script and `docs/coverage.md` to F3. Update the stand-in section of
+   `packages/pi/AGENTS.md`.
+
+Gates: `zig build test-standin`, `zig build test-expert-app`, `zig build test-residual-guards-drift`,
+`zig build test-convergence-emitter`, then `bash scripts/verify.sh`. Budget: 90 tool calls.
+
+### F3. One evidence record (design)
+
+Facts: the stack is `tooling/evidence_publish.zig` (1,023 lines), `evidence_marker.zig` (618),
+`coverage_union.zig` (829), `release_provenance.zig` (445), part of `release_check.zig`
+(1,075), and the scripts `update-coverage.sh`, `update-convergence.sh`,
+`check-convergence-emitter.sh`, and `test-evidence-marker.sh`. It writes
+`docs/convergence.json`, `docs/convergence.md`, `docs/coverage.json`, and `docs/coverage.md`.
+The replay compares three fields of `docs/coverage.json` (`corpusVersion`, `rulesTotal`,
+`rulesTripped`) with what it computes, and no field of `docs/convergence.json`.
+`release_provenance.zig` checks the publication flags, a clean source, a source commit that
+precedes `HEAD`, and no later change outside the evidence paths.
+
+Decisions that this plan makes now:
+- The record holds the numbers of the current run. Its history is the git history of the
+  record file. The dated rows of `docs/convergence.md` stay readable at their commits and tags.
+- The provenance checks stay, in the gate that checks the record.
+- The website links to the v0.27.0 tag pages and stays true.
+
+The design names: the record path and its fields; for each field, the replay check that fails
+on a changed value, or an allowlist row with a reason; the files and steps that go; the edits to
+the Binds lines of D-012 and D-009; and the budget. Files to account for: `build/host_tests.zig`,
+`build/repo_gates.zig`, `build/tooling.zig`, `build.zig`, `tooling/verification_routes.zig`,
+`agents.json`, `scripts/manual-scripts.allow`, `.gitignore`, `RELEASE_CHECKLIST.md`, and the
+residual-guard dependency on the stand-in log.
+
+Gates: `zig build test-expert-app`, `zig build release-provenance`, `zig build release-check`,
+`zig build test-release-workflow`, `zig build check-spine`, then `bash scripts/verify.sh`.
+
+## Closing
+
+V1 (Opus, Fable, Codex astra): adversarial review of the combined diff with split briefs. Fable
+attacks the argument with probes. Codex checks facts, ownership, and driver paths. Probe each
+finding at its commit. A confirmed finding gets a failing test and a fix unit. Run probes
+through `zts check --json`, `zts check`, `zts compile`, `zttp build`, `zttp serve`, and
+`zttp dev`. Run `zig build test-analyzer-mutants` and `zig build test-proof-checker-mutants`
+unfiltered. Time `zts check` and `zttp build` on the examples before and after with
+`hyperfine -N -i`.
+
+V2 (Sonnet): update `docs/decisions.md`, `CONCEPTS.md`, and the AGENTS.md files where a removed
+feature or step appears. Update `../ZTTP-WEBSITE` for F1, with `static/sitemap.xml` dates and
+`deno task verify`. Commit both repositories on local main. Do not push.
+
+## Owner decisions after research
+
+The owner answered "as recommended" on 2026-11-28: option (a) of R1 and R2.
+
+R1 (the TUI proof card). The TUI card is the display that `zttp dev` shows after each save.
+`README.md` and `docs/user-guide.md` promise it. Its files are `proof_card_tui.zig` (928 lines)
+and `counterexample_pipeline.zig` (170).
+(a) Keep it, and take it out of F4. Recommended, because `dev` is a core command.
+(b) Remove it, and change the `dev` output and both documents.
+
+R2 (`proofs watch`). Commit `b8bddcdf`, one commit before this plan, made `proofs watch` read
+appended ledger rows by offset. Removal deletes that work and the ledger follower (239 lines).
+(a) Keep `watch`, and remove only `badge` and `export`. Recommended, because the owner chose to
+improve `watch` on the same day.
+(b) Remove `watch` too.
+
+## Review record
+
+Fable review of revision 1 (14 findings), all accepted:
+1. T3 before F1 deleted a live mode: the order is now F1, T3, S4; T3 converts tests only.
+2. F1 missed the graph path and the source forms: F1 now states one rule, the sites, the
+   acceptance table, and the fate of `ResolveOptions.strict`.
+3. T2 could not attribute a kill: rows now carry `killed_by`, `no_compile`, and timeout errors.
+4. S3's benchmark could not see the opcodes: S3a now adds them on the benchmark path, with a
+   numeric rule.
+5. F2 changed what the seed tests assert: F2 now keeps the turns and the literals.
+6. F3 graded itself: F3 now has a field census, the release-workflow gate, and the Binds edits.
+7. Design units were not executor-ready: they are now marked "design" and get a review.
+8. D1 moved printer text: D1 now fixes the printer and uses the replay as the D-012 gate.
+9. S2 had no gate for compile output: S2a commits a differential baseline first.
+10. T1 could pin present output: the oracle rule now requires a justifying rule; the
+    `strict_checker.zig` lines move to T3.
+11. T3 named a tools entry: the harness is now `ModuleAnalysisSession.initFull` in the
+    pipeline tier.
+12. S4's premise had two unnamed sites: S4 now confirms each site, and names the summary line.
+13. S5's test could miss shapes: S5 now uses a census with a literal table, and defines
+    "changes a verdict".
+14. Missing items: `pipeline_tests.zig` joins T1a; `CHANGELOG.md`, `agents.json`, and the
+    website edit join their units. The rename of 57 tests and S6 are dropped.
+
+Codex astra fact-check of revision 1 (10 findings), all accepted:
+1. Deleting the eight opcodes moves `semanticsHash()`: S3b stops their emission only.
+2. F2 missed live gate dependencies and the two-fill hole test: added to F2.
+3. S6 could not hold every restriction probe: S6 is dropped (also Fable 14).
+4. F3 missed the provenance checks: they stay.
+5. Check already compiles module graphs: S2 now describes both paths.
+6. T3 crossed the test-root tiers: the harness lives in the pipeline tier.
+7. S1 owners and the golden change: corrected; the golden regenerates by design.
+8. F1 and S4 missed source owners and a `node_types` reader: added.
+9. F4 missed tests and help text: added.
+10. Counts: corrected (1,221 occurrences in 47 files across the repository; 12 comparisons in 8
+    assertions; 43 rejection blocks; 13 scanning functions).
+
+Dropped from revision 1, with reasons:
+- S6 (restriction probes as corpus cases): the golden would hold the expected code a second
+  time beside the doc cell, and the corpus gate cannot hold the probes' paths and companion
+  files.
+- The rename of 57 `prove-behavior:` tests: it changes no behavior and no oracle.
+- One shared lowercase-hex validator: four copies of seven lines in four separate tool
+  executables; a shared file costs more wiring than it removes.
+
+## Progress
+
+| Unit | Status | Commit |
+|---|---|---|
+| A0 | done: verify exit 0, 2,329 s under load | this commit |
+| T2 | next | |

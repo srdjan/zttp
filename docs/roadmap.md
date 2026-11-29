@@ -296,8 +296,10 @@ or generic-instantiation case. This is an investigation, not a confirmed bypass.
 
 ## Reset And Simplification
 
-No reset is active. Each plan below is a record of its own work, not an
-authority.
+The foundation reset ([plan](plans/2026-11-28-foundation-reset-plan.md)) is
+active from 2026-11-28. It repairs the test oracles first, fixes two defects,
+gives each doubled fact one definition, and removes four CLI features. Each
+plan below is a record of its own work, not an authority.
 
 - Plan 005 Phase 1 ([plan](plans/2026-10-11-feature-removal-phase-1.md)),
   2026-10-12. It removed Studio, the demo and proof quest, the edge runtime, the
