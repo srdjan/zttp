@@ -1791,14 +1791,20 @@ pub const TypePool = struct {
             return switch (src_tag) {
                 .t_boolean, .t_number, .t_string, .t_bytes, .t_null, .t_undefined, .t_void, .t_unknown_type => true,
                 .t_record => self.isRecordAssignable(ctx, source, target),
-                // D1 amendment A3: `T[]` is assignable to `readonly T[]`, and
-                // `readonly T[]` is not assignable to `T[]` - handing a
-                // readonly array to a parameter that may write to it is the
-                // direction that loses the guarantee. Element position stays
-                // covariant, the same trade TypeScript makes.
+                // Mutable arrays are invariant in their element type so a wider
+                // alias cannot push or store a value that breaks the narrower
+                // array's type. Readonly targets stay covariant (`T[]` and
+                // `readonly T[]` widen to `readonly U[]`), and `readonly T[]`
+                // is never assignable to mutable `T[]`.
                 .t_array => blk: {
                     if (self.isReadonlyArray(source) and !self.isReadonlyArray(target)) break :blk false;
-                    break :blk self.assignableIn(ctx, self.getArrayElement(source), self.getArrayElement(target));
+                    const src_elem = self.getArrayElement(source);
+                    const tgt_elem = self.getArrayElement(target);
+                    if (!self.assignableIn(ctx, src_elem, tgt_elem)) break :blk false;
+                    if (!self.isReadonlyArray(target)) {
+                        break :blk self.assignableIn(ctx, tgt_elem, src_elem);
+                    }
+                    break :blk true;
                 },
                 .t_function => self.isFunctionAssignable(ctx, source, target),
                 .t_union => self.isUnionAssignableToUnion(ctx, source, target),
@@ -1827,15 +1833,17 @@ pub const TypePool = struct {
                 },
                 .t_literal_string, .t_literal_number, .t_literal_bool => self.literalEquals(source, target),
                 .t_ref => std.mem.eql(u8, self.getRefName(source), self.getRefName(target)),
-                // A readonly tuple is not assignable to a mutable one, for the
-                // reason the array arm above gives.
+                // Mutable tuples are invariant per slot for the same reason as
+                // mutable arrays; readonly tuple targets stay covariant.
                 .t_tuple => blk: {
                     if (self.isReadonlyTuple(source) and !self.isReadonlyTuple(target)) break :blk false;
                     const src_elems = self.getTupleElements(source);
                     const tgt_elems = self.getTupleElements(target);
                     if (src_elems.len != tgt_elems.len) break :blk false;
+                    const mutable_target = !self.isReadonlyTuple(target);
                     for (src_elems, tgt_elems) |s, t| {
                         if (!self.assignableIn(ctx, s, t)) break :blk false;
+                        if (mutable_target and !self.assignableIn(ctx, t, s)) break :blk false;
                     }
                     break :blk true;
                 },
@@ -1867,13 +1875,20 @@ pub const TypePool = struct {
         if (src_tag == .t_literal_number and tgt_tag == .t_number) return true;
         if (src_tag == .t_literal_bool and tgt_tag == .t_boolean) return true;
 
-        // Heterogeneous array literals infer as tuples. They are assignable
-        // to T[] when every element is assignable to T.
+        // A tuple is assignable to `readonly T[]` covariantly. For a mutable
+        // `T[]` target, require invariance per slot (and refuse an empty tuple
+        // widening to a non-never mutable array) so a wider array alias cannot
+        // push or write another type into the tuple. Fresh array literals are
+        // widened contextually in `type_checker.zig`.
         if (src_tag == .t_tuple and tgt_tag == .t_array) {
             if (self.isReadonlyTuple(source) and !self.isReadonlyArray(target)) return false;
             const target_element = self.getArrayElement(target);
-            for (self.getTupleElements(source)) |element| {
+            const mutable_target = !self.isReadonlyArray(target);
+            const elems = self.getTupleElements(source);
+            if (mutable_target and elems.len == 0 and self.getTag(target_element) != .t_never) return false;
+            for (elems) |element| {
                 if (!self.assignableIn(ctx, element, target_element)) return false;
+                if (mutable_target and !self.assignableIn(ctx, target_element, element)) return false;
             }
             return true;
         }
@@ -2088,6 +2103,13 @@ pub const TypePool = struct {
                     if (src_f.optional and !tgt_f.optional) return false;
                     if (src_f.readonly and !tgt_f.readonly) return false;
                     if (!self.assignableIn(ctx, src_f.type_idx, tgt_f.type_idx)) return false;
+                    // Mutable target fields are invariant so a wider record
+                    // alias cannot write a value that violates the narrower
+                    // record's field type. Readonly fields and immutable marked
+                    // `Result` records stay covariant.
+                    if (!tgt_f.readonly and !self.isResultRecord(target)) {
+                        if (!self.assignableIn(ctx, tgt_f.type_idx, src_f.type_idx)) return false;
+                    }
                     found = true;
                     break;
                 }
@@ -2103,11 +2125,12 @@ pub const TypePool = struct {
         const tgt_fields = self.getRecordFields(target);
         const src_members = self.getIntersectionMembers(source);
 
+        const target_is_result = self.isResultRecord(target);
         for (tgt_fields) |tgt_f| {
             const tgt_name = self.getName(tgt_f.name_start, tgt_f.name_len);
             var found = false;
             for (src_members) |member| {
-                if (self.findAssignableFieldInType(ctx, member, tgt_name, tgt_f.type_idx, tgt_f.optional)) {
+                if (self.findAssignableFieldInType(ctx, member, tgt_name, tgt_f.type_idx, tgt_f.optional, tgt_f.readonly or target_is_result)) {
                     found = true;
                     break;
                 }
@@ -2140,11 +2163,12 @@ pub const TypePool = struct {
         target_name: []const u8,
         target_type: TypeIndex,
         target_optional: bool,
+        target_covariant: bool,
     ) bool {
         const tag = self.getTag(source) orelse return false;
         if (tag == .t_intersection) {
             for (self.getIntersectionMembers(source)) |member| {
-                if (self.findAssignableFieldInType(ctx, member, target_name, target_type, target_optional)) return true;
+                if (self.findAssignableFieldInType(ctx, member, target_name, target_type, target_optional, target_covariant)) return true;
             }
             return false;
         }
@@ -2154,7 +2178,10 @@ pub const TypePool = struct {
             if (std.mem.eql(u8, src_name, target_name)) {
                 // An optional source field does not satisfy a required target field.
                 if (src_f.optional and !target_optional) return false;
-                return self.assignableIn(ctx, src_f.type_idx, target_type);
+                if (src_f.readonly and !target_covariant) return false;
+                if (!self.assignableIn(ctx, src_f.type_idx, target_type)) return false;
+                if (!target_covariant and !self.assignableIn(ctx, target_type, src_f.type_idx)) return false;
+                return true;
             }
         }
         return false;
@@ -2732,9 +2759,18 @@ test "isAssignableTo tuple literal to array target" {
         .{ .name_start = done_b.start, .name_len = done_b.len, .type_idx = pool.addLiteralBool(allocator, false), .optional = false },
     });
 
+    const readonly_todo = pool.addRecord(allocator, &.{
+        .{ .name_start = text.start, .name_len = text.len, .type_idx = pool.idx_string, .optional = false, .readonly = true },
+        .{ .name_start = done.start, .name_len = done.len, .type_idx = pool.idx_boolean, .optional = false, .readonly = true },
+    });
+
     const tuple = pool.addTuple(allocator, &.{ item_a, item_b });
     const array = pool.addArray(allocator, todo);
-    try std.testing.expect(pool.isAssignableTo(tuple, array));
+    const readonly_array = pool.addReadonlyArray(allocator, todo);
+    const deep_readonly_array = pool.addReadonlyArray(allocator, readonly_todo);
+    try std.testing.expect(!pool.isAssignableTo(tuple, array));
+    try std.testing.expect(!pool.isAssignableTo(tuple, readonly_array));
+    try std.testing.expect(pool.isAssignableTo(tuple, deep_readonly_array));
 }
 
 test "isAssignableTo nullable" {
@@ -3622,15 +3658,20 @@ test "object is object-like at every depth, not only at the top" {
     // Top level, which held before.
     try std.testing.expect(pool.isAssignableTo(inner, object_ref));
 
-    // Nested in a field, which did not.
+    // Nested in a readonly field, `object` accepts a record covariantly, while
+    // a mutable field stays invariant so a wider alias cannot overwrite it.
     const h = pool.addName(allocator, "headers");
-    const target = pool.addRecord(allocator, &.{
+    const readonly_target = pool.addRecord(allocator, &.{
+        .{ .name_start = h.start, .name_len = h.len, .type_idx = object_ref, .optional = true, .readonly = true },
+    });
+    const mutable_target = pool.addRecord(allocator, &.{
         .{ .name_start = h.start, .name_len = h.len, .type_idx = object_ref, .optional = true },
     });
     const source = pool.addRecord(allocator, &.{
         .{ .name_start = h.start, .name_len = h.len, .type_idx = inner, .optional = false },
     });
-    try std.testing.expect(pool.isAssignableTo(source, target));
+    try std.testing.expect(pool.isAssignableTo(source, readonly_target));
+    try std.testing.expect(!pool.isAssignableTo(source, mutable_target));
 
     // And it still means something: a scalar is not object-like, at either
     // depth. Without this half the rule would read as "admit everything".
@@ -3638,7 +3679,8 @@ test "object is object-like at every depth, not only at the top" {
     const scalar_source = pool.addRecord(allocator, &.{
         .{ .name_start = h.start, .name_len = h.len, .type_idx = pool.idx_number, .optional = false },
     });
-    try std.testing.expect(!pool.isAssignableTo(scalar_source, target));
+    try std.testing.expect(!pool.isAssignableTo(scalar_source, readonly_target));
+    try std.testing.expect(!pool.isAssignableTo(scalar_source, mutable_target));
 }
 
 test "Bytes is not assignable to object" {

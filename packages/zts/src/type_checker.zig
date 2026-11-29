@@ -1406,7 +1406,7 @@ pub const TypeChecker = struct {
         if (self.current_return_type == null_type_idx) return;
         if (self.holdsAliasBreach(self.current_return_type)) return;
         const inferred = self.inferType(value);
-        if (inferred != null_type_idx and !self.env.isAssignableTo(inferred, self.current_return_type)) {
+        if (inferred != null_type_idx and !self.isExprAssignableTo(value, inferred, self.current_return_type)) {
             const result_subject = if (self.env.pool.isResultRecord(self.env.pool.unwrapNominal(self.env.resolveRef(inferred)))) self.identifierName(value) else null;
             self.addDiagnostic(.{
                 .severity = .err,
@@ -1614,7 +1614,7 @@ pub const TypeChecker = struct {
                     const key = bindingKey(binding);
 
                     if (declared != null_type_idx and inferred != null_type_idx and !self.holdsAliasBreach(declared)) {
-                        if (!self.env.isAssignableTo(inferred, declared)) {
+                        if (!self.isExprAssignableTo(vd.init, inferred, declared)) {
                             const migration = self.implicitNominalMigrationEvidence(node, declared, inferred);
                             self.addTypeMismatchWithIntent(
                                 node,
@@ -1679,7 +1679,7 @@ pub const TypeChecker = struct {
                     // (written `T?` or as a union) to `T` for the rest of the scope.
                     if (declared != null_type_idx and inferred != null_type_idx and !self.admitsUndefined(inferred)) {
                         if (self.removeAbsence(declared, .undefined_only)) |inner| {
-                            if (self.env.isAssignableTo(inferred, inner)) self.putNarrowed(key, inner);
+                            if (self.isExprAssignableTo(vd.init, inferred, inner)) self.putNarrowed(key, inner);
                         }
                     }
                 }
@@ -2009,7 +2009,7 @@ pub const TypeChecker = struct {
                         const declared = self.assignmentTargetType(binding);
                         if (declared != null_type_idx) {
                             const val_type = self.inferType(asgn.value);
-                            if (val_type != null_type_idx and !self.env.isAssignableTo(val_type, declared)) {
+                            if (val_type != null_type_idx and !self.isExprAssignableTo(asgn.value, val_type, declared)) {
                                 self.addTypeMismatch(node, declared, val_type);
                             }
                         }
@@ -2018,7 +2018,7 @@ pub const TypeChecker = struct {
                         const assigned = self.inferType(asgn.value);
                         if (assigned != null_type_idx and !self.admitsUndefined(assigned)) {
                             if (self.resolveAbsentBinding(asgn.target, .undefined_only)) |nb| {
-                                if (self.env.isAssignableTo(assigned, nb.inner)) self.putNarrowed(nb.key, nb.inner);
+                                if (self.isExprAssignableTo(asgn.value, assigned, nb.inner)) self.putNarrowed(nb.key, nb.inner);
                             }
                         }
                     }
@@ -3658,6 +3658,291 @@ pub const TypeChecker = struct {
             .neg, .bit_not => pool.idx_number,
             .typeof_op => pool.idx_string,
             .transparent => self.env.nominalConstructorType(node) orelse self.inferType(un.operand),
+        };
+    }
+
+    /// Whether `expr` (whose inferred type is `expr_type`) is assignable to
+    /// `target`. First tries direct `isAssignableTo`, then allows contextual
+    /// widening for fresh container literals (`{ ... }`, `[...]`, and ternaries
+    /// over them) that hold no external alias and therefore cannot corrupt an
+    /// existing binding through a wider mutable target.
+    fn isExprAssignableTo(self: *const TypeChecker, expr: NodeIndex, expr_type: TypeIndex, target: TypeIndex) bool {
+        if (self.env.isAssignableTo(expr_type, target)) return true;
+        return self.isFreshExprAssignableTo(expr, target, 0);
+    }
+
+    fn isFreshExprAssignableTo(self: *const TypeChecker, expr: NodeIndex, target: TypeIndex, depth: u8) bool {
+        if (depth >= 16 or expr == null_node) return false;
+        const pool = self.env.pool;
+        if (target == null_type_idx or target == pool.idx_unknown or target == pool.idx_json_value or target == pool.idx_error) {
+            return true;
+        }
+        const expr_tag = self.ir_view.getTag(expr) orelse return false;
+        if (expr_tag != .object_literal and expr_tag != .array_literal and expr_tag != .ternary) {
+            const inferred = self.inferType(expr);
+            if (inferred == null_type_idx) return true;
+            return self.env.isAssignableTo(inferred, target);
+        }
+        if (expr_tag == .ternary) {
+            const t = self.ir_view.getTernary(expr) orelse return false;
+            return self.isFreshExprAssignableTo(t.then_branch, target, depth + 1) and
+                self.isFreshExprAssignableTo(t.else_branch, target, depth + 1);
+        }
+
+        const resolved_target = self.env.resolveRef(target);
+        const tgt_tag = pool.getTag(resolved_target) orelse return false;
+        if (tgt_tag == .t_ref and std.mem.eql(u8, pool.getRefName(resolved_target), "object")) {
+            return true;
+        }
+        if (tgt_tag == .t_unknown_type or tgt_tag == .t_error) return true;
+        if (pool.isNominal(resolved_target)) return false;
+        if (tgt_tag == .t_nullable) {
+            return self.isFreshExprAssignableTo(expr, pool.getNullableInner(resolved_target), depth + 1);
+        }
+        if (tgt_tag == .t_union) {
+            for (pool.getUnionMembers(resolved_target)) |member| {
+                if (self.isFreshExprAssignableTo(expr, member, depth + 1)) return true;
+            }
+            return false;
+        }
+        if (tgt_tag == .t_intersection) {
+            for (pool.getIntersectionMembers(resolved_target)) |member| {
+                if (!self.isFreshExprAssignableTo(expr, member, depth + 1)) return false;
+            }
+            return true;
+        }
+
+        if (expr_tag == .object_literal) {
+            if (tgt_tag != .t_record) return false;
+            const obj = self.ir_view.getObject(expr) orelse return false;
+            const tgt_fields = pool.getRecordFields(resolved_target);
+            for (tgt_fields) |tgt_f| {
+                const tgt_name = pool.getName(tgt_f.name_start, tgt_f.name_len);
+                const expected_field_type = if (tgt_f.optional) self.fieldReadType(tgt_f) else tgt_f.type_idx;
+                var found = false;
+                var has_unknown_spread = false;
+                var idx: usize = obj.properties_count;
+                while (idx > 0) {
+                    idx -= 1;
+                    const prop_idx = self.ir_view.getListIndex(obj.properties_start, @intCast(idx));
+                    if (self.ir_view.getTag(prop_idx) == .object_spread) {
+                        const operand = self.ir_view.getOptValue(prop_idx) orelse continue;
+                        const spread_type = self.resolvedType(self.inferType(operand));
+                        if (spread_type == null_type_idx) {
+                            has_unknown_spread = true;
+                            continue;
+                        }
+                        if (self.lookupFieldInSpreadType(spread_type, tgt_name, 0)) |src_f| {
+                            if (src_f.optional and !tgt_f.optional) return false;
+                            if (src_f.readonly and !tgt_f.readonly) return false;
+                            if (!self.env.isAssignableTo(src_f.type_idx, tgt_f.type_idx)) return false;
+                            found = true;
+                            break;
+                        }
+                        if (self.spreadTypeHasUnknownFields(spread_type, 0)) has_unknown_spread = true;
+                        continue;
+                    }
+                    const prop = self.ir_view.getProperty(prop_idx) orelse continue;
+                    const prop_name = self.propertyKeyName(prop.key) orelse continue;
+                    if (!std.mem.eql(u8, prop_name, tgt_name)) continue;
+                    if (!self.isFreshExprAssignableTo(prop.value, expected_field_type, depth + 1)) return false;
+                    found = true;
+                    break;
+                }
+                if (!found and has_unknown_spread and !self.env.isAssignableTo(pool.idx_unknown, tgt_f.type_idx)) return false;
+                if (!found and !tgt_f.optional) return false;
+            }
+            return true;
+        }
+
+        if (expr_tag == .array_literal) {
+            const arr = self.ir_view.getArray(expr) orelse return false;
+            if (tgt_tag == .t_array) {
+                const elem_target = pool.getArrayElement(resolved_target);
+                for (0..arr.elements_count) |i| {
+                    const elem = self.ir_view.getListIndex(arr.elements_start, @intCast(i));
+                    if (self.ir_view.getTag(elem) == .spread) {
+                        const operand = self.ir_view.getOptValue(elem) orelse return false;
+                        if (!self.isSpreadAssignableToArrayElement(operand, elem_target, depth + 1)) return false;
+                        continue;
+                    }
+                    if (!self.isFreshExprAssignableTo(elem, elem_target, depth + 1)) return false;
+                }
+                return true;
+            }
+            if (tgt_tag == .t_tuple) {
+                const tgt_elems = pool.getTupleElements(resolved_target);
+                if (!arr.has_spread) {
+                    if (arr.elements_count != tgt_elems.len) return false;
+                    for (tgt_elems, 0..) |tgt_elem, i| {
+                        const elem = self.ir_view.getListIndex(arr.elements_start, @intCast(i));
+                        if (!self.isFreshExprAssignableTo(elem, tgt_elem, depth + 1)) return false;
+                    }
+                    return true;
+                }
+                var pos: usize = 0;
+                for (0..arr.elements_count) |i| {
+                    const elem = self.ir_view.getListIndex(arr.elements_start, @intCast(i));
+                    if (self.ir_view.getTag(elem) == .spread) {
+                        const operand = self.ir_view.getOptValue(elem) orelse return false;
+                        const operand_type = self.resolvedType(self.inferType(operand));
+                        if (operand_type == null_type_idx) {
+                            if (self.ir_view.getTag(operand) == .array_literal) {
+                                const lit = self.ir_view.getArray(operand) orelse return false;
+                                if (lit.elements_count == 0) continue;
+                            }
+                            return false;
+                        }
+                        const spread_len = self.matchSpreadTupleAt(operand_type, tgt_elems, pos, 0) orelse return false;
+                        pos += spread_len;
+                        continue;
+                    }
+                    if (pos >= tgt_elems.len) return false;
+                    if (!self.isFreshExprAssignableTo(elem, tgt_elems[pos], depth + 1)) return false;
+                    pos += 1;
+                }
+                return pos == tgt_elems.len;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    fn matchSpreadTupleAt(
+        self: *const TypeChecker,
+        operand_type: TypeIndex,
+        tgt_elems: []const TypeIndex,
+        pos: usize,
+        depth: u8,
+    ) ?usize {
+        if (depth >= 8 or operand_type == null_type_idx) return null;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(operand_type);
+        const tag = pool.getTag(resolved) orelse return null;
+        if (tag == .t_tuple) {
+            const elems = pool.getTupleElements(resolved);
+            if (pos + elems.len > tgt_elems.len) return null;
+            for (elems, 0..) |src_elem, k| {
+                if (!self.env.isAssignableTo(src_elem, tgt_elems[pos + k])) return null;
+            }
+            return elems.len;
+        }
+        if (tag == .t_union) {
+            const members = pool.getUnionMembers(resolved);
+            if (members.len == 0) return null;
+            var expected_len: ?usize = null;
+            for (members) |member| {
+                const member_len = self.matchSpreadTupleAt(member, tgt_elems, pos, depth + 1) orelse return null;
+                if (expected_len) |len| {
+                    if (len != member_len) return null;
+                } else {
+                    expected_len = member_len;
+                }
+            }
+            return expected_len;
+        }
+        return null;
+    }
+
+    fn isFreshLiteralExpr(self: *const TypeChecker, node: NodeIndex, depth: u8) bool {
+        if (depth >= 16 or node == null_node) return false;
+        const tag = self.ir_view.getTag(node) orelse return false;
+        if (tag == .object_literal or tag == .array_literal) return true;
+        if (tag == .ternary) {
+            const t = self.ir_view.getTernary(node) orelse return false;
+            return self.isFreshLiteralExpr(t.then_branch, depth + 1) and
+                self.isFreshLiteralExpr(t.else_branch, depth + 1);
+        }
+        return false;
+    }
+
+    fn widenFreshGenericArg(
+        self: *const TypeChecker,
+        type_params: []const type_env_mod.GenericParam,
+        param_pattern: TypeIndex,
+        arg_node: NodeIndex,
+        arg_type: TypeIndex,
+    ) TypeIndex {
+        const name = self.typeParamNameOf(type_params, param_pattern) orelse return arg_type;
+        const constraint = constraintFor(type_params, name);
+        if (constraint == null_type_idx) return arg_type;
+        if (self.env.isAssignableTo(arg_type, constraint)) return arg_type;
+        if (!self.isFreshLiteralExpr(arg_node, 0)) return arg_type;
+        if (!self.isFreshExprAssignableTo(arg_node, constraint, 0)) return arg_type;
+        const widened = self.widenWriteSlot(arg_type, 0);
+        if (widened != null_type_idx and self.env.isAssignableTo(widened, constraint)) return widened;
+        return constraint;
+    }
+
+    fn lookupFieldInSpreadType(self: *const TypeChecker, spread_type: TypeIndex, name: []const u8, depth: u8) ?type_pool_mod.RecordField {
+        if (spread_type == null_type_idx or depth >= 8) return null;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(spread_type);
+        const tag = pool.getTag(resolved) orelse return null;
+        if (tag == .t_record) return pool.lookupRecordField(resolved, name);
+        if (tag == .t_intersection) {
+            for (pool.getIntersectionMembers(resolved)) |member| {
+                if (self.lookupFieldInSpreadType(member, name, depth + 1)) |field| return field;
+            }
+        }
+        return null;
+    }
+
+    fn spreadTypeHasUnknownFields(self: *const TypeChecker, spread_type: TypeIndex, depth: u8) bool {
+        if (spread_type == null_type_idx or depth >= 8) return false;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(spread_type);
+        if (pool.hasUnknownFields(resolved)) return true;
+        if (pool.getTag(resolved) != .t_intersection) return false;
+        for (pool.getIntersectionMembers(resolved)) |member| {
+            if (self.spreadTypeHasUnknownFields(member, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    fn isSpreadAssignableToArrayElement(self: *const TypeChecker, operand: NodeIndex, elem_target: TypeIndex, depth: u8) bool {
+        if (depth >= 16) return false;
+        if (self.ir_view.getTag(operand) == .array_literal) {
+            const arr = self.ir_view.getArray(operand) orelse return false;
+            for (0..arr.elements_count) |i| {
+                const elem = self.ir_view.getListIndex(arr.elements_start, @intCast(i));
+                if (self.ir_view.getTag(elem) == .spread) {
+                    const inner = self.ir_view.getOptValue(elem) orelse return false;
+                    if (!self.isSpreadAssignableToArrayElement(inner, elem_target, depth + 1)) return false;
+                    continue;
+                }
+                if (!self.isFreshExprAssignableTo(elem, elem_target, depth + 1)) return false;
+            }
+            return true;
+        }
+        return self.isSequenceTypeElementsAssignableTo(self.inferType(operand), elem_target, depth + 1);
+    }
+
+    fn isSequenceTypeElementsAssignableTo(self: *const TypeChecker, seq_type: TypeIndex, elem_target: TypeIndex, depth: u8) bool {
+        if (depth >= 16) return false;
+        if (seq_type == null_type_idx) return false;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(seq_type);
+        const tag = pool.getTag(resolved) orelse return false;
+        return switch (tag) {
+            .t_array => self.env.isAssignableTo(pool.getArrayElement(resolved), elem_target),
+            .t_tuple => blk: {
+                for (pool.getTupleElements(resolved)) |elem| {
+                    if (!self.env.isAssignableTo(elem, elem_target)) break :blk false;
+                }
+                break :blk true;
+            },
+            .t_union => blk: {
+                const members = pool.getUnionMembers(resolved);
+                if (members.len == 0) break :blk false;
+                for (members) |member| {
+                    if (!self.isSequenceTypeElementsAssignableTo(member, elem_target, depth + 1)) break :blk false;
+                }
+                break :blk true;
+            },
+            // exhaustive: any other type is not a known sequence whose elements
+            // can safely spread into `elem_target`.
+            else => false,
         };
     }
 
@@ -6002,7 +6287,8 @@ pub const TypeChecker = struct {
                             if (signature.param_count == 1 and
                                 signature.param_types[0] != null_type_idx and
                                 retained != null_type_idx and
-                                !self.env.isAssignableTo(retained, signature.param_types[0]))
+                                !self.env.isAssignableTo(retained, signature.param_types[0]) and
+                                !self.env.isAssignableTo(disc_type, signature.param_types[0]))
                             {
                                 self.addArgTypeMismatch(parameter, signature.param_types[0], retained);
                             }
@@ -6343,7 +6629,8 @@ pub const TypeChecker = struct {
                 const arg_idx = self.ir_view.getListIndex(call.args_start, i);
                 const arg_type = self.argumentTypeForInference(arg_idx);
                 if (arg_type == null_type_idx) continue;
-                self.unify(type_params, sig.param_types[i], arg_type, &bindings, 0);
+                const effective_arg = self.widenFreshGenericArg(type_params, sig.param_types[i], arg_idx, arg_type);
+                self.unify(type_params, sig.param_types[i], effective_arg, &bindings, 0);
             }
             for (0..bindings.count) |bi| {
                 if (bindings.types[bi] == null_type_idx) return .{ .ambiguous = bindings.names[bi] };
@@ -8805,7 +9092,7 @@ pub const TypeChecker = struct {
                         self.predicateArgumentType(arg_idx, param.type_idx)
                     else
                         self.argumentTypeForChecking(arg_idx);
-                    if (arg_type != null_type_idx and param.type_idx != null_type_idx and !self.env.isAssignableTo(arg_type, param.type_idx)) {
+                    if (arg_type != null_type_idx and param.type_idx != null_type_idx and !self.isExprAssignableTo(arg_idx, arg_type, param.type_idx)) {
                         self.addArgTypeMismatch(arg_idx, param.type_idx, arg_type);
                     }
                 }
@@ -8844,7 +9131,7 @@ pub const TypeChecker = struct {
                 for (0..param_count) |i| {
                     const arg_idx = self.ir_view.getListIndex(call.args_start, @intCast(i));
                     const arg_type = self.argumentTypeForChecking(arg_idx);
-                    if (arg_type != null_type_idx and param_types[i] != null_type_idx and !self.env.isAssignableTo(arg_type, param_types[i])) {
+                    if (arg_type != null_type_idx and param_types[i] != null_type_idx and !self.isExprAssignableTo(arg_idx, arg_type, param_types[i])) {
                         self.addArgTypeMismatch(arg_idx, param_types[i], arg_type);
                     }
                 }
@@ -8934,7 +9221,7 @@ pub const TypeChecker = struct {
             const arg_type = self.argumentTypeForChecking(arg_idx);
             const param_type = self.substitute(inst, sig.param_types[i]);
             if (arg_type != null_type_idx and param_type != null_type_idx) {
-                if (!self.env.isAssignableTo(arg_type, param_type)) {
+                if (!self.isExprAssignableTo(arg_idx, arg_type, param_type)) {
                     self.addArgTypeMismatch(arg_idx, param_type, arg_type);
                 }
             }
@@ -9833,7 +10120,7 @@ pub const TypeChecker = struct {
         const widen = self.targetAllowsWriteWidening(member.object, slot);
         for (slots.items) |found| {
             const expected = if (widen) self.widenWriteSlot(found, 0) else found;
-            if (self.env.isAssignableTo(value_type, expected)) continue;
+            if (self.isExprAssignableTo(asgn.value, value_type, expected)) continue;
             self.addTypeMismatch(node, expected, value_type);
             return;
         }
@@ -9872,11 +10159,12 @@ pub const TypeChecker = struct {
         const widen = self.targetAllowsWriteWidening(member.object, .index_any);
         var arg: usize = 0;
         while (arg < call.args_count) : (arg += 1) {
-            const value_type = self.inferType(self.ir_view.getListIndex(call.args_start, @intCast(arg)));
+            const arg_node = self.ir_view.getListIndex(call.args_start, @intCast(arg));
+            const value_type = self.inferType(arg_node);
             if (value_type == null_type_idx) continue;
             for (slots.items) |found| {
                 const expected = if (widen) self.widenWriteSlot(found, 0) else found;
-                if (self.env.isAssignableTo(value_type, expected)) continue;
+                if (self.isExprAssignableTo(arg_node, value_type, expected)) continue;
                 self.addArgTypeMismatch(node, expected, value_type);
                 break;
             }
@@ -15640,4 +15928,93 @@ test "P7: if (r.ok) does not falsely narrow named record alias with plain boolea
         \\  return e;
         \\}
     , .type_mismatch);
+}
+
+test "P6b: mutable array alias widening is refused with ZTS200" {
+    try expectOnlyDiagnostic(
+        \\function f(): number {
+        \\  const xs: string[] = ["a"];
+        \\  const ys: (string | number)[] = xs;
+        \\  ys.push(5);
+        \\  return xs.length;
+        \\}
+    , .type_mismatch);
+}
+
+test "P6b: mutable record field alias widening is refused with ZTS200" {
+    try expectOnlyDiagnostic(
+        \\function f(): number {
+        \\  const r: { x: string } = { x: "a" };
+        \\  const w: { x: string | number } = r;
+        \\  w.x = 5;
+        \\  return r.x.length;
+        \\}
+    , .type_mismatch);
+}
+
+test "P6b: mutable tuple alias widening (tuple->tuple and tuple->array) is refused with ZTS200" {
+    try expectOnlyDiagnostic(
+        \\function f(): number {
+        \\  const t: [string, number] = ["a", 1];
+        \\  const u: [string | number, number] = t;
+        \\  u[0] = 5;
+        \\  return t[0].length;
+        \\}
+    , .type_mismatch);
+
+    try expectOnlyDiagnostic(
+        \\function f(): number {
+        \\  const t: [string, number] = ["a", 1];
+        \\  const a: (string | number)[] = t;
+        \\  a.push(5);
+        \\  return t[0].length;
+        \\}
+    , .type_mismatch);
+}
+
+test "P6b: fresh literal nested alias widening is still refused with ZTS200" {
+    try expectOnlyDiagnostic(
+        \\function f(): number {
+        \\  const xs: string[] = ["a"];
+        \\  const box: { items: (string | number)[] } = { items: xs };
+        \\  box.items.push(5);
+        \\  return xs.length;
+        \\}
+    , .type_mismatch);
+}
+
+test "P6b: fresh literal contextual widening and readonly covariance pass" {
+    try expectNoDiagnostics(
+        \\type Box = { x: string };
+        \\type Nested = { kind: "ok"; items: string[]; inner: { x: string } };
+        \\function takeObj(b: Box): string { return b.x; }
+        \\function takeArr(xs: string[]): number { return xs.length; }
+        \\function makeObj(): Box { return { x: "hello" }; }
+        \\function makeArr(): string[] { return ["a"]; }
+        \\function makeEmpty(): string[] { return []; }
+        \\function f(flag: boolean): number {
+        \\  const o: { x: string } = { x: "hello" };
+        \\  const xs: string[] = ["a"];
+        \\  const ys: string[] = ["a", "b"];
+        \\  const mixed: (string | number)[] = ["a", 1];
+        \\  const empty: string[] = [];
+        \\  const grid: string[][] = [[], ["a"]];
+        \\  const nested: Nested = { kind: "ok", items: [], inner: { x: "hi" } };
+        \\  const tup: [string, number] = ["a", 1];
+        \\  const pick: Box = flag ? { x: "a" } : { x: "b" };
+        \\  const ro_arr: readonly (string | number)[] = xs;
+        \\  const ro_rec: { readonly x: string | number } = o;
+        \\  const ro_tup: readonly [string | number, number] = tup;
+        \\  const ro_tup_arr: readonly (string | number)[] = tup;
+        \\  const s1 = takeObj({ x: "hello" });
+        \\  const n1 = takeArr(["a"]);
+        \\  const n2 = takeArr([]);
+        \\  const rx = ro_rec.x;
+        \\  const rx_len = typeof rx === "string" ? rx.length : 0;
+        \\  return o.x.length + xs.length + ys.length + mixed.length + empty.length +
+        \\    grid.length + nested.items.length + tup[1] + pick.x.length +
+        \\    ro_arr.length + ro_tup[1] + ro_tup_arr.length + s1.length + n1 + n2 +
+        \\    makeObj().x.length + makeArr().length + makeEmpty().length + rx_len;
+        \\}
+    );
 }
