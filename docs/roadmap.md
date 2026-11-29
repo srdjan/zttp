@@ -26,7 +26,12 @@ waits for one batched re-record window. The latest window covered the
 TypeScript syntax migration. See [Convergence](convergence.md) for measured
 replay results. The owner runs subsequent recording windows.
 
-Next work: no plan is active, and no reset is active. The
+Next work: the [foundation reset plan](plans/2026-11-28-foundation-reset-plan.md)
+is the sole active plan (`A0` done, `T2` next). Post-reset prioritized work is
+scheduled in [Post-reset priorities](plans/2026-11-29-post-reset-priorities.md)
+across Wave 1 (offline, zero `D-012`, zero `D-005`) and Wave 2 (the next
+batched `D-012` / `F5` re-record window), queued behind Foundation reset `V2`.
+The
 [callback parameters and Result types plan](plans/2026-11-02-callback-and-result-types-plan.md)
 shipped in v0.27.0. Its unit U3 stopped at its entry check again, and its open
 gaps are under Current Limitations. The
@@ -64,6 +69,40 @@ establishes bounded reach for the frozen suite in
 specification (`pre-rebase:docs/plans/2026-09-19-feat-agent-handler-spec.md`)
 with the tool-profile recommendation. The recommendation remains at
 `pre-rebase:docs/zttp-next/zttp-v1.0-scope-and-v1x-roadmap.md`.
+
+## Post-Reset Scheduled Queue
+
+Queued strictly after Foundation reset `V2` closes (no overlapping execution
+plans). Full rationale, file lists, and required owner decisions live in
+[Post-reset priorities](plans/2026-11-29-post-reset-priorities.md).
+
+### Wave 1: immediate post-reset (offline, zero D-012, zero D-005)
+
+| Slot | Work | Status | Dependency | Next action | Completion evidence |
+| --- | --- | --- | --- | --- | --- |
+| `P1` | Symbiosis telemetry (`zttp ledger stats`) and repair provenance (`repair_plan_ids`) | Scheduled (Wave 1) | Foundation reset `V2` | Surface persisted `compiler_authored_apply_count` and `verified_change_set_count`, add `D-017`-safe optional veto-outcome counts inside `session_summary`, and wire `change_set_receipt.buildWithProvenance` in `loop.zig` | `zig build test-expert-app` verifies exact `compiler_authored` share, per-code veto histogram, legacy `v4` journal reading, and `repair_plan_ids` in compiler-repaired `receipt.json` |
+| `P2` | Close single-module `>64` `Result` unclassified certificate fallback | Scheduled (Wave 1) | Foundation reset `S2`, `V2` | Refuse `!inputs.evidence.results_classified` (and `proofHasResultEvents && !results_proved`) unconditionally in `proof_certificate.zig` | Failing 65-`Result` single-module probe first; `zttp build` and `zttp deploy` refuse it instead of emitting `.tested`; `zig build test-cli` and `zig build test-proof-ratchet` pass |
+| `P3` | Extend `check-proof-swallow` to `packages/pi` and enforce builtin argument immutability | Scheduled (Wave 1) | Foundation reset `V2` | Add `packages/pi` veto/transaction files to `scripts/check-proof-swallow.sh`, make `validate.coerceValue` copy-on-write, and add a behavioral argument-immutability census over `builtin_modules.all` | `zig build test-proof-swallow`, `zig build test-modules`, and `zig build test-zts` pass with the new scan targets and immutability census |
+| `P4` | Project-wide `requiredProperties` enforcement in `check`, `build`, and `deploy` | Scheduled (Wave 1; decision `D-P4` required) | Foundation reset `S2`, `V2`; owner decision superseding `D-020` | Enforce `zttp.json` `requiredProperties` through the unified `S2` driver across `check`, `build`, and `deploy` | `zig build test-cli` and `zig build test-precompile` verify missing `requiredProperties` is refused and discharged properties are accepted |
+| `P5` | `zttp verify <url>` automated loopback HTTP suite and `--max-build-age` | Scheduled (Wave 1) | Foundation reset `V2` | Add loopback HTTP tests for `verify_cli.run` across exit codes `0`, `2`, `3`, `4`, `5` and digest mismatch, plus `--max-build-age` | `zig build test-cli` exercises `verify_cli.run` over loopback sockets across all exit codes and build-age boundaries |
+| `P6` | Untyped-producer closure (`R3b`) and sequenced container invariance (`R3a`) | Scheduled (Wave 1; `R3a` fallout spike gates Wave 1 vs. Wave 2) | Foundation reset `F1`, `T3`, `S4`, `V2` | Type `dictFromEntries`, `mapError`/`orElse`, and `dictFold`; run a worktree fallout spike for contextual literal widening followed by mutable array, record-field, and tuple invariance | Alias-mutation and untyped-builtin escape probes fail with `ZTS200`; literal widening and `readonly` widening pass (`zig build test-zts`, `zig build test-diagnostic-corpus`, `zig build test-expert-app`) |
+| `P7` | `if (r.ok)` boolean discriminant narrowing on named record and union aliases | Scheduled (Wave 1) | `P6` | Resolve `t_ref` in `extractBooleanDiscriminantGuard` | `zig build test-zts` and `zig build test-expert-app` verify `if (r.ok)` and `if (!r.ok)` narrow named union and record aliases |
+
+### Wave 2: next batched D-012 / F5 re-record window
+
+| Slot | Work | Status | Dependency | Next action | Completion evidence |
+| --- | --- | --- | --- | --- | --- |
+| `P8` | Response custom headers (`D-019`) with header taint flow | Scheduled (Wave 2) | Wave 1; owner decision `D-W2` | Admit `headers` in `Response` init, track header value taint in `FlowInterp`, and bump `flow_analyzer_version` from `11` to `12` | Custom response headers pass `zts check`, secrets in header values fail `ZTS400`, and `zig build test-zts` passes |
+| `P9` | Contract-card typed-hole frames, contextual `expectedTypeForHole`, and batch `fill_holes` | Scheduled (Wave 2) | Wave 1; Foundation reset `F2`; owner decision `D-W2` | Propagate contextual `expectedTypeForHole`, refuse unfilled `hole()` in `aggregate_proof.prove`, add atomic batch `fill_holes`, and synthesize contract-card skeletons in `expert_workflow.zig` | Contextual non-return hole types, unfilled-hole refusal, atomic multi-hole fills, and 0-veto contract-scaffold seeds pass (`zig build test-zts`, `zig build test-standin`) |
+| `P10` | Materialized-snapshot statement and multi-file repair lane | Scheduled (Wave 2) | `P1`, `P4`, `P8`, `P9`; owner decision `D-W2` | Wire `applyStatementIntent`, pass `requiredProperties` in `loop.zig`, and run multi-file repairs against materialized `Snapshot` paths ordered by `P1` telemetry | Statement and multi-file `.compiler_repair` seeds pass with 0 model retries (`zig build test-standin`, `zig build test-expert-app`) |
+| `P11` | Frontend diagnostic catalog reach, post-`F3` corpus expansion, and single `D-012` re-record | Scheduled (Wave 2) | `P8` to `P10`; Foundation reset `F3`, `S3b`; owner decision `D-W2` | Report frontend/type reach via `diagnostic_catalog.zig`, expand `record_corpus`, fold in `S3b` semantics cleanup (and `P6b` if deferred), and run one DeepSeek re-record | Expanded replay and `bash scripts/verify.sh` pass cleanly with `rule_registry` invariants intact |
+
+Wave 3 backlog items (Green Checkpoints `/checkpoints`, `CostMeter` `unit 9g`
+disposition + keep-alive teardown wake/`--timeout-ms`, opt-in signed origin
+binding, and author-facing SQL read/write policy split) stay unscheduled ahead
+of Waves 1 and 2 and are tracked in
+[Post-reset priorities](plans/2026-11-29-post-reset-priorities.md#wave-3-tracked-backlog-unscheduled-ahead-of-waves-1-and-2)
+and the Runtime And Product Work table below.
 
 ## Supported Now
 
