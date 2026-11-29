@@ -128,6 +128,7 @@ pub fn localDeployCommand(allocator: std.mem.Allocator, argv: []const []const u8
         .sql_schema_path = artifact.compile_context.sql_schema_path,
         .policy = artifact.compile_context.policyPtr(),
         .policy_source = artifact.compile_context.policy_source,
+        .required_properties = artifact.project.required_properties,
         .ledger_service_name = artifact.project_name,
         .attest_requested = opts.attest_requested,
     });

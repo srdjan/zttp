@@ -243,10 +243,11 @@ Header support lands with the next re-record of the codegen corpus. That work ho
 
 ### D-020 Required proof properties live in zttp.json and the expert enforces them
 
-- Status: standing
+- Status: superseded
 - Decided: 2026-11-14
 - Binds: packages/pi/src/aggregate_proof.zig, packages/tools/src/project_config.zig, docs/user-guide.md
 - Gate: zig build test-expert-app
+- Superseded-by: D-021
 
 A project pins proof properties in `zttp.json` under `requiredProperties`, for example `["state_isolated", "cost_bounded"]`. The expert proof in `packages/pi/src/aggregate_proof.zig` enforces the pin as a host rejection with the code `required_property_lost`. The rejection comes after the diagnostic comparison and applies in every approval mode, including `--yes`. The owner chose option (a) of Decision 11 of the [expert contract card plan](plans/2026-11-14-expert-contract-card-plan.md) on 2026-11-14.
 
@@ -255,3 +256,17 @@ The rule is absolute. The candidate must prove each named property, whatever the
 It is an expert rule only. `zttp check`, `zttp dev`, `zttp build`, and `zttp deploy` do not read the key. The model cannot edit `zttp.json`, because a change set holds `.ts` files only. The rejection is a string in `aggregate_proof.zig`: no catalog, hash, persona, tool, or recorded cassette includes it, so D-012 does not bind it, and the model sees the text only in a project that has the key.
 
 The capability policy file is not the place. A new policy section needs a new diagnostic, which moves the catalog hash and the policy hash and forces a corpus re-record. A typo in a policy section makes the policy parse fail, and the check then reports the same ZTS000 on both sides. An older zttp refuses a policy file with an unknown section, but it ignores an unknown key in `zttp.json`.
+
+### D-021 Required proof properties in zttp.json are enforced in check, build, deploy, and expert
+
+- Status: standing
+- Decided: 2026-11-29
+- Binds: packages/tools/src/project_config.zig, packages/tools/src/precompile_check_run.zig, packages/tools/src/zts_cli.zig, packages/runtime/src/build_command.zig, packages/runtime/src/deploy_command.zig, packages/pi/src/aggregate_proof.zig
+- Gate: zig build test-cli
+- Supersedes: D-020
+
+On 2026-11-29 the owner chose option (a) of Decision `D-P4` in [post-reset priorities](plans/2026-11-29-post-reset-priorities.md), extending `zttp.json` `requiredProperties` enforcement from `zttp expert` to `zttp check`, `zttp build`, and `zttp deploy`. Manual edits can no longer bypass project-pinned properties that `zttp expert` refuses.
+
+The shared check lives in `packages/tools/src/project_config.zig` (`requiredPropertyProblem`) and enforces the same absolute rule over `v1_spec_names`: an unknown property name is refused before missing or undischarged properties, and projects without `requiredProperties` behave identically to before.
+
+Checks remain outside `packages/zts/src/rule_registry.zig` and `diagnostic_catalog.zig`, so the policy hash, diagnostic catalog hash, and offline `D-012` replay (`zig build test-expert-app`) stay unchanged. `zttp check` reports a `ZTS000` error through `CheckOptions.required_properties`, while `zttp build` and `zttp deploy` refuse with `error.ProofAcceptanceFailed` before writing any artifact or ledger row.

@@ -253,6 +253,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, argv: []const []const u8) !voi
         .sql_schema_path = artifact.compile_context.sql_schema_path,
         .policy = artifact.compile_context.policyPtr(),
         .policy_source = artifact.compile_context.policy_source,
+        .required_properties = artifact.project.required_properties,
         .attest_requested = opts.attest_requested,
     });
 
@@ -703,6 +704,9 @@ pub const BuildRequest = struct {
     sql_schema_path: ?[]const u8 = null,
     policy: ?*const zts.HandlerPolicy = null,
     policy_source: ?[]const u8 = null,
+    /// Project-pinned proof properties from `zttp.json` (`requiredProperties`).
+    /// Empty means no project-level property pin is enforced.
+    required_properties: []const []const u8 = &.{},
     /// Service name to record in the proof ledger entry. Null when the
     /// build is not part of a named project (`compile`/`build` paths);
     /// set to the project name on the `deploy --local` path.
@@ -914,6 +918,21 @@ fn runBuild(
                 \\Fix the errors above, or declare a narrow Proof capsule with only the properties the handler holds.
                 \\
             , .{ handler_path, merged_errors });
+            return error.ProofAcceptanceFailed;
+        }
+    }
+
+    if (request.required_properties.len > 0) {
+        const compiled_properties: ?zts.HandlerProperties = if (compiled.contract) |contract| contract.properties else null;
+        if (try project_config_mod.requiredPropertyProblem(allocator, request.required_properties, compiled_properties)) |message| {
+            defer allocator.free(message);
+            if (!builtin.is_test) {
+                std.debug.print(
+                    "\nAborted: {s}. No binary was written.\n" ++
+                        "Satisfy each property listed in zttp.json requiredProperties, or update requiredProperties.\n",
+                    .{message},
+                );
+            }
             return error.ProofAcceptanceFailed;
         }
     }
@@ -3883,4 +3902,169 @@ test "proofs verify reports a handler without a Result as re-deriving results_ch
     defer err.deinit();
     try proofs_bundle.verify(allocator, "bundle", false, &out.writer, &err.writer);
     try std.testing.expect(std.mem.find(u8, out.writer.buffered(), "\nChecked:   response_total, results_checked\n") != null);
+}
+
+test "zttp check, build, and deploy enforce zttp.json requiredProperties and preserve unconfigured projects" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const nondeterministic_source =
+        \\export function handler(req: Request): Proof<Response, "state_isolated" | "no_secret_leakage" | "result_safe"> {
+        \\  return Response.json({ ts: Date.now() });
+        \\}
+        \\
+    ;
+    const deterministic_source =
+        \\export function handler(req: Request): Proof<Response, "deterministic" | "state_isolated" | "no_secret_leakage" | "result_safe"> {
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    ;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.createDirPath(tmp.dir, io, "src");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "zttp.json",
+        .data = "{\"entry\":\"src/handler.ts\",\"requiredProperties\":[\"deterministic\"]}\n",
+    });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "src/handler.ts",
+        .data = nondeterministic_source,
+    });
+
+    const old_cwd = try proof_ledger.chdirTmpForTest(&tmp);
+    defer allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    // 1. zttp check refuses missing requiredProperties entry.
+    var check_ctx = try project_config_mod.discoverAnalysisContext(allocator, null, null);
+    defer check_ctx.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), check_ctx.required_properties.len);
+    try std.testing.expectEqualStrings("deterministic", check_ctx.required_properties[0]);
+    var check_missing = try precompile.runCheckOnlyWithOptions(allocator, "src/handler.ts", .{
+        .json_mode = true,
+        .required_properties = check_ctx.required_properties,
+    });
+    defer check_missing.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 1), check_missing.totalErrors());
+    try std.testing.expectEqual(@as(u32, 1), check_missing.policy_errors);
+    try std.testing.expectEqual(@as(usize, 1), check_missing.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS000", check_missing.json_diagnostics.items[0].code);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties requires properties that the handler does not prove: deterministic",
+        check_missing.json_diagnostics.items[0].message,
+    );
+
+    // 2. zttp build refuses missing requiredProperties entry and writes no artifact.
+    try std.testing.expectError(error.ProofAcceptanceFailed, buildCommand(allocator, &.{"--no-attest"}));
+    var build_artifact = try prepareProjectArtifact(allocator, io, "build", null);
+    defer build_artifact.deinit(allocator);
+    var build_refused_probe = BuildProbe{};
+    var build_refused_caps = build_refused_probe.capabilities();
+    build_refused_caps.read_source = readSourceCapability;
+    build_refused_caps.compile = compileCapability;
+    build_refused_caps.check = checkCapability;
+    try std.testing.expectError(error.ProofAcceptanceFailed, runBuild(allocator, .{
+        .handler_path = build_artifact.handler_path,
+        .output_path = build_artifact.output_path,
+        .sql_schema_path = build_artifact.compile_context.sql_schema_path,
+        .policy = build_artifact.compile_context.policyPtr(),
+        .policy_source = build_artifact.compile_context.policy_source,
+        .required_properties = build_artifact.project.required_properties,
+        .attest_requested = false,
+    }, build_refused_caps));
+    try std.testing.expectEqual(@as(usize, 0), build_refused_probe.tail_calls);
+    try std.testing.expectEqual(@as(usize, 0), build_refused_probe.ledger_calls);
+
+    // 3. zttp deploy refuses missing requiredProperties entry and writes no ledger entry.
+    try std.testing.expectError(error.ProofAcceptanceFailed, deploy_command.localDeployCommand(allocator, &.{"--no-attest"}));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".zttp/proofs.jsonl", .{}));
+
+    // 4. Discharging deterministic satisfies check, build, and deploy.
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "src/handler.ts",
+        .data = deterministic_source,
+    });
+    var check_ok = try precompile.runCheckOnlyWithOptions(allocator, "src/handler.ts", .{
+        .json_mode = true,
+        .required_properties = check_ctx.required_properties,
+    });
+    defer check_ok.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 0), check_ok.totalErrors());
+
+    var build_ok_probe = BuildProbe{};
+    var build_ok_caps = build_ok_probe.capabilities();
+    build_ok_caps.read_source = readSourceCapability;
+    build_ok_caps.compile = compileCapability;
+    build_ok_caps.check = checkCapability;
+    const build_receipt = try runBuild(allocator, .{
+        .handler_path = build_artifact.handler_path,
+        .output_path = build_artifact.output_path,
+        .sql_schema_path = build_artifact.compile_context.sql_schema_path,
+        .policy = build_artifact.compile_context.policyPtr(),
+        .policy_source = build_artifact.compile_context.policy_source,
+        .required_properties = build_artifact.project.required_properties,
+        .attest_requested = false,
+    }, build_ok_caps);
+    try std.testing.expectEqual(@as(usize, 1), build_ok_probe.tail_calls);
+    try std.testing.expectEqual(@as(usize, 0), build_ok_probe.ledger_calls);
+    try std.testing.expect(!build_receipt.ledger_recorded);
+
+    var deploy_artifact = try prepareProjectArtifact(allocator, io, "deploy", null);
+    defer deploy_artifact.deinit(allocator);
+    var deploy_ok_probe = BuildProbe{};
+    var deploy_ok_caps = deploy_ok_probe.capabilities();
+    deploy_ok_caps.read_source = readSourceCapability;
+    deploy_ok_caps.compile = compileCapability;
+    deploy_ok_caps.check = checkCapability;
+    const deploy_receipt = try runBuild(allocator, .{
+        .handler_path = deploy_artifact.handler_path,
+        .output_path = deploy_artifact.output_path,
+        .sql_schema_path = deploy_artifact.compile_context.sql_schema_path,
+        .policy = deploy_artifact.compile_context.policyPtr(),
+        .policy_source = deploy_artifact.compile_context.policy_source,
+        .required_properties = deploy_artifact.project.required_properties,
+        .ledger_service_name = deploy_artifact.project_name,
+        .attest_requested = false,
+    }, deploy_ok_caps);
+    try std.testing.expectEqual(@as(usize, 1), deploy_ok_probe.tail_calls);
+    try std.testing.expectEqual(@as(usize, 1), deploy_ok_probe.ledger_calls);
+    try std.testing.expect(deploy_receipt.ledger_recorded);
+
+    // 5. Projects without requiredProperties accept the narrow-capsule nondeterministic handler unchanged.
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "zttp.json",
+        .data = "{\"entry\":\"src/handler.ts\"}\n",
+    });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "src/handler.ts",
+        .data = nondeterministic_source,
+    });
+    var unconfigured_ctx = try project_config_mod.discoverAnalysisContext(allocator, null, null);
+    defer unconfigured_ctx.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 0), unconfigured_ctx.required_properties.len);
+    var check_unconfigured = try precompile.runCheckOnlyWithOptions(allocator, "src/handler.ts", .{
+        .json_mode = true,
+        .required_properties = unconfigured_ctx.required_properties,
+    });
+    defer check_unconfigured.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 0), check_unconfigured.totalErrors());
+
+    var unconfigured_artifact = try prepareProjectArtifact(allocator, io, "build", null);
+    defer unconfigured_artifact.deinit(allocator);
+    var unconfigured_probe = BuildProbe{};
+    var unconfigured_caps = unconfigured_probe.capabilities();
+    unconfigured_caps.read_source = readSourceCapability;
+    unconfigured_caps.compile = compileCapability;
+    unconfigured_caps.check = checkCapability;
+    _ = try runBuild(allocator, .{
+        .handler_path = unconfigured_artifact.handler_path,
+        .output_path = unconfigured_artifact.output_path,
+        .sql_schema_path = unconfigured_artifact.compile_context.sql_schema_path,
+        .policy = unconfigured_artifact.compile_context.policyPtr(),
+        .policy_source = unconfigured_artifact.compile_context.policy_source,
+        .required_properties = unconfigured_artifact.project.required_properties,
+        .attest_requested = false,
+    }, unconfigured_caps);
+    try std.testing.expectEqual(@as(usize, 1), unconfigured_probe.tail_calls);
 }

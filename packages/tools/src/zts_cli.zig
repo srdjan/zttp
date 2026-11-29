@@ -322,6 +322,7 @@ fn runCheckCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void
         .sql_schema_path = sql_schema_path orelse analysis_ctx.sqlite,
         .json_mode = json_mode,
         .policy_source = policy_source,
+        .required_properties = analysis_ctx.required_properties,
     }) catch |err| switch (err) {
         error.MissingSqlSchema => {
             if (json_mode) try writeMissingSqlSchemaJson(allocator, target);

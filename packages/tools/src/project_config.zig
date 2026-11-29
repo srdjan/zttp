@@ -20,8 +20,9 @@ pub const ProjectConfig = struct {
     policy: ?[]const u8 = null,
     outbound_http: bool = false,
     outbound_hosts: []const []const u8 = &.{},
-    /// Proof properties the expert holds every change set to (`requiredProperties`). The loader
-    /// checks no name; the expert proof reports an unknown one.
+    /// Proof properties enforced across `check`, `build`, `deploy`, and `expert`
+    /// (`requiredProperties`). The loader checks no name; each consumer reports
+    /// an unknown name before checking discharged properties.
     required_properties: []const []const u8 = &.{},
 
     pub fn deinit(self: *ProjectConfig, allocator: std.mem.Allocator) void {
@@ -95,6 +96,61 @@ pub const AnalysisContext = struct {
         return try zts.file_io.readFile(allocator, path, 1024 * 1024);
     }
 };
+
+/// Whether `name` is a supported handler proof property name (`zts.v1_spec_names`).
+pub fn isRequiredPropertyName(name: []const u8) bool {
+    for (zts.v1_spec_names) |known| {
+        if (std.mem.eql(u8, known, name)) return true;
+    }
+    return false;
+}
+
+/// Whether `properties` discharges the boolean handler property named `name`.
+pub fn handlerProvesProperty(properties: zts.HandlerProperties, name: []const u8) bool {
+    inline for (@typeInfo(zts.HandlerProperties).@"struct".field_names) |field| {
+        if (@FieldType(zts.HandlerProperties, field) == bool and std.mem.eql(u8, field, name)) {
+            return @field(properties, field);
+        }
+    }
+    return false;
+}
+
+/// The reason `zttp.json` `requiredProperties` refuses a handler, owned, or
+/// null when every required property is proven (or `required` is empty).
+/// Matches `packages/pi/src/aggregate_proof.zig`: an unknown property name is
+/// reported before a missing property result or undischarged properties.
+pub fn requiredPropertyProblem(
+    allocator: std.mem.Allocator,
+    required: []const []const u8,
+    properties: ?zts.HandlerProperties,
+) !?[]u8 {
+    if (required.len == 0) return null;
+    for (required) |name| {
+        if (isRequiredPropertyName(name)) continue;
+        const hint = try zts.suggestionForUnknownProperty(allocator, name);
+        defer if (hint) |text| allocator.free(text);
+        return try allocator.print(
+            "zttp.json requiredProperties names an unknown property {s}: {s}",
+            .{ name, hint orelse "" },
+        );
+    }
+    const proven = properties orelse return try allocator.dupe(
+        u8,
+        "zttp.json requiredProperties requires proven properties, but the handler has no property result",
+    );
+    var missing: std.ArrayList(u8) = .empty;
+    defer missing.deinit(allocator);
+    for (required) |name| {
+        if (handlerProvesProperty(proven, name)) continue;
+        if (missing.items.len > 0) try missing.appendSlice(allocator, ", ");
+        try missing.appendSlice(allocator, name);
+    }
+    if (missing.items.len == 0) return null;
+    return try allocator.print(
+        "zttp.json requiredProperties requires properties that the handler does not prove: {s}",
+        .{missing.items},
+    );
+}
 
 /// The path of the nearest `zttp.json` at or above `start_path`, or null when
 /// no manifest exists. A null `start_path` starts at the current directory.
@@ -653,4 +709,50 @@ test "discoverAnalysisContext respects stop_at_dir and resolves sqlite and polic
     try std.testing.expect(inside.found);
     try std.testing.expect(std.mem.endsWith(u8, inside.sqlite.?, "workspace/db.sql"));
     try std.testing.expect(std.mem.endsWith(u8, inside.policy.?, "workspace/pol.json"));
+}
+
+test "requiredPropertyProblem enforces empty, unknown, missing, and discharged properties" {
+    const allocator = std.testing.allocator;
+    const all_false = zts.HandlerProperties{
+        .pure = false,
+        .read_only = false,
+        .stateless = false,
+        .retry_safe = false,
+        .deterministic = false,
+        .has_egress = false,
+    };
+    const with_deterministic = zts.HandlerProperties{
+        .pure = false,
+        .read_only = false,
+        .stateless = false,
+        .retry_safe = false,
+        .deterministic = true,
+        .has_egress = false,
+        .state_isolated = true,
+    };
+
+    try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(allocator, &.{}, null));
+
+    const unknown = try requiredPropertyProblem(allocator, &.{ "deterministic", "cost_bound" }, all_false) orelse return error.TestUnexpectedResult;
+    defer allocator.free(unknown);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties names an unknown property cost_bound: did you mean `cost_bounded`?",
+        unknown,
+    );
+
+    const no_props = try requiredPropertyProblem(allocator, &.{"deterministic"}, null) orelse return error.TestUnexpectedResult;
+    defer allocator.free(no_props);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties requires proven properties, but the handler has no property result",
+        no_props,
+    );
+
+    const missing = try requiredPropertyProblem(allocator, &.{ "deterministic", "cost_bounded" }, all_false) orelse return error.TestUnexpectedResult;
+    defer allocator.free(missing);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties requires properties that the handler does not prove: deterministic, cost_bounded",
+        missing,
+    );
+
+    try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(allocator, &.{ "deterministic", "state_isolated" }, with_deterministic));
 }

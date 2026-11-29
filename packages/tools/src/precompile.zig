@@ -4064,6 +4064,7 @@ test {
     _ = @import("precompile_stderr.zig");
     _ = @import("precompile_cli.zig");
     _ = @import("precompile_contract.zig");
+    _ = precompile_check_run_mod;
     _ = @import("precompile_check_tests.zig");
 }
 

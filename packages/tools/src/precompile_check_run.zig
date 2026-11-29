@@ -33,6 +33,7 @@ const contract_mod = @import("precompile_contract.zig");
 const graph_check_mod = @import("precompile_graph_check.zig");
 const GraphCheck = graph_check_mod.GraphCheck;
 const precompile_mod = @import("precompile.zig");
+const project_config_mod = @import("project_config");
 const extractContractFromAnalysis = contract_mod.extractContractFromAnalysis;
 const validateContractPolicyInputs = contract_mod.validateContractPolicyInputs;
 const appendPolicyDiagnostics = contract_mod.appendPolicyDiagnostics;
@@ -85,6 +86,9 @@ pub const CheckOptions = struct {
     /// does not abort. Null means no policy, which is what a project that
     /// declares none has, and the POL rules stay silent.
     policy_source: ?[]const u8 = null,
+    /// Project-pinned proof properties from `zttp.json` (`requiredProperties`).
+    /// Empty means no project-level property pin is enforced.
+    required_properties: []const []const u8 = &.{},
     /// Where the files the handler imports are read from. Null reads the
     /// working tree. A caller that checks a revision other than the working
     /// tree (the PR gate, for the base side) passes a reader for that
@@ -1424,6 +1428,84 @@ fn runCheckOnParsedSource(
     result.stages_run.insert(.canonical);
     appendCanonicalPublicHelperDiagnostics(allocator, &result, handler_path);
     if (json_mode) appendSpecDiagnosticsJson(allocator, &result, handler_path);
+    if (opts.required_properties.len > 0) {
+        if (try project_config_mod.requiredPropertyProblem(allocator, opts.required_properties, result.properties)) |message| {
+            errdefer allocator.free(message);
+            try result.json_diagnostics.append(allocator, .{
+                .code = diagnostic_catalog.driverCode(.compiler_io_failure),
+                .severity = "error",
+                .message = message,
+                .file = handler_path,
+                .line = if (result.contract) |contract| contract.handler.line else 0,
+                .column = @intCast(@min(if (result.contract) |contract| contract.handler.column else 0, std.math.maxInt(u16))),
+                .suggestion = "satisfy each property listed in zttp.json requiredProperties, or update requiredProperties",
+                .message_owned = true,
+            });
+            result.policy_errors += 1;
+        }
+    }
 
     return result;
+}
+
+test "check enforces zttp.json requiredProperties when configured and leaves unconfigured projects unchanged" {
+    const allocator = std.testing.allocator;
+    const nondeterministic_source =
+        \\export function handler(req: Request): Proof<Response, "state_isolated" | "no_secret_leakage" | "result_safe"> {
+        \\  return Response.json({ ts: Date.now() });
+        \\}
+        \\
+    ;
+    const deterministic_source =
+        \\export function handler(req: Request): Proof<Response, "deterministic" | "state_isolated" | "no_secret_leakage" | "result_safe"> {
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    ;
+
+    // Without requiredProperties, the narrow capsule satisfies check cleanly.
+    var without_pin = try runCheckOnlyFromSourceWithOptions(allocator, nondeterministic_source, "handler.ts", .{
+        .json_mode = true,
+    });
+    defer without_pin.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 0), without_pin.totalErrors());
+    try std.testing.expectEqual(@as(u32, 0), without_pin.policy_errors);
+
+    // With requiredProperties: ["deterministic"], the nondeterministic handler is refused.
+    var missing = try runCheckOnlyFromSourceWithOptions(allocator, nondeterministic_source, "handler.ts", .{
+        .json_mode = true,
+        .required_properties = &.{"deterministic"},
+    });
+    defer missing.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 1), missing.totalErrors());
+    try std.testing.expectEqual(@as(u32, 1), missing.policy_errors);
+    try std.testing.expectEqual(@as(usize, 1), missing.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS000", missing.json_diagnostics.items[0].code);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties requires properties that the handler does not prove: deterministic",
+        missing.json_diagnostics.items[0].message,
+    );
+
+    // With requiredProperties: ["deterministic"], a handler discharging deterministic passes.
+    var satisfied = try runCheckOnlyFromSourceWithOptions(allocator, deterministic_source, "handler.ts", .{
+        .json_mode = true,
+        .required_properties = &.{"deterministic"},
+    });
+    defer satisfied.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 0), satisfied.totalErrors());
+    try std.testing.expectEqual(@as(u32, 0), satisfied.policy_errors);
+
+    // Unknown property name in requiredProperties is refused with a suggestion.
+    var unknown = try runCheckOnlyFromSourceWithOptions(allocator, deterministic_source, "handler.ts", .{
+        .json_mode = true,
+        .required_properties = &.{"determinstic"},
+    });
+    defer unknown.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 1), unknown.totalErrors());
+    try std.testing.expectEqual(@as(u32, 1), unknown.policy_errors);
+    try std.testing.expectEqual(@as(usize, 1), unknown.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties names an unknown property determinstic: did you mean `deterministic`?",
+        unknown.json_diagnostics.items[0].message,
+    );
 }
