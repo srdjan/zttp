@@ -99,11 +99,11 @@ fn registerFetchOptions(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Alloc
     const body_type = pool.addUnion(allocator, &.{ pool.idx_string, pool.idx_bytes });
 
     const options = pool.addRecord(allocator, &.{
-        optionalField(pool, allocator, "method", method_union),
-        optionalField(pool, allocator, "headers", object_refFor(pool, allocator)),
-        optionalField(pool, allocator, "body", body_type),
-        optionalField(pool, allocator, "query", object_refFor(pool, allocator)),
-        optionalField(pool, allocator, "maxResponseBytes", pool.idx_number),
+        readonlyOptionalField(pool, allocator, "method", method_union),
+        readonlyOptionalField(pool, allocator, "headers", object_refFor(pool, allocator)),
+        readonlyOptionalField(pool, allocator, "body", body_type),
+        readonlyOptionalField(pool, allocator, "query", object_refFor(pool, allocator)),
+        readonlyOptionalField(pool, allocator, "maxResponseBytes", pool.idx_number),
     });
     if (options == null_type_idx) return;
     env.putTypeAlias("FetchOptions", options);
@@ -155,13 +155,19 @@ fn object_refFor(pool: *TypePool, allocator: std.mem.Allocator) TypeIndex {
     return pool.addRef(allocator, "object");
 }
 
-fn optionalField(pool: *TypePool, allocator: std.mem.Allocator, name: []const u8, type_idx: TypeIndex) type_pool_mod.RecordField {
+/// Optional read-only input field for native option records (such as
+/// `FetchOptions`). Native exports never mutate JS arguments, so marking the
+/// fields `readonly` lets callers pass named options bindings covariantly under
+/// mutable record invariance while refusing writes through a `FetchOptions`
+/// alias.
+fn readonlyOptionalField(pool: *TypePool, allocator: std.mem.Allocator, name: []const u8, type_idx: TypeIndex) type_pool_mod.RecordField {
     const n = pool.addName(allocator, name);
     return .{
         .name_start = n.start,
         .name_len = n.len,
         .type_idx = type_idx,
         .optional = true,
+        .readonly = true,
     };
 }
 
@@ -387,8 +393,12 @@ test "FetchOptions names what the runtime reads, and only that" {
     try std.testing.expectEqual(expected.len, fields.len);
     for (expected, fields) |name, field| {
         try std.testing.expectEqualStrings(name, pool.getName(field.name_start, field.name_len));
-        // Every field is optional: `fetch(url, {})` is a valid call.
+        // Every field is optional and readonly: `fetch(url, {})` is valid, and
+        // `fetch`/`fetchWithRetry` never mutate their options object, so a
+        // named options binding widens covariantly under mutable container
+        // invariance (P6b).
         try std.testing.expect(field.optional);
+        try std.testing.expect(field.readonly);
     }
 
     // `timeoutMs` is absent on purpose. A field the runtime never reads would

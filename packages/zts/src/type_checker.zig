@@ -16018,3 +16018,31 @@ test "P6b: fresh literal contextual widening and readonly covariance pass" {
         \\}
     );
 }
+
+test "P6b: named FetchOptions object passes fetch while invalid method or field write is refused" {
+    try expectNoDiagnostics(
+        \\import { fetch } from "zttp:fetch";
+        \\function f(x: string): number {
+        \\  const o = { method: "POST", headers: { "x-k": x }, body: x, query: { q: x } };
+        \\  const r = fetch("https://api.example.com/x", o);
+        \\  return r.status;
+        \\}
+    );
+
+    try expectOnlyDiagnostic(
+        \\import { fetch } from "zttp:fetch";
+        \\function f(x: string): number {
+        \\  const o = { method: "TRACE", body: x };
+        \\  const r = fetch("https://api.example.com/x", o);
+        \\  return r.status;
+        \\}
+    , .arg_type_mismatch);
+
+    try expectOnlyDiagnostic(
+        \\import type { FetchOptions } from "zttp:fetch";
+        \\function mutate(opts: FetchOptions): number {
+        \\  opts.body = "hijack";
+        \\  return 0;
+        \\}
+    , .readonly_mutation);
+}
