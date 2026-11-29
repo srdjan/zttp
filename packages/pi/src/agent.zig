@@ -171,6 +171,7 @@ pub const SessionMetrics = struct {
     last_workflow_kind: expert_workflow.TaskKind = .unknown,
     last_workflow_confidence: expert_workflow.Confidence = .low,
     last_outcome: session_events.TurnEndReason = .approved,
+    veto_outcomes: session_events.VetoOutcomeTable(session_events.max_veto_codes_per_session) = .{},
 
     /// Fold one completed turn's result into the running totals.
     pub fn record(self: *SessionMetrics, result: loop.TurnResult) void {
@@ -190,6 +191,7 @@ pub const SessionMetrics = struct {
         self.veto_retry_count +|= result.veto_retry_count;
         self.tool_call_count +|= result.tool_call_count;
         if (result.compiler_authored_apply) self.compiler_authored_apply_count += 1;
+        self.veto_outcomes.mergeFrom(result.veto_outcomes.slice());
         if (result.applied_change_set) {
             if (self.verified_change_set_count == 0) {
                 // Round-trips accumulated up to and including the first verified
@@ -202,7 +204,7 @@ pub const SessionMetrics = struct {
         }
     }
 
-    pub fn summary(self: SessionMetrics) session_events.SessionSummary {
+    pub fn summary(self: *const SessionMetrics) session_events.SessionSummary {
         return .{
             .turn_count = self.turn_count,
             .total_roundtrips = self.total_roundtrips,
@@ -221,6 +223,7 @@ pub const SessionMetrics = struct {
             .last_workflow_kind = expert_workflow.taskKindName(self.last_workflow_kind),
             .last_workflow_confidence = expert_workflow.confidenceName(self.last_workflow_confidence),
             .final_outcome = self.last_outcome,
+            .veto_outcomes = self.veto_outcomes.slice(),
         };
     }
 };
@@ -1180,6 +1183,47 @@ test "SessionMetrics with no applied edit reports no proof reached" {
     try testing.expect(!s.reached_proof);
     try testing.expectEqual(@as(u32, 0), s.round_trips_to_first_green);
     try testing.expectEqual(session_events.TurnEndReason.veto_exhausted, s.final_outcome);
+}
+
+test "SessionMetrics folds per-code veto outcomes across turns" {
+    var m: SessionMetrics = .{};
+    var t1_outcomes: session_events.VetoOutcomeTable(session_events.max_veto_codes_per_turn) = .{};
+    t1_outcomes.record("ZTS303", .compiler_repaired);
+    t1_outcomes.record("ZTS604", .salvaged);
+    m.record(.{
+        .final_state = .done,
+        .attempt = 1,
+        .roundtrips = 1,
+        .applied_change_set = true,
+        .compiler_authored_apply = true,
+        .veto_outcomes = t1_outcomes,
+    });
+
+    var t2_outcomes: session_events.VetoOutcomeTable(session_events.max_veto_codes_per_turn) = .{};
+    t2_outcomes.record("ZTS303", .model_retry);
+    t2_outcomes.record("ZTS303", .exhausted);
+    m.record(.{
+        .final_state = .done,
+        .attempt = 2,
+        .roundtrips = 2,
+        .end_reason = .veto_exhausted,
+        .veto_outcomes = t2_outcomes,
+    });
+
+    const s = m.summary();
+    try testing.expectEqual(@as(u32, 1), s.verified_change_set_count);
+    try testing.expectEqual(@as(u32, 1), s.compiler_authored_apply_count);
+    try testing.expectEqual(@as(usize, 2), s.veto_outcomes.len);
+    const zts303 = m.veto_outcomes.countsFor("ZTS303");
+    try testing.expectEqual(@as(u32, 0), zts303.salvaged);
+    try testing.expectEqual(@as(u32, 1), zts303.compiler_repaired);
+    try testing.expectEqual(@as(u32, 1), zts303.model_retry);
+    try testing.expectEqual(@as(u32, 1), zts303.exhausted);
+    const zts604 = m.veto_outcomes.countsFor("ZTS604");
+    try testing.expectEqual(@as(u32, 1), zts604.salvaged);
+    try testing.expectEqual(@as(u32, 0), zts604.compiler_repaired);
+    try testing.expectEqual(@as(u32, 0), zts604.model_retry);
+    try testing.expectEqual(@as(u32, 0), zts604.exhausted);
 }
 
 fn writeTestFile(

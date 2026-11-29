@@ -223,4 +223,41 @@ test "change set receipt binds ordered changes and the full proof read set" {
     try testing.expectEqualStrings("new", receipt.changes[0].after);
     try testing.expect(receipt.proof_inputs.len >= 2);
     try testing.expectEqualStrings("src/a.ts", receipt.proof_roots[0]);
+    try testing.expectEqual(@as(usize, 0), receipt.repair_plan_ids.len);
+}
+
+test "buildWithProvenance clones exact repair_plan_ids into receipt payload" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "src");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "src/a.ts", .data = "old" });
+    const root_z = try std.Io.Dir.realPathFileAlloc(tmp.dir, testing.io, ".", testing.allocator);
+    defer testing.allocator.free(root_z);
+    const root = try testing.allocator.dupe(u8, root_z);
+    defer testing.allocator.free(root);
+    var prepared = try change_set.prepare(testing.allocator, root, .{ .file = "src/a.ts", .content = "new" });
+    defer prepared.deinit(testing.allocator);
+    var snapshot = try workspace_snapshot.Snapshot.capture(testing.allocator, &prepared);
+    defer snapshot.deinit(testing.allocator);
+    const roots = try testing.allocator.alloc([]u8, 1);
+    roots[0] = try testing.allocator.dupe(u8, "src/a.ts");
+    var proof: aggregate_proof.AggregateProof = .{
+        .proof_id = @splat('c'),
+        .policy_hash = zts.policyHash(),
+        .read_set_digest = @splat('d'),
+        .proof_roots = roots,
+        .diagnostics = try testing.allocator.alloc(aggregate_proof.Diagnostic, 0),
+        .system_proven = false,
+    };
+    defer proof.deinit(testing.allocator);
+
+    const plan_ids = [_][]const u8{ "rp_001", "rp_002" };
+    var receipt = try buildWithProvenance(testing.allocator, &prepared, &snapshot, &proof, 99, .{
+        .repair_plan_ids = &plan_ids,
+    });
+    defer receipt.deinit(testing.allocator);
+
+    try testing.expectEqual(@as(usize, 2), receipt.repair_plan_ids.len);
+    try testing.expectEqualStrings("rp_001", receipt.repair_plan_ids[0]);
+    try testing.expectEqualStrings("rp_002", receipt.repair_plan_ids[1]);
 }

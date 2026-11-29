@@ -253,6 +253,9 @@ pub const TurnResult = struct {
     /// produced a fix that passed the full veto, and it landed through the
     /// approval gate). The headline "model-free apply" signal.
     compiler_authored_apply: bool = false,
+    /// Per-code veto outcomes observed during this turn (`salvaged`,
+    /// `compiler_repaired`, `model_retry`, `exhausted`).
+    veto_outcomes: session_events.VetoOutcomeTable(session_events.max_veto_codes_per_turn) = .{},
 
     pub fn rawFirstDraftVetoPass(self: TurnResult) bool {
         return self.draft_quality.rawFirstDraftVetoPass();
@@ -270,6 +273,7 @@ const TurnProgress = struct {
     draft_quality: codegen_types.DraftQuality = .not_green,
     veto_retry_count: u32 = 0,
     compiler_authored_apply: bool = false,
+    veto_outcomes: session_events.VetoOutcomeTable(session_events.max_veto_codes_per_turn) = .{},
 };
 
 pub const RunOptions = struct {
@@ -571,6 +575,9 @@ fn runTurnBody(
     defer client.setDeadline(null);
     // Mutable outcome facts accumulated across the state-machine exits.
     var progress: TurnProgress = .{};
+    // Diagnostic code from the most recent unresolved veto rejection, resolved
+    // once the state machine decides between `.retry_draft` and veto exhaustion.
+    var pending_rejection_code: ?[]const u8 = null;
 
     while (true) {
         const action = machine.transition(next_event);
@@ -595,6 +602,10 @@ fn runTurnBody(
             },
             .retry_draft => |payload| {
                 if (model_roundtrips >= options.max_model_roundtrips_per_turn) {
+                    if (pending_rejection_code) |code| {
+                        progress.veto_outcomes.record(code, .exhausted);
+                        pending_rejection_code = null;
+                    }
                     hit_roundtrip_budget = true;
                     next_event = .budget_exhausted;
                     continue;
@@ -602,9 +613,17 @@ fn runTurnBody(
                 if (options.turn_timeout_ms > 0 and
                     nowMonotonicMs() - turn_start_ms >= @as(i64, @intCast(options.turn_timeout_ms)))
                 {
+                    if (pending_rejection_code) |code| {
+                        progress.veto_outcomes.record(code, .exhausted);
+                        pending_rejection_code = null;
+                    }
                     hit_timeout_budget = true;
                     next_event = .budget_exhausted;
                     continue;
+                }
+                if (pending_rejection_code) |code| {
+                    progress.veto_outcomes.record(code, .model_retry);
+                    pending_rejection_code = null;
                 }
                 progress.veto_retry_count += 1;
                 model_roundtrips += 1;
@@ -682,6 +701,7 @@ fn runTurnBody(
 
                 var prepared = change_set.prepare(ta, workspace.root(), proposal) catch |err| {
                     if (err == error.OutOfMemory) return err;
+                    pending_rejection_code = null;
                     const message = try ta.print("change set rejected: the host could not establish authoritative source baselines ({s}); no source was written.", .{@errorName(err)});
                     try appendChangeSetToolUse(allocator, ta, transcript, call_id, proposal, null);
                     try transcript.append(allocator, .{ .diagnostic_box = .{ .llm_text = message } });
@@ -694,6 +714,7 @@ fn runTurnBody(
 
                 var snapshot = workspace_snapshot.Snapshot.capture(ta, &prepared) catch |err| {
                     if (err == error.OutOfMemory) return err;
+                    pending_rejection_code = null;
                     const message = try ta.print("change set rejected: proof input capture failed closed ({s}); no source was written.", .{@errorName(err)});
                     try transcript.append(allocator, .{ .diagnostic_box = .{ .llm_text = message } });
                     try appendEditToolResult(allocator, transcript, call_id, false, message);
@@ -743,9 +764,13 @@ fn runTurnBody(
                             switch (repaired_result) {
                                 .rejected => break :repair,
                                 .accepted => |*repaired_proof| {
+                                    progress.veto_outcomes.record(rejection.code, .compiler_repaired);
+                                    pending_rejection_code = null;
                                     try appendEditToolResult(allocator, transcript, call_id, false, body);
                                     const repair_note = try ta.print(compiler_repair_prefix ++ ": applied {d} compiler-validated repair{s} through a fresh aggregate proof.", .{ candidate.plan_ids.len, if (candidate.plan_ids.len == 1) "" else "s" });
                                     try transcript.append(allocator, .{ .system_note = repair_note });
+                                    const repair_plan_ids = try ta.alloc([]const u8, candidate.plan_ids.len);
+                                    for (candidate.plan_ids, repair_plan_ids) |src_id, *dst_id| dst_id.* = src_id;
                                     const state = try applyVerifiedChangeSet(
                                         allocator,
                                         ta,
@@ -755,6 +780,7 @@ fn runTurnBody(
                                         &repaired_prepared,
                                         &repaired_snapshot,
                                         repaired_proof,
+                                        .{ .repair_plan_ids = repair_plan_ids },
                                     );
                                     if (state.denied) {
                                         return finishTurn(&machine, turn_usage, .approval_denied, model_roundtrips, workflow_hint, workflow_hint_injected, tool_calls_used, progress);
@@ -772,6 +798,7 @@ fn runTurnBody(
                                 },
                             }
                         }
+                        pending_rejection_code = rejection.code;
                         try appendEditToolResult(allocator, transcript, call_id, false, body);
                         next_event = .{ .change_set_verified = .{
                             .ok = false,
@@ -779,6 +806,7 @@ fn runTurnBody(
                         } };
                     },
                     .accepted => |*proof| {
+                        pending_rejection_code = null;
                         gate.calls.items[gate_call_index].execution_ok = true;
                         try appendEditToolResult(
                             allocator,
@@ -790,6 +818,7 @@ fn runTurnBody(
                             else
                                 "verified: aggregate compiler and read-set proof passed",
                         );
+                        recordSalvagedOutcomes(&progress.veto_outcomes, prepared.changes);
                         if (machine.attempt == 1) {
                             var rewrite_count: usize = 0;
                             for (prepared.changes) |change| rewrite_count += change.rewrite_trace.len;
@@ -805,6 +834,7 @@ fn runTurnBody(
                                 &prepared,
                                 &snapshot,
                                 proof,
+                                .{},
                             );
                             if (state.denied) {
                                 return finishTurn(&machine, turn_usage, .approval_denied, model_roundtrips, workflow_hint, workflow_hint_injected, tool_calls_used, progress);
@@ -928,7 +958,13 @@ fn runTurnBody(
                 };
                 try transcript.append(allocator, entry);
                 const end_reason: session_events.TurnEndReason = switch (msg) {
-                    .diagnostic_box => .veto_exhausted,
+                    .diagnostic_box => blk: {
+                        if (pending_rejection_code) |code| {
+                            progress.veto_outcomes.record(code, .exhausted);
+                            pending_rejection_code = null;
+                        }
+                        break :blk .veto_exhausted;
+                    },
                     // A verified change set is the outcome of the turn, whatever
                     // tool batch the host refused before it.
                     .proof_card => .approved,
@@ -1005,6 +1041,56 @@ fn finishTurn(
         .veto_retry_count = progress.veto_retry_count,
         .tool_call_count = @intCast(@min(tool_calls_used, std.math.maxInt(u32))),
         .compiler_authored_apply = progress.compiler_authored_apply,
+        .veto_outcomes = progress.veto_outcomes,
+    };
+}
+
+fn recordSalvagedOutcomes(
+    table: *session_events.VetoOutcomeTable(session_events.max_veto_codes_per_turn),
+    changes: []const change_set.PreparedChange,
+) void {
+    var seen_codes: [session_events.max_veto_codes_per_turn][]const u8 = undefined;
+    var seen_len: usize = 0;
+    for (changes) |change| {
+        for (change.rewrite_trace) |rewrite| {
+            const code = diagnosticCodeForRewrite(rewrite);
+            var already_seen = false;
+            for (seen_codes[0..seen_len]) |seen| {
+                if (std.mem.eql(u8, seen, code)) {
+                    already_seen = true;
+                    break;
+                }
+            }
+            if (already_seen) continue;
+            table.record(code, .salvaged);
+            if (seen_len < seen_codes.len) {
+                seen_codes[seen_len] = code;
+                seen_len += 1;
+            }
+        }
+    }
+}
+
+fn diagnosticCodeForRewrite(rewrite: []const u8) []const u8 {
+    const intent = zts.RepairIntent.fromString(rewrite) orelse return rewrite;
+    return switch (intent) {
+        .replace_let_with_const, .canonicalize_for_of_const => "ZTS604",
+        .replace_compound_assign_with_explicit => "ZTS613",
+        .drop_redundant_bool_compare => "ZTS620",
+        .replace_chained_ternary_with_match => "ZTS621",
+        .replace_effectful_ternary_with_match => "ZTS612",
+        .lead_with_spread => "ZTS614",
+        .widen_signature_drop_spread => "ZTS616",
+        .replace_arrow_with_function, .replace_export_arrow_with_function => "ZTS072",
+        .canonicalize_capability_key_alias => "ZTS602",
+        .insert_semicolon => "ZTS047",
+        .declare_boundary_type => "ZTS061",
+        .wrap_implicit_nominal_initializer => "ZTS200",
+        .replace_legacy_declaration, .replace_legacy_match, .replace_legacy_assert => "ZTS001",
+        .add_capability_declaration => "ZTS610",
+        .add_spec_assertion => "ZTS500",
+        .insert_guard_before_line => "ZTS303",
+        .add_trailing_return => "ZTS302",
     };
 }
 
@@ -1106,6 +1192,7 @@ fn applyVerifiedChangeSet(
     prepared: *const change_set.PreparedChangeSet,
     snapshot: *const workspace_snapshot.Snapshot,
     proof: *const aggregate_proof.AggregateProof,
+    provenance: change_set_receipt.Provenance,
 ) !ApplyState {
     const approve = options.approval_fn orelse {
         try transcript.append(allocator, .{
@@ -1137,12 +1224,13 @@ fn applyVerifiedChangeSet(
         return .{ .denied = true };
     }
 
-    var receipt_payload: ui_payload_mod.UiPayload = .{ .verified_change_set = try change_set_receipt.build(
+    var receipt_payload: ui_payload_mod.UiPayload = .{ .verified_change_set = try change_set_receipt.buildWithProvenance(
         allocator,
         prepared,
         snapshot,
         proof,
         tools_common.nowUnixMs(),
+        provenance,
     ) };
     var receipt_owned = true;
     defer if (receipt_owned) receipt_payload.deinit(allocator);
@@ -2844,4 +2932,136 @@ test "an abnormal provider finish tells the user what to do next" {
         "The provider stopped the answer early (content filter or provider resources). Rephrase the request or try again.",
         hint,
     );
+}
+
+test "compiler-repaired apply writes exact repair_plan_ids to receipt.json and records compiler_repaired outcome" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const workspace_root = try tmpWorkspacePath(testing.allocator, &tmp);
+    defer testing.allocator.free(workspace_root);
+
+    var client: RetryCaptureClient = .{ .replies = &.{
+        .{ .response = .{ .change_set = .{ .file = "src/handler.ts", .content = unchecked_result_handler } } },
+    } };
+    var tr: transcript_mod.Transcript = .{};
+    defer tr.deinit(testing.allocator);
+    var registry: registry_mod.Registry = .{};
+    defer registry.deinit(testing.allocator);
+
+    const result = try runTurnWith(testing.allocator, client.asClient(), &registry, &tr, "fix the handler", .{
+        .workspace_root = workspace_root,
+        .max_attempts = 2,
+        .approval_fn = ApprovalFn.fromFn(autoApprove),
+        .turn_timeout_ms = 0,
+    });
+
+    try testing.expect(result.applied_change_set);
+    try testing.expect(result.compiler_authored_apply);
+    try testing.expectEqual(@as(usize, 1), result.veto_outcomes.len);
+    const zts303 = result.veto_outcomes.countsFor("ZTS303");
+    try testing.expectEqual(@as(u32, 0), zts303.salvaged);
+    try testing.expectEqual(@as(u32, 1), zts303.compiler_repaired);
+    try testing.expectEqual(@as(u32, 0), zts303.model_retry);
+    try testing.expectEqual(@as(u32, 0), zts303.exhausted);
+
+    var transaction_id: ?[]const u8 = null;
+    for (tr.entries.items) |*entry| {
+        switch (entry.*) {
+            .verified_change_set => |msg| {
+                const payload = msg.ui_payload orelse return error.TestExpectedReceiptPayload;
+                switch (payload) {
+                    .verified_change_set => |vcs| {
+                        transaction_id = vcs.transaction_id;
+                        try testing.expectEqual(@as(usize, 1), vcs.repair_plan_ids.len);
+                        try testing.expectEqualStrings("rp_001", vcs.repair_plan_ids[0]);
+                    },
+                    else => return error.TestExpectedReceiptPayload,
+                }
+            },
+            else => {},
+        }
+    }
+    const tx_id = transaction_id orelse return error.TestExpectedReceiptPayload;
+
+    const receipt_path = try testing.allocator.print(
+        "{s}/.zttp/change-sets-archive/{s}.1/receipt.json",
+        .{ workspace_root, tx_id },
+    );
+    defer testing.allocator.free(receipt_path);
+    const receipt_bytes = try file_io.readFile(testing.allocator, receipt_path, 1 << 20);
+    defer testing.allocator.free(receipt_bytes);
+
+    var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, receipt_bytes, .{});
+    defer parsed.deinit();
+    const ids_val = parsed.value.object.get("repair_plan_ids") orelse return error.TestExpectedRepairPlanIds;
+    try testing.expectEqual(@as(usize, 1), ids_val.array.items.len);
+    try testing.expectEqualStrings("rp_001", ids_val.array.items[0].string);
+}
+
+test "salvaged canonicalization records exact salvaged veto outcome by diagnostic code" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const workspace_root = try tmpWorkspacePath(testing.allocator, &tmp);
+    defer testing.allocator.free(workspace_root);
+
+    const avoidable_let_handler =
+        "function handler(req: Request): Proof<Response, \"deterministic\"> {\n" ++
+        "  let x = 1;\n" ++
+        "  return Response.json({ x: x });\n" ++
+        "}\n";
+    var seq: SequenceClient = .{ .replies = &.{
+        .{ .response = .{ .change_set = .{ .file = "src/handler.ts", .content = avoidable_let_handler } } },
+    } };
+    var tr: transcript_mod.Transcript = .{};
+    defer tr.deinit(testing.allocator);
+    var registry: registry_mod.Registry = .{};
+    defer registry.deinit(testing.allocator);
+
+    const result = try runTurnWith(testing.allocator, seq.asClient(), &registry, &tr, "add handler", .{
+        .workspace_root = workspace_root,
+        .max_attempts = 2,
+        .approval_fn = ApprovalFn.fromFn(autoApprove),
+        .turn_timeout_ms = 0,
+    });
+
+    try testing.expect(result.applied_change_set);
+    try testing.expect(!result.compiler_authored_apply);
+    try testing.expectEqual(@as(usize, 1), result.veto_outcomes.len);
+    const zts604 = result.veto_outcomes.countsFor("ZTS604");
+    try testing.expectEqual(@as(u32, 1), zts604.salvaged);
+    try testing.expectEqual(@as(u32, 0), zts604.compiler_repaired);
+    try testing.expectEqual(@as(u32, 0), zts604.model_retry);
+    try testing.expectEqual(@as(u32, 0), zts604.exhausted);
+}
+
+test "failed veto retries then exhausts and records exact model_retry and exhausted counts" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const workspace_root = try tmpWorkspacePath(testing.allocator, &tmp);
+    defer testing.allocator.free(workspace_root);
+
+    var seq: SequenceClient = .{ .replies = &.{
+        .{ .response = .{ .change_set = .{ .file = "src/handler.ts", .content = bad_handler } } },
+        .{ .response = .{ .change_set = .{ .file = "src/handler.ts", .content = bad_handler } } },
+    } };
+    var tr: transcript_mod.Transcript = .{};
+    defer tr.deinit(testing.allocator);
+    var registry: registry_mod.Registry = .{};
+    defer registry.deinit(testing.allocator);
+
+    const result = try runTurnWith(testing.allocator, seq.asClient(), &registry, &tr, "write handler", .{
+        .workspace_root = workspace_root,
+        .max_attempts = 2,
+        .approval_fn = ApprovalFn.fromFn(autoApprove),
+        .turn_timeout_ms = 0,
+    });
+
+    try testing.expect(!result.applied_change_set);
+    try testing.expectEqual(session_events.TurnEndReason.veto_exhausted, result.end_reason);
+    try testing.expectEqual(@as(usize, 1), result.veto_outcomes.len);
+    const zts001 = result.veto_outcomes.countsFor("ZTS001");
+    try testing.expectEqual(@as(u32, 0), zts001.salvaged);
+    try testing.expectEqual(@as(u32, 0), zts001.compiler_repaired);
+    try testing.expectEqual(@as(u32, 1), zts001.model_retry);
+    try testing.expectEqual(@as(u32, 1), zts001.exhausted);
 }

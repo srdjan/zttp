@@ -506,20 +506,78 @@ pub fn runWithArgs(
     }
 
     if (std.mem.eql(u8, argv[0], "stats")) {
-        try runStats(allocator);
+        var json_output = false;
+        for (argv[1..]) |arg| {
+            if (std.mem.eql(u8, arg, "--json")) {
+                json_output = true;
+            } else {
+                return error.InvalidArgument;
+            }
+        }
+        try runStats(allocator, json_output);
         return;
     }
 
     return error.UnknownCommand;
 }
 
-/// The three per-session signals `ledger stats` aggregates, read back from a
-/// session's persisted `session_summary` row.
+pub const VetoHistogramEntry = struct {
+    code: []u8,
+    counts: session_events.VetoCodeCounts,
+
+    pub fn deinit(self: *VetoHistogramEntry, allocator: std.mem.Allocator) void {
+        allocator.free(self.code);
+        self.* = .{ .code = &.{}, .counts = .{} };
+    }
+};
+
+/// Per-session signals `ledger stats` aggregates, read back from a session's
+/// persisted `session_summary` row. Optional keys default permissively so
+/// legacy v4 journals remain readable under D-017.
 const SummaryStat = struct {
     reached_proof: bool,
     round_trips_to_first_green: u32,
     proven: u32,
     tracked: u32,
+    verified_change_set_count: u32,
+    compiler_authored_apply_count: u32,
+    veto_outcomes: []VetoHistogramEntry,
+
+    fn deinit(self: *SummaryStat, allocator: std.mem.Allocator) void {
+        for (self.veto_outcomes) |*entry| entry.deinit(allocator);
+        allocator.free(self.veto_outcomes);
+        self.* = .{
+            .reached_proof = false,
+            .round_trips_to_first_green = 0,
+            .proven = 0,
+            .tracked = 0,
+            .verified_change_set_count = 0,
+            .compiler_authored_apply_count = 0,
+            .veto_outcomes = &.{},
+        };
+    }
+};
+
+pub const StatsReport = struct {
+    session_count: usize = 0,
+    proof_sessions: usize = 0,
+    median_round_trips_to_first_green: f64 = 0,
+    median_proven_path_ratio: f64 = 0,
+    verified_change_set_count: u64 = 0,
+    compiler_authored_apply_count: u64 = 0,
+    veto_outcomes: []VetoHistogramEntry = &.{},
+
+    pub fn deinit(self: *StatsReport, allocator: std.mem.Allocator) void {
+        for (self.veto_outcomes) |*entry| entry.deinit(allocator);
+        allocator.free(self.veto_outcomes);
+        self.* = .{};
+    }
+
+    pub fn compilerAuthoredShare(self: StatsReport) ?f64 {
+        if (self.verified_change_set_count == 0) return null;
+        return @as(f64, @floatFromInt(self.compiler_authored_apply_count)) /
+            @as(f64, @floatFromInt(self.verified_change_set_count));
+    }
 };
 
 fn summaryU32(obj: std.json.ObjectMap, key: []const u8) u32 {
@@ -529,19 +587,67 @@ fn summaryU32(obj: std.json.ObjectMap, key: []const u8) u32 {
     return 0;
 }
 
+fn parseVetoOutcomes(
+    allocator: std.mem.Allocator,
+    dobj: std.json.ObjectMap,
+) ![]VetoHistogramEntry {
+    const raw = dobj.get("veto_outcomes") orelse return &.{};
+    if (raw != .object) return &.{};
+
+    var entries: std.ArrayListUnmanaged(VetoHistogramEntry) = .empty;
+    errdefer {
+        for (entries.items) |*entry| entry.deinit(allocator);
+        entries.deinit(allocator);
+    }
+
+    var it = raw.object.iterator();
+    while (it.next()) |kv| {
+        const code_key = kv.key_ptr.*;
+        if (code_key.len == 0 or kv.value_ptr.* != .object) continue;
+        const cobj = kv.value_ptr.*.object;
+        const counts: session_events.VetoCodeCounts = .{
+            .salvaged = summaryU32(cobj, "salvaged"),
+            .compiler_repaired = summaryU32(cobj, "compiler_repaired"),
+            .model_retry = summaryU32(cobj, "model_retry"),
+            .exhausted = summaryU32(cobj, "exhausted"),
+        };
+        if (counts.total() == 0) continue;
+        const code_copy = try allocator.dupe(u8, code_key);
+        errdefer allocator.free(code_copy);
+        try entries.append(allocator, .{ .code = code_copy, .counts = counts });
+    }
+
+    std.mem.sort(VetoHistogramEntry, entries.items, {}, struct {
+        fn lessThan(_: void, a: VetoHistogramEntry, b: VetoHistogramEntry) bool {
+            return std.mem.order(u8, a.code, b.code) == .lt;
+        }
+    }.lessThan);
+    return entries.toOwnedSlice(allocator);
+}
+
 /// Read the last `session_summary` row from a session's events.jsonl. Returns
 /// null for a session that never wrote one (empty or in-progress). Best-effort:
 /// an unreadable file or a malformed line is skipped, never fatal.
 fn readLastSessionSummary(allocator: std.mem.Allocator, events_path: []const u8) !?SummaryStat {
-    var reader = session_events.Reader.open(allocator, events_path) catch return null;
+    var reader = session_events.Reader.open(allocator, events_path) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return null,
+    };
     defer reader.deinit();
 
     var found: ?SummaryStat = null;
-    while (reader.next() catch return found) |record_json| {
+    errdefer if (found) |*prev| prev.deinit(allocator);
+    while (reader.next() catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return found,
+    }) |record_json| {
         defer allocator.free(record_json);
         // Cheap pre-filter before the JSON parse.
         if (std.mem.find(u8, record_json, "\"session_summary\"") == null) continue;
-        var parsed = std.json.parseFromSlice(std.json.Value, allocator, record_json, .{}) catch continue;
+        var parsed = std.json.parseFromSlice(std.json.Value, allocator, record_json, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => continue,
+        };
         defer parsed.deinit();
         if (parsed.value != .object) continue;
         const root_obj = parsed.value.object;
@@ -550,11 +656,16 @@ fn readLastSessionSummary(allocator: std.mem.Allocator, events_path: []const u8)
         const d = root_obj.get("d") orelse continue;
         if (d != .object) continue;
         const dobj = d.object;
+        const veto_outcomes = try parseVetoOutcomes(allocator, dobj);
+        if (found) |*prev| prev.deinit(allocator);
         found = .{
             .reached_proof = if (dobj.get("reached_proof")) |v| (v == .bool and v.bool) else false,
             .round_trips_to_first_green = summaryU32(dobj, "round_trips_to_first_green"),
             .proven = summaryU32(dobj, "proven_properties"),
             .tracked = summaryU32(dobj, "tracked_properties"),
+            .verified_change_set_count = summaryU32(dobj, "verified_change_set_count"),
+            .compiler_authored_apply_count = summaryU32(dobj, "compiler_authored_apply_count"),
+            .veto_outcomes = veto_outcomes,
         };
     }
     return found;
@@ -576,11 +687,15 @@ fn medianF32(items: []f32) f64 {
     return (@as(f64, items[mid - 1]) + @as(f64, items[mid])) / 2.0;
 }
 
-/// Aggregate every session's `session_summary` for the current workspace into
-/// the three STRATEGY.md metrics (expert success rate, median round-trips to
-/// first green, median proven-path ratio) and print them. These were staked as
-/// cross-session medians/rates but had no measurement home until now.
-fn runStats(allocator: std.mem.Allocator) !void {
+fn compareVetoHistogramDesc(_: void, a: VetoHistogramEntry, b: VetoHistogramEntry) bool {
+    const a_total = a.counts.total();
+    const b_total = b.counts.total();
+    if (a_total != b_total) return a_total > b_total;
+    return std.mem.order(u8, a.code, b.code) == .lt;
+}
+
+/// Aggregate every session's `session_summary` for the current workspace.
+pub fn collectWorkspaceStats(allocator: std.mem.Allocator) !StatsReport {
     const root = try session_paths.sessionRoot(allocator);
     defer allocator.free(root);
     const hash = try session_paths.cwdHashFull(allocator);
@@ -594,14 +709,35 @@ fn runStats(allocator: std.mem.Allocator) !void {
     defer green.deinit(allocator);
     var ratios: std.ArrayListUnmanaged(f32) = .empty;
     defer ratios.deinit(allocator);
+    var histogram: std.StringHashMapUnmanaged(session_events.VetoCodeCounts) = .empty;
+    defer {
+        var it = histogram.iterator();
+        while (it.next()) |kv| allocator.free(kv.key_ptr.*);
+        histogram.deinit(allocator);
+    }
+
     var total: usize = 0;
     var proof_reached: usize = 0;
+    var verified_change_set_count: u64 = 0;
+    var compiler_authored_apply_count: u64 = 0;
 
     for (entries) |e| {
         const events_path = try std.fs.path.join(allocator, &.{ e.dir_path, "events.jsonl" });
         defer allocator.free(events_path);
-        const stat = (try readLastSessionSummary(allocator, events_path)) orelse continue;
+        var stat = (try readLastSessionSummary(allocator, events_path)) orelse continue;
+        defer stat.deinit(allocator);
         total += 1;
+        verified_change_set_count +|= stat.verified_change_set_count;
+        compiler_authored_apply_count +|= stat.compiler_authored_apply_count;
+        for (stat.veto_outcomes) |item| {
+            if (histogram.getPtr(item.code)) |existing| {
+                existing.add(item.counts);
+            } else {
+                const key = try allocator.dupe(u8, item.code);
+                errdefer allocator.free(key);
+                try histogram.put(allocator, key, item.counts);
+            }
+        }
         if (stat.reached_proof) {
             proof_reached += 1;
             try green.append(allocator, stat.round_trips_to_first_green);
@@ -613,24 +749,153 @@ fn runStats(allocator: std.mem.Allocator) !void {
         }
     }
 
+    var veto_list: std.ArrayListUnmanaged(VetoHistogramEntry) = .empty;
+    errdefer {
+        for (veto_list.items) |*item| item.deinit(allocator);
+        veto_list.deinit(allocator);
+    }
+    try veto_list.ensureUnusedCapacity(allocator, histogram.count());
+    var hit = histogram.iterator();
+    while (hit.next()) |kv| {
+        const code_copy = try allocator.dupe(u8, kv.key_ptr.*);
+        errdefer allocator.free(code_copy);
+        veto_list.appendAssumeCapacity(.{ .code = code_copy, .counts = kv.value_ptr.* });
+    }
+    std.mem.sort(VetoHistogramEntry, veto_list.items, {}, compareVetoHistogramDesc);
+
+    return .{
+        .session_count = total,
+        .proof_sessions = proof_reached,
+        .median_round_trips_to_first_green = medianU32(green.items),
+        .median_proven_path_ratio = medianF32(ratios.items),
+        .verified_change_set_count = verified_change_set_count,
+        .compiler_authored_apply_count = compiler_authored_apply_count,
+        .veto_outcomes = try veto_list.toOwnedSlice(allocator),
+    };
+}
+
+pub fn renderStatsText(allocator: std.mem.Allocator, report: StatsReport) ![]u8 {
     var buf = TextBuffer.init(allocator);
-    defer buf.deinit();
+    errdefer buf.deinit();
     const w = buf.writer();
-    if (total == 0) {
+    if (report.session_count == 0) {
         try w.writeAll("ledger stats: no sessions with a summary yet for this workspace.\n");
     } else {
-        const success_pct = proof_reached * 100 / total;
-        try w.print("ledger stats for this workspace ({d} session{s} with a summary)\n", .{ total, if (total == 1) "" else "s" });
-        try w.print("  expert success rate:         {d}%  ({d}/{d} reached a verified proof)\n", .{ success_pct, proof_reached, total });
-        if (proof_reached == 0) {
+        const success_pct = report.proof_sessions * 100 / report.session_count;
+        try w.print(
+            "ledger stats for this workspace ({d} session{s} with a summary)\n",
+            .{ report.session_count, if (report.session_count == 1) "" else "s" },
+        );
+        try w.print(
+            "  expert success rate:         {d}%  ({d}/{d} reached a verified proof)\n",
+            .{ success_pct, report.proof_sessions, report.session_count },
+        );
+        if (report.proof_sessions == 0) {
             try w.writeAll("  round-trips to first green:  n/a  (no proof sessions yet)\n");
             try w.writeAll("  proven-path ratio:           n/a  (no proof sessions yet)\n");
         } else {
-            try w.print("  round-trips to first green:  median {d:.1}  (over {d} proof session{s})\n", .{ medianU32(green.items), proof_reached, if (proof_reached == 1) "" else "s" });
-            try w.print("  proven-path ratio:           median {d:.3}  (over {d} proof session{s})\n", .{ medianF32(ratios.items), proof_reached, if (proof_reached == 1) "" else "s" });
+            try w.print(
+                "  round-trips to first green:  median {d:.1}  (over {d} proof session{s})\n",
+                .{ report.median_round_trips_to_first_green, report.proof_sessions, if (report.proof_sessions == 1) "" else "s" },
+            );
+            try w.print(
+                "  proven-path ratio:           median {d:.3}  (over {d} proof session{s})\n",
+                .{ report.median_proven_path_ratio, report.proof_sessions, if (report.proof_sessions == 1) "" else "s" },
+            );
+        }
+        if (report.compilerAuthoredShare()) |share| {
+            try w.print(
+                "  compiler-authored applies:   {d:.1}%  ({d}/{d} verified edits)\n",
+                .{ share * 100.0, report.compiler_authored_apply_count, report.verified_change_set_count },
+            );
+        } else {
+            try w.writeAll("  compiler-authored applies:   n/a  (0/0 verified edits)\n");
+        }
+        if (report.veto_outcomes.len == 0) {
+            try w.writeAll("  veto outcomes by code:       none recorded\n");
+        } else {
+            try w.writeAll("  veto outcomes by code:\n");
+            for (report.veto_outcomes) |entry| {
+                try w.print(
+                    "    {s}  salvaged={d} compiler_repaired={d} model_retry={d} exhausted={d}\n",
+                    .{
+                        entry.code,
+                        entry.counts.salvaged,
+                        entry.counts.compiler_repaired,
+                        entry.counts.model_retry,
+                        entry.counts.exhausted,
+                    },
+                );
+            }
         }
     }
-    const bytes = buf.written();
+    return buf.toOwnedSlice();
+}
+
+pub fn renderStatsJson(allocator: std.mem.Allocator, report: StatsReport) ![]u8 {
+    var buf = TextBuffer.init(allocator);
+    errdefer buf.deinit();
+    const w = buf.writer();
+    try w.print("{{\"sessions\":{d},\"proof_sessions\":{d},\"expert_success_rate_pct\":", .{
+        report.session_count,
+        report.proof_sessions,
+    });
+    if (report.session_count == 0) {
+        try w.writeAll("null");
+    } else {
+        try w.print("{d}", .{report.proof_sessions * 100 / report.session_count});
+    }
+    try w.writeAll(",\"median_round_trips_to_first_green\":");
+    if (report.proof_sessions == 0) {
+        try w.writeAll("null");
+    } else {
+        try w.print("{d:.1}", .{report.median_round_trips_to_first_green});
+    }
+    try w.writeAll(",\"median_proven_path_ratio\":");
+    if (report.proof_sessions == 0) {
+        try w.writeAll("null");
+    } else {
+        try w.print("{d:.3}", .{report.median_proven_path_ratio});
+    }
+    try w.print(",\"verified_change_set_count\":{d},\"compiler_authored_apply_count\":{d},\"compiler_authored_share\":", .{
+        report.verified_change_set_count,
+        report.compiler_authored_apply_count,
+    });
+    if (report.compilerAuthoredShare()) |share| {
+        try w.print("{d:.3}", .{share});
+    } else {
+        try w.writeAll("null");
+    }
+    try w.writeAll(",\"veto_outcomes\":{");
+    for (report.veto_outcomes, 0..) |entry, i| {
+        if (i > 0) try w.writeByte(',');
+        try json_writer.writeString(w, entry.code);
+        try w.print(
+            ":{{\"salvaged\":{d},\"compiler_repaired\":{d},\"model_retry\":{d},\"exhausted\":{d}}}",
+            .{
+                entry.counts.salvaged,
+                entry.counts.compiler_repaired,
+                entry.counts.model_retry,
+                entry.counts.exhausted,
+            },
+        );
+    }
+    try w.writeAll("}}\n");
+    return buf.toOwnedSlice();
+}
+
+/// Aggregate every session's `session_summary` for the current workspace into
+/// the STRATEGY.md metrics (expert success rate, median round-trips to first
+/// green, median proven-path ratio), compiler-authored share, and per-code veto
+/// outcomes, and print them as text or JSON.
+fn runStats(allocator: std.mem.Allocator, json_output: bool) !void {
+    var report = try collectWorkspaceStats(allocator);
+    defer report.deinit(allocator);
+    const bytes = if (json_output)
+        try renderStatsJson(allocator, report)
+    else
+        try renderStatsText(allocator, report);
+    defer allocator.free(bytes);
     fd_io.writeAll(std.c.STDOUT_FILENO, bytes);
 }
 
@@ -773,11 +1038,12 @@ fn printHelp() void {
         \\Usage:
         \\  zttp ledger export --session <id> --out <path>
         \\  zttp ledger replay --input <path> --onto <git-ref>
-        \\  zttp ledger stats
+        \\  zttp ledger stats [--json]
         \\
         \\`stats` aggregates every session's summary for the current workspace
         \\into the staked metrics: expert success rate, median round-trips to
-        \\first green proof, and median proven-path ratio.
+        \\first green proof, median proven-path ratio, compiler-authored apply
+        \\share, and per-code veto outcomes.
         \\
     ;
     fd_io.writeAll(std.c.STDOUT_FILENO, help);
@@ -1065,7 +1331,8 @@ test "readLastSessionSummary returns the final summary row's staked signals" {
         .tracked_properties = 16,
     } });
 
-    const stat = (try readLastSessionSummary(testing.allocator, events_path)).?;
+    var stat = (try readLastSessionSummary(testing.allocator, events_path)) orelse return error.TestUnexpectedResult;
+    defer stat.deinit(testing.allocator);
     try testing.expect(stat.reached_proof);
     try testing.expectEqual(@as(u32, 5), stat.round_trips_to_first_green);
     try testing.expectEqual(@as(u32, 12), stat.proven);
@@ -1120,4 +1387,249 @@ test "summaryU32 returns 0 for negative and out-of-range integers" {
     try testing.expectEqual(@as(u32, 0), summaryU32(obj, "neg"));
     try testing.expectEqual(@as(u32, 0), summaryU32(obj, "huge"));
     try testing.expectEqual(@as(u32, 42), summaryU32(obj, "ok"));
+}
+
+fn writeRawZte4Frame(
+    allocator: std.mem.Allocator,
+    path: []const u8,
+    payload: []const u8,
+) !void {
+    const header_len = 4 + @sizeOf(u64) + 32;
+    const footer_len = @sizeOf(u64) + 4;
+    const frame = try allocator.alloc(u8, header_len + payload.len + footer_len + 1);
+    defer allocator.free(frame);
+
+    @memcpy(frame[0..4], "ZTE4");
+    std.mem.writeInt(u64, frame[4 .. 4 + @sizeOf(u64)], @intCast(payload.len), .big);
+    std.crypto.hash.sha2.Sha256.hash(payload, frame[4 + @sizeOf(u64) .. header_len], .{});
+    @memcpy(frame[header_len .. header_len + payload.len], payload);
+    const footer_start = header_len + payload.len;
+    std.mem.writeInt(u64, frame[footer_start..][0..@sizeOf(u64)], @intCast(payload.len), .big);
+    @memcpy(frame[footer_start + @sizeOf(u64) .. footer_start + footer_len], "4ETZ");
+    frame[frame.len - 1] = '\n';
+
+    try zts.file_io.writeFile(allocator, path, frame);
+}
+
+fn createTestSessionDir(
+    allocator: std.mem.Allocator,
+    sessions_root: []const u8,
+    session_id: []const u8,
+    created_at_unix_ms: i64,
+) ![]u8 {
+    const hash = try session_paths.cwdHashFull(allocator);
+    const session_dir = try std.fs.path.join(allocator, &.{ sessions_root, hash[0..], session_id });
+    errdefer allocator.free(session_dir);
+
+    var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
+    defer io_backend.deinit();
+    try std.Io.Dir.createDirPath(std.Io.Dir.cwd(), io_backend.io(), session_dir);
+
+    const meta_path = try std.fs.path.join(allocator, &.{ session_dir, "meta.json" });
+    defer allocator.free(meta_path);
+    try session_events.writeMeta(allocator, meta_path, .{
+        .session_id = session_id,
+        .workspace_realpath = sessions_root,
+        .created_at_unix_ms = created_at_unix_ms,
+        .parent_id = null,
+        .policy_hash = &@as([64:0]u8, @splat('a')),
+        .protocol_hash = &@as([64:0]u8, @splat('b')),
+    });
+    return session_dir;
+}
+
+test "ledger stats aggregates exact compiler_authored share and per-code veto histogram in text and JSON" {
+    var tmp = try initTmp(testing.allocator);
+    defer tmp.cleanup(testing.allocator);
+
+    var env_override = try EnvOverride.set(testing.allocator, "ZTTP_SESSIONS_DIR", tmp.abs_path);
+    defer env_override.restore(testing.allocator);
+
+    const dir_a = try createTestSessionDir(testing.allocator, tmp.abs_path, "sess-a", 10);
+    defer testing.allocator.free(dir_a);
+    const events_a = try std.fs.path.join(testing.allocator, &.{ dir_a, "events.jsonl" });
+    defer testing.allocator.free(events_a);
+    const outcomes_a = [_]session_events.VetoCodeEntry{
+        session_events.VetoCodeEntry.init("ZTS303", .{ .compiler_repaired = 2, .model_retry = 1 }),
+        session_events.VetoCodeEntry.init("ZTS604", .{ .salvaged = 1 }),
+    };
+    try session_events.appendEvent(testing.allocator, events_a, .{ .session_summary = .{
+        .turn_count = 3,
+        .total_roundtrips = 4,
+        .verified_change_set_count = 3,
+        .reached_proof = true,
+        .round_trips_to_first_green = 2,
+        .proven_properties = 12,
+        .tracked_properties = 16,
+        .compiler_authored_apply_count = 2,
+        .veto_outcomes = &outcomes_a,
+    } });
+
+    const dir_b = try createTestSessionDir(testing.allocator, tmp.abs_path, "sess-b", 20);
+    defer testing.allocator.free(dir_b);
+    const events_b = try std.fs.path.join(testing.allocator, &.{ dir_b, "events.jsonl" });
+    defer testing.allocator.free(events_b);
+    const outcomes_b = [_]session_events.VetoCodeEntry{
+        session_events.VetoCodeEntry.init("ZTS001", .{ .model_retry = 1, .exhausted = 1 }),
+        session_events.VetoCodeEntry.init("ZTS604", .{ .salvaged = 2 }),
+    };
+    try session_events.appendEvent(testing.allocator, events_b, .{ .session_summary = .{
+        .turn_count = 2,
+        .total_roundtrips = 3,
+        .verified_change_set_count = 1,
+        .reached_proof = true,
+        .round_trips_to_first_green = 4,
+        .proven_properties = 16,
+        .tracked_properties = 16,
+        .compiler_authored_apply_count = 0,
+        .veto_outcomes = &outcomes_b,
+    } });
+
+    var report = try collectWorkspaceStats(testing.allocator);
+    defer report.deinit(testing.allocator);
+
+    try testing.expectEqual(@as(usize, 2), report.session_count);
+    try testing.expectEqual(@as(usize, 2), report.proof_sessions);
+    try testing.expectEqual(@as(u64, 4), report.verified_change_set_count);
+    try testing.expectEqual(@as(u64, 2), report.compiler_authored_apply_count);
+    try testing.expectEqual(@as(f64, 0.5), report.compilerAuthoredShare() orelse return error.TestUnexpectedResult);
+    try testing.expectEqual(@as(usize, 3), report.veto_outcomes.len);
+    // Ordered by descending total (ZTS303=3, ZTS604=3 -> tie broken ascending; then ZTS001=2).
+    try testing.expectEqualStrings("ZTS303", report.veto_outcomes[0].code);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[0].counts.salvaged);
+    try testing.expectEqual(@as(u32, 2), report.veto_outcomes[0].counts.compiler_repaired);
+    try testing.expectEqual(@as(u32, 1), report.veto_outcomes[0].counts.model_retry);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[0].counts.exhausted);
+    try testing.expectEqualStrings("ZTS604", report.veto_outcomes[1].code);
+    try testing.expectEqual(@as(u32, 3), report.veto_outcomes[1].counts.salvaged);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[1].counts.compiler_repaired);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[1].counts.model_retry);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[1].counts.exhausted);
+    try testing.expectEqualStrings("ZTS001", report.veto_outcomes[2].code);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[2].counts.salvaged);
+    try testing.expectEqual(@as(u32, 0), report.veto_outcomes[2].counts.compiler_repaired);
+    try testing.expectEqual(@as(u32, 1), report.veto_outcomes[2].counts.model_retry);
+    try testing.expectEqual(@as(u32, 1), report.veto_outcomes[2].counts.exhausted);
+
+    const text = try renderStatsText(testing.allocator, report);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings(
+        \\ledger stats for this workspace (2 sessions with a summary)
+        \\  expert success rate:         100%  (2/2 reached a verified proof)
+        \\  round-trips to first green:  median 3.0  (over 2 proof sessions)
+        \\  proven-path ratio:           median 0.875  (over 2 proof sessions)
+        \\  compiler-authored applies:   50.0%  (2/4 verified edits)
+        \\  veto outcomes by code:
+        \\    ZTS303  salvaged=0 compiler_repaired=2 model_retry=1 exhausted=0
+        \\    ZTS604  salvaged=3 compiler_repaired=0 model_retry=0 exhausted=0
+        \\    ZTS001  salvaged=0 compiler_repaired=0 model_retry=1 exhausted=1
+        \\
+    , text);
+
+    const json = try renderStatsJson(testing.allocator, report);
+    defer testing.allocator.free(json);
+    try testing.expectEqualStrings(
+        "{\"sessions\":2,\"proof_sessions\":2,\"expert_success_rate_pct\":100," ++
+            "\"median_round_trips_to_first_green\":3.0,\"median_proven_path_ratio\":0.875," ++
+            "\"verified_change_set_count\":4,\"compiler_authored_apply_count\":2,\"compiler_authored_share\":0.500," ++
+            "\"veto_outcomes\":{" ++
+            "\"ZTS303\":{\"salvaged\":0,\"compiler_repaired\":2,\"model_retry\":1,\"exhausted\":0}," ++
+            "\"ZTS604\":{\"salvaged\":3,\"compiler_repaired\":0,\"model_retry\":0,\"exhausted\":0}," ++
+            "\"ZTS001\":{\"salvaged\":0,\"compiler_repaired\":0,\"model_retry\":1,\"exhausted\":1}" ++
+            "}}\n",
+        json,
+    );
+}
+
+test "legacy v4 ZTE4 journal without optional telemetry keys parses cleanly under D-017" {
+    var tmp = try initTmp(testing.allocator);
+    defer tmp.cleanup(testing.allocator);
+
+    var env_override = try EnvOverride.set(testing.allocator, "ZTTP_SESSIONS_DIR", tmp.abs_path);
+    defer env_override.restore(testing.allocator);
+
+    const dir_legacy = try createTestSessionDir(testing.allocator, tmp.abs_path, "sess-legacy-v4", 10);
+    defer testing.allocator.free(dir_legacy);
+    const events_legacy = try std.fs.path.join(testing.allocator, &.{ dir_legacy, "events.jsonl" });
+    defer testing.allocator.free(events_legacy);
+
+    // Raw legacy v4 ZTE4 frame omitting `veto_outcomes`, `compiler_authored_apply_count`,
+    // and `verified_change_set_count`.
+    const legacy_payload =
+        "{\"v\":4,\"k\":\"session_summary\",\"d\":{" ++
+        "\"turn_count\":1,\"total_roundtrips\":2,\"reached_proof\":true," ++
+        "\"round_trips_to_first_green\":2,\"proven_properties\":8,\"tracked_properties\":10," ++
+        "\"final_outcome\":\"approved\"}}";
+    try writeRawZte4Frame(testing.allocator, events_legacy, legacy_payload);
+
+    var decoded = try session_events.decodeEnvelope(testing.allocator, legacy_payload, .journal);
+    defer decoded.deinit();
+
+    var stat = (try readLastSessionSummary(testing.allocator, events_legacy)) orelse
+        return error.TestUnexpectedResult;
+    defer stat.deinit(testing.allocator);
+    try testing.expect(stat.reached_proof);
+    try testing.expectEqual(@as(u32, 2), stat.round_trips_to_first_green);
+    try testing.expectEqual(@as(u32, 8), stat.proven);
+    try testing.expectEqual(@as(u32, 10), stat.tracked);
+    try testing.expectEqual(@as(u32, 0), stat.verified_change_set_count);
+    try testing.expectEqual(@as(u32, 0), stat.compiler_authored_apply_count);
+    try testing.expectEqual(@as(usize, 0), stat.veto_outcomes.len);
+
+    var report = try collectWorkspaceStats(testing.allocator);
+    defer report.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 1), report.session_count);
+    try testing.expectEqual(@as(usize, 1), report.proof_sessions);
+    try testing.expectEqual(@as(u64, 0), report.verified_change_set_count);
+    try testing.expectEqual(@as(u64, 0), report.compiler_authored_apply_count);
+    try testing.expectEqual(@as(?f64, null), report.compilerAuthoredShare());
+    try testing.expectEqual(@as(usize, 0), report.veto_outcomes.len);
+
+    const text = try renderStatsText(testing.allocator, report);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings(
+        \\ledger stats for this workspace (1 session with a summary)
+        \\  expert success rate:         100%  (1/1 reached a verified proof)
+        \\  round-trips to first green:  median 2.0  (over 1 proof session)
+        \\  proven-path ratio:           median 0.800  (over 1 proof session)
+        \\  compiler-authored applies:   n/a  (0/0 verified edits)
+        \\  veto outcomes by code:       none recorded
+        \\
+    , text);
+
+    const json = try renderStatsJson(testing.allocator, report);
+    defer testing.allocator.free(json);
+    try testing.expectEqualStrings(
+        "{\"sessions\":1,\"proof_sessions\":1,\"expert_success_rate_pct\":100," ++
+            "\"median_round_trips_to_first_green\":2.0,\"median_proven_path_ratio\":0.800," ++
+            "\"verified_change_set_count\":0,\"compiler_authored_apply_count\":0,\"compiler_authored_share\":null," ++
+            "\"veto_outcomes\":{}}\n",
+        json,
+    );
+}
+
+fn readSummaryThenFree(allocator: std.mem.Allocator, events_path: []const u8) !void {
+    if (try readLastSessionSummary(allocator, events_path)) |summary_stat| {
+        var owned = summary_stat;
+        owned.deinit(allocator);
+    }
+}
+
+test "readLastSessionSummary frees all allocations on OOM when veto_outcomes is present" {
+    var tmp = try initTmp(testing.allocator);
+    defer tmp.cleanup(testing.allocator);
+    const events_path = try tmp.childPath(testing.allocator, "events.jsonl");
+    defer testing.allocator.free(events_path);
+
+    const outcomes = [_]session_events.VetoCodeEntry{
+        session_events.VetoCodeEntry.init("ZTS303", .{ .compiler_repaired = 1 }),
+        session_events.VetoCodeEntry.init("ZTS604", .{ .salvaged = 2 }),
+    };
+    try session_events.appendEvent(testing.allocator, events_path, .{ .session_summary = .{
+        .reached_proof = true,
+        .verified_change_set_count = 2,
+        .compiler_authored_apply_count = 1,
+        .veto_outcomes = &outcomes,
+    } });
+    try testing.checkAllAllocationFailures(testing.allocator, readSummaryThenFree, .{events_path});
 }

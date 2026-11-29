@@ -71,6 +71,119 @@ pub const TurnEnd = struct {
     reason: TurnEndReason,
 };
 
+pub const VetoOutcomeKind = enum {
+    salvaged,
+    compiler_repaired,
+    model_retry,
+    exhausted,
+};
+
+pub const VetoCodeCounts = struct {
+    salvaged: u32 = 0,
+    compiler_repaired: u32 = 0,
+    model_retry: u32 = 0,
+    exhausted: u32 = 0,
+
+    pub fn inc(self: *VetoCodeCounts, kind: VetoOutcomeKind) void {
+        switch (kind) {
+            .salvaged => self.salvaged +|= 1,
+            .compiler_repaired => self.compiler_repaired +|= 1,
+            .model_retry => self.model_retry +|= 1,
+            .exhausted => self.exhausted +|= 1,
+        }
+    }
+
+    pub fn add(self: *VetoCodeCounts, other: VetoCodeCounts) void {
+        self.salvaged +|= other.salvaged;
+        self.compiler_repaired +|= other.compiler_repaired;
+        self.model_retry +|= other.model_retry;
+        self.exhausted +|= other.exhausted;
+    }
+
+    pub fn total(self: VetoCodeCounts) u32 {
+        return self.salvaged +| self.compiler_repaired +| self.model_retry +| self.exhausted;
+    }
+};
+
+pub const max_veto_code_len: usize = 40;
+pub const max_veto_codes_per_turn: usize = 16;
+pub const max_veto_codes_per_session: usize = 64;
+
+pub const VetoCodeEntry = struct {
+    code_buf: [max_veto_code_len]u8 = @splat(0),
+    code_len: u8 = 0,
+    counts: VetoCodeCounts = .{},
+
+    pub fn init(code_str: []const u8, counts: VetoCodeCounts) VetoCodeEntry {
+        var entry: VetoCodeEntry = .{ .counts = counts };
+        const n = @min(code_str.len, max_veto_code_len);
+        @memcpy(entry.code_buf[0..n], code_str[0..n]);
+        entry.code_len = @intCast(n);
+        return entry;
+    }
+
+    pub fn code(self: *const VetoCodeEntry) []const u8 {
+        return self.code_buf[0..self.code_len];
+    }
+};
+
+/// Fixed-capacity value table for per-code veto outcomes. Holding codes inline
+/// keeps `TurnResult`, `SessionMetrics`, and `SessionSummary` allocation-free
+/// value types so callers never need a `deinit` seam.
+pub fn VetoOutcomeTable(comptime capacity: usize) type {
+    return struct {
+        const Self = @This();
+        entries: [capacity]VetoCodeEntry = @splat(.{}),
+        len: usize = 0,
+
+        pub fn slice(self: *const Self) []const VetoCodeEntry {
+            return self.entries[0..self.len];
+        }
+
+        pub fn countsFor(self: *const Self, code_str: []const u8) VetoCodeCounts {
+            for (self.entries[0..self.len]) |*entry| {
+                if (std.mem.eql(u8, entry.code(), code_str)) return entry.counts;
+            }
+            return .{};
+        }
+
+        pub fn record(self: *Self, code_str: []const u8, kind: VetoOutcomeKind) void {
+            if (code_str.len == 0) return;
+            const trimmed = code_str[0..@min(code_str.len, max_veto_code_len)];
+            for (self.entries[0..self.len]) |*entry| {
+                if (std.mem.eql(u8, entry.code(), trimmed)) {
+                    entry.counts.inc(kind);
+                    return;
+                }
+            }
+            if (self.len >= capacity) return;
+            var entry = VetoCodeEntry.init(trimmed, .{});
+            entry.counts.inc(kind);
+            self.entries[self.len] = entry;
+            self.len += 1;
+        }
+
+        pub fn mergeFrom(self: *Self, other: []const VetoCodeEntry) void {
+            for (other) |item| {
+                const code_str = item.code();
+                if (code_str.len == 0 or item.counts.total() == 0) continue;
+                var found = false;
+                for (self.entries[0..self.len]) |*entry| {
+                    if (std.mem.eql(u8, entry.code(), code_str)) {
+                        entry.counts.add(item.counts);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found and self.len < capacity) {
+                    self.entries[self.len] = item;
+                    self.len += 1;
+                }
+            }
+        }
+    };
+}
+
 /// One per expert session, appended at session close. Carries the signals the
 /// release scorecard is staked on (see STRATEGY.md): expert success rate
 /// (`reached_proof` aggregated across sessions), round-trips to first green
@@ -104,6 +217,10 @@ pub const SessionSummary = struct {
     last_workflow_kind: []const u8 = "unknown",
     last_workflow_confidence: []const u8 = "low",
     final_outcome: TurnEndReason = .approved,
+    /// Optional per-code veto-outcome breakdown (`salvaged`, `compiler_repaired`,
+    /// `model_retry`, `exhausted`). Omitted from JSON when empty so legacy v4
+    /// journals remain backwards-compatible under D-017.
+    veto_outcomes: []const VetoCodeEntry = &.{},
 
     /// Fraction of tracked proof guarantees discharged for the final handler.
     /// 0 when nothing was proven this session.
@@ -1017,6 +1134,37 @@ fn writeSessionSummaryPayload(writer: *std.Io.Writer, s: SessionSummary) !void {
     try json_writer.writeString(writer, s.last_workflow_confidence);
     try writer.writeAll(",\"final_outcome\":");
     try json_writer.writeString(writer, @tagName(s.final_outcome));
+    var sorted_indices: [max_veto_codes_per_session]usize = undefined;
+    var emitted_count: usize = 0;
+    for (s.veto_outcomes, 0..) |entry, i| {
+        if (entry.code_len == 0 or entry.counts.total() == 0) continue;
+        if (emitted_count >= sorted_indices.len) break;
+        sorted_indices[emitted_count] = i;
+        emitted_count += 1;
+    }
+    if (emitted_count > 0) {
+        std.mem.sort(usize, sorted_indices[0..emitted_count], s.veto_outcomes, struct {
+            fn lessThan(items: []const VetoCodeEntry, a: usize, b: usize) bool {
+                return std.mem.order(u8, items[a].code(), items[b].code()) == .lt;
+            }
+        }.lessThan);
+        try writer.writeAll(",\"veto_outcomes\":{");
+        for (sorted_indices[0..emitted_count], 0..) |idx, pos| {
+            if (pos > 0) try writer.writeByte(',');
+            const entry = s.veto_outcomes[idx];
+            try json_writer.writeString(writer, entry.code());
+            try writer.print(
+                ":{{\"salvaged\":{d},\"compiler_repaired\":{d},\"model_retry\":{d},\"exhausted\":{d}}}",
+                .{
+                    entry.counts.salvaged,
+                    entry.counts.compiler_repaired,
+                    entry.counts.model_retry,
+                    entry.counts.exhausted,
+                },
+            );
+        }
+        try writer.writeByte('}');
+    }
     try writer.writeByte('}');
 }
 
@@ -1914,4 +2062,41 @@ test "appendEvent serializes session_summary with metrics" {
 test "SessionSummary.provenPathRatio is zero with no tracked properties" {
     const empty: SessionSummary = .{};
     try testing.expectEqual(@as(f32, 0), empty.provenPathRatio());
+}
+
+test "appendEvent serializes optional veto_outcomes sorted by code and omits when empty" {
+    const allocator = testing.allocator;
+    var tmp = try initTmp(allocator);
+    defer tmp.cleanup(allocator);
+
+    const empty_path = try tmp.childPath(allocator, "empty.jsonl");
+    defer allocator.free(empty_path);
+    try appendEvent(allocator, empty_path, .{ .session_summary = .{
+        .turn_count = 1,
+        .final_outcome = .approved,
+    } });
+    const empty_raw = try readWhole(allocator, empty_path);
+    defer allocator.free(empty_raw);
+    try testing.expect(std.mem.find(u8, empty_raw, "\"veto_outcomes\"") == null);
+
+    const filled_path = try tmp.childPath(allocator, "filled.jsonl");
+    defer allocator.free(filled_path);
+    const outcomes = [_]VetoCodeEntry{
+        VetoCodeEntry.init("ZTS604", .{ .salvaged = 2 }),
+        VetoCodeEntry.init("ZTS303", .{ .compiler_repaired = 1, .model_retry = 3, .exhausted = 1 }),
+    };
+    try appendEvent(allocator, filled_path, .{ .session_summary = .{
+        .turn_count = 2,
+        .verified_change_set_count = 2,
+        .compiler_authored_apply_count = 1,
+        .reached_proof = true,
+        .veto_outcomes = &outcomes,
+    } });
+    const filled_raw = try readWhole(allocator, filled_path);
+    defer allocator.free(filled_raw);
+    try testing.expect(std.mem.find(
+        u8,
+        filled_raw,
+        "\"veto_outcomes\":{\"ZTS303\":{\"salvaged\":0,\"compiler_repaired\":1,\"model_retry\":3,\"exhausted\":1},\"ZTS604\":{\"salvaged\":2,\"compiler_repaired\":0,\"model_retry\":0,\"exhausted\":0}}",
+    ) != null);
 }
