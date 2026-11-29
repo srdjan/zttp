@@ -529,3 +529,110 @@ packages/zts/src/type_checker.zig arrayLiteralBindingType catch-block
 packages/zts/src/type_checker.zig recordMatchCoverage catch-block
 packages/zts/src/type_checker.zig recordMatchCoverage catch-block@2
 packages/zts/src/type_checker.zig recordedMatchCoverage catch-block
+
+# --- Expert aggregate veto, proof snapshot, and workspace transaction (packages/pi) ---
+#
+# Each catch in `prove` propagates OutOfMemory and converts every other failure
+# into a `.rejected` result (context discovery, normalization, proof roots,
+# baseline/candidate policy loading, or baseline/candidate analysis). None can
+# return `.accepted`.
+packages/pi/src/aggregate_proof.zig prove catch-block
+packages/pi/src/aggregate_proof.zig prove catch-block@2
+packages/pi/src/aggregate_proof.zig prove catch-block@3
+packages/pi/src/aggregate_proof.zig prove catch-block@4
+packages/pi/src/aggregate_proof.zig prove catch-block@5
+packages/pi/src/aggregate_proof.zig prove catch-block@6
+packages/pi/src/aggregate_proof.zig prove catch-block@7
+
+# On error.ParseError from `markReachableChanges`, the root itself is already in
+# `roots` and any unreached changed files stay marked unreachable so the loop
+# adds them as independent proof roots. Swallowing ParseError therefore only
+# widens the checked root set; every other error propagates and rejects.
+packages/pi/src/aggregate_proof.zig discoverProofRoots catch-switch
+packages/pi/src/aggregate_proof.zig discoverProofRoots catch-switch@2
+
+# When full analysis fails, `collectCheckDiagnostics` propagates OutOfMemory and
+# runs the skip_contract fallback to preserve structured diagnostics. If the
+# fallback fails or emits zero diagnostics, the original `full_error` is
+# returned (rejecting the edit). Otherwise it unconditionally appends an
+# `analysis_incomplete` error diagnostic carrying `@errorName(full_error)` and
+# returns no contract, so any new full-analysis failure rejects the edit.
+packages/pi/src/aggregate_proof.zig collectCheckDiagnostics catch-block
+packages/pi/src/aggregate_proof.zig collectCheckDiagnostics catch-block@2
+
+# `policyParseError` propagates OutOfMemory and returns the non-null error name
+# on any parse failure. Every caller (`prove` and `checkWorkspace`) refuses a
+# non-null result.
+packages/pi/src/aggregate_proof.zig policyParseError catch-block
+
+# `checkWorkspace` maps manifest JSON errors to named errors and propagates
+# every other error; no branch returns a valid config on failure.
+packages/pi/src/aggregate_proof.zig checkWorkspace catch-switch
+
+# Removing a temporary `/tmp/zttp-proof-*` scratch directory in `deinit` or
+# `errdefer` runs only during teardown after proof evaluation or on an error
+# unwind and cannot alter a proof verdict or workspace state.
+packages/pi/src/workspace_snapshot.zig deinit catch-block
+packages/pi/src/workspace_snapshot.zig materialize catch-block
+
+# `createScratchDir` refuses to reuse an existing `/tmp` directory on
+# PathAlreadyExists and retries with a fresh atomic sequence number up to
+# `scratch_attempts`, returning ScratchDirectoryExhausted if all collide. All
+# other errors propagate.
+packages/pi/src/workspace_snapshot.zig createScratchDir catch-switch
+
+# `Snapshot.recheck` propagates OutOfMemory and turns any path-resolution or
+# SQLite-schema read error into ProofReadSetChanged (blocking commit). On the
+# regular-file read, FileNotFound maps to the domain-separated absent digest,
+# which matches only if the entry was captured absent; all other errors propagate.
+packages/pi/src/workspace_snapshot.zig recheck catch-switch
+packages/pi/src/workspace_snapshot.zig recheck catch-switch@2
+packages/pi/src/workspace_snapshot.zig recheck catch-switch@3
+
+# `captureConfiguredInputs` returns on missing `zttp.json` (already recorded as
+# absent by `captureNamedAbsence`), while `captureInput` and
+# `captureAbsentIfMissing` record missing paths as `.absent` entries in the read
+# set so creating them later fails `recheck`. Every other stat error propagates.
+packages/pi/src/workspace_snapshot.zig captureConfiguredInputs catch-switch
+packages/pi/src/workspace_snapshot.zig captureInput catch-switch
+packages/pi/src/workspace_snapshot.zig captureAbsentIfMissing catch-switch
+
+# `defer` and `errdefer` cleanup of stage files beside targets runs only after
+# targets are renamed or while unwinding a failed commit (which sets
+# `needs_recovery = true`, forcing `removeStageFiles` on reacquire).
+packages/pi/src/change_transaction.zig commitLocked catch-block
+packages/pi/src/change_transaction.zig stageCandidates catch-block
+
+# When `.zttp/change-sets` does not exist (FileNotFound), there are zero
+# transactions to inspect or recover. Every other directory open error propagates.
+packages/pi/src/change_transaction.zig pendingReceiptsLocked catch-switch
+packages/pi/src/change_transaction.zig recoverAllLockedWithOptions catch-switch
+
+# In `recoverOne`, FileNotFound on `manifest.json` or its images finishes
+# deleting the transaction directory only when the phase is `.aborted` or
+# `.prepared` (no `applying` or `committed` marker — resuming an interrupted
+# delete after no target was written). For `.applying`/`.committed` or any
+# non-FileNotFound error (including corruption or OOM), the error propagates.
+packages/pi/src/change_transaction.zig recoverOne catch-block
+packages/pi/src/change_transaction.zig recoverOne catch-block@2
+
+# These catches convert every non-OOM parse or canonicalization error into a
+# hard transaction error (`InvalidChangeSetReceipt`, `NonCanonicalTransactionTarget`,
+# or `CorruptTransactionJournal`) and propagate OutOfMemory and other errors.
+packages/pi/src/change_transaction.zig writeProvidedReceipt catch-switch
+packages/pi/src/change_transaction.zig requireCanonicalTargets catch-switch
+packages/pi/src/change_transaction.zig validateReceipt catch-switch
+
+# `markerPresent`, `deleteFileIfPresent`, `readStateDigest`, and `pathExists`
+# handle only FileNotFound (and NotDir on stat) as exact absence and propagate
+# every other I/O error. Absent targets hash to the domain-separated absent
+# digest, which never matches a present candidate digest.
+packages/pi/src/change_transaction.zig markerPresent catch-switch
+packages/pi/src/change_transaction.zig deleteFileIfPresent catch-switch
+packages/pi/src/change_transaction.zig readStateDigest catch-switch
+packages/pi/src/change_transaction.zig readStateDigest catch-switch@2
+packages/pi/src/change_transaction.zig pathExists catch-switch
+
+# `parseDigest` returns null on invalid hex, and every caller immediately maps
+# null to `error.CorruptTransactionJournal`.
+packages/pi/src/change_transaction.zig parseDigest catch-return

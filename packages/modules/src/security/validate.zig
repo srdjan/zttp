@@ -840,13 +840,23 @@ pub fn coerceValue(handle: *sdk.ModuleHandle, schema: *const CompiledSchema, val
         .object_type => {
             if (sdk.isObject(val) and !sdk.isArray(val)) {
                 if (schema.properties) |props| {
+                    var copy: ?sdk.JSValue = null;
                     var it = props.iterator();
                     while (it.next()) |entry| {
-                        if (sdk.objectGet(handle, val, entry.key_ptr.*)) |prop_val| {
+                        const key = entry.key_ptr.*;
+                        if (sdk.objectGet(handle, val, key)) |prop_val| {
                             const coerced = try coerceValue(handle, entry.value_ptr.*, prop_val);
-                            try sdk.objectSet(handle, val, entry.key_ptr.*, coerced);
+                            if (coerced.raw != prop_val.raw) {
+                                const target = copy orelse blk: {
+                                    const cloned = try shallowCloneObject(handle, val);
+                                    copy = cloned;
+                                    break :blk cloned;
+                                };
+                                try sdk.objectSet(handle, target, key, coerced);
+                            }
                         }
                     }
+                    if (copy) |cloned| return cloned;
                 }
             }
         },
@@ -854,18 +864,53 @@ pub fn coerceValue(handle: *sdk.ModuleHandle, schema: *const CompiledSchema, val
             if (sdk.isArray(val) and schema.items != null) {
                 const item_schema = schema.items.?;
                 const len = sdk.arrayLength(val) orelse return val;
+                var copy: ?sdk.JSValue = null;
                 var i: u32 = 0;
                 while (i < len) : (i += 1) {
                     if (sdk.arrayGet(handle, val, i)) |elem| {
-                        try sdk.arraySet(handle, val, i, try coerceValue(handle, item_schema, elem));
+                        const coerced = try coerceValue(handle, item_schema, elem);
+                        if (coerced.raw != elem.raw) {
+                            const target = copy orelse blk: {
+                                const cloned = try shallowCloneArray(handle, val, len);
+                                copy = cloned;
+                                break :blk cloned;
+                            };
+                            try sdk.arraySet(handle, target, i, coerced);
+                        }
                     }
                 }
+                if (copy) |cloned| return cloned;
             }
         },
         else => {},
     }
 
     return val;
+}
+
+fn shallowCloneObject(handle: *sdk.ModuleHandle, val: sdk.JSValue) !sdk.JSValue {
+    const out = try sdk.createObject(handle);
+    const keys = try sdk.objectKeys(handle, val);
+    const len = sdk.arrayLength(keys) orelse return error.RuntimeFailure;
+    var i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const key_val = sdk.arrayGet(handle, keys, i) orelse continue;
+        const key = sdk.extractString(key_val) orelse continue;
+        const prop = sdk.objectGet(handle, val, key) orelse sdk.JSValue.undefined_val;
+        try sdk.objectSet(handle, out, key, prop);
+    }
+    return out;
+}
+
+fn shallowCloneArray(handle: *sdk.ModuleHandle, val: sdk.JSValue, len: u32) !sdk.JSValue {
+    const out = try sdk.createArray(handle);
+    var i: u32 = 0;
+    while (i < len) : (i += 1) {
+        if (sdk.arrayGet(handle, val, i)) |elem| {
+            try sdk.arraySet(handle, out, i, elem);
+        }
+    }
+    return out;
 }
 
 fn parseNumberString(str: []const u8) sdk.JSValue {

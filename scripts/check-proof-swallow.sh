@@ -87,6 +87,9 @@ proof_files=(
   packages/tools/src/precompile_check_run.zig
   packages/tools/src/precompile_contract.zig
   packages/tools/src/precompile_imports.zig
+  packages/pi/src/aggregate_proof.zig
+  packages/pi/src/workspace_snapshot.zig
+  packages/pi/src/change_transaction.zig
 )
 
 fail() {

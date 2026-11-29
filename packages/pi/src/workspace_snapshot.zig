@@ -292,6 +292,10 @@ fn collectInputs(
             .sym_link => {
                 if (isProofInput(entry.name)) return error.SymlinkProofInputUnsupported;
             },
+            // exhaustive: special entries (devices, pipes, sockets, whiteouts, doors,
+            // event ports, unknown) are neither source files nor directories; omitted
+            // entries stay absent from materialized trees, and targeted or configured
+            // paths are checked separately via statFile.
             else => {},
         }
     }
@@ -824,29 +828,29 @@ test "scratch directory creation never reuses an existing directory" {
     try testing.expect(!std.mem.eql(u8, taken, name));
 }
 
-const SwapWorker = struct {
-    dir: std.Io.Dir,
-    stop: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    failed: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-
-    fn run(self: *SwapWorker) void {
-        const contents = [_][]const u8{ "edit", "old" };
-        var index: usize = 0;
-        while (!self.stop.load(.acquire)) {
-            self.dir.writeFile(testing.io, .{ .sub_path = "src/.a.swap", .data = contents[index] }) catch {
-                self.failed.store(true, .release);
-                return;
-            };
-            self.dir.rename("src/.a.swap", self.dir, "src/a.ts", testing.io) catch {
-                self.failed.store(true, .release);
-                return;
-            };
-            index = 1 - index;
-        }
-    }
-};
-
 test "a captured target always matches its prepared baseline while the target changes underneath" {
+    const SwapWorker = struct {
+        dir: std.Io.Dir,
+        stop: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        failed: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+
+        fn run(self: *@This()) void {
+            const contents = [_][]const u8{ "edit", "old" };
+            var index: usize = 0;
+            while (!self.stop.load(.acquire)) {
+                self.dir.writeFile(testing.io, .{ .sub_path = "src/.a.swap", .data = contents[index] }) catch {
+                    self.failed.store(true, .release);
+                    return;
+                };
+                self.dir.rename("src/.a.swap", self.dir, "src/a.ts", testing.io) catch {
+                    self.failed.store(true, .release);
+                    return;
+                };
+                index = 1 - index;
+            }
+        }
+    };
+
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.createDirPath(testing.io, "src");

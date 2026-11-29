@@ -97,43 +97,7 @@ fn decodeQueryImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.
     if (args.len < 2) return sdk.resultErr(handle, "missing arguments");
     const name = sdk.extractString(args[0]) orelse return sdk.resultErr(handle, "name must be a string");
     if (!sdk.isObject(args[1])) return sdk.resultErr(handle, "query must be an object");
-    const query_copy = cloneValueForDecode(handle, args[1], 0) catch
-        return sdk.resultErr(handle, "failed to copy query");
-    return validate.decodeObject(handle, name, query_copy, true);
-}
-
-const MAX_DECODE_CLONE_DEPTH = 32;
-
-fn cloneValueForDecode(handle: *sdk.ModuleHandle, val: sdk.JSValue, depth: u32) !sdk.JSValue {
-    if (depth > MAX_DECODE_CLONE_DEPTH) return error.DecodeInputTooDeep;
-
-    if (sdk.isArray(val)) {
-        const out = try sdk.createArray(handle);
-        const len = sdk.arrayLength(val) orelse return error.InvalidArray;
-        var i: u32 = 0;
-        while (i < len) : (i += 1) {
-            if (sdk.arrayGet(handle, val, i)) |elem| {
-                try sdk.arraySet(handle, out, i, try cloneValueForDecode(handle, elem, depth + 1));
-            }
-        }
-        return out;
-    }
-
-    if (sdk.isObject(val)) {
-        const out = try sdk.createObject(handle);
-        const keys = try sdk.objectKeys(handle, val);
-        const len = sdk.arrayLength(keys) orelse return error.InvalidObjectKeys;
-        var i: u32 = 0;
-        while (i < len) : (i += 1) {
-            const key_val = sdk.arrayGet(handle, keys, i) orelse continue;
-            const key = sdk.extractString(key_val) orelse continue;
-            const prop = sdk.objectGet(handle, val, key) orelse sdk.JSValue.undefined_val;
-            try sdk.objectSet(handle, out, key, try cloneValueForDecode(handle, prop, depth + 1));
-        }
-        return out;
-    }
-
-    return val;
+    return validate.decodeObject(handle, name, args[1], true);
 }
 
 fn parseFormObject(handle: *sdk.ModuleHandle, raw: []const u8) !sdk.JSValue {
@@ -400,14 +364,6 @@ test "decodeFormComponent decodes plus and percent escapes" {
     const decoded = try decodeFormComponent(allocator, "display+name=zig%20ttp");
     defer allocator.free(decoded);
     try std.testing.expectEqualStrings("display name=zig ttp", decoded);
-}
-
-test "cloneValueForDecode rejects excessive nesting before touching SDK object APIs" {
-    const fake_handle: *sdk.ModuleHandle = @ptrFromInt(8);
-    try std.testing.expectError(
-        error.DecodeInputTooDeep,
-        cloneValueForDecode(fake_handle, sdk.JSValue.undefined_val, MAX_DECODE_CLONE_DEPTH + 1),
-    );
 }
 
 test "parseBoundary extracts unquoted boundary" {

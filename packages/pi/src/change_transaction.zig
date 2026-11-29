@@ -280,12 +280,14 @@ fn commitLocked(
     for (prepared.changes, stages, 0..) |change, stage, index| {
         switch (options.fault) {
             .before_rename => |fault_index| if (fault_index == index) return error.RenameFailure,
+            // exhaustive: other FaultPoint variants trigger at their own checkpoints (or .none injects no fault).
             else => {},
         }
         try renameAndSync(io, allocator, stage, change.resolved_path);
         try writeProgressMarker(io, allocator, transaction_dir, index);
         switch (options.fault) {
             .after_rename => |fault_index| if (fault_index == index) return error.InjectedTransactionFailure,
+            // exhaustive: other FaultPoint variants trigger at their own checkpoints (or .none injects no fault).
             else => {},
         }
     }
@@ -697,6 +699,7 @@ fn executeRecoveryPlan(
                         switch (options.fault) {
                             .after_source_write => |fault_index| if (fault_index == index)
                                 return error.InjectedTransactionFailure,
+                            // exhaustive: other RecoveryFaultPoint variants trigger at their own checkpoints (or .none injects no fault).
                             else => {},
                         }
                     },
@@ -725,12 +728,14 @@ fn durableRecoveryWrite(
     switch (options.fault) {
         .before_source_file_sync => |fault_index| if (fault_index == index)
             return error.SyncFailure,
+        // exhaustive: other RecoveryFaultPoint variants trigger at their own checkpoints (or .none injects no fault).
         else => {},
     }
     try syncFile(allocator, path);
     switch (options.fault) {
         .before_source_directory_sync => |fault_index| if (fault_index == index)
             return error.DirectorySyncFailure,
+        // exhaustive: other RecoveryFaultPoint variants trigger at their own checkpoints (or .none injects no fault).
         else => {},
     }
     try syncDirectory(io, parent);
@@ -782,6 +787,7 @@ fn writeImages(
         switch (fault) {
             .before_image_write => |fault_index| if (fault_index == index)
                 return error.InjectedTransactionFailure,
+            // exhaustive: other FaultPoint variants trigger at their own checkpoints (or .none injects no fault).
             else => {},
         }
         if (change.baseline.bytes()) |before| {
@@ -937,6 +943,7 @@ fn stageCandidates(
         switch (fault) {
             .before_stage_write => |fault_index| if (fault_index == index)
                 return error.InjectedTransactionFailure,
+            // exhaustive: other FaultPoint variants trigger at their own checkpoints (or .none injects no fault).
             else => {},
         }
         try durableWrite(io, allocator, stage, change.candidate);
