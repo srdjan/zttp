@@ -323,12 +323,13 @@ non-zero):
 ```bash
 zttp ledger export --session <id> --out <path>
 zttp ledger replay --input <path> --onto <git-ref>
-zttp ledger stats
+zttp ledger stats [--json]
 ```
 
 `stats` aggregates every session summary for the current workspace into the
 staked metrics: expert success rate, median round-trips to a first green proof,
-and median proven-path ratio.
+median proven-path ratio, compiler-authored apply share, and per-code veto
+outcomes (`salvaged`, `compiler_repaired`, `model_retry`, `exhausted`).
 
 ## Tool Contract Gate
 

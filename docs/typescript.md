@@ -486,7 +486,7 @@ Use `String(n)` to convert a number. Use `s.charAt(i)` or `s.slice(i, i + 1)` to
 
 A call of a member on a value of type `unknown` gets ZTS201: "a member read on an unknown value; narrow it first". A read of a member on `unknown` passes and has no type. Narrow the value with `typeof` or `isDict` first.
 
-A call of a member on a value with no type gets ZTS201 too: "a member call on a value with no known type; give it a type or narrow it first". A member read on `unknown` and a reduce accumulator whose callback return does not fit the seed have no type. `range(n)` has no array members, so `range(n).map(f)` is refused: write `for (const i of range(n))`. Four receivers are left alone: a builtin namespace such as `Math`, a read that gets ZTS309, a parameter of a function that ZTS601 refuses, and an array literal when every array has the member.
+A call of a member on a value with no type gets ZTS201 too: "a member call on a value with no known type; give it a type or narrow it first". A member read on `unknown` has no type. `range(n)` has no array members, so `range(n).map(f)` is refused: write `for (const i of range(n))`. Four receivers are left alone: a builtin namespace such as `Math`, a read that gets ZTS309, a parameter of a function that ZTS601 refuses, and an array literal when every array has the member.
 
 In a union, a member that one union member does not hold adds `undefined` to the read type. So `x.age` with `x: P | string` is `number | undefined`, and `x[0]` with `x: string | string[]` is `string | undefined`. An unchecked read on such a value gets ZTS309. A call through such a member gets ZTS201: narrow the union first.
 
@@ -497,6 +497,8 @@ A write into a record field, an array element, or a tuple element must fit the t
 A tuple type names its length. So `push` and a write to `length` on a tuple get ZTS200. Annotate the binding as an array, such as `string[]`, when the length must change.
 
 A `const` or `let` with no annotation widens the literal types of the slot when its initializer is an object or array literal, or a name bound to one. So `const o = { n: 0 }; o.n = 1;` is accepted. A write through any other binding keeps the declared type. `alias.kind = "c"` with `const alias = s` and `s: { kind: "a" | "b" }` gets ZTS200. A write of a value with no type passes, and a fresh array literal such as `[1, 2].pop()` is not checked.
+
+Mutable arrays (`T[]`), mutable record fields, and mutable tuples (`tuple -> tuple` and `tuple -> array`) are invariant so a wider alias cannot write a value that violates a narrower binding's type (ZTS200). `readonly` arrays, `readonly` record fields, `readonly` tuples, and immutable `Result` records remain covariant. Fresh container literals (`{ ... }`, `[...]`, and ternaries over them) widen contextually at `const`/`let`, `return`, assignment, and call positions without creating an unsound alias.
 
 ### Response Init
 
@@ -525,13 +527,14 @@ A `Dict<K, V>` is immutable, and a key that it does not hold reads `undefined`. 
 | Call | Type |
 |---|---|
 | `dictEmpty()` | `Dict<never, never>` |
+| `dictFromEntries(entries)` | `Result<Dict<K, V>, unknown>` for typed pair lists (`Dict<never, never>` for `[]`, `Dict<unknown, unknown>` otherwise) |
 | `dictSet(d, k, v)` | `Dict<K \| k, V \| v>`, with the widened types of `k` and `v` |
 | `dictGet(d, k)` | `V \| undefined` |
 | `dictHas(d, k)` | `boolean` |
 | `dictRemove(d, k)`, `dictFilter(d, f)` | `Dict<K, V>` |
 | `dictEntries(d)` | `[K, V][]` |
 | `dictMapValues(d, f)` | `Dict<K, R>`, where `R` is the return type of `f` |
-| `dictFold(d, f, init)` | the widened type of `init` when `f` returns that type, else `unknown` |
+| `dictFold(d, f, init)` | the widened type of `init` when `f` returns that type; reports ZTS200 when `f` returns another type and binds the accumulator to `seed \| returned` |
 
 `Dict<never, never>` holds no entry, so it is assignable to every Dict type. A Dict is also assignable to a Dict whose key type is `unknown` when its values fit. For every other key type, the key types must be equal. An unannotated `let d = dictEmpty();` widens to `Dict<unknown, unknown>`. Annotate it instead: `let d: Dict<string, number> = dictEmpty();`. An annotation cannot name the key type `unknown`: ZTS209 refuses a key type that is not assignable to `string | number`, as spec 6.2 requires.
 

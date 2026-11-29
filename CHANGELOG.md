@@ -14,8 +14,42 @@ For releases prior to v0.16 see git tags and
 
 ## [Unreleased]
 
+### Added
+
+- **Ledger symbiosis telemetry and repair provenance (`packages/pi/src/ledger.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/session/events.zig`):**
+  `zttp ledger stats` now reports compiler-authored apply counts/share and a
+  per-code veto-outcome breakdown (`salvaged`, `compiler_repaired`,
+  `model_retry`, `exhausted`) read from optional `session_summary` fields
+  (legacy `v4` journals without those fields remain readable under `D-017`).
+  Compiler-repaired `receipt.json` files now record `repair_plan_ids` via
+  `change_set_receipt.buildWithProvenance`.
+- **Verify build-age limit (`packages/runtime/src/verify_cli.zig`, `packages/runtime/src/dev_cli.zig`):**
+  `zttp verify <url>` now supports `--max-build-age <duration>` (plain seconds
+  or `s`/`m`/`h`/`d` suffix) against attestation `signedAt`, exiting `6` on
+  stale, missing, or future timestamps, backed by an automated loopback HTTP
+  test suite covering exit codes `0` through `6`.
+
 ### Changed
 
+- **Project-wide `requiredProperties` enforcement (`packages/tools/src/project_config.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig`, `packages/runtime/src/deploy_command.zig`):**
+  `zttp check`, `zttp build`, and `zttp deploy` now enforce `requiredProperties`
+  in `zttp.json` alongside `zttp expert` (`D-021`, superseding `D-020`).
+- **Single-module `>64` `Result` certificate refusal (`packages/runtime/src/proof_certificate.zig`, `packages/runtime/src/build_command.zig`):**
+  `zttp build` and `zttp deploy` now refuse single-module handlers whose Result
+  events are unclassified (`>64` bindings) or unproved rather than emitting a
+  passing `.tested` certificate edge under `policy.production`.
+- **Container invariance, untyped producers, and `if (r.ok)` narrowing (`packages/zts/src/type_checker.zig`, `packages/zts/src/type_pool.zig`):**
+  mutable arrays, mutable record fields, and mutable tuples (`tuple -> tuple`
+  and `tuple -> array`) are now invariant while fresh container literals widen
+  contextually at declaration, return, assignment, and call positions (keeping
+  `readonly` covariance). `dictFromEntries`, `mapError`/`orElse` callbacks, and
+  `dictFold` accumulators are now typed, and `if (r.ok)` / `if (!r.ok)` narrow
+  named union and record aliases.
+- **Proof-swallow and virtual-module immutability gates (`scripts/check-proof-swallow.sh`, `packages/modules/src/security/validate.zig`, `packages/zts/src/builtin_modules.zig`):**
+  `scripts/check-proof-swallow.sh` now audits `packages/pi/src/{aggregate_proof,workspace_snapshot,change_transaction}.zig`.
+  `validate.coerceValue` uses copy-on-write instead of mutating JS containers in
+  place, and a behavioral census verifies zero JS argument mutation across all
+  builtin module exports.
 - **SQLite journal mode (`packages/zts/src/module_binding/capabilities.zig`):**
   the runtime opens a `--sqlite` database in WAL mode, and keeps the default
   journal when the file, the directory, or a lock prevents the change. On

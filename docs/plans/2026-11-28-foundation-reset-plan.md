@@ -400,7 +400,7 @@ served. Add one `smoke-v1` case.
 F1d docs: replace the `docs/cli.md` sentence "A handler that `zttp check` refuses can still run
 under `zttp serve`." Update the `-e` examples in `docs/cli.md`, `docs/user-guide.md`,
 `docs/internals/api-reference.md` (the embedding API), the serve help text in `runtime_cli.zig`,
-and `scripts/release.sh`. Record D-021 in `docs/decisions.md`: serve refuses what check
+and `scripts/release.sh`. Record D-022 in `docs/decisions.md`: serve refuses what check
 refuses; it supersedes Decision 23 (a) of the 2026-11-15 ts-restrictions enforcement plan; the
 runtime `JSON` object stays until a later engine pruning.
 

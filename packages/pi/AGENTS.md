@@ -19,7 +19,7 @@ The area reaches `zts` through approved module surfaces. `zig build test-module-
 
 ## Decisions that bind here
 
-D-002, D-003
+D-002, D-003, D-021
 
 ## Rule detail
 

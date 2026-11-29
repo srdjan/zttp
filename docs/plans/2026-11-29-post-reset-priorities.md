@@ -1,8 +1,18 @@
 # Post-reset priorities schedule
 
-Status: proposed schedule, 2026-11-29. Base: local `main` at `526bd6e7`.
-No code changes. This document does not authorize implementation; promote each
-selected wave or unit to an approved execution plan before editing source code.
+Status: Wave 1 (`P1` to `P7`, including `P6b`) complete on local `main` on
+2026-11-29 (not pushed); Wave 2 (`P8` to `P11`) and Wave 3 remain proposed and
+unapproved. Base: local `main` at `e2e39b2e`.
+
+Wave 1 commits landed on local `main`:
+- `P1`: `332d955e` (symbiosis telemetry, veto outcomes, `repair_plan_ids`)
+- `P2`: `d7562c13` (single-module `>64` `Result` unclassified/unproved refusal)
+- `P3`: `97ef9fcf` (`check-proof-swallow` on `packages/pi` + copy-on-write `coerceValue` + 89/89 export immutability census)
+- `P4`: `775711f2` (`requiredProperties` in `check`/`build`/`deploy`, `D-021` superseding `D-020`)
+- `P5`: `60a91b1f` (`zttp verify --max-build-age` + loopback HTTP test suite)
+- `P6a`: `aab48537` (`dictFromEntries`, `mapError`/`orElse`, `dictFold` typing)
+- `P7`: `7dd219b7` (`if (r.ok)` narrowing on named union and record aliases)
+- `P6b`: `792a7278` (contextual literal widening + mutable container invariance; 0/13 `D-012` replay divergence)
 
 Derived from the first-principles repository study reviewed with Fable and
 Codex astra and revised across ten owner-approved fresh-eyes critiques. Work
@@ -13,9 +23,11 @@ is excluded from this queue.
 ## Authority and sequencing rules
 
 - **No overlapping plans**: [Foundation reset](2026-11-28-foundation-reset-plan.md)
-  remains the sole active execution plan (`A0` done; `T2` next). Every item
-  below starts after Foundation reset `V2` closes, per
-  [advisor-plans/README.md](../../advisor-plans/README.md).
+  remains the sole active execution plan (`A0` done; `T2` next). Wave 1
+  (`P1` to `P7`, including `P6b`) was authorized out-of-band by the owner on
+  2026-11-29 and landed on local `main` with zero `D-012` divergence and zero
+  `D-005` kernel edits. Wave 2 (`P8` to `P11`) and Wave 3 stay queued behind
+  Foundation reset `V2`, per [advisor-plans/README.md](../../advisor-plans/README.md).
 - **Standing constraints preserved**:
   - `D-004` ([decisions.md](../decisions.md)): interpreter stays the single
     execution path.
@@ -34,10 +46,10 @@ is excluded from this queue.
   measurement of the gap, then moving the expert loop from rejection toward
   construction.
 
-## Wave 1: immediate post-reset (offline, zero D-012, zero D-005)
+## Wave 1: immediate post-reset (offline, zero D-012, zero D-005) — Complete
 
-Run in sequence on local `main` once Foundation reset `V2` finishes. No item in
-Wave 1 edits `packages/proof-checker` or opens a paid DeepSeek recording
+Landed on local `main` on 2026-11-29 (`332d955e` to `792a7278`). No item in
+Wave 1 edited `packages/proof-checker` or opened a paid DeepSeek recording
 window.
 
 | Slot | Item | Scope and rationale | Cost | Depends on | Primary files | Completion check |
@@ -62,7 +74,7 @@ are complete.
 | `P8` | Response custom headers (`D-019`) with header taint flow | Admit `headers` in `Response` init (lifting `ZTS203` refusal), propagate taint/defense analysis through header values, and bump `flow_analyzer_version` from `11` to `12`. | M-L | Wave 1; Decision `D-W2` | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/pi/src/expert_codegen_record.zig` | `Response.json(body, { status: 200, headers: { "cache-control": "no-store" } })` passes `zts check`, secrets in header values fail `ZTS400`, and `zig build test-zts` passes. |
 | `P9` | Contract-card typed-hole frames, contextual `expectedTypeForHole`, and batch `fill_holes` | Sequenced in three sub-units: `P9a` propagates contextual `expectedType` into `expectedTypeForHole` (replacing enclosing `return_type`) and refuses unfilled `hole()` in `aggregate_proof.prove`; `P9b` replaces single-site disk splicing with atomic batch `fill_holes`; `P9c` emits deterministic contract-card / route skeletons in `expert_workflow.zig` with pre-emitted imports and `Result` guards. | L | Wave 1; Foundation reset `F2`; Decision `D-W2` | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig`, `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/tools/zts_expert_holes.zig`, `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` | Non-return holes report exact contextual `expectedType`; unfilled `hole()` is rejected by `aggregate_proof.prove`; batch `fill_holes` fills 2+ interdependent holes atomically; paired contract-scaffold seeds pass with 0 veto retries (`zig build test-zts`, `zig build test-standin`). |
 | `P10` | Materialized-snapshot statement and multi-file repair lane | Wire `applyStatementIntent` (`replace_chained_ternary_with_match`) in `pi_apply_repair_plan.zig`, pass `zttp.json` `requiredProperties` into `loop.zig`'s repair call, and evaluate multi-file repairs against materialized `Snapshot` paths rather than disk. Prioritize candidate repairs using `P1`'s observed per-code veto histogram. | M | `P1`, `P4`, `P8`, `P9`; Decision `D-W2` | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` | Statement-level and materialized multi-file `.compiler_repair` seeds land with 0 model retries while enforcing `requiredProperties` (`zig build test-standin`, `zig build test-expert-app`). |
-| `P11` | Frontend diagnostic catalog reach, post-`F3` corpus expansion, and single `D-012` re-record | Track frontend/type diagnostic reach per-producer against `diagnostic_catalog.zig` (keeping `rule_registry.zig` semantic-only), expand `record_corpus` to cover `ZTS3xx`, `ZTS6xx`, `POLxxx`, and multi-hole tasks, fold in Foundation reset `S3b` opcode/semantics cleanup if `S3a` retired the 8 opcodes (plus `P6b` if deferred from Wave 1), and run the single owner DeepSeek re-record. | L | `P8`, `P9`, `P10`, Foundation reset `F3` and `S3b`; Decision `D-W2` | `packages/zts/src/diagnostic_catalog.zig`, `packages/pi/src/expert_codegen_eval.zig`, `packages/pi/src/expert_codegen_record.zig` | Frontend/type reach reports per-producer without breaking `rule_registry` comptime invariants; expanded replay and `bash scripts/verify.sh` pass cleanly after the single re-record. |
+| `P11` | Frontend diagnostic catalog reach, post-`F3` corpus expansion, and single `D-012` re-record | Track frontend/type diagnostic reach per-producer against `diagnostic_catalog.zig` (keeping `rule_registry.zig` semantic-only), expand `record_corpus` to cover `ZTS3xx`, `ZTS6xx`, `POLxxx`, and multi-hole tasks, fold in Foundation reset `S3b` opcode/semantics cleanup if `S3a` retired the 8 opcodes, and run the single owner DeepSeek re-record. | L | `P8`, `P9`, `P10`, Foundation reset `F3` and `S3b`; Decision `D-W2` | `packages/zts/src/diagnostic_catalog.zig`, `packages/pi/src/expert_codegen_eval.zig`, `packages/pi/src/expert_codegen_record.zig` | Frontend/type reach reports per-producer without breaking `rule_registry` comptime invariants; expanded replay and `bash scripts/verify.sh` pass cleanly after the single re-record. |
 
 ## Wave 3: tracked backlog (unscheduled ahead of Waves 1 and 2)
 
@@ -92,8 +104,8 @@ and 2 or awaiting a separate product/architecture gate:
 
 | ID | Decision | Recommended default | Gates |
 | --- | --- | --- | --- |
-| `D-P4` | Supersede `D-020` so `zttp.json` `requiredProperties` is enforced by `zttp check`, `build`, and `deploy` (not only `zttp expert`). | (a) Enforce project-wide once Foundation reset `S2` lands. | `P4` |
-| `D-W2` | Open the next single batched `D-012` DeepSeek re-record window after Foundation reset `V2` and Wave 1 close. | (a) Batch `P8` (`D-019`), `P9` (`R4`), `P10` (`R5`), `P11` (`R6`), `S3b` cleanup, and `P6b` (if needed) into one recording pass. | Wave 2 (`P8` to `P11`) |
+| `D-P4` | *(Decided 2026-11-29 as `D-021` in `775711f2`)* Supersede `D-020` so `zttp.json` `requiredProperties` is enforced by `zttp check`, `build`, and `deploy`. | Option (a) adopted and implemented in `P4`. | `P4` (done) |
+| `D-W2` | Open the next single batched `D-012` DeepSeek re-record window after Foundation reset `V2` closes. | (a) Batch `P8` (`D-019`), `P9` (`R4`), `P10` (`R5`), `P11` (`R6`), and `S3b` cleanup into one recording pass. | Wave 2 (`P8` to `P11`) |
 | `D-R14` | Disposition of the disconnected `CostMeter` fuse (`unit 9g`). | (a) Delete `CostMeter` and unused `cost_ceilings` plumbing unless unpromoted advisory incident logging is wanted. | Wave 3 (`R14` Unit A) |
 | `D-R13` | Authorize a `D-005` kernel edit to `packages/proof-checker/src/residual.zig` for computed SQL read/write guards. | (a) Keep deferred until a concrete handler workload requires computed SQL templates. | Wave 3 (`R13`) |
 

@@ -27,10 +27,11 @@ TypeScript syntax migration. See [Convergence](convergence.md) for measured
 replay results. The owner runs subsequent recording windows.
 
 Next work: the [foundation reset plan](plans/2026-11-28-foundation-reset-plan.md)
-is the sole active plan (`A0` done, `T2` next). Post-reset prioritized work is
-scheduled in [Post-reset priorities](plans/2026-11-29-post-reset-priorities.md)
-across Wave 1 (offline, zero `D-012`, zero `D-005`) and Wave 2 (the next
-batched `D-012` / `F5` re-record window), queued behind Foundation reset `V2`.
+is the active reset plan (`A0` done, `T2` next). Wave 1 (`P1` to `P7`,
+including `P6b`) of [Post-reset priorities](plans/2026-11-29-post-reset-priorities.md)
+landed on local `main` on 2026-11-29 with zero `D-012` divergence and zero
+`D-005` kernel edits; Wave 2 (`P8` to `P11`, the next batched `D-012` / `F5`
+re-record window) stays queued behind Foundation reset `V2`.
 The
 [callback parameters and Result types plan](plans/2026-11-02-callback-and-result-types-plan.md)
 shipped in v0.27.0. Its unit U3 stopped at its entry check again, and its open
@@ -72,21 +73,23 @@ with the tool-profile recommendation. The recommendation remains at
 
 ## Post-Reset Scheduled Queue
 
-Queued strictly after Foundation reset `V2` closes (no overlapping execution
-plans). Full rationale, file lists, and required owner decisions live in
+Wave 1 (`P1` to `P7`, including `P6b`) landed on local `main` on 2026-11-29.
+Wave 2 (`P8` to `P11`) stays queued strictly after Foundation reset `V2` closes
+(no overlapping execution plans). Full rationale, file lists, and required
+owner decisions live in
 [Post-reset priorities](plans/2026-11-29-post-reset-priorities.md).
 
 ### Wave 1: immediate post-reset (offline, zero D-012, zero D-005)
 
 | Slot | Work | Status | Dependency | Next action | Completion evidence |
 | --- | --- | --- | --- | --- | --- |
-| `P1` | Symbiosis telemetry (`zttp ledger stats`) and repair provenance (`repair_plan_ids`) | Scheduled (Wave 1) | Foundation reset `V2` | Surface persisted `compiler_authored_apply_count` and `verified_change_set_count`, add `D-017`-safe optional veto-outcome counts inside `session_summary`, and wire `change_set_receipt.buildWithProvenance` in `loop.zig` | `zig build test-expert-app` verifies exact `compiler_authored` share, per-code veto histogram, legacy `v4` journal reading, and `repair_plan_ids` in compiler-repaired `receipt.json` |
-| `P2` | Close single-module `>64` `Result` unclassified certificate fallback | Scheduled (Wave 1) | Foundation reset `S2`, `V2` | Refuse `!inputs.evidence.results_classified` (and `proofHasResultEvents && !results_proved`) unconditionally in `proof_certificate.zig` | Failing 65-`Result` single-module probe first; `zttp build` and `zttp deploy` refuse it instead of emitting `.tested`; `zig build test-cli` and `zig build test-proof-ratchet` pass |
-| `P3` | Extend `check-proof-swallow` to `packages/pi` and enforce builtin argument immutability | Scheduled (Wave 1) | Foundation reset `V2` | Add `packages/pi` veto/transaction files to `scripts/check-proof-swallow.sh`, make `validate.coerceValue` copy-on-write, and add a behavioral argument-immutability census over `builtin_modules.all` | `zig build test-proof-swallow`, `zig build test-modules`, and `zig build test-zts` pass with the new scan targets and immutability census |
-| `P4` | Project-wide `requiredProperties` enforcement in `check`, `build`, and `deploy` | Scheduled (Wave 1; decision `D-P4` required) | Foundation reset `S2`, `V2`; owner decision superseding `D-020` | Enforce `zttp.json` `requiredProperties` through the unified `S2` driver across `check`, `build`, and `deploy` | `zig build test-cli` and `zig build test-precompile` verify missing `requiredProperties` is refused and discharged properties are accepted |
-| `P5` | `zttp verify <url>` automated loopback HTTP suite and `--max-build-age` | Scheduled (Wave 1) | Foundation reset `V2` | Add loopback HTTP tests for `verify_cli.run` across exit codes `0`, `2`, `3`, `4`, `5` and digest mismatch, plus `--max-build-age` | `zig build test-cli` exercises `verify_cli.run` over loopback sockets across all exit codes and build-age boundaries |
-| `P6` | Untyped-producer closure (`R3b`) and sequenced container invariance (`R3a`) | Scheduled (Wave 1; `R3a` fallout spike gates Wave 1 vs. Wave 2) | Foundation reset `F1`, `T3`, `S4`, `V2` | Type `dictFromEntries`, `mapError`/`orElse`, and `dictFold`; run a worktree fallout spike for contextual literal widening followed by mutable array, record-field, and tuple invariance | Alias-mutation and untyped-builtin escape probes fail with `ZTS200`; literal widening and `readonly` widening pass (`zig build test-zts`, `zig build test-diagnostic-corpus`, `zig build test-expert-app`) |
-| `P7` | `if (r.ok)` boolean discriminant narrowing on named record and union aliases | Scheduled (Wave 1) | `P6` | Resolve `t_ref` in `extractBooleanDiscriminantGuard` | `zig build test-zts` and `zig build test-expert-app` verify `if (r.ok)` and `if (!r.ok)` narrow named union and record aliases |
+| `P1` | Symbiosis telemetry (`zttp ledger stats`) and repair provenance (`repair_plan_ids`) | Complete, 2026-11-29 (`332d955e`) | None | None | `zig build test-expert-app`, `test-standin`, and `test-cli` pass; `zttp ledger stats` reports `compiler_authored` share and per-code veto histogram, legacy `v4` journals parse, and `receipt.json` carries `repair_plan_ids` |
+| `P2` | Close single-module `>64` `Result` unclassified certificate fallback | Complete, 2026-11-29 (`d7562c13`) | None | None | Failing-first 65-`Result` and unproved-Result probes pass; `zttp build` and `zttp deploy` refuse; `zig build test-cli`, `test-proof-ratchet`, `test-proof-checker`, and `test-zruntime` pass |
+| `P3` | Extend `check-proof-swallow` to `packages/pi` and enforce builtin argument immutability | Complete, 2026-11-29 (`97ef9fcf`) | None | None | `zig build test-proof-swallow` covers 38 files (including `packages/pi` veto/transaction files), `validate.coerceValue` is copy-on-write, and the bijective builtin export immutability census passes in `zig build test-zts` and `test-modules` |
+| `P4` | Project-wide `requiredProperties` enforcement in `check`, `build`, and `deploy` | Complete, 2026-11-29 (`775711f2`, `D-021`) | None | Reconcile with Foundation reset `S2` when `S2` merges check/compile | `zig build test-cli`, `test-precompile`, `test-zts-cli`, `test-project-config`, `test-expert-app`, and `check-spine` pass |
+| `P5` | `zttp verify <url>` automated loopback HTTP suite and `--max-build-age` | Complete, 2026-11-29 (`60a91b1f`) | None | None | `zig build test-cli`, `test-cli-abuse`, and `test-zruntime` pass across loopback exit codes `0` through `6` and `--max-build-age` boundaries |
+| `P6` | Untyped-producer closure (`R3b`) and sequenced container invariance (`R3a`) | Complete, 2026-11-29 (`aab48537`, `792a7278`) | None | None | `dictFromEntries`, `mapError`/`orElse`, and `dictFold` typed; contextual literal widening + mutable array/record/tuple invariance pass `test-zts`, `test-diagnostic-corpus`, `test-examples`, `test-cli`, `test-zruntime`, and 13/13 `test-expert-app` replays |
+| `P7` | `if (r.ok)` boolean discriminant narrowing on named record and union aliases | Complete, 2026-11-29 (`7dd219b7`) | `P6a` | None | `zig build test-zts`, `test-diagnostic-corpus`, and `test-expert-app` verify `if (r.ok)` and `if (!r.ok)` narrow named union and record aliases |
 
 ### Wave 2: next batched D-012 / F5 re-record window
 
@@ -95,12 +98,12 @@ plans). Full rationale, file lists, and required owner decisions live in
 | `P8` | Response custom headers (`D-019`) with header taint flow | Scheduled (Wave 2) | Wave 1; owner decision `D-W2` | Admit `headers` in `Response` init, track header value taint in `FlowInterp`, and bump `flow_analyzer_version` from `11` to `12` | Custom response headers pass `zts check`, secrets in header values fail `ZTS400`, and `zig build test-zts` passes |
 | `P9` | Contract-card typed-hole frames, contextual `expectedTypeForHole`, and batch `fill_holes` | Scheduled (Wave 2) | Wave 1; Foundation reset `F2`; owner decision `D-W2` | Propagate contextual `expectedTypeForHole`, refuse unfilled `hole()` in `aggregate_proof.prove`, add atomic batch `fill_holes`, and synthesize contract-card skeletons in `expert_workflow.zig` | Contextual non-return hole types, unfilled-hole refusal, atomic multi-hole fills, and 0-veto contract-scaffold seeds pass (`zig build test-zts`, `zig build test-standin`) |
 | `P10` | Materialized-snapshot statement and multi-file repair lane | Scheduled (Wave 2) | `P1`, `P4`, `P8`, `P9`; owner decision `D-W2` | Wire `applyStatementIntent`, pass `requiredProperties` in `loop.zig`, and run multi-file repairs against materialized `Snapshot` paths ordered by `P1` telemetry | Statement and multi-file `.compiler_repair` seeds pass with 0 model retries (`zig build test-standin`, `zig build test-expert-app`) |
-| `P11` | Frontend diagnostic catalog reach, post-`F3` corpus expansion, and single `D-012` re-record | Scheduled (Wave 2) | `P8` to `P10`; Foundation reset `F3`, `S3b`; owner decision `D-W2` | Report frontend/type reach via `diagnostic_catalog.zig`, expand `record_corpus`, fold in `S3b` semantics cleanup (and `P6b` if deferred), and run one DeepSeek re-record | Expanded replay and `bash scripts/verify.sh` pass cleanly with `rule_registry` invariants intact |
+| `P11` | Frontend diagnostic catalog reach, post-`F3` corpus expansion, and single `D-012` re-record | Scheduled (Wave 2) | `P8` to `P10`; Foundation reset `F3`, `S3b`; owner decision `D-W2` | Report frontend/type reach via `diagnostic_catalog.zig`, expand `record_corpus`, fold in `S3b` semantics cleanup, and run one DeepSeek re-record | Expanded replay and `bash scripts/verify.sh` pass cleanly with `rule_registry` invariants intact |
 
 Wave 3 backlog items (Green Checkpoints `/checkpoints`, `CostMeter` `unit 9g`
 disposition + keep-alive teardown wake/`--timeout-ms`, opt-in signed origin
 binding, and author-facing SQL read/write policy split) stay unscheduled ahead
-of Waves 1 and 2 and are tracked in
+of Wave 2 and are tracked in
 [Post-reset priorities](plans/2026-11-29-post-reset-priorities.md#wave-3-tracked-backlog-unscheduled-ahead-of-waves-1-and-2)
 and the Runtime And Product Work table below.
 
@@ -146,9 +149,10 @@ and the Runtime And Product Work table below.
 - Windows is not supported.
 - Proof receipts have no identity binding. `zttp verify <url>` checks a
   signature against the key the endpoint supplies, so only `--trust-key`
-  authenticates the signer. A claim has no host binding and no checked time.
+  authenticates the signer. `--max-build-age` checks attestation freshness
+  against `signedAt`, while a claim still has no host binding.
   Deferred to receipt slice 2: a well-known key endpoint, a transparency log,
-  and origin and freshness binding.
+  and opt-in origin binding.
 - The production certificate honestly reaches a `trusted` weakest edge today.
   The consumer re-derives `response_total`, but bytecode opcode meaning remains
   declared trusted, while `results_checked` and `no_secret_leakage` enter at
@@ -187,40 +191,26 @@ and the Runtime And Product Work table below.
   and refused arithmetic and member calls on a value with no type.
   - A value with no type still passes at an assignment, a container write, an
     argument, and a `return`. The remaining sources are a call of a function
-    with unannotated parameters outside strict mode, a member read on `unknown`
-    such as `JSON.parse(s).n`, `dictFromEntries`, the callback parameter of
-    `mapError` or `orElse` over a module Result, and the accumulator of a
-    `reduce` or `dictFold` whose callback return does not fit the seed type.
-    ZTS309 refuses an unchecked read of `ps[0].age`.
-  - An array type is assignable to an array type with a wider element type, and
-    a record type to a record type with a wider field type. A write through the
-    wider alias changes the value that the narrower type describes.
-    `const xs: string[] = ["a"]; const ys: (string | number)[] =
-    xs; ys.push(5);`
-    passes, and `x.toUpperCase()` for each `x` of `xs` answers 500. Since the
-    loop variable over a tuple has a type, the same path reaches a typed loop
-    variable: pass a tuple to a wider array parameter, push a value of another
-    type, then iterate the tuple. A fix makes mutable array and record types
-    invariant, which changes assignability for every such type and needs its own
-    measurement.
+    with unannotated parameters outside strict mode and a member read on
+    `unknown` such as `JSON.parse(s).n`. (`dictFromEntries`, `mapError` /
+    `orElse` callbacks over module Results, and mismatched `reduce` / `dictFold`
+    accumulators were typed on 2026-11-29 in `aab48537`, and mutable array,
+    record-field, and tuple invariance landed in `792a7278`.) ZTS309 refuses an
+    unchecked read of `ps[0].age`.
   - `Response.json` now refuses a `Dict` from `let d = dictEmpty();`, a `Dict`
     with an `unknown` key (such as `isDict(u)` on `unknown`), or an
     unconstrained/non-string type-parameter key with ZTS213, while `isDict` on
     a parsed JSON value narrows to `Dict<string, unknown>`. Any non-string
-    `Dict` key that still reaches runtime JSON encoding (such as from an untyped
-    `dictFromEntries` result or inline `-e` code) fails in `writeJson` /
+    `Dict` key that still reaches runtime JSON encoding (such as from inline
+    `-e` code) fails in `writeJson` /
     `writeJsonDepth` (`packages/zts/src/http.zig`) with
     `RenderError.NonStringDictKey` instead of `RenderError.OutOfMemory`.
-  - A `dictFold` callback whose return type does not fit the seed type makes the
-    result `unknown`, with no report. A seeded `reduce` reports ZTS200 for the
-    same callback.
   - A partly annotated parameter list such as `(v, i: string)` binds the
     annotation to the first parameter, `v`. Strict mode refuses that form with
     ZTS601, so the effect is an extra, misleading ZTS200 and no false proof.
-  - `if (r.ok)` does not narrow a union of named records, and
-    `typeof x ===
-    "object"` does not narrow `unknown`. Each one refuses
-    valid code; neither one gives a false proof.
+  - `typeof x === "object"` does not narrow `unknown`. It refuses valid code
+    and gives no false proof. (`if (r.ok)` narrowing over named union and
+    record aliases landed on 2026-11-29 in `7dd219b7`.)
   - A ternary that selects a guarded value, such as `x !== undefined ? x : 0`,
     keeps the type `number | undefined`. A guarded value captured in a closure
     also keeps its declared type. Each one is refused at a `number` position
@@ -231,12 +221,11 @@ and the Runtime And Product Work table below.
   loaded would win. `zttp serve`, `zttp compile`, `zttp build`, and
   `zttp deploy` refuse that graph (D-018), and `zttp check` reports the refusal
   as ZTS063.
-- Past 64 Result bindings, the proof IR emits no Result events, and the
-  certificate states a `tested` edge from the producer. That edge meets the
-  production floor, so `results_checked` then gets no kernel check. A
-  single-module handler keeps this exposure. The build refuses a handler with
-  file imports past the limit, and raising the limit needs a kernel change and
-  an owner decision.
+- Past 64 Result bindings, the proof IR emits no Result events, and `zttp build`
+  and `zttp deploy` refuse both single-module handlers (`d7562c13`) and
+  multi-module handlers rather than emitting an unchecked `.tested` edge.
+  Raising the 64-binding limit needs a kernel change (`D-005`) and an owner
+  decision.
 
 ## Runtime And Product Work
 

@@ -664,8 +664,8 @@ refuses every change set until a candidate proves that property again. To end
 the refusals, remove the name from `requiredProperties`.
 
 A name that is not a property is also refused, with the nearest valid name.
-Only `zttp expert` reads the key. `zttp check`, `zttp dev`, `zttp build`, and
-`zttp deploy` ignore it, and so does an older zttp.
+`zttp expert`, `zttp check`, `zttp build`, and `zttp deploy` enforce
+`requiredProperties` (`D-021`). `zttp dev` and older zttp versions ignore it.
 
 The REPL command `/contract` pins properties without a manual edit. It prints
 a card and then asks a question:
