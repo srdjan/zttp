@@ -2748,42 +2748,52 @@ pub const TypeChecker = struct {
         const member = self.ir_view.getMember(member_node) orelse return null;
         if (self.ir_view.getTag(member.object) != .identifier) return null;
 
+        const pool = self.env.pool;
         const binding = self.ir_view.getBinding(member.object) orelse return null;
         const key = bindingKey(binding);
-        const current = self.currentBindingType(binding) orelse return null;
-        if (self.env.pool.getTag(current) != .t_union) return null;
+        const declared = self.currentBindingType(binding) orelse return null;
+        const current = pool.unwrapNominal(self.env.resolveRef(declared));
+        if (pool.getTag(current) != .t_union) return null;
 
         const prop_name = self.resolveAtomName(member.property) orelse return null;
-        const wanted = self.env.pool.addLiteralBool(self.allocator, expect);
-        const opposite = self.env.pool.addLiteralBool(self.allocator, !expect);
+        const wanted = pool.addLiteralBool(self.allocator, expect);
+        const opposite = pool.addLiteralBool(self.allocator, !expect);
 
         // The field has to be an actual discriminant before reading it can
-        // select a member: every member must carry it, exactly one must fix it
-        // to the value the branch tests for, and every other must fix it to the
-        // opposite. Taking the first literal match instead treated any
-        // `if (obj.field)` as a discriminant test, so in
-        // `{ on: true, a: string } | { on: boolean, b: string }` the guard
-        // selected the first member even though the second can also have
-        // `on === true`, and `c.b` in the then-branch reported a missing
-        // property on a correct program. A plain `boolean` field fixes nothing
-        // and now installs no guard at all.
-        var selected: TypeIndex = null_type_idx;
-        for (self.env.pool.getUnionMembers(current)) |candidate| {
-            const field = self.env.pool.lookupRecordField(candidate, prop_name) orelse return null;
+        // partition the union: every member must carry it as a required field
+        // fixed to either `expect` or `!expect`, with at least one member on
+        // each side. Resolve named aliases on both the union and its members
+        // while keeping each member alias in the narrowed result, matching
+        // `extractDiscriminantGuard`.
+        const members = pool.getUnionMembers(current);
+        if (members.len == 0 or members.len > MAX_UNION_MEMBERS) return null;
+        var matched: [MAX_UNION_MEMBERS]TypeIndex = undefined;
+        var matched_len: usize = 0;
+        var rest: [MAX_UNION_MEMBERS]TypeIndex = undefined;
+        var rest_len: usize = 0;
+        for (members) |candidate| {
+            const resolved = pool.unwrapNominal(self.env.resolveRef(candidate));
+            const field = pool.lookupRecordField(resolved, prop_name) orelse return null;
+            if (field.optional) return null;
             if (self.mutuallyAssignable(field.type_idx, wanted)) {
-                if (selected != null_type_idx) return null;
-                selected = candidate;
+                matched[matched_len] = candidate;
+                matched_len += 1;
                 continue;
             }
-            if (!self.mutuallyAssignable(field.type_idx, opposite)) return null;
+            if (self.mutuallyAssignable(field.type_idx, opposite)) {
+                rest[rest_len] = candidate;
+                rest_len += 1;
+                continue;
+            }
+            return null;
         }
-        if (selected == null_type_idx) return null;
+        if (matched_len == 0 or rest_len == 0) return null;
 
         return .{
             .key = key,
-            .narrowed_type = selected,
+            .narrowed_type = if (matched_len == 1) matched[0] else pool.addUnion(self.allocator, matched[0..matched_len]),
             .negated = false,
-            .else_type = self.env.pool.excludeUnionMember(self.allocator, current, selected),
+            .else_type = if (rest_len == 1) rest[0] else pool.addUnion(self.allocator, rest[0..rest_len]),
         };
     }
 
@@ -15525,4 +15535,109 @@ test "P6a: reduce callback whose return does not fit seed binds accumulator so b
     try std.testing.expectEqualStrings("reduce callback returns 'string', but its accumulator is 'number'", seen[0].message);
     try std.testing.expectEqual(DiagnosticKind.type_mismatch, seen[1].kind);
     try std.testing.expectEqualStrings("type 'number | string' is not assignable to type 'boolean'", seen[1].message);
+}
+
+test "P7: if (r.ok) and if (!r.ok) narrow named union alias of named record aliases" {
+    try expectNoDiagnostics(
+        \\type Ok = { ok: true; value: number };
+        \\type Err = { ok: false; error: string };
+        \\type R = Ok | Err;
+        \\function useThenElse(r: R): number {
+        \\  if (r.ok) {
+        \\    const v: number = r.value;
+        \\    return v;
+        \\  } else {
+        \\    const e: string = r.error;
+        \\    return e.length;
+        \\  }
+        \\}
+        \\function useNegatedEarlyReturn(r: R): number {
+        \\  if (!r.ok) {
+        \\    const e: string = r.error;
+        \\    return e.length;
+        \\  }
+        \\  const v: number = r.value;
+        \\  return v;
+        \\}
+    );
+}
+
+test "P7: if (r.ok) and if (!r.ok) narrow inline union of named record aliases" {
+    try expectNoDiagnostics(
+        \\type Ok = { ok: true; value: number };
+        \\type Err = { ok: false; error: string };
+        \\function useInline(r: Ok | Err): number {
+        \\  if (r.ok) {
+        \\    const v: number = r.value;
+        \\    return v;
+        \\  }
+        \\  const e: string = r.error;
+        \\  return e.length;
+        \\}
+        \\function useInlineNegated(r: Ok | Err): number {
+        \\  if (!r.ok) {
+        \\    const e: string = r.error;
+        \\    return e.length;
+        \\  }
+        \\  const v: number = r.value;
+        \\  return v;
+        \\}
+    );
+}
+
+test "P7: if (r.ok) narrows 3-member named union alias and rejects wrong branch field" {
+    try expectNoDiagnostics(
+        \\type Ok = { ok: true; value: number };
+        \\type ErrA = { ok: false; code: "a"; detail: string };
+        \\type ErrB = { ok: false; code: "b"; detail: string };
+        \\type R = Ok | ErrA | ErrB;
+        \\function f(r: R): number {
+        \\  if (!r.ok) {
+        \\    const d: string = r.detail;
+        \\    return d.length;
+        \\  }
+        \\  const v: number = r.value;
+        \\  return v;
+        \\}
+    );
+
+    try expectOnlyDiagnostic(
+        \\type Ok = { ok: true; value: number };
+        \\type Err = { ok: false; error: string };
+        \\type R = Ok | Err;
+        \\function f(r: R): string {
+        \\  if (r.ok) {
+        \\    return r.error;
+        \\  }
+        \\  return r.error;
+        \\}
+    , .missing_field);
+}
+
+test "P7: if (r.ok) does not falsely narrow named record alias with plain boolean or optional discriminant" {
+    try expectOnlyDiagnostic(
+        \\type Ok = { ok: true; value: number };
+        \\type Ambiguous = { ok: boolean; other: string };
+        \\type Mixed = Ok | Ambiguous;
+        \\function f(r: Mixed): number {
+        \\  if (r.ok) {
+        \\    const v: number = r.value;
+        \\    return v;
+        \\  }
+        \\  return 0;
+        \\}
+    , .type_mismatch);
+
+    try expectOnlyDiagnostic(
+        \\type OptOk = { ok?: true; value: number };
+        \\type Err = { ok: false; error: string };
+        \\type OptR = OptOk | Err;
+        \\function f(r: OptR): string {
+        \\  if (r.ok) {
+        \\    return "ok";
+        \\  }
+        \\  const e: string = r.error;
+        \\  return e;
+        \\}
+    , .type_mismatch);
 }
