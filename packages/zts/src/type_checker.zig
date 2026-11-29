@@ -5627,8 +5627,11 @@ pub const TypeChecker = struct {
             _ = self.bindCallbackParam(func, 1, info.parts.value);
             _ = self.bindCallbackParam(func, 2, info.parts.key);
             const seed_source = self.inferType(self.ir_view.getListIndex(c.args_start, 2));
-            // A refused accumulator stays untyped and the fold result is unknown.
-            _ = self.bindSeededAccumulator(arg, func, seed_source);
+            switch (self.bindSeededAccumulator(arg, func, seed_source)) {
+                .refused => |refusal| self.reportReduceAccumulator(arg, "dictFold", refusal.returned, refusal.seed),
+                // exhaustive: a kept or untyped accumulator reports nothing.
+                .kept, .untyped => {},
+            }
         } else {
             _ = self.bindCallbackParam(func, 0, info.parts.value);
             _ = self.bindCallbackParam(func, 1, info.parts.key);
@@ -5674,7 +5677,7 @@ pub const TypeChecker = struct {
     fn bindReduceAccumulator(self: *TypeChecker, c: Node.CallExpr, arg: NodeIndex, func: ir.Node.FunctionExpr, elem: TypeIndex) void {
         const seed_source = if (c.args_count >= 2) self.inferType(self.ir_view.getListIndex(c.args_start, 1)) else elem;
         switch (self.bindSeededAccumulator(arg, func, seed_source)) {
-            .refused => |refusal| self.reportReduceAccumulator(arg, refusal.returned, refusal.seed),
+            .refused => |refusal| self.reportReduceAccumulator(arg, "reduce", refusal.returned, refusal.seed),
             // exhaustive: a kept or untyped accumulator reports nothing.
             .kept, .untyped => {},
         }
@@ -5683,7 +5686,9 @@ pub const TypeChecker = struct {
     /// Bind the first parameter of the inline callback `func` to the widened
     /// type of `seed_source`, read the callback's return type under the
     /// binding, and keep the binding only when that return type is known and
-    /// assignable to it. The caller reports a refused return.
+    /// assignable to it. When the callback returns another definite type,
+    /// rebind the accumulator to `seed | returned` so the body cannot treat it
+    /// as untyped, and let the caller report the refusal.
     fn bindSeededAccumulator(self: *TypeChecker, arg: NodeIndex, func: ir.Node.FunctionExpr, seed_source: TypeIndex) AccumulatorBinding {
         const pool = self.env.pool;
         if (seed_source == null_type_idx) return .untyped;
@@ -5697,11 +5702,16 @@ pub const TypeChecker = struct {
             return .untyped;
         }
         if (self.env.isAssignableTo(returned, seed)) return .kept;
-        self.unbindCallbackParam(binding);
+        const joined = pool.addUnion(self.allocator, &.{ seed, returned });
+        if (joined != null_type_idx) {
+            _ = self.bindCallbackParam(func, 0, joined);
+        } else {
+            self.unbindCallbackParam(binding);
+        }
         return .{ .refused = .{ .returned = returned, .seed = seed } };
     }
 
-    fn reportReduceAccumulator(self: *TypeChecker, callback: NodeIndex, returned: TypeIndex, accumulator: TypeIndex) void {
+    fn reportReduceAccumulator(self: *TypeChecker, callback: NodeIndex, callee: []const u8, returned: TypeIndex, accumulator: TypeIndex) void {
         for (self.diagnostics.items) |existing| {
             if (existing.node == callback and existing.kind == .type_mismatch) return;
         }
@@ -5709,8 +5719,8 @@ pub const TypeChecker = struct {
         const returned_str = self.env.pool.formatType(returned, buf[0..128]);
         const accumulator_str = self.env.pool.formatType(accumulator, buf[128..256]);
         const message = self.allocator.print(
-            "reduce callback returns '{s}', but its accumulator is '{s}'",
-            .{ returned_str, accumulator_str },
+            "{s} callback returns '{s}', but its accumulator is '{s}'",
+            .{ callee, returned_str, accumulator_str },
         ) catch {
             self.markAllocationFailure();
             return;
@@ -7678,6 +7688,14 @@ pub const TypeChecker = struct {
             }
             return pool.addDict(self.allocator, pool.idx_never, pool.idx_never);
         }
+        if (std.mem.eql(u8, name, "dictFromEntries") and call.args_count == 1) {
+            const dict_type = self.dictFromEntriesValueType(node, self.ir_view.getListIndex(call.args_start, 0));
+            return self.typedResultType(
+                dict_type,
+                self.moduleResultErrorType(name),
+                self.moduleResultErrorsType(name),
+            );
+        }
         const arity = collectionsDictArity(name) orelse return null;
         if (call.args_count != arity) return null;
 
@@ -7706,6 +7724,116 @@ pub const TypeChecker = struct {
         if (std.mem.eql(u8, name, "dictRemove")) return source;
         const pair = pool.addTuple(self.allocator, &.{ held_key, held_value });
         return pool.addArray(self.allocator, pair);
+    }
+
+    const DictEntryPair = struct { key: TypeIndex, value: TypeIndex };
+
+    /// The `Dict<K, V>` that a successful `dictFromEntries(arg)` returns.
+    /// Empty entry lists yield `Dict<never, never>` (or explicit `<K, V>` type
+    /// arguments when written); typed pair lists join the widened key and value
+    /// types across every entry; any other shape fails closed to
+    /// `Dict<unknown, unknown>`.
+    fn dictFromEntriesValueType(self: *const TypeChecker, node: NodeIndex, arg: NodeIndex) TypeIndex {
+        const pool = self.env.pool;
+        if (self.ir_view.getTag(arg) == .array_literal) {
+            if (self.ir_view.getArray(arg)) |arr| {
+                if (arr.elements_count == 0) {
+                    if (self.explicitTypeArgs(node)) |explicit| {
+                        if (explicit.count == 2) return pool.addDict(self.allocator, explicit.args[0], explicit.args[1]);
+                    }
+                    return pool.addDict(self.allocator, pool.idx_never, pool.idx_never);
+                }
+            }
+        }
+        const arg_type = self.inferType(arg);
+        if (arg_type == null_type_idx or pool.mentionsError(arg_type)) {
+            return pool.addDict(self.allocator, pool.idx_unknown, pool.idx_unknown);
+        }
+        const pair = self.extractDictEntriesListPair(arg_type, 0) orelse
+            return pool.addDict(self.allocator, pool.idx_unknown, pool.idx_unknown);
+        return pool.addDict(self.allocator, pair.key, pair.value);
+    }
+
+    fn extractDictEntriesListPair(self: *const TypeChecker, list_type: TypeIndex, depth: u8) ?DictEntryPair {
+        if (list_type == null_type_idx or depth >= 8) return null;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(self.env.stripProofMarkers(list_type));
+        if (pool.mentionsError(resolved)) return null;
+        const tag = pool.getTag(resolved) orelse return null;
+        return switch (tag) {
+            .t_array => blk: {
+                const elem = pool.getArrayElement(resolved);
+                if (elem == pool.idx_never) break :blk .{ .key = pool.idx_never, .value = pool.idx_never };
+                break :blk self.extractDictEntryPair(elem, depth + 1);
+            },
+            .t_tuple => blk: {
+                const elems = pool.getTupleElements(resolved);
+                if (elems.len == 0) break :blk .{ .key = pool.idx_never, .value = pool.idx_never };
+                var acc: ?DictEntryPair = null;
+                for (elems) |elem| {
+                    const next = self.extractDictEntryPair(elem, depth + 1) orelse break :blk null;
+                    acc = self.joinDictEntryPairs(acc, next);
+                }
+                break :blk acc;
+            },
+            .t_union => blk: {
+                const members = pool.getUnionMembers(resolved);
+                if (members.len == 0) break :blk null;
+                var acc: ?DictEntryPair = null;
+                for (members) |member| {
+                    const next = self.extractDictEntriesListPair(member, depth + 1) orelse break :blk null;
+                    acc = self.joinDictEntryPairs(acc, next);
+                }
+                break :blk acc;
+            },
+            // exhaustive: any other outer type is not a known entry list, so
+            // the caller fails closed to `Dict<unknown, unknown>`.
+            else => null,
+        };
+    }
+
+    fn extractDictEntryPair(self: *const TypeChecker, entry_type: TypeIndex, depth: u8) ?DictEntryPair {
+        if (entry_type == null_type_idx or depth >= 8) return null;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(self.env.stripProofMarkers(entry_type));
+        if (pool.mentionsError(resolved)) return null;
+        const tag = pool.getTag(resolved) orelse return null;
+        return switch (tag) {
+            .t_tuple => blk: {
+                const elems = pool.getTupleElements(resolved);
+                if (elems.len < 2) break :blk null;
+                const key = if (elems[0] == null_type_idx) pool.idx_unknown else pool.widenLiteral(elems[0]);
+                const val = if (elems[1] == null_type_idx) pool.idx_unknown else pool.widenLiteral(elems[1]);
+                break :blk .{ .key = key, .value = val };
+            },
+            .t_array => blk: {
+                const elem = pool.getArrayElement(resolved);
+                if (elem == null_type_idx or elem == pool.idx_never) break :blk null;
+                const widened = pool.widenLiteral(elem);
+                break :blk .{ .key = widened, .value = widened };
+            },
+            .t_union => blk: {
+                const members = pool.getUnionMembers(resolved);
+                if (members.len == 0) break :blk null;
+                var acc: ?DictEntryPair = null;
+                for (members) |member| {
+                    const next = self.extractDictEntryPair(member, depth + 1) orelse break :blk null;
+                    acc = self.joinDictEntryPairs(acc, next);
+                }
+                break :blk acc;
+            },
+            // exhaustive: any other element type is not a known key-value pair,
+            // so the caller fails closed to `Dict<unknown, unknown>`.
+            else => null,
+        };
+    }
+
+    fn joinDictEntryPairs(self: *const TypeChecker, acc: ?DictEntryPair, next: DictEntryPair) DictEntryPair {
+        const current = acc orelse return next;
+        return .{
+            .key = self.dictJoinComponent(current.key, next.key),
+            .value = self.dictJoinComponent(current.value, next.value),
+        };
     }
 
     /// The argument count of the `zttp:collections` export `name` that reads a
@@ -7849,12 +7977,11 @@ pub const TypeChecker = struct {
     }
 
     /// `type_idx` when a parameter can take it as its type, and null when the
-    /// type is `unknown`, raw JSON, or refused: a binding of those would not
-    /// describe the value, and would make an arithmetic check refuse code that
-    /// runs today.
+    /// type is absent or refused. `unknown` and raw JSON stay bound so a
+    /// combinator callback parameter never escapes untyped (`null_type_idx`).
     fn bindableType(self: *const TypeChecker, type_idx: TypeIndex) TypeIndex {
         const pool = self.env.pool;
-        if (type_idx == null_type_idx or type_idx == pool.idx_unknown or type_idx == pool.idx_json_value) return null_type_idx;
+        if (type_idx == null_type_idx) return null_type_idx;
         if (pool.mentionsError(type_idx)) return null_type_idx;
         return type_idx;
     }
@@ -15215,4 +15342,187 @@ test "discriminant guard still excludes members with fixed discriminant in the e
         \\  return b.s.length;
         \\}
     );
+}
+
+fn expectOnlyImportDiagnosticMessage(source: []const u8, kind: DiagnosticKind, expected_message: []const u8) !void {
+    const allocator = std.testing.allocator;
+    const seen = try typedDiagnosticsWithImportFacts(allocator, source, false, true);
+    defer freeSeenDiagnostics(allocator, seen);
+    if (seen.len != 1) for (seen) |d| std.debug.print("diagnostic: {s}\n", .{d.message});
+    try std.testing.expectEqual(@as(usize, 1), seen.len);
+    try std.testing.expectEqual(kind, seen[0].kind);
+    try std.testing.expectEqualStrings(expected_message, seen[0].message);
+}
+
+test "P6a: dictFromEntries types Dict<K, V> and refuses non-string Dict keys in Response.json (ZTS213)" {
+    try expectOnlyImportDiagnostic(
+        \\import { dictFromEntries } from "zttp:collections";
+        \\function handler(req: Request): Response {
+        \\  const built = dictFromEntries([[1, "a"]]);
+        \\  if (!built.ok) {
+        \\    return Response.json({ ok: false });
+        \\  }
+        \\  return Response.json(built.value);
+        \\}
+    , .unencodable_json_payload);
+}
+
+test "P6a: dictFromEntries infers Dict<string, number> from pair entries" {
+    try expectOnlyImportDiagnosticMessage(
+        \\import { dictFromEntries } from "zttp:collections";
+        \\function f(): number {
+        \\  const built = dictFromEntries([["a", 1], ["b", 2]]);
+        \\  if (!built.ok) {
+        \\    return 0;
+        \\  }
+        \\  const wrong: Dict<string, string> = built.value;
+        \\  return 0;
+        \\}
+    , .type_mismatch, "type 'Dict<string, number>' is not assignable to type 'Dict<string, string>'");
+
+    try expectNoImportDiagnostics(
+        \\import { dictFromEntries, dictGet, dictEntries } from "zttp:collections";
+        \\function f(pairs: readonly (readonly [string, number])[]): number {
+        \\  const built = dictFromEntries([["a", 1], ["b", 2]]);
+        \\  if (!built.ok) { return 0; }
+        \\  const d: Dict<string, number> = built.value;
+        \\  const from_ro = dictFromEntries(pairs);
+        \\  if (!from_ro.ok) { return 0; }
+        \\  const d2: Dict<string, number> = from_ro.value;
+        \\  const empty = dictFromEntries([]);
+        \\  if (!empty.ok) { return 0; }
+        \\  const d3: Dict<string, number> = empty.value;
+        \\  const same_lit = dictFromEntries([["a", "a"]]);
+        \\  if (!same_lit.ok) { return 0; }
+        \\  const d4: Dict<string, string> = same_lit.value;
+        \\  const roundtrip = dictFromEntries(dictEntries(d));
+        \\  if (!roundtrip.ok) { return 0; }
+        \\  const d5: Dict<string, number> = roundtrip.value;
+        \\  return (dictGet(d, "a") ?? 0) + (dictGet(d2, "a") ?? 0) + (dictGet(d3, "a") ?? 0) + (dictGet(d5, "a") ?? 0) + (dictGet(d4, "a") ?? "").length;
+        \\}
+    );
+}
+
+test "P6a: dictFromEntries on unknown entries still produces Dict<unknown, unknown> refused by Response.json" {
+    try expectOnlyImportDiagnostic(
+        \\import { dictFromEntries } from "zttp:collections";
+        \\function handler(entries: unknown[]): Response {
+        \\  const built = dictFromEntries(entries);
+        \\  if (!built.ok) {
+        \\    return Response.json({ ok: false });
+        \\  }
+        \\  return Response.json(built.value);
+        \\}
+    , .unencodable_json_payload);
+}
+
+test "P6a: mapError callback parameter over module Result is typed unknown (ZTS200)" {
+    try expectOnlyImportDiagnosticMessage(
+        \\import { mapError } from "zttp:result";
+        \\import { parseJson } from "zttp:json";
+        \\function f(text: string): number {
+        \\  const r = mapError(parseJson(text), (e) => {
+        \\    const s: string = e;
+        \\    return s;
+        \\  });
+        \\  return 0;
+        \\}
+    , .type_mismatch, "type 'unknown' is not assignable to type 'string'");
+}
+
+test "P6a: orElse callback parameter over module Result is typed unknown (ZTS200)" {
+    try expectOnlyImportDiagnosticMessage(
+        \\import { ok, orElse } from "zttp:result";
+        \\import { parseJson } from "zttp:json";
+        \\function f(text: string): number {
+        \\  const r = orElse(parseJson(text), (e) => {
+        \\    const n: number = e;
+        \\    return ok(n);
+        \\  });
+        \\  return 0;
+        \\}
+    , .type_mismatch, "type 'unknown' is not assignable to type 'number'");
+}
+
+test "P6a: mapError callback parameter over validateJson Result is typed unknown (ZTS200)" {
+    try expectOnlyImportDiagnosticMessage(
+        \\import { mapError } from "zttp:result";
+        \\import { validateJson } from "zttp:validate";
+        \\function f(text: string): number {
+        \\  const r = mapError(validateJson("user", text), (e) => {
+        \\    const s: string = e;
+        \\    return s;
+        \\  });
+        \\  return 0;
+        \\}
+    , .type_mismatch, "type 'unknown' is not assignable to type 'string'");
+}
+
+test "P6a: mapResult callback parameter over parseJson Result is typed raw JSON (ZTS200)" {
+    try expectOnlyImportDiagnosticMessage(
+        \\import { mapResult } from "zttp:result";
+        \\import { parseJson } from "zttp:json";
+        \\function f(text: string): number {
+        \\  const r = mapResult(parseJson(text), (v) => {
+        \\    const s: string = v;
+        \\    return s;
+        \\  });
+        \\  return 0;
+        \\}
+    , .type_mismatch, "type 'unknown' is not assignable to type 'string'");
+}
+
+test "P6a: dictFold callback whose return does not fit seed reports ZTS200 and binds accumulator" {
+    try expectOnlyImportDiagnosticMessage(
+        \\import { dictFold } from "zttp:collections";
+        \\function f(d: Dict<string, number>): number {
+        \\  dictFold(d, (acc, value, key) => String(value), 0);
+        \\  return 0;
+        \\}
+    , .type_mismatch, "dictFold callback returns 'string', but its accumulator is 'number'");
+
+    const allocator = std.testing.allocator;
+    const seen = try typedDiagnosticsWithImportFacts(
+        allocator,
+        \\import { dictFold } from "zttp:collections";
+        \\function f(d: Dict<string, number>): number {
+        \\  dictFold(d, (acc, value, key) => {
+        \\    const b: boolean = acc;
+        \\    return String(value);
+        \\  }, 0);
+        \\  return 0;
+        \\}
+    ,
+        false,
+        true,
+    );
+    defer freeSeenDiagnostics(allocator, seen);
+    try std.testing.expectEqual(@as(usize, 2), seen.len);
+    try std.testing.expectEqual(DiagnosticKind.type_mismatch, seen[0].kind);
+    try std.testing.expectEqualStrings("dictFold callback returns 'string', but its accumulator is 'number'", seen[0].message);
+    try std.testing.expectEqual(DiagnosticKind.type_mismatch, seen[1].kind);
+    try std.testing.expectEqualStrings("type 'number | string' is not assignable to type 'boolean'", seen[1].message);
+}
+
+test "P6a: reduce callback whose return does not fit seed binds accumulator so body escape fails ZTS200" {
+    const allocator = std.testing.allocator;
+    const seen = try typedDiagnosticsWithImportFacts(
+        allocator,
+        \\function f(xs: number[]): number {
+        \\  xs.reduce((acc, v) => {
+        \\    const b: boolean = acc;
+        \\    return String(v);
+        \\  }, 0);
+        \\  return 0;
+        \\}
+    ,
+        false,
+        true,
+    );
+    defer freeSeenDiagnostics(allocator, seen);
+    try std.testing.expectEqual(@as(usize, 2), seen.len);
+    try std.testing.expectEqual(DiagnosticKind.type_mismatch, seen[0].kind);
+    try std.testing.expectEqualStrings("reduce callback returns 'string', but its accumulator is 'number'", seen[0].message);
+    try std.testing.expectEqual(DiagnosticKind.type_mismatch, seen[1].kind);
+    try std.testing.expectEqualStrings("type 'number | string' is not assignable to type 'boolean'", seen[1].message);
 }

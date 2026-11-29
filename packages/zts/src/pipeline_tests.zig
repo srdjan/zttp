@@ -5056,10 +5056,20 @@ test "dict callbacks: dictFold binds the accumulator to the widened seed" {
     , "type 'number' is not assignable to type '{ zz: Bytes }'");
 }
 
-test "dict callbacks: a fold callback that returns another type leaves the result unknown" {
-    try expectOneMismatch(dict_callback_setup ++
+test "dict callbacks: a fold callback that returns another type refuses the callback and leaves the result unknown" {
+    const Probe = struct {
+        fn run(session: Session) anyerror!void {
+            const diagnostics = session.resolved.typeDiagnostics();
+            try testing.expectEqual(@as(usize, 2), diagnostics.len);
+            try testing.expectEqual(type_checker_mod.DiagnosticKind.type_mismatch, diagnostics[0].kind);
+            try testing.expectEqualStrings("dictFold callback returns 'string', but its accumulator is 'number'", diagnostics[0].message);
+            try testing.expectEqual(type_checker_mod.DiagnosticKind.type_mismatch, diagnostics[1].kind);
+            try testing.expectEqualStrings("type 'unknown' is not assignable to type '{ zz: Bytes }'", diagnostics[1].message);
+        }
+    };
+    try withSession(testing.allocator, dict_callback_setup ++
         \\function f(d: Dict<string, number>): number { const p: Nope = dictFold(d, (acc, value, key) => String(value), 0); return 0; }
-    , "type 'unknown' is not assignable to type '{ zz: Bytes }'");
+    , Probe.run);
 }
 
 test "dict callbacks: an annotated fold parameter that refuses the value is ZTS203" {
