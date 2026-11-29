@@ -17,6 +17,7 @@ const std = @import("std");
 const writeAllFd = @import("posix_util.zig").writeAllFd;
 const envelope = @import("attest/envelope.zig");
 const attest_header_strings = @import("attest/header_strings.zig");
+const well_known = @import("attest/well_known.zig");
 
 pub const exit_ok: u8 = 0;
 pub const exit_arg_error: u8 = 1;
@@ -24,16 +25,56 @@ pub const exit_not_attested: u8 = 2;
 pub const exit_signature_invalid: u8 = 3;
 pub const exit_key_mismatch: u8 = 4;
 pub const exit_http_error: u8 = 5;
+pub const exit_build_too_old: u8 = 6;
 
 pub const Options = struct {
     url: []const u8,
     trust_key_fingerprint_hex: ?[]const u8 = null,
+    max_build_age_seconds: ?u64 = null,
+    /// Optional wall-clock override (unix seconds). Production leaves this null
+    /// so `run` reads `std.Io.Clock.real`; tests inject a deterministic timestamp.
+    now_unix: ?i64 = null,
     json_output: bool = false,
 };
+
+/// Parse a non-negative build-age duration in seconds. Accepts plain integer
+/// seconds (`3600`) or an integer with a single unit suffix (`s`, `m`, `h`, `d`,
+/// case-insensitive). Rejects empty, negative, fractional, unknown-unit, or
+/// overflowing values.
+pub fn parseDurationSeconds(str: []const u8) error{InvalidMaxBuildAge}!u64 {
+    if (str.len == 0) return error.InvalidMaxBuildAge;
+    var num_end: usize = 0;
+    for (str, 0..) |c, i| {
+        if (c >= '0' and c <= '9') {
+            num_end = i + 1;
+        } else {
+            break;
+        }
+    }
+    if (num_end == 0) return error.InvalidMaxBuildAge;
+
+    const num = std.fmt.parseInt(u64, str[0..num_end], 10) catch return error.InvalidMaxBuildAge;
+    const suffix = str[num_end..];
+    const multiplier: u64 = if (suffix.len == 0)
+        1
+    else if (std.ascii.eqlIgnoreCase(suffix, "s"))
+        1
+    else if (std.ascii.eqlIgnoreCase(suffix, "m"))
+        std.time.s_per_min
+    else if (std.ascii.eqlIgnoreCase(suffix, "h"))
+        std.time.s_per_hour
+    else if (std.ascii.eqlIgnoreCase(suffix, "d"))
+        std.time.s_per_day
+    else
+        return error.InvalidMaxBuildAge;
+
+    return std.math.mul(u64, num, multiplier) catch return error.InvalidMaxBuildAge;
+}
 
 pub fn parseArgs(argv: []const []const u8) !Options {
     var url: ?[]const u8 = null;
     var trust_key: ?[]const u8 = null;
+    var max_build_age_seconds: ?u64 = null;
     var json_output = false;
 
     var i: usize = 0;
@@ -46,6 +87,12 @@ pub fn parseArgs(argv: []const []const u8) !Options {
         } else if (std.mem.startsWith(u8, arg, "--trust-key=")) {
             // Accept the `--trust-key=<hex>` form for parity with expert/deploy.
             trust_key = arg["--trust-key=".len..];
+        } else if (std.mem.eql(u8, arg, "--max-build-age")) {
+            i += 1;
+            if (i >= argv.len) return error.MissingArgument;
+            max_build_age_seconds = try parseDurationSeconds(argv[i]);
+        } else if (std.mem.startsWith(u8, arg, "--max-build-age=")) {
+            max_build_age_seconds = try parseDurationSeconds(arg["--max-build-age=".len..]);
         } else if (std.mem.eql(u8, arg, "--json")) {
             json_output = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
@@ -58,7 +105,7 @@ pub fn parseArgs(argv: []const []const u8) !Options {
         }
     }
 
-    if (url == null) return error.MissingArgument;
+    const resolved_url = url orelse return error.MissingArgument;
     if (trust_key) |k| {
         if (k.len != 64) return error.InvalidTrustKey;
         for (k) |c| {
@@ -66,15 +113,16 @@ pub fn parseArgs(argv: []const []const u8) !Options {
         }
     }
     return .{
-        .url = url.?,
+        .url = resolved_url,
         .trust_key_fingerprint_hex = trust_key,
+        .max_build_age_seconds = max_build_age_seconds,
         .json_output = json_output,
     };
 }
 
 pub fn printHelp() !void {
     const help =
-        \\zttp verify <url> [--trust-key <hex>] [--json]
+        \\zttp verify <url> [--trust-key <hex>] [--max-build-age <duration>] [--json]
         \\
         \\Fetches the URL and reads the Zttp-Attest response header, a SHA-256
         \\digest. Fetches the signed receipt from /.well-known/zttp-attest on the
@@ -84,9 +132,13 @@ pub fn printHelp() !void {
         \\key, so the signer is not authenticated and the output says so.
         \\
         \\Options:
-        \\  --trust-key <hex>  64-char SHA-256 fingerprint of the expected public
-        \\                     key. Fails (exit 4) on mismatch.
-        \\  --json             Emit the claims as a single JSON object on stdout.
+        \\  --trust-key <hex>           64-char SHA-256 fingerprint of the expected public
+        \\                              key. Fails (exit 4) on mismatch.
+        \\  --max-build-age <duration>  Maximum allowed age of signedAt against current
+        \\                              time. Accepts integer seconds or a duration with
+        \\                              s, m, h, or d suffix (e.g. 3600, 30m, 24h, 7d).
+        \\                              Fails (exit 6) if stale, missing/<=0, or future.
+        \\  --json                      Emit the claims as a single JSON object on stdout.
         \\
         \\Exit codes:
         \\  0  signature valid (key pinned only when --trust-key matched)
@@ -96,41 +148,98 @@ pub fn printHelp() !void {
         \\     or receipt format is not supported
         \\  4  key fingerprint does not match --trust-key
         \\  5  HTTP-level error (DNS, connect, status >= 400, including the receipt fetch)
+        \\  6  attestation build age exceeds --max-build-age, or signedAt is missing/future
         \\
     ;
     try writeAllFd(std.c.STDOUT_FILENO, help);
 }
 
+const OutputSink = struct {
+    allocator: std.mem.Allocator,
+    stdout_buf: ?*std.ArrayList(u8) = null,
+    stderr_buf: ?*std.ArrayList(u8) = null,
+
+    fn writeStdout(self: *const OutputSink, bytes: []const u8) !void {
+        if (self.stdout_buf) |buf| {
+            try buf.appendSlice(self.allocator, bytes);
+            return;
+        }
+        try writeAllFd(std.c.STDOUT_FILENO, bytes);
+    }
+
+    fn writeStderr(self: *const OutputSink, msg: []const u8) void {
+        if (self.stderr_buf) |buf| {
+            buf.appendSlice(self.allocator, msg) catch {};
+            return;
+        }
+        _ = std.c.write(std.c.STDERR_FILENO, msg.ptr, msg.len);
+    }
+
+    fn writeStderrFmt(self: *const OutputSink, comptime fmt: []const u8, args: anytype) void {
+        var buf: [512]u8 = undefined;
+        const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
+        self.writeStderr(line);
+    }
+};
+
+const BuildAgeError = error{
+    MissingTimestamp,
+    FutureTimestamp,
+    BuildTooOld,
+};
+
+fn checkBuildAge(signed_at_unix: i64, now_unix: i64, max_build_age_seconds: u64) BuildAgeError!void {
+    if (signed_at_unix <= 0) return error.MissingTimestamp;
+    if (signed_at_unix > now_unix) return error.FutureTimestamp;
+    const age: u64 = @intCast(@as(i128, now_unix) - @as(i128, signed_at_unix));
+    if (age > max_build_age_seconds) return error.BuildTooOld;
+}
+
 pub fn run(allocator: std.mem.Allocator, opts: Options) !u8 {
+    return runCaptured(allocator, opts, null, null);
+}
+
+fn runCaptured(
+    allocator: std.mem.Allocator,
+    opts: Options,
+    stdout_buf: ?*std.ArrayList(u8),
+    stderr_buf: ?*std.ArrayList(u8),
+) !u8 {
+    const sink = OutputSink{
+        .allocator = allocator,
+        .stdout_buf = stdout_buf,
+        .stderr_buf = stderr_buf,
+    };
+
     var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
     defer io_backend.deinit();
 
-    const uri = parseHttpUri(opts.url) catch |err| return reportFetchError(err);
+    const uri = parseHttpUri(opts.url) catch |err| return reportFetchError(&sink, err);
 
     var client = std.http.Client{ .allocator = allocator, .io = io_backend.io() };
     defer client.deinit();
 
-    const header_value = fetchAttestHeader(allocator, &client, uri) catch |err| return reportFetchError(err);
+    const header_value = fetchAttestHeader(allocator, &client, uri) catch |err| return reportFetchError(&sink, err);
     defer allocator.free(header_value);
     // The old header form holds a JWS; refuse it before the document fetch.
     if (!std.mem.startsWith(u8, header_value, attest_header_strings.attest_digest_prefix)) {
-        writeStderr(verificationFailureMessage(error.UnsupportedAttestationVersion) orelse "verify: attestation format is not supported\n");
+        sink.writeStderr(verificationFailureMessage(error.UnsupportedAttestationVersion) orelse "verify: attestation format is not supported\n");
         return exit_signature_invalid;
     }
-    const document_body = fetchAttestDocument(allocator, &client, uri) catch |err| return reportFetchError(err);
+    const document_body = fetchAttestDocument(allocator, &client, uri) catch |err| return reportFetchError(&sink, err);
     defer allocator.free(document_body);
 
     const attest_jws = attestationFromDocument(allocator, header_value, document_body) catch |err| {
-        if (verificationFailureMessage(err)) |message| writeStderr(message) else writeStderrFmt("verify: {t}\n", .{err});
+        if (verificationFailureMessage(err)) |message| sink.writeStderr(message) else sink.writeStderrFmt("verify: {t}\n", .{err});
         return exit_signature_invalid;
     };
     defer allocator.free(attest_jws);
 
     var result = envelope.verify(allocator, attest_jws) catch |err| {
         if (verificationFailureMessage(err)) |message|
-            writeStderr(message)
+            sink.writeStderr(message)
         else
-            writeStderrFmt("verify: signature verification failed: {t}\n", .{err});
+            sink.writeStderrFmt("verify: signature verification failed: {t}\n", .{err});
         return exit_signature_invalid;
     };
     defer result.deinit();
@@ -142,7 +251,7 @@ pub fn run(allocator: std.mem.Allocator, opts: Options) !u8 {
         // or mixed-case --trust-key copy of the (lowercase) fingerprint must
         // still match. A genuinely different key still fails closed.
         if (!std.ascii.eqlIgnoreCase(expected, &result.fingerprint_hex)) {
-            writeStderrFmt(
+            sink.writeStderrFmt(
                 "verify: key fingerprint does not match --trust-key\n  expected: {s}\n  actual:   {s}\n",
                 .{ expected, result.fingerprint_hex },
             );
@@ -150,10 +259,38 @@ pub fn run(allocator: std.mem.Allocator, opts: Options) !u8 {
         }
     }
 
+    if (opts.max_build_age_seconds) |max_age| {
+        const now_unix: i64 = opts.now_unix orelse @intCast(@divTrunc(std.Io.Clock.real.now(io_backend.io()).toNanoseconds(), std.time.ns_per_s));
+        checkBuildAge(result.claims.signed_at_unix, now_unix, max_age) catch |err| {
+            switch (err) {
+                error.MissingTimestamp => sink.writeStderrFmt(
+                    "verify: attestation has no valid signedAt timestamp (got {d})\n",
+                    .{result.claims.signed_at_unix},
+                ),
+                error.FutureTimestamp => sink.writeStderrFmt(
+                    "verify: attestation signedAt timestamp ({d}) is in the future (now: {d})\n",
+                    .{ result.claims.signed_at_unix, now_unix },
+                ),
+                error.BuildTooOld => {
+                    const age: u64 = @intCast(@as(i128, now_unix) - @as(i128, result.claims.signed_at_unix));
+                    sink.writeStderrFmt(
+                        "verify: attestation build age ({d}s) exceeds --max-build-age ({d}s)\n",
+                        .{ age, max_age },
+                    );
+                },
+            }
+            return exit_build_too_old;
+        };
+    }
+
     if (opts.json_output) {
-        try writeClaimsJson(allocator, opts.url, &result, pinned);
+        const out = try renderClaimsJson(allocator, opts.url, &result, pinned);
+        defer allocator.free(out);
+        try sink.writeStdout(out);
     } else {
-        try writeClaimsHuman(allocator, opts.url, &result, pinned);
+        const out = try renderClaimsHuman(allocator, opts.url, &result, pinned);
+        defer allocator.free(out);
+        try sink.writeStdout(out);
     }
     return exit_ok;
 }
@@ -168,12 +305,12 @@ fn verificationFailureMessage(err: anyerror) ?[]const u8 {
     };
 }
 
-fn reportFetchError(err: anyerror) u8 {
+fn reportFetchError(sink: *const OutputSink, err: anyerror) u8 {
     switch (err) {
-        error.UnsupportedScheme => writeStderr("verify: only http and https URLs are supported\n"),
-        error.NotAttested => writeStderr("verify: endpoint did not return Zttp-Attest header\n"),
-        error.HttpStatus => writeStderr("verify: HTTP request returned non-2xx status\n"),
-        else => writeStderrFmt("verify: request failed: {t}\n", .{err}),
+        error.UnsupportedScheme => sink.writeStderr("verify: only http and https URLs are supported\n"),
+        error.NotAttested => sink.writeStderr("verify: endpoint did not return Zttp-Attest header\n"),
+        error.HttpStatus => sink.writeStderr("verify: HTTP request returned non-2xx status\n"),
+        else => sink.writeStderrFmt("verify: request failed: {t}\n", .{err}),
     }
     return switch (err) {
         error.UnsupportedScheme => exit_arg_error,
@@ -279,13 +416,6 @@ pub fn attestationFromDocument(
     return allocator.dupe(u8, parsed.value.attest);
 }
 
-// TODO(slice 2): add a fixture-based integration test for `run()` that spins
-// up a fake HTTP server emitting the digest header and the well-known document
-// (with chips, empty chips, signature-tampered, key-mismatched,
-// digest-mismatched) and asserts on the exit codes. Slice 1
-// relies on the `parseArgs` unit tests, the `envelope.verify` unit tests, and
-// manual end-to-end runs documented in the slice-1 spec.
-
 fn renderClaimsHuman(
     allocator: std.mem.Allocator,
     url: []const u8,
@@ -339,12 +469,6 @@ fn renderClaimsHuman(
     );
 }
 
-fn writeClaimsHuman(allocator: std.mem.Allocator, url: []const u8, result: *const envelope.VerifyResult, pinned: bool) !void {
-    const out = try renderClaimsHuman(allocator, url, result, pinned);
-    defer allocator.free(out);
-    try writeAllFd(std.c.STDOUT_FILENO, out);
-}
-
 fn renderClaimsJson(allocator: std.mem.Allocator, url: []const u8, result: *const envelope.VerifyResult, pinned: bool) ![]u8 {
     var aw: std.Io.Writer.Allocating = .init(allocator);
     defer aw.deinit();
@@ -393,22 +517,6 @@ fn renderClaimsJson(allocator: std.mem.Allocator, url: []const u8, result: *cons
     try aw.writer.writeByte('\n');
 
     return try allocator.dupe(u8, aw.writer.buffered());
-}
-
-fn writeClaimsJson(allocator: std.mem.Allocator, url: []const u8, result: *const envelope.VerifyResult, pinned: bool) !void {
-    const out = try renderClaimsJson(allocator, url, result, pinned);
-    defer allocator.free(out);
-    try writeAllFd(std.c.STDOUT_FILENO, out);
-}
-
-fn writeStderr(msg: []const u8) void {
-    _ = std.c.write(std.c.STDERR_FILENO, msg.ptr, msg.len);
-}
-
-fn writeStderrFmt(comptime fmt: []const u8, args: anytype) void {
-    var buf: [512]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    _ = std.c.write(std.c.STDERR_FILENO, line.ptr, line.len);
 }
 
 // ---------------------------------------------------------------------------
@@ -719,4 +827,1031 @@ test "the digest mismatch message names the response header" {
         "verify: the attestation document does not match the response header\n",
         verificationFailureMessage(error.AttestationDigestMismatch) orelse return error.TestExpectedEqual,
     );
+}
+
+test "parseDurationSeconds accepts seconds and unit suffixes" {
+    try std.testing.expectEqual(@as(u64, 0), try parseDurationSeconds("0"));
+    try std.testing.expectEqual(@as(u64, 0), try parseDurationSeconds("0s"));
+    try std.testing.expectEqual(@as(u64, 45), try parseDurationSeconds("45"));
+    try std.testing.expectEqual(@as(u64, 45), try parseDurationSeconds("45s"));
+    try std.testing.expectEqual(@as(u64, 45), try parseDurationSeconds("45S"));
+    try std.testing.expectEqual(@as(u64, 900), try parseDurationSeconds("15m"));
+    try std.testing.expectEqual(@as(u64, 900), try parseDurationSeconds("15M"));
+    try std.testing.expectEqual(@as(u64, 7200), try parseDurationSeconds("2h"));
+    try std.testing.expectEqual(@as(u64, 7200), try parseDurationSeconds("2H"));
+    try std.testing.expectEqual(@as(u64, 604800), try parseDurationSeconds("7d"));
+    try std.testing.expectEqual(@as(u64, 604800), try parseDurationSeconds("7D"));
+}
+
+test "parseDurationSeconds rejects malformed, negative, unknown-unit, and overflowing values" {
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds(""));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("-1"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("-10s"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("+10"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("abc"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("10ms"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("10w"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("1.5h"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("10 s"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("s"));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseDurationSeconds("99999999999999999999d"));
+}
+
+test "parseArgs: --max-build-age separate and equals forms" {
+    const separate = try parseArgs(&.{
+        "https://example.com/api",
+        "--max-build-age",
+        "3600",
+    });
+    try std.testing.expectEqual(@as(?u64, 3600), separate.max_build_age_seconds);
+
+    const equals = try parseArgs(&.{
+        "https://example.com/api",
+        "--max-build-age=24h",
+        "--json",
+    });
+    try std.testing.expectEqual(@as(?u64, 86400), equals.max_build_age_seconds);
+    try std.testing.expect(equals.json_output);
+
+    try std.testing.expectError(error.MissingArgument, parseArgs(&.{ "http://x", "--max-build-age" }));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseArgs(&.{ "http://x", "--max-build-age", "-5" }));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseArgs(&.{ "http://x", "--max-build-age=" }));
+    try std.testing.expectError(error.InvalidMaxBuildAge, parseArgs(&.{ "http://x", "--max-build-age=bad" }));
+}
+
+test "checkBuildAge enforces exact boundaries and rejects missing or future timestamps" {
+    try checkBuildAge(1_700_000_000, 1_700_000_000, 0);
+    try checkBuildAge(1_700_000_000, 1_700_000_060, 60);
+    try std.testing.expectError(error.BuildTooOld, checkBuildAge(1_700_000_000, 1_700_000_061, 60));
+    try std.testing.expectError(error.BuildTooOld, checkBuildAge(1_700_000_000, 1_700_000_001, 0));
+    try std.testing.expectError(error.MissingTimestamp, checkBuildAge(0, 1_700_000_000, 3600));
+    try std.testing.expectError(error.MissingTimestamp, checkBuildAge(-1, 1_700_000_000, 3600));
+    try std.testing.expectError(error.MissingTimestamp, checkBuildAge(std.math.minInt(i64), 1_700_000_000, 3600));
+    try std.testing.expectError(error.FutureTimestamp, checkBuildAge(1_700_000_001, 1_700_000_000, 3600));
+    try std.testing.expectError(error.FutureTimestamp, checkBuildAge(std.math.maxInt(i64), 1_700_000_000, 3600));
+}
+
+// ---------------------------------------------------------------------------
+// Loopback HTTP end-to-end tests
+// ---------------------------------------------------------------------------
+
+const loopback_seed_a: [std.crypto.sign.Ed25519.KeyPair.seed_length]u8 = .{
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+    0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01,
+    0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80,
+    0x90, 0xa0, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0, 0x02,
+};
+
+const loopback_seed_b: [std.crypto.sign.Ed25519.KeyPair.seed_length]u8 = .{
+    0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+    0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22,
+    0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x00,
+};
+
+const loopback_sample_contract = "{\"version\":14,\"routes\":[],\"properties\":{\"pure\":true}}";
+
+const SignedFixture = struct {
+    fingerprint_hex: [64]u8,
+    jws_compact: []u8,
+    digest_header: []u8,
+    well_known_body: []u8,
+    endpoint_response: []u8,
+    well_known_response: []u8,
+
+    fn build(
+        allocator: std.mem.Allocator,
+        seed: [std.crypto.sign.Ed25519.KeyPair.seed_length]u8,
+        signed_at_unix: i64,
+        property_summary: []const u8,
+    ) !SignedFixture {
+        var contract_digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(loopback_sample_contract, &contract_digest, .{});
+        const contract_hex = std.fmt.bytesToHex(contract_digest, .lower);
+
+        const kp = try envelope.keyPairFromSeed(seed);
+        const fingerprint_hex = envelope.keyFingerprint(kp.public_key.bytes);
+        var env = try envelope.sign(allocator, .{
+            .contract_sha256 = &contract_hex,
+            .bytecode_sha256 = &@as([64:0]u8, @splat('b')),
+            .policy_sha256 = &@as([64:0]u8, @splat('c')),
+            .capability_hash = &@as([64:0]u8, @splat('d')),
+            .runtime_policy_sha256 = &@as([64:0]u8, @splat('e')),
+            .executable_root_sha256 = &@as([64:0]u8, @splat('f')),
+            .core_profile_id = "zts-model-1",
+            .core_grammar_sha256 = &@as([64:0]u8, @splat('1')),
+            .semantics_sha256 = &@as([64:0]u8, @splat('2')),
+            .compiler_version = "0.26.0-test",
+            .signed_at_unix = signed_at_unix,
+            .property_summary = property_summary,
+            .guarded_categories = "env",
+            .routes_count = 2,
+        }, kp);
+        errdefer env.deinit(allocator);
+        const jws_compact = env.intoJws();
+        errdefer allocator.free(jws_compact);
+
+        const digest_header = try attest_header_strings.attestDigest(allocator, jws_compact);
+        errdefer allocator.free(digest_header);
+
+        var doc = try well_known.build(allocator, loopback_sample_contract, jws_compact, kp.public_key.bytes, &contract_hex);
+        errdefer doc.deinit(allocator);
+        const well_known_body = try allocator.dupe(u8, doc.body);
+        doc.deinit(allocator);
+        errdefer allocator.free(well_known_body);
+
+        const endpoint_response = try std.fmt.allocPrint(
+            allocator,
+            "HTTP/1.1 200 OK\r\n" ++
+                "Content-Type: text/plain\r\n" ++
+                "Content-Length: 2\r\n" ++
+                "Connection: close\r\n" ++
+                "{s}: {s}\r\n" ++
+                "\r\n" ++
+                "ok",
+            .{ attest_header_strings.header_name_attest, digest_header },
+        );
+        errdefer allocator.free(endpoint_response);
+
+        const well_known_response = try std.fmt.allocPrint(
+            allocator,
+            "HTTP/1.1 200 OK\r\n" ++
+                "Content-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n" ++
+                "Connection: close\r\n" ++
+                "\r\n" ++
+                "{s}",
+            .{ well_known_body.len, well_known_body },
+        );
+        errdefer allocator.free(well_known_response);
+
+        return .{
+            .fingerprint_hex = fingerprint_hex,
+            .jws_compact = jws_compact,
+            .digest_header = digest_header,
+            .well_known_body = well_known_body,
+            .endpoint_response = endpoint_response,
+            .well_known_response = well_known_response,
+        };
+    }
+
+    fn deinit(self: *SignedFixture, allocator: std.mem.Allocator) void {
+        allocator.free(self.well_known_response);
+        allocator.free(self.endpoint_response);
+        allocator.free(self.well_known_body);
+        allocator.free(self.digest_header);
+        allocator.free(self.jws_compact);
+    }
+};
+
+const LoopbackVerifyServer = struct {
+    io_backend: std.Io.Threaded,
+    listener: std.Io.net.Server,
+    port: u16,
+    thread: ?std.Thread = null,
+    stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    requests_served: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    endpoint_response: []const u8,
+    well_known_response: []const u8,
+    close_immediately: bool = false,
+
+    const Config = struct {
+        endpoint_response: []const u8 = "",
+        well_known_response: []const u8 = "",
+        close_immediately: bool = false,
+    };
+
+    fn init(allocator: std.mem.Allocator, cfg: Config) !LoopbackVerifyServer {
+        var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
+        errdefer io_backend.deinit();
+        const io = io_backend.io();
+        const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+        const listener = try address.listen(io, .{ .reuse_address = true });
+        return .{
+            .io_backend = io_backend,
+            .listener = listener,
+            .port = listener.socket.address.getPort(),
+            .endpoint_response = cfg.endpoint_response,
+            .well_known_response = cfg.well_known_response,
+            .close_immediately = cfg.close_immediately,
+        };
+    }
+
+    fn start(self: *LoopbackVerifyServer) !void {
+        self.thread = try std.Thread.spawn(.{}, serveLoop, .{self});
+    }
+
+    fn url(self: *const LoopbackVerifyServer, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
+        return std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}{s}", .{ self.port, path });
+    }
+
+    fn deinit(self: *LoopbackVerifyServer) void {
+        self.stopping.store(true, .release);
+        const io = self.io_backend.io();
+        if (self.thread) |thread| {
+            // Wake the blocking accept() call with a loopback connection so
+            // thread.join() always terminates immediately.
+            if (std.Io.net.IpAddress.parseIp4("127.0.0.1", self.port)) |addr| {
+                if (addr.connect(io, .{ .mode = .stream })) |wake| {
+                    var wake_stream = wake;
+                    wake_stream.close(io);
+                } else |_| {}
+            } else |_| {}
+            thread.join();
+            self.thread = null;
+        }
+        self.listener.deinit(io);
+        self.io_backend.deinit();
+    }
+
+    fn serveLoop(self: *LoopbackVerifyServer) void {
+        const io = self.io_backend.io();
+        while (!self.stopping.load(.acquire)) {
+            var stream = self.listener.accept(io) catch |err| switch (err) {
+                error.ConnectionAborted => continue,
+                else => return,
+            };
+            defer stream.close(io);
+            if (self.stopping.load(.acquire)) return;
+
+            _ = self.requests_served.fetchAdd(1, .acq_rel);
+            if (self.close_immediately) continue;
+
+            const target = readRequestTarget(&stream, io) orelse continue;
+            const response = if (std.mem.eql(u8, target, well_known.route_path))
+                self.well_known_response
+            else
+                self.endpoint_response;
+
+            var write_buf: [4096]u8 = undefined;
+            var writer = stream.writer(io, &write_buf);
+            writer.interface.writeAll(response) catch continue;
+            writer.interface.flush() catch continue;
+        }
+    }
+
+    fn readRequestTarget(stream: *std.Io.net.Stream, io: std.Io) ?[]const u8 {
+        // Static-sized per-thread buffer would race across tests if shared;
+        // return a well-known constant slice or empty sentinel after parsing.
+        var buf: [4096]u8 = undefined;
+        var len: usize = 0;
+        while (len < buf.len) {
+            var vecs: [1][]u8 = .{buf[len..]};
+            const read = stream.readWithControl(io, &vecs, &.{}) catch return null;
+            if (read.data_len == 0) break;
+            len += read.data_len;
+            if (std.mem.find(u8, buf[0..len], "\r\n\r\n") != null) break;
+        }
+        const raw = buf[0..len];
+        const line_end = std.mem.find(u8, raw, "\r\n") orelse return null;
+        const line = raw[0..line_end];
+        const first_space = std.mem.findScalar(u8, line, ' ') orelse return null;
+        const rest = line[first_space + 1 ..];
+        const second_space = std.mem.findScalar(u8, rest, ' ') orelse return null;
+        const target = rest[0..second_space];
+        if (std.mem.eql(u8, target, well_known.route_path)) return well_known.route_path;
+        return "/";
+    }
+};
+
+test "loopback: verify_cli.run returns exit 0 on valid signed endpoint (unpinned and pinned)" {
+    const testing = std.testing;
+    var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "pure, read_only");
+    defer fx.deinit(testing.allocator);
+
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = fx.endpoint_response,
+        .well_known_response = fx.well_known_response,
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/api");
+    defer testing.allocator.free(target_url);
+
+    // Unpinned JSON mode
+    var stdout_json: std.ArrayList(u8) = .empty;
+    defer stdout_json.deinit(testing.allocator);
+    var stderr_json: std.ArrayList(u8) = .empty;
+    defer stderr_json.deinit(testing.allocator);
+
+    const code_unpinned = try runCaptured(testing.allocator, .{
+        .url = target_url,
+        .json_output = true,
+    }, &stdout_json, &stderr_json);
+    try testing.expectEqual(exit_ok, code_unpinned);
+    try testing.expectEqualStrings("", stderr_json.items);
+    try testing.expectEqual(@as(usize, 2), server.requests_served.load(.acquire));
+
+    var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, stdout_json.items, .{});
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const url_field = obj.get("url") orelse return error.TestUnexpectedResult;
+    const fp_field = obj.get("keyFingerprint") orelse return error.TestUnexpectedResult;
+    const pinned_field = obj.get("keyPinned") orelse return error.TestUnexpectedResult;
+    const assurance_field = obj.get("assurance") orelse return error.TestUnexpectedResult;
+    const signed_at_field = obj.get("signedAt") orelse return error.TestUnexpectedResult;
+    const summary_field = obj.get("propertySummary") orelse return error.TestUnexpectedResult;
+    const routes_field = obj.get("routesCount") orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings(target_url, url_field.string);
+    try testing.expectEqualStrings(&fx.fingerprint_hex, fp_field.string);
+    try testing.expect(!pinned_field.bool);
+    try testing.expectEqualStrings("provenance_only", assurance_field.string);
+    try testing.expectEqual(@as(i64, 1_700_000_000), signed_at_field.integer);
+    try testing.expectEqualStrings("pure, read_only", summary_field.string);
+    try testing.expectEqual(@as(i64, 2), routes_field.integer);
+
+    // Pinned human mode with uppercase --trust-key copy (case-insensitive hex match)
+    var upper_fp: [64]u8 = undefined;
+    for (fx.fingerprint_hex, 0..) |c, idx| {
+        upper_fp[idx] = std.ascii.toUpper(c);
+    }
+    var stdout_pinned: std.ArrayList(u8) = .empty;
+    defer stdout_pinned.deinit(testing.allocator);
+    var stderr_pinned: std.ArrayList(u8) = .empty;
+    defer stderr_pinned.deinit(testing.allocator);
+
+    const code_pinned = try runCaptured(testing.allocator, .{
+        .url = target_url,
+        .trust_key_fingerprint_hex = &upper_fp,
+        .json_output = false,
+    }, &stdout_pinned, &stderr_pinned);
+    try testing.expectEqual(exit_ok, code_pinned);
+    try testing.expectEqualStrings("", stderr_pinned.items);
+    const expected_prefix = try std.fmt.allocPrint(testing.allocator, "Signature verified: {s}\n", .{target_url});
+    defer testing.allocator.free(expected_prefix);
+    try testing.expect(std.mem.startsWith(u8, stdout_pinned.items, expected_prefix));
+    try testing.expect(std.mem.find(u8, stdout_pinned.items, "not pinned") == null);
+    try testing.expect(std.mem.find(u8, stdout_pinned.items, "claimed chips:    pure, read_only\n") != null);
+}
+
+test "loopback: verify_cli.run public entry point succeeds with empty chips" {
+    const testing = std.testing;
+    var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "");
+    defer fx.deinit(testing.allocator);
+
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = fx.endpoint_response,
+        .well_known_response = fx.well_known_response,
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/");
+    defer testing.allocator.free(target_url);
+
+    // Verify captured output has "(none)" for empty chips.
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+    const captured_code = try runCaptured(testing.allocator, .{
+        .url = target_url,
+        .trust_key_fingerprint_hex = &fx.fingerprint_hex,
+    }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_ok, captured_code);
+    try testing.expectEqualStrings("", stderr_buf.items);
+    try testing.expect(std.mem.find(u8, stdout_buf.items, "claimed chips:    (none)\n") != null);
+
+    // Exercise the public `run()` wrapper itself end-to-end over loopback.
+    const public_code = try run(testing.allocator, .{
+        .url = target_url,
+        .trust_key_fingerprint_hex = &fx.fingerprint_hex,
+        .max_build_age_seconds = 60,
+        .now_unix = 1_700_000_060,
+        .json_output = true,
+    });
+    try testing.expectEqual(exit_ok, public_code);
+    try testing.expectEqual(@as(usize, 4), server.requests_served.load(.acquire));
+}
+
+test "loopback: unsupported URL scheme returns exit 1" {
+    const testing = std.testing;
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+
+    const code = try runCaptured(testing.allocator, .{
+        .url = "ftp://127.0.0.1:8080/api",
+    }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_arg_error, code);
+    try testing.expectEqualStrings("", stdout_buf.items);
+    try testing.expectEqualStrings("verify: only http and https URLs are supported\n", stderr_buf.items);
+}
+
+test "loopback: endpoint without Zttp-Attest header returns exit 2" {
+    const testing = std.testing;
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        .well_known_response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/health");
+    defer testing.allocator.free(target_url);
+
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+
+    const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_not_attested, code);
+    try testing.expectEqualStrings("", stdout_buf.items);
+    try testing.expectEqualStrings("verify: endpoint did not return Zttp-Attest header\n", stderr_buf.items);
+    try testing.expectEqual(@as(usize, 1), server.requests_served.load(.acquire));
+}
+
+test "loopback: digest mismatch between header and well-known document returns exit 3" {
+    const testing = std.testing;
+    var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "pure");
+    defer fx.deinit(testing.allocator);
+
+    const wrong_header_resp = "HTTP/1.1 200 OK\r\n" ++
+        "Content-Length: 2\r\n" ++
+        "Connection: close\r\n" ++
+        "Zttp-Attest: sha256=" ++ &@as([64:0]u8, @splat('0')) ++ "\r\n" ++
+        "\r\n" ++
+        "ok";
+
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = wrong_header_resp,
+        .well_known_response = fx.well_known_response,
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/api");
+    defer testing.allocator.free(target_url);
+
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+
+    const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_signature_invalid, code);
+    try testing.expectEqualStrings("", stdout_buf.items);
+    try testing.expectEqualStrings(
+        "verify: the attestation document does not match the response header\n",
+        stderr_buf.items,
+    );
+    try testing.expectEqual(@as(usize, 2), server.requests_served.load(.acquire));
+}
+
+test "loopback: tampered JWS payload with matching digest returns exit 3" {
+    const testing = std.testing;
+    var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "pure");
+    defer fx.deinit(testing.allocator);
+
+    // Flip one character in the JWS payload segment so the SHA-256 header digest
+    // still matches the well-known document, forcing envelope.verify to reject
+    // the Ed25519 signature.
+    const tampered_jws = try testing.allocator.dupe(u8, fx.jws_compact);
+    defer testing.allocator.free(tampered_jws);
+    const first_dot = std.mem.findScalar(u8, tampered_jws, '.') orelse return error.TestUnexpectedResult;
+    const flip_idx = first_dot + 5;
+    tampered_jws[flip_idx] = if (tampered_jws[flip_idx] == 'A') 'B' else 'A';
+
+    const tampered_digest = try attest_header_strings.attestDigest(testing.allocator, tampered_jws);
+    defer testing.allocator.free(tampered_digest);
+
+    const endpoint_resp = try std.fmt.allocPrint(
+        testing.allocator,
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\nZttp-Attest: {s}\r\n\r\nok",
+        .{tampered_digest},
+    );
+    defer testing.allocator.free(endpoint_resp);
+
+    const well_known_body = try std.fmt.allocPrint(
+        testing.allocator,
+        "{{\"v\":\"{s}\",\"attest\":\"{s}\",\"contract\":{{}}}}",
+        .{ envelope.version_tag, tampered_jws },
+    );
+    defer testing.allocator.free(well_known_body);
+
+    const well_known_resp = try std.fmt.allocPrint(
+        testing.allocator,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+        .{ well_known_body.len, well_known_body },
+    );
+    defer testing.allocator.free(well_known_resp);
+
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = endpoint_resp,
+        .well_known_response = well_known_resp,
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/api");
+    defer testing.allocator.free(target_url);
+
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+
+    const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_signature_invalid, code);
+    try testing.expectEqualStrings("", stdout_buf.items);
+    try testing.expectEqualStrings(
+        "verify: signature verification failed: SignatureMismatch\n",
+        stderr_buf.items,
+    );
+    try testing.expectEqual(@as(usize, 2), server.requests_served.load(.acquire));
+}
+
+test "loopback: legacy JWS header, malformed document, and unsupported version return exit 3" {
+    const testing = std.testing;
+
+    // 1. Legacy header (JWS without sha256= prefix) refused before fetching well-known.
+    {
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\nZttp-Attest: h.p.s\r\n\r\nok",
+            .well_known_response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_signature_invalid, code);
+        try testing.expectEqualStrings(
+            "verify: attestation format is not supported; rebuild the artifact with this zttp version\n",
+            stderr_buf.items,
+        );
+        try testing.expectEqual(@as(usize, 1), server.requests_served.load(.acquire));
+    }
+
+    // 2. Malformed well-known JSON document.
+    {
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\nZttp-Attest: " ++ test_digest_header ++ "\r\n\r\nok",
+            .well_known_response = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot-json",
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_signature_invalid, code);
+        try testing.expectEqualStrings("verify: the attestation document is malformed\n", stderr_buf.items);
+    }
+
+    // 3. Predecessor well-known version (zttp-attest-v4).
+    {
+        const v4_doc = "{\"v\":\"zttp-attest-v4\",\"attest\":\"h.p.s\",\"contract\":{}}";
+        const well_known_resp = try std.fmt.allocPrint(
+            testing.allocator,
+            "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+            .{ v4_doc.len, v4_doc },
+        );
+        defer testing.allocator.free(well_known_resp);
+
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\nZttp-Attest: " ++ test_digest_header ++ "\r\n\r\nok",
+            .well_known_response = well_known_resp,
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_signature_invalid, code);
+        try testing.expectEqualStrings(
+            "verify: attestation format is not supported; rebuild the artifact with this zttp version\n",
+            stderr_buf.items,
+        );
+    }
+}
+
+test "loopback: --trust-key mismatch returns exit 4 with expected and actual fingerprints" {
+    const testing = std.testing;
+    var fx_a = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "pure");
+    defer fx_a.deinit(testing.allocator);
+
+    const kp_b = try envelope.keyPairFromSeed(loopback_seed_b);
+    const wrong_fp = envelope.keyFingerprint(kp_b.public_key.bytes);
+
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = fx_a.endpoint_response,
+        .well_known_response = fx_a.well_known_response,
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/api");
+    defer testing.allocator.free(target_url);
+
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+
+    const code = try runCaptured(testing.allocator, .{
+        .url = target_url,
+        .trust_key_fingerprint_hex = &wrong_fp,
+    }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_key_mismatch, code);
+    try testing.expectEqualStrings("", stdout_buf.items);
+    const expected_err = try std.fmt.allocPrint(
+        testing.allocator,
+        "verify: key fingerprint does not match --trust-key\n  expected: {s}\n  actual:   {s}\n",
+        .{ wrong_fp, fx_a.fingerprint_hex },
+    );
+    defer testing.allocator.free(expected_err);
+    try testing.expectEqualStrings(expected_err, stderr_buf.items);
+}
+
+test "loopback: HTTP status errors, unhandled redirects, and transport failures return exit 5" {
+    const testing = std.testing;
+    var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "pure");
+    defer fx.deinit(testing.allocator);
+
+    // 1. Endpoint returns 500 Internal Server Error.
+    {
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            .well_known_response = fx.well_known_response,
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_http_error, code);
+        try testing.expectEqualStrings("verify: HTTP request returned non-2xx status\n", stderr_buf.items);
+        try testing.expectEqual(@as(usize, 1), server.requests_served.load(.acquire));
+    }
+
+    // 2. Endpoint returns 302 redirect (verifier refuses redirects).
+    {
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            .well_known_response = fx.well_known_response,
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_http_error, code);
+        try testing.expectEqualStrings("verify: HTTP request returned non-2xx status\n", stderr_buf.items);
+        try testing.expectEqual(@as(usize, 1), server.requests_served.load(.acquire));
+    }
+
+    // 3. Endpoint succeeds with Zttp-Attest, but /.well-known/zttp-attest returns 404.
+    {
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = fx.endpoint_response,
+            .well_known_response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_http_error, code);
+        try testing.expectEqualStrings("verify: HTTP request returned non-2xx status\n", stderr_buf.items);
+        try testing.expectEqual(@as(usize, 2), server.requests_served.load(.acquire));
+    }
+
+    // 4. Server closes socket immediately without returning an HTTP response.
+    {
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .close_immediately = true,
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_http_error, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expect(std.mem.startsWith(u8, stderr_buf.items, "verify: request failed: "));
+    }
+
+    // 5. Connection refused on a closed loopback port.
+    {
+        var io_backend = std.Io.Threaded.init(testing.allocator, .{ .environ = .empty });
+        defer io_backend.deinit();
+        const io = io_backend.io();
+        const addr = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+        var temp_listener = try addr.listen(io, .{ .reuse_address = true });
+        const closed_port = temp_listener.socket.address.getPort();
+        temp_listener.deinit(io);
+
+        const target_url = try std.fmt.allocPrint(testing.allocator, "http://127.0.0.1:{d}/api", .{closed_port});
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{ .url = target_url }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_http_error, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expect(std.mem.startsWith(u8, stderr_buf.items, "verify: request failed: "));
+    }
+}
+
+test "loopback: --max-build-age accepts fresh attestation and refuses stale attestation" {
+    const testing = std.testing;
+    var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1_700_000_000, "pure");
+    defer fx.deinit(testing.allocator);
+
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{
+        .endpoint_response = fx.endpoint_response,
+        .well_known_response = fx.well_known_response,
+    });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/api");
+    defer testing.allocator.free(target_url);
+
+    // Exact boundary (age == max_build_age_seconds) succeeds.
+    {
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 300,
+            .now_unix = 1_700_000_300,
+            .json_output = true,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_ok, code);
+        try testing.expectEqualStrings("", stderr_buf.items);
+    }
+
+    // One second past boundary fails with exit 6 and clear stderr message.
+    {
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 300,
+            .now_unix = 1_700_000_301,
+            .json_output = true,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_build_too_old, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expectEqualStrings(
+            "verify: attestation build age (301s) exceeds --max-build-age (300s)\n",
+            stderr_buf.items,
+        );
+    }
+
+    // --max-build-age 0: exact timestamp passes, 1s older fails.
+    {
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const ok_code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 0,
+            .now_unix = 1_700_000_000,
+            .json_output = true,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_ok, ok_code);
+
+        stdout_buf.clearRetainingCapacity();
+        stderr_buf.clearRetainingCapacity();
+        const stale_code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 0,
+            .now_unix = 1_700_000_001,
+            .json_output = true,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_build_too_old, stale_code);
+        try testing.expectEqualStrings(
+            "verify: attestation build age (1s) exceeds --max-build-age (0s)\n",
+            stderr_buf.items,
+        );
+    }
+
+    // Future signedAt is refused with exit 6 when --max-build-age is set.
+    {
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 3600,
+            .now_unix = 1_699_999_990,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_build_too_old, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expectEqualStrings(
+            "verify: attestation signedAt timestamp (1700000000) is in the future (now: 1699999990)\n",
+            stderr_buf.items,
+        );
+    }
+
+    // Key mismatch still takes precedence over build age failure.
+    {
+        const kp_b = try envelope.keyPairFromSeed(loopback_seed_b);
+        const wrong_fp = envelope.keyFingerprint(kp_b.public_key.bytes);
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .trust_key_fingerprint_hex = &wrong_fp,
+            .max_build_age_seconds = 60,
+            .now_unix = 1_700_009_000,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_key_mismatch, code);
+    }
+
+    // Without --max-build-age, an arbitrarily old build still exits 0.
+    {
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .now_unix = 1_900_000_000,
+            .json_output = true,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_ok, code);
+        try testing.expectEqualStrings("", stderr_buf.items);
+    }
+
+    // Default wall clock (now_unix == null) rejects an epoch-era build.
+    {
+        var old_fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 1, "pure");
+        defer old_fx.deinit(testing.allocator);
+
+        var old_server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = old_fx.endpoint_response,
+            .well_known_response = old_fx.well_known_response,
+        });
+        defer old_server.deinit();
+        try old_server.start();
+
+        const old_url = try old_server.url(testing.allocator, "/api");
+        defer testing.allocator.free(old_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = old_url,
+            .max_build_age_seconds = 3600,
+            .now_unix = null,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_build_too_old, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expect(std.mem.startsWith(u8, stderr_buf.items, "verify: attestation build age ("));
+        try testing.expect(std.mem.endsWith(u8, stderr_buf.items, "s) exceeds --max-build-age (3600s)\n"));
+    }
+}
+
+test "loopback: --max-build-age refuses missing (0) or negative signedAt timestamps" {
+    const testing = std.testing;
+
+    // 1. signedAt = 0 (missing / unset sentinel)
+    {
+        var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, 0, "pure");
+        defer fx.deinit(testing.allocator);
+
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = fx.endpoint_response,
+            .well_known_response = fx.well_known_response,
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 3600,
+            .now_unix = 1_700_000_000,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_build_too_old, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expectEqualStrings(
+            "verify: attestation has no valid signedAt timestamp (got 0)\n",
+            stderr_buf.items,
+        );
+
+        // Without --max-build-age, signedAt = 0 remains accepted.
+        stdout_buf.clearRetainingCapacity();
+        stderr_buf.clearRetainingCapacity();
+        const unrestricted_code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .json_output = true,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_ok, unrestricted_code);
+    }
+
+    // 2. signedAt = -5 (negative timestamp)
+    {
+        var fx = try SignedFixture.build(testing.allocator, loopback_seed_a, -5, "pure");
+        defer fx.deinit(testing.allocator);
+
+        var server = try LoopbackVerifyServer.init(testing.allocator, .{
+            .endpoint_response = fx.endpoint_response,
+            .well_known_response = fx.well_known_response,
+        });
+        defer server.deinit();
+        try server.start();
+
+        const target_url = try server.url(testing.allocator, "/api");
+        defer testing.allocator.free(target_url);
+
+        var stdout_buf: std.ArrayList(u8) = .empty;
+        defer stdout_buf.deinit(testing.allocator);
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+
+        const code = try runCaptured(testing.allocator, .{
+            .url = target_url,
+            .max_build_age_seconds = 3600,
+            .now_unix = 1_700_000_000,
+        }, &stdout_buf, &stderr_buf);
+        try testing.expectEqual(exit_build_too_old, code);
+        try testing.expectEqualStrings("", stdout_buf.items);
+        try testing.expectEqualStrings(
+            "verify: attestation has no valid signedAt timestamp (got -5)\n",
+            stderr_buf.items,
+        );
+    }
 }

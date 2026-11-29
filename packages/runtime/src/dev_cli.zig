@@ -387,6 +387,11 @@ fn cmdVerify(ctx: cli_help.Ctx) anyerror!void {
             try verify_cli.printHelp();
             std.process.exit(verify_cli.exit_arg_error);
         },
+        error.InvalidMaxBuildAge => {
+            std.debug.print("zttp verify: invalid --max-build-age value (expected non-negative seconds or duration like 30s, 15m, 24h, 7d)\n\n", .{});
+            try verify_cli.printHelp();
+            std.process.exit(verify_cli.exit_arg_error);
+        },
         error.UnknownArgument, error.TooManyArguments, error.InvalidTrustKey => {
             std.debug.print("zttp verify: invalid arguments\n\n", .{});
             try verify_cli.printHelp();

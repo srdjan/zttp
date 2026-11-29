@@ -306,9 +306,16 @@ key), the command cannot know who signed, so the signer is not authenticated. It
 still exits 0, prints `Signature valid against the key the endpoint supplied (key
 not pinned)`, and writes `"keyPinned": false` in JSON. Automation that reads only
 the exit status sees success for an unpinned result: pass `--trust-key`, or read
-`keyPinned`. A fingerprint that differs from the pin exits 4. A claim carries no
-host binding and no checked time: `signed_at` is the signer's own value. Binding a
-receipt to an identity is deferred; see the [roadmap](roadmap.md).
+`keyPinned`. A fingerprint that differs from the pin exits 4.
+
+`--max-build-age <duration>` checks the receipt's `signedAt` timestamp against
+the local clock. It accepts plain non-negative integer seconds (for example
+`3600`) or an integer with an `s`, `m`, `h`, or `d` suffix (for example `30m`,
+`24h`, `7d`). Malformed values exit 1. When `--max-build-age` is set, a receipt
+older than the bound, missing a positive `signedAt` (`<= 0`), or carrying a
+future `signedAt` exits 6. `signedAt` remains the signer's own claim and carries
+no host binding; binding a receipt to an identity is deferred; see the
+[roadmap](roadmap.md).
 
 Expert-session ledgers (`zttp` only; `zts ledger` prints a pointer and exits
 non-zero):
