@@ -534,6 +534,17 @@ The same step then runs a second table, `precompile_mutants.zon`, against
 both tables copy the repository and run `zig build`. One precompile row takes
 about 4 to 8 minutes (measured 228 to 506 s).
 
+A third table, `runtime_mutants.zon`, runs after the second against
+`zig build test-cli test-zruntime test-expert-app`. The floor of this table
+accepts skipped tests: `passed + skipped == total` and `passed` reaches
+`minimum_tests`, and a skip never counts toward the minimum. `test-cli` uses
+its own runner, `cli_test_runner.zig`, so its tests are not in the Build
+Summary count. The runner adds the counts of the `test-cli: done` line and
+reads each failed name from a `test-cli: FAIL [i/n] <name>: <error>` line. A
+table that names `test-cli` fails the floor when that line is absent. One
+runtime row builds all three steps and takes about 1 to 1.5 minutes
+(measured 65 to 82 s).
+
 `zig build test-proof-ratchet` compiles a corpus of real handlers, builds real
 certificates, runs the real acceptance kernel over them, and asserts the exact
 edge each property was answered with. It is rooted at

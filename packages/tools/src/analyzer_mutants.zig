@@ -11,6 +11,14 @@
 //! gave stale verdicts in the proof-checker runner, and a cached step runs no
 //! test, so the unmutated build could not show its test count. A row
 //! recompiles the analyzers in any case, so a warm cache saves no time.
+//!
+//! The floor needs a clean unmutated build: `passed + skipped == total` and
+//! `passed >= minimum_tests`. A skip never counts toward the minimum. The
+//! `zig build` summary gives `P/T tests passed (S skipped)`. The `test-cli`
+//! step uses `cli_test_runner.zig`, whose tests are not in that count. The
+//! runner reads its `test-cli: done` line, adds its counts, and reads each
+//! failed name from its `test-cli: FAIL [i/n] <name>: <error>` line. A table
+//! that names `test-cli` fails the floor when that line is absent.
 
 const std = @import("std");
 
@@ -108,7 +116,7 @@ fn run(init: std.process.Init) !void {
 
     const floor_cache = try freshCache(allocator, io, temp_path, "cache-floor");
     defer allocator.free(floor_cache);
-    const floor_ok = runFloor(allocator, io, argv.items, floor_cache, copy_path, table.minimum_tests) catch |err| {
+    const floor_ok = runFloor(allocator, io, argv.items, floor_cache, copy_path, table.minimum_tests, contains(table.steps, "test-cli")) catch |err| {
         std.debug.print("analyzer mutants: floor could not run: {s}\n", .{@errorName(err)});
         return error.GateFailed;
     };
@@ -215,6 +223,7 @@ fn runFloor(
     cache_path: []const u8,
     copy_path: []const u8,
     minimum_tests: usize,
+    needs_cli: bool,
 ) !bool {
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(allocator);
@@ -238,26 +247,98 @@ fn runFloor(
         std.debug.print("analyzer mutants: unmutated build failed\n{s}{s}\n", .{ tail(baseline.stdout), tail(baseline.stderr) });
         return false;
     }
-    const counts = parseTestCounts(baseline.stderr) orelse parseTestCounts(baseline.stdout) orelse {
-        std.debug.print("analyzer mutants: floor failed: the unmutated build reported no test count\n", .{});
-        return false;
+    // A table of `test-cli` alone has no `tests passed` text in the summary.
+    var counts = parseTestCounts(baseline.stderr) orelse parseTestCounts(baseline.stdout) orelse none: {
+        if (!needs_cli) {
+            std.debug.print("analyzer mutants: floor failed: the unmutated build reported no test count\n", .{});
+            return false;
+        }
+        break :none TestCounts{ .passed = 0, .total = 0, .skipped = 0 };
     };
-    if (counts.passed != counts.total or counts.total < minimum_tests) {
-        std.debug.print(
-            "analyzer mutants: floor failed: {d} of {d} tests passed, required {d} tests, all passing\n",
-            .{ counts.passed, counts.total, minimum_tests },
-        );
+    if (needs_cli) {
+        const cli = parseCliCounts(baseline.stderr) orelse parseCliCounts(baseline.stdout) orelse {
+            std.debug.print("analyzer mutants: floor failed: the unmutated build printed no test-cli done line, so the step may not have run\n", .{});
+            return false;
+        };
+        if (cli.failed != 0 or cli.leaked != 0 or cli.logged_errors != 0) {
+            std.debug.print(
+                "analyzer mutants: floor failed: test-cli reported {d} failed, {d} leaked, {d} logged errors\n",
+                .{ cli.failed, cli.leaked, cli.logged_errors },
+            );
+            return false;
+        }
+        counts = addCliCounts(counts, cli);
+    }
+    if (counts.passed + counts.skipped != counts.total or counts.passed < minimum_tests) {
+        if (counts.skipped == 0) {
+            std.debug.print(
+                "analyzer mutants: floor failed: {d} of {d} tests passed, required {d} tests, all passing\n",
+                .{ counts.passed, counts.total, minimum_tests },
+            );
+        } else {
+            std.debug.print(
+                "analyzer mutants: floor failed: {d} passed and {d} skipped of {d} tests, required {d} passing tests and none failing\n",
+                .{ counts.passed, counts.skipped, counts.total, minimum_tests },
+            );
+        }
         return false;
     }
-    std.debug.print("analyzer mutants: floor passed ({d} tests, required {d})\n", .{ counts.total, minimum_tests });
+    if (counts.skipped == 0) {
+        std.debug.print("analyzer mutants: floor passed ({d} tests, required {d})\n", .{ counts.total, minimum_tests });
+    } else {
+        std.debug.print(
+            "analyzer mutants: floor passed ({d} passed, {d} skipped, required {d} passing)\n",
+            .{ counts.passed, counts.skipped, minimum_tests },
+        );
+    }
     return true;
 }
 
-const TestCounts = struct { passed: usize, total: usize };
+const TestCounts = struct { passed: usize, total: usize, skipped: usize };
 
-/// Reads `P/T tests passed` from the last Build Summary line.
+const CliCounts = struct { passed: usize, skipped: usize, failed: usize, leaked: usize, logged_errors: usize };
+
+/// Adds the `test-cli` counts, which the Build Summary does not include.
+fn addCliCounts(counts: TestCounts, cli: CliCounts) TestCounts {
+    return .{
+        .passed = counts.passed + cli.passed,
+        .total = counts.total + cli.passed + cli.skipped + cli.failed,
+        .skipped = counts.skipped + cli.skipped,
+    };
+}
+
+/// Reads the counts of the last `test-cli: done P passed; S skipped; F failed;
+/// L leaked; E logged errors` line.
+fn parseCliCounts(output: []const u8) ?CliCounts {
+    const head = "test-cli: done ";
+    var found: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, output, '\n');
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trimEnd(u8, line, "\r");
+        if (std.mem.startsWith(u8, trimmed, head)) found = trimmed[head.len..];
+    }
+    var parts = std.mem.splitSequence(u8, found orelse return null, "; ");
+    const passed = leadingCount(parts.next() orelse return null, " passed") orelse return null;
+    const skipped = leadingCount(parts.next() orelse return null, " skipped") orelse return null;
+    const failed = leadingCount(parts.next() orelse return null, " failed") orelse return null;
+    const leaked = leadingCount(parts.next() orelse return null, " leaked") orelse return null;
+    const logged_errors = leadingCount(parts.next() orelse return null, " logged errors") orelse return null;
+    if (parts.next() != null) return null;
+    return .{ .passed = passed, .skipped = skipped, .failed = failed, .leaked = leaked, .logged_errors = logged_errors };
+}
+
+fn leadingCount(part: []const u8, suffix: []const u8) ?usize {
+    if (!std.mem.endsWith(u8, part, suffix)) return null;
+    return std.fmt.parseUnsigned(usize, part[0 .. part.len - suffix.len], 10) catch null;
+}
+
+/// Reads `P/T tests passed` and an optional `S skipped` from the last Build
+/// Summary line. That line reads `P/T tests passed (S skipped, F failed)`.
 fn parseTestCounts(output: []const u8) ?TestCounts {
-    const suffix_at = std.mem.findLast(u8, output, " tests passed") orelse return null;
+    const suffix = " tests passed";
+    const suffix_at = std.mem.findLast(u8, output, suffix) orelse return null;
+    const rest = output[suffix_at + suffix.len ..];
+    const line = rest[0 .. std.mem.findScalar(u8, rest, '\n') orelse rest.len];
     var total_start = suffix_at;
     while (total_start > 0 and std.ascii.isDigit(output[total_start - 1])) total_start -= 1;
     if (total_start == suffix_at or total_start == 0 or output[total_start - 1] != '/') return null;
@@ -268,18 +349,37 @@ fn parseTestCounts(output: []const u8) ?TestCounts {
     return .{
         .passed = std.fmt.parseUnsigned(usize, output[passed_start..slash], 10) catch return null,
         .total = std.fmt.parseUnsigned(usize, output[total_start..suffix_at], 10) catch return null,
+        .skipped = parseSkippedCount(line),
     };
 }
 
-/// Collects each name from a line of the form `error: '<name>' failed:`.
+/// Reads `S` from a `(S skipped, F failed)` tail, or 0 when it has no skipped part.
+fn parseSkippedCount(tail_text: []const u8) usize {
+    const word_at = std.mem.find(u8, tail_text, " skipped") orelse return 0;
+    var start = word_at;
+    while (start > 0 and std.ascii.isDigit(tail_text[start - 1])) start -= 1;
+    return std.fmt.parseUnsigned(usize, tail_text[start..word_at], 10) catch 0;
+}
+
+/// Collects each name from a line of the form `error: '<name>' failed:` or
+/// `test-cli: FAIL [i/n] <name>: <error>`. A test name may hold `: `, and a
+/// Zig error name does not, so the name ends at the last `: `.
 fn parseFailedTests(allocator: std.mem.Allocator, output: []const u8) ![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     errdefer names.deinit(allocator);
     const head = "error: '";
     const foot = "' failed:";
+    const cli_head = "test-cli: FAIL [";
     var lines = std.mem.splitScalar(u8, output, '\n');
     while (lines.next()) |line| {
         const trimmed = std.mem.trimEnd(u8, line, "\r");
+        if (std.mem.startsWith(u8, trimmed, cli_head)) {
+            const bracket = std.mem.find(u8, trimmed, "] ") orelse continue;
+            const rest = trimmed[bracket + 2 ..];
+            const separator = std.mem.findLast(u8, rest, ": ") orelse continue;
+            try names.append(allocator, rest[0..separator]);
+            continue;
+        }
         if (!std.mem.startsWith(u8, trimmed, head) or !std.mem.endsWith(u8, trimmed, foot)) continue;
         if (trimmed.len < head.len + foot.len) continue;
         try names.append(allocator, trimmed[head.len .. trimmed.len - foot.len]);
@@ -556,7 +656,72 @@ test "parseTestCounts reads the Build Summary test fraction" {
     const counts = parseTestCounts("Build Summary: 12/14 steps succeeded (1 failed); 3886/3895 tests passed (9 failed)\n").?;
     try std.testing.expectEqual(@as(usize, 3886), counts.passed);
     try std.testing.expectEqual(@as(usize, 3895), counts.total);
+    try std.testing.expectEqual(@as(usize, 0), counts.skipped);
     try std.testing.expectEqual(@as(?TestCounts, null), parseTestCounts("no summary\n"));
+}
+
+test "parseTestCounts reads the skipped count from the Build Summary" {
+    const only_skips = parseTestCounts("Build Summary: 9/9 steps succeeded; 1535/1538 tests passed (3 skipped)\n").?;
+    try std.testing.expectEqual(@as(usize, 1535), only_skips.passed);
+    try std.testing.expectEqual(@as(usize, 1538), only_skips.total);
+    try std.testing.expectEqual(@as(usize, 3), only_skips.skipped);
+
+    const skips_and_failure = parseTestCounts("Build Summary: 9/10 steps succeeded (1 failed); 1530/1538 tests passed (2 skipped, 6 failed)\n").?;
+    try std.testing.expectEqual(@as(usize, 1530), skips_and_failure.passed);
+    try std.testing.expectEqual(@as(usize, 1538), skips_and_failure.total);
+    try std.testing.expectEqual(@as(usize, 2), skips_and_failure.skipped);
+
+    const failure_only = parseTestCounts("Build Summary: 9/10 steps succeeded (1 failed); 1532/1538 tests passed (6 failed)\n").?;
+    try std.testing.expectEqual(@as(usize, 0), failure_only.skipped);
+}
+
+test "parseFailedTests reads a test-cli failure whose test name holds a colon" {
+    const output =
+        "test-cli: FAIL [12/785] build_command.test.a handler that does not always return is not accepted: TestUnexpectedResult\n" ++
+        "test-cli: FAIL [13/785] build_command.test.rejects: a missing entry: FileNotFound\n" ++
+        "test-cli: done 782 passed; 1 skipped; 2 failed; 0 leaked; 0 logged errors\n";
+    const names = try parseFailedTests(std.testing.allocator, output);
+    defer std.testing.allocator.free(names);
+    try std.testing.expectEqual(@as(usize, 2), names.len);
+    try std.testing.expectEqualStrings("build_command.test.a handler that does not always return is not accepted", names[0]);
+    try std.testing.expectEqualStrings("build_command.test.rejects: a missing entry", names[1]);
+}
+
+test "parseCliCounts reads the test-cli done line" {
+    const counts = parseCliCounts("test-cli: done 784 passed; 1 skipped; 0 failed; 0 leaked; 0 logged errors\n").?;
+    try std.testing.expectEqual(@as(usize, 784), counts.passed);
+    try std.testing.expectEqual(@as(usize, 1), counts.skipped);
+    try std.testing.expectEqual(@as(usize, 0), counts.failed);
+    try std.testing.expectEqual(@as(usize, 0), counts.leaked);
+    try std.testing.expectEqual(@as(usize, 0), counts.logged_errors);
+
+    const dirty = parseCliCounts("test-cli: done 780 passed; 0 skipped; 2 failed; 1 leaked; 3 logged errors\n").?;
+    try std.testing.expectEqual(@as(usize, 2), dirty.failed);
+    try std.testing.expectEqual(@as(usize, 1), dirty.leaked);
+    try std.testing.expectEqual(@as(usize, 3), dirty.logged_errors);
+}
+
+test "parseCliCounts returns null when the step printed no done line" {
+    try std.testing.expectEqual(@as(?CliCounts, null), parseCliCounts("Build Summary: 3/3 steps succeeded; 10/10 tests passed\n"));
+    try std.testing.expectEqual(@as(?CliCounts, null), parseCliCounts("test-cli: done 5 passed\n"));
+}
+
+test "combined output gives the summed counts and every failed name" {
+    const output =
+        "error: 'runtime_http.test.the egress allowlist is case-insensitive on the host' failed:\n" ++
+        "test-cli: FAIL [12/785] build_command.test.a handler that does not always return is not accepted: TestUnexpectedResult\n" ++
+        "test-cli: done 783 passed; 1 skipped; 1 failed; 0 leaked; 0 logged errors\n" ++
+        "Build Summary: 9/11 steps succeeded (2 failed); 1534/1538 tests passed (3 skipped, 1 failed)\n";
+    const names = try parseFailedTests(std.testing.allocator, output);
+    defer std.testing.allocator.free(names);
+    try std.testing.expectEqual(@as(usize, 2), names.len);
+    try std.testing.expectEqualStrings("runtime_http.test.the egress allowlist is case-insensitive on the host", names[0]);
+    try std.testing.expectEqualStrings("build_command.test.a handler that does not always return is not accepted", names[1]);
+
+    const merged = addCliCounts(parseTestCounts(output).?, parseCliCounts(output).?);
+    try std.testing.expectEqual(@as(usize, 2317), merged.passed);
+    try std.testing.expectEqual(@as(usize, 2323), merged.total);
+    try std.testing.expectEqual(@as(usize, 4), merged.skipped);
 }
 
 test "freshCache returns a sentinel-terminated path that frees cleanly" {

@@ -1,0 +1,45 @@
+// Committed mutants for the test-cli, test-zruntime, and test-expert-app suites, run by
+// `zig build test-analyzer-mutants` after the precompile table.
+//
+// The format is the one in `precompile_mutants.zon`.
+// Each row targets a test that T1c made exact. The old test passed on the mutant.
+// The three steps share one table. The floor adds the `test-cli: done` counts to the
+// Build Summary counts and accepts the skipped tests that `test-zruntime` and
+// `test-expert-app` carry.
+.{
+    .steps = .{ "test-cli", "test-zruntime", "test-expert-app" },
+    // The unmutated build passed 2,319 tests and skipped 4 (2026-11-30).
+    .minimum_tests = 2300,
+    .rows = .{
+        .{
+            .id = "build-command-single-error-accepted",
+            .file = "packages/tools/src/precompile.zig",
+            .old = "            if (error_count > 0) {\n                // Run PathGenerator to fill counterexample refs",
+            .new = "            if (error_count > 1) {\n                // Run PathGenerator to fill counterexample refs",
+            .killed_by = .{
+                "build_command.test.a handler that does not always return is not accepted",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "egress-case-differing-host-denied",
+            .file = "packages/runtime/src/runtime_http.zig",
+            .old = "    if (!rt.ctx.capability_policy.allowsEgressEndpoint(normalized)) {\n",
+            .new = "    if (!rt.ctx.capability_policy.allowsEgressEndpoint(normalized) or !std.mem.eql(u8, host, rt.config.allow_host orelse host)) {\n",
+            .killed_by = .{
+                "runtime_http.test.the egress allowlist is case-insensitive on the host",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "lockdown-scan-root-missing",
+            .file = "packages/pi/src/test_support/lockdown.zig",
+            .old = "const scan_root = \"packages/pi/src\";\n",
+            .new = "const scan_root = \"packages/pi/src-missing\";\n",
+            .killed_by = .{
+                "test_support.lockdown.test.lockdown: pi source tree contains no runtime-extension footprints",
+            },
+            .equivalent = null,
+        },
+    },
+}

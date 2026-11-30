@@ -63,7 +63,7 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     analyzer_mutants_cmd.addDirectoryArg(b.path("."));
     analyzer_mutants_cmd.addFileArg(tools_dep.path("src/analyzer_mutants.zon"));
     analyzer_mutants_cmd.has_side_effects = true;
-    const analyzer_mutants_step = b.step("test-analyzer-mutants", "Run the committed mutants against the analyzer and precompile test suites");
+    const analyzer_mutants_step = b.step("test-analyzer-mutants", "Run the committed mutants against the analyzer, precompile, runtime, and expert-app test suites");
     analyzer_mutants_step.dependOn(&analyzer_mutants_cmd.step);
 
     // The precompile table runs after the analyzer table: both copy the repository
@@ -75,6 +75,15 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     precompile_mutants_cmd.has_side_effects = true;
     precompile_mutants_cmd.step.dependOn(&analyzer_mutants_cmd.step);
     analyzer_mutants_step.dependOn(&precompile_mutants_cmd.step);
+
+    // The runtime table runs after the precompile table, for the same reason.
+    const runtime_mutants_cmd = b.addRunArtifact(analyzer_mutants_exe);
+    runtime_mutants_cmd.addArg(b.graph.zig_exe);
+    runtime_mutants_cmd.addDirectoryArg(b.path("."));
+    runtime_mutants_cmd.addFileArg(tools_dep.path("src/runtime_mutants.zon"));
+    runtime_mutants_cmd.has_side_effects = true;
+    runtime_mutants_cmd.step.dependOn(&precompile_mutants_cmd.step);
+    analyzer_mutants_step.dependOn(&runtime_mutants_cmd.step);
 
     // The two runners' own parser tests run in the aggregate, because the
     // manual steps above run the runners, not their tests.
