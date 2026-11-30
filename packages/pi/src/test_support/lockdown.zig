@@ -39,13 +39,9 @@ test "lockdown: pi source tree contains no runtime-extension footprints" {
     defer io_backend.deinit();
     const io = io_backend.io();
 
-    var root = std.Io.Dir.cwd().openDir(io, scan_root, .{ .iterate = true }) catch |err| switch (err) {
-        // A test cwd without `packages/pi/src/` means someone is running
-        // tests from an unexpected location. Skip rather than spuriously
-        // fail - a local-only tool misinvocation should not break CI.
-        error.FileNotFound => return error.SkipZigTest,
-        else => return err,
-    };
+    // A missing scan root fails the test: a scan that finds nothing to read
+    // would pass without checking any file.
+    var root = try std.Io.Dir.cwd().openDir(io, scan_root, .{ .iterate = true });
     defer root.close(io);
 
     var walker = try root.walk(allocator);

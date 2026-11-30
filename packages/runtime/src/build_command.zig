@@ -2637,9 +2637,9 @@ test "a changed runtime policy member is refused at artifact binding (B8.8)" {
 
 test "a handler that does not always return is not accepted" {
     const allocator = std.testing.allocator;
-    // `if` with no `else`: the compiler refuses this outright, which is the
-    // strongest possible answer. What matters here is that the refusal happens
-    // and no artifact is produced for it.
+    // docs/verification.md section 1 (Exhaustive Response Returns): an `if`
+    // without `else` sometimes returns, so the verifier refuses the handler with
+    // ZTS302 and compile yields no bytecode and no proof evidence.
     const source =
         \\export function handler(req: Request): Proof<Response, "deterministic"> {
         \\  if (req.method === "GET") {
@@ -2647,21 +2647,20 @@ test "a handler that does not always return is not accepted" {
         \\  }
         \\}
     ;
-    const result = precompile.compileHandler(allocator, source, "handler.ts", .{
+    var compiled = try precompile.compileHandler(allocator, source, "handler.ts", .{
         .emit_verify = true,
         .emit_contract = true,
         .emit_proof_evidence = true,
     });
-    if (result) |compiled| {
-        var owned = compiled;
-        defer owned.deinit(allocator);
-        // A compile that got far enough to lower the proof IR must, by its own
-        // fold, say the handler is not total. A compile that refused earlier
-        // carries no evidence at all, which is a refusal too.
-        if (owned.proof_evidence) |evidence| {
-            try std.testing.expect(!evidence.handlerIsTotal());
-        }
-    } else |_| {}
+    defer compiled.deinit(allocator);
+    try std.testing.expect(compiled.verify_failed);
+    try std.testing.expectEqual(@as(usize, 0), compiled.bytecode.len);
+    try std.testing.expect(compiled.proof_evidence == null);
+
+    var check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, source, "handler.ts", .{ .json_mode = true });
+    defer check.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), check.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS302", check.json_diagnostics.items[0].code);
 }
 
 test "the same source yields byte-identical certificates" {

@@ -1671,11 +1671,11 @@ test "the egress allowlist is case-insensitive on the host" {
     defer state.deinit(allocator);
     const rt = View{ .allocator = allocator, .transport_allocator = allocator, .ctx = ctx, .state = &state, .config = .{ .allow_host = "api.example.com" }, .backend = null };
 
-    // Not the allowlist's complaint: any violation here comes from the
-    // capability policy, never from a case difference.
-    if (outboundEndpointViolation(rt, "https://API.Example.COM/x", "API.Example.COM")) |reason| {
-        try testing.expectEqualStrings("capability policy", reason);
-    }
+    // RFC 4343: DNS names compare without regard to case, so the allowlist
+    // accepts the host. The default capability policy has `egress.enabled`
+    // false, and a disabled list admits every endpoint (`RuntimeAllowList.allows`
+    // in handler_policy.zig), so no violation is reported.
+    try testing.expectEqual(@as(?[]const u8, null), outboundEndpointViolation(rt, "https://API.Example.COM/x", "API.Example.COM"));
 }
 
 test "the endpoint decides, not the host" {
