@@ -15342,22 +15342,6 @@ test "predicate target: an arrow predicate that names no parameter gets one ZTS2
     , .invalid_type_predicate);
 }
 
-test "predicate position: a module-level function declaration predicate is admitted and narrows" {
-    try expectNoDiagnostics(
-        \\function isStr(x: unknown): x is string {
-        \\    return typeof x === "string";
-        \\}
-        \\function handler(req: Request): Response {
-        \\    const raw: unknown = "a";
-        \\    if (isStr(raw)) {
-        \\        const s: string = raw;
-        \\        return Response.json({ s: s });
-        \\    }
-        \\    return Response.json({ ok: true });
-        \\}
-    );
-}
-
 fn expectOnlyArgMismatch(source: []const u8, message: []const u8) !void {
     const allocator = std.testing.allocator;
     const seen = try typedDiagnostics(allocator, source, false);

@@ -1047,15 +1047,20 @@ test "cached status text matches canonical lookup" {
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
 
+    // `HttpCache.statusText` caches exactly these 10 canonical HTTP status codes.
+    const expected_cached = [_]u16{ 200, 201, 204, 301, 302, 400, 401, 403, 404, 500 };
+    var observed_buf: [expected_cached.len]u16 = undefined;
     var observed: usize = 0;
     for (100..600) |raw_status| {
         const status: u16 = @intCast(raw_status);
         if (ctx.getCachedStatusText(status)) |cached| {
             try std.testing.expectEqualStrings(statusTextFor(status), cached.data());
+            try std.testing.expect(observed < observed_buf.len);
+            observed_buf[observed] = status;
             observed += 1;
         }
     }
-    try std.testing.expect(observed > 0);
+    try std.testing.expectEqualSlices(u16, &expected_cached, observed_buf[0..observed]);
 }
 
 test "Response helpers normalize invalid status" {

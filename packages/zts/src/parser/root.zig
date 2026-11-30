@@ -477,9 +477,11 @@ test "core parser refuses an element as an angle-bracket type assertion" {
     var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, "const view = <div />;", .compile);
     defer parser.deinit();
 
+    // Rule (docs/ts-restrictions.md, ZTS042): angle-bracket type assertion / JSX refused.
     try std.testing.expectError(error.UnexpectedToken, parser.parse());
-    try std.testing.expect(parser.hasErrors());
-    try std.testing.expectEqual(ErrorKind.type_assertion, parser.getErrors()[0].kind);
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(ErrorKind.type_assertion, errors[0].kind);
 }
 
 test "var keyword is rejected with helpful error" {
@@ -491,15 +493,18 @@ test "var keyword is rejected with helpful error" {
     var p = try Parser.initTyped(allocator, allocator, source, &strings, null);
     defer p.deinit();
 
-    _ = p.parseTypedIr() catch {};
-
-    // Should have an error
-    try std.testing.expect(p.js_parser.errors.hasErrors());
-
-    // Error should mention 'var' and suggest 'let' or 'const'
+    // Rule (docs/ts-restrictions.md, ZTS001): `var` is refused; use `let` or `const`.
+    try std.testing.expectEqual(
+        AdmissionParseOutcome{ .parser_refused = .{
+            .first_error = error.ParseError,
+            .projected_error_count = 1,
+        } },
+        try p.parseTypedIr(),
+    );
     const errors = p.js_parser.errors.getErrors();
-    try std.testing.expect(errors.len > 0);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     const err = errors[0];
+    try std.testing.expectEqual(ErrorKind.unsupported_feature, err.kind);
     try std.testing.expect(std.mem.find(u8, err.message, "var") != null);
     try std.testing.expect(std.mem.find(u8, err.message, "let") != null);
 }
@@ -513,14 +518,18 @@ test "postfix increment is rejected with helpful error" {
     var p = try Parser.initTyped(allocator, allocator, source, &strings, null);
     defer p.deinit();
 
-    _ = p.parseTypedIr() catch {};
-
-    // Should have an error about postfix increment
-    try std.testing.expect(p.js_parser.errors.hasErrors());
+    // Rule (docs/ts-restrictions.md, ZTS001): `++` is refused; write `x = x + 1`.
+    try std.testing.expectEqual(
+        AdmissionParseOutcome{ .parser_refused = .{
+            .first_error = error.ParseError,
+            .projected_error_count = 1,
+        } },
+        try p.parseTypedIr(),
+    );
     const errors = p.js_parser.errors.getErrors();
-    try std.testing.expect(errors.len > 0);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     const err = errors[0];
-    // Message should mention x++ and suggest x = x + 1
+    try std.testing.expectEqual(ErrorKind.unsupported_feature, err.kind);
     try std.testing.expect(std.mem.find(u8, err.message, "x++") != null);
     try std.testing.expect(std.mem.find(u8, err.message, "x = x + 1") != null);
 }
@@ -534,16 +543,22 @@ test "prefix increment is rejected with helpful error" {
     var p = try Parser.initTyped(allocator, allocator, source, &strings, null);
     defer p.deinit();
 
-    _ = p.parseTypedIr() catch {};
-
-    // Should have an error about prefix increment
-    try std.testing.expect(p.js_parser.errors.hasErrors());
+    // Rule (docs/ts-restrictions.md, ZTS001 & ZTS074): `++` is refused; recovery then
+    // advances to the remaining top-level `x;` statement, which fails with top_level_statement.
+    try std.testing.expectEqual(
+        AdmissionParseOutcome{ .parser_refused = .{
+            .first_error = error.ParseError,
+            .projected_error_count = 1,
+        } },
+        try p.parseTypedIr(),
+    );
     const errors = p.js_parser.errors.getErrors();
-    try std.testing.expect(errors.len > 0);
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
     const err = errors[0];
-    // Message should mention ++x and suggest x = x + 1
+    try std.testing.expectEqual(ErrorKind.unsupported_feature, err.kind);
     try std.testing.expect(std.mem.find(u8, err.message, "++x") != null);
     try std.testing.expect(std.mem.find(u8, err.message, "x = x + 1") != null);
+    try std.testing.expectEqual(ErrorKind.top_level_statement, errors[1].kind);
 }
 
 test "typed parser delays generation and matches equivalent JavaScript bytecode and atoms" {

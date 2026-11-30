@@ -276,12 +276,6 @@ test "two blank lines are one run, not two facts" {
     try testing.expectEqual(@as(u32, 2), t[0].blank_lines);
 }
 
-test "a single newline between declarations is not a blank run" {
-    const t = try collectTest("const a = 1;\nconst b = 2;\n");
-    defer testing.allocator.free(t);
-    try testing.expectEqual(@as(usize, 0), t.len);
-}
-
 test "trivia offsets index the source they were collected from" {
     // The floor under every span above: a table whose offsets did not index
     // this source would still satisfy the counts, so each test slices the

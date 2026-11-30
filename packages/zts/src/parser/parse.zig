@@ -8261,7 +8261,7 @@ test "a newline after return no longer swallows the value" {
         .compile,
     );
     defer parser.deinit();
-    _ = parser.parse() catch 0;
+    _ = try parser.parse();
 
     var found_return = false;
     var return_has_arg = false;
@@ -8279,7 +8279,7 @@ test "a newline after return no longer swallows the value" {
 test "a bare return with no semicolon is refused, with the insertion repair" {
     // The other half: `return` genuinely returning nothing still needs its
     // terminator written, and the refusal names the rule rather than reporting
-    // that some token was expected.
+    // that some token was expected (spec 5.5, ZTS047).
     var parser = try Parser.initAdmission(
         std.testing.allocator,
         std.testing.allocator,
@@ -8290,28 +8290,30 @@ test "a bare return with no semicolon is refused, with the insertion repair" {
         .compile,
     );
     defer parser.deinit();
-    _ = parser.parse() catch 0;
+    try std.testing.expectError(error.ParseError, parser.parse());
 
     const errors = parser.getErrors();
-    try std.testing.expect(errors.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.missing_semicolon, errors[0].kind);
 }
 
 test "break and continue in a function nested in a loop are refused" {
     // Code generation gives each function body an empty loop stack, so a
     // `break` that names the enclosing function's loop compiled to nothing
-    // and the statements after it ran.
-    const refused = [_][]const u8{
-        "function f(xs) { for (const x of xs) { run(() => { break; }); } }",
-        "function f(xs) { for (const x of xs) { run(() => { continue; }); } }",
-        "function f(xs) { for (const x of xs) { run((y) => { if (y) { continue; } return y; }); } }",
+    // and the statements after it ran (ZTS022 / ZTS023).
+    const Case = struct { source: []const u8, kind: error_mod.ErrorKind };
+    const refused = [_]Case{
+        .{ .source = "function f(xs) { for (const x of xs) { run(() => { break; }); } }", .kind = .invalid_break },
+        .{ .source = "function f(xs) { for (const x of xs) { run(() => { continue; }); } }", .kind = .invalid_continue },
+        .{ .source = "function f(xs) { for (const x of xs) { run((y) => { if (y) { continue; } return y; }); } }", .kind = .invalid_continue },
     };
-    for (refused) |source| {
-        var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
+    for (refused) |case| {
+        var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, case.source, .compile);
         defer parser.deinit();
-        _ = parser.parse() catch 0;
+        try std.testing.expectError(error.ParseError, parser.parse());
         const errors = parser.getErrors();
-        try std.testing.expect(errors.len >= 1);
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
+        try std.testing.expectEqual(case.kind, errors[0].kind);
         try std.testing.expect(std.mem.find(u8, errors[0].message, "outside of loop") != null);
     }
 
@@ -8551,14 +8553,11 @@ test "parse class rejected" {
     );
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        // Expected: class is not supported
-        try std.testing.expect(parser.hasErrors());
-        return;
-    };
-
-    // Should have errored
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): classes are not supported.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
 }
 
 test "parse regex literal rejected" {
@@ -8571,12 +8570,11 @@ test "parse regex literal rejected" {
     );
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): regular expressions are not supported.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
 }
 
 test "parse local Promise identifier" {
@@ -8641,9 +8639,13 @@ test "refuse object declaration destructuring" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
+    // Rule (docs/ts-restrictions.md, ZTS001): declaration destructuring is refused.
     try std.testing.expectError(error.ParseError, parser.parse());
-    try std.testing.expect(parser.hasErrors());
-    try std.testing.expect(std.mem.find(u8, parser.getErrors()[0].message, "read each member") != null);
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[1].kind);
+    try std.testing.expect(std.mem.find(u8, errors[0].message, "read each member") != null);
 }
 
 test "refuse array declaration destructuring" {
@@ -8656,9 +8658,13 @@ test "refuse array declaration destructuring" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
+    // Rule (docs/ts-restrictions.md, ZTS001): declaration destructuring is refused.
     try std.testing.expectError(error.ParseError, parser.parse());
-    try std.testing.expect(parser.hasErrors());
-    try std.testing.expect(std.mem.find(u8, parser.getErrors()[0].message, "indexed `const` bindings") != null);
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[1].kind);
+    try std.testing.expect(std.mem.find(u8, errors[0].message, "indexed `const` bindings") != null);
 }
 
 // ============================================================================
@@ -8679,17 +8685,11 @@ test "resource limit: deeply nested parentheses yield a diagnostic, not a crash"
     var parser = try Parser.initAdmission(allocator, allocator, buf.items, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        var saw_depth = false;
-        for (parser.getErrors()) |e| {
-            if (e.kind == .nesting_too_deep) saw_depth = true;
-        }
-        try std.testing.expect(saw_depth);
-        return;
-    };
-    // Pathological nesting must not parse successfully.
-    try std.testing.expect(false);
+    // Rule (ZTS044): 5000 nested parens exceeds max_type_depth during admission header probing.
+    try std.testing.expectError(error.AdmissionRefused, parser.parse());
+    const admission_diags = parser.getAdmissionDiagnostics();
+    try std.testing.expectEqual(@as(usize, 1), admission_diags.len);
+    try std.testing.expectEqual(type_syntax.AdmissionKind.nesting_too_deep, admission_diags[0].kind);
 }
 
 test "resource limit: left-deep expression chains yield nesting diagnostic" {
@@ -8712,9 +8712,11 @@ test "resource limit: left-deep expression chains yield nesting diagnostic" {
 
         var parser = try Parser.initAdmission(allocator, allocator, source.items, .compile);
         defer parser.deinit();
+        // Rule (ZTS044): left-deep expression chains past max_recursion_depth report nesting_too_deep.
         try std.testing.expectError(error.ParseError, parser.parse());
-        try std.testing.expect(parser.hasErrors());
-        try std.testing.expectEqual(error_mod.ErrorKind.nesting_too_deep, parser.getErrors()[0].kind);
+        const errors = parser.getErrors();
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
+        try std.testing.expectEqual(error_mod.ErrorKind.nesting_too_deep, errors[0].kind);
     }
 }
 
@@ -8769,15 +8771,12 @@ test "resource limit: too many call arguments yields a diagnostic, not a crash" 
     var parser = try Parser.initAdmission(allocator, allocator, source.items, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        try std.testing.expect(std.mem.find(u8, errors[0].message, "too many call arguments") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (ZTS002): checkedU8Count caps call arguments at 255.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, errors[0].kind);
+    try std.testing.expect(std.mem.find(u8, errors[0].message, "too many call arguments") != null);
 }
 
 test "resource limit: too many import specifiers yields a diagnostic, not a crash" {
@@ -8797,15 +8796,12 @@ test "resource limit: too many import specifiers yields a diagnostic, not a cras
     var parser = try Parser.initAdmission(allocator, allocator, source.items, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        try std.testing.expect(std.mem.find(u8, errors[0].message, "too many import specifiers") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (ZTS002): checkedU8Count caps import specifiers at 255.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, errors[0].kind);
+    try std.testing.expect(std.mem.find(u8, errors[0].message, "too many import specifiers") != null);
 }
 
 // ============================================================================
@@ -8817,15 +8813,14 @@ test "unsupported: async function rejected at parse time" {
     const source = "const h = async function() { return 1; };";
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
-        try std.testing.expect(std.mem.find(u8, errors[0].message, "async") != null);
-        return;
-    };
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): async functions are refused;
+    // recovery then stops at `function` and reports the missing declaration name (ZTS003).
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
+    try std.testing.expect(std.mem.find(u8, errors[0].message, "async") != null);
+    try std.testing.expectEqual(error_mod.ErrorKind.expected_token, errors[1].kind);
 }
 
 test "unsupported: await rejected at parse time" {
@@ -8833,14 +8828,11 @@ test "unsupported: await rejected at parse time" {
     const source = "function handler(req) { const x = await foo(); return Response.json({ x: x }); }";
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        try std.testing.expectEqual(error_mod.ErrorKind.invalid_await, errors[0].kind);
-        return;
-    };
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS026): await is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.invalid_await, errors[0].kind);
 }
 
 test "unsupported: class statement" {
@@ -8850,19 +8842,14 @@ test "unsupported: class statement" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "class") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "plain objects") != null);
-        return;
-    };
-
-    // Should have errored
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): class statement is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "class") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "plain objects") != null);
 }
 
 test "unsupported: class expression" {
@@ -8872,18 +8859,14 @@ test "unsupported: class expression" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "class") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "plain objects") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): class expression is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "class") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "plain objects") != null);
 }
 
 test "unsupported: while loop" {
@@ -8893,18 +8876,14 @@ test "unsupported: while loop" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "while") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "for-of") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): while loop is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "while") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "for-of") != null);
 }
 
 test "unsupported: do-while loop" {
@@ -8914,17 +8893,15 @@ test "unsupported: do-while loop" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "do-while") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): do-while loop is refused, and recovery
+    // also refuses the trailing `while (true)` clause with ZTS001.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "do-while") != null);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[1].kind);
 }
 
 test "unsupported: switch statement" {
@@ -8934,18 +8911,14 @@ test "unsupported: switch statement" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "switch") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "match") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): switch statement is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "switch") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "match") != null);
 }
 
 test "legacy assertion refusal keeps the predicate span" {
@@ -8994,40 +8967,36 @@ test "break outside loop" {
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "break;", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (ZTS022): break outside a loop is refused with invalid_break.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.invalid_break, errors[0].kind);
 }
 
 test "continue outside loop" {
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "continue;", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (ZTS023): continue outside a loop is refused with invalid_continue.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.invalid_continue, errors[0].kind);
 }
 
 test "labeled break rejected" {
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "for (const x of arr) { break label; }", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
-        try std.testing.expect(std.mem.find(u8, errors[0].message, "labeled break") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001 & ZTS074): labeled break is refused inside the
+    // loop, and the enclosing top-level `for` statement is refused with top_level_statement.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
+    try std.testing.expect(std.mem.find(u8, errors[0].message, "labeled break") != null);
+    try std.testing.expectEqual(error_mod.ErrorKind.top_level_statement, errors[1].kind);
 }
 
 test "break with conditional" {
@@ -9050,18 +9019,14 @@ test "unsupported: throw statement" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "throw") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "Result") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): throw is refused; use Result.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "throw") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "Result") != null);
 }
 
 test "unsupported: try-catch" {
@@ -9071,18 +9036,14 @@ test "unsupported: try-catch" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "try") != null or std.mem.find(u8, err.message, "catch") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "Result") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): try/catch is refused; use Result.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "try") != null or std.mem.find(u8, err.message, "catch") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "Result") != null);
 }
 
 test "unsupported: var declaration" {
@@ -9092,18 +9053,14 @@ test "unsupported: var declaration" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "var") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "let") != null or std.mem.find(u8, err.message, "const") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): var is refused; use let or const.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "var") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "let") != null or std.mem.find(u8, err.message, "const") != null);
 }
 
 test "unsupported: loose equality ==" {
@@ -9113,18 +9070,14 @@ test "unsupported: loose equality ==" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "==") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "===") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): loose == is refused; use ===.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "==") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "===") != null);
 }
 
 test "kernel expression profile preserves null and loose equality in IR" {
@@ -9153,9 +9106,11 @@ test "both profiles refuse the pipe operator with the same diagnostic" {
 
     var program_parser = try Parser.initAdmission(allocator, allocator, "const result = \"value\" |> hash;", .compile);
     defer program_parser.deinit();
-    _ = program_parser.parse() catch {};
-    try std.testing.expect(program_parser.hasErrors());
-    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, program_parser.getErrors()[0].kind);
+    // Rule (docs/ts-restrictions.md, ZTS001): pipe operator is refused.
+    try std.testing.expectError(error.ParseError, program_parser.parse());
+    const program_errors = program_parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), program_errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, program_errors[0].kind);
 }
 
 test "kernel expression numeric separators remain isolated from programs" {
@@ -9174,7 +9129,7 @@ test "kernel expression numeric separators remain isolated from programs" {
     defer program_parser.deinit();
     try std.testing.expectError(error.InvalidNumber, program_parser.parse());
     const errors = program_parser.getErrors();
-    try std.testing.expect(errors.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.invalid_number, errors[0].kind);
 }
 
@@ -9186,7 +9141,8 @@ test "a non-ASCII identifier reports once, not once per cascade" {
     const allocator = std.testing.allocator;
     var parser = try Parser.initAdmission(allocator, allocator, "const caf\xc3\xa9 = 1;", .compile);
     defer parser.deinit();
-    _ = parser.parse() catch 0;
+    // Rule (docs/ts-restrictions.md, ZTS046): non-ASCII bytes in an identifier are refused once.
+    try std.testing.expectError(error.UnexpectedToken, parser.parse());
     const errors = parser.getErrors();
     try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.non_ascii_identifier, errors[0].kind);
@@ -9211,7 +9167,7 @@ test "a radix prefix with no digits is refused" {
         defer parser.deinit();
         try std.testing.expectError(error.InvalidNumber, parser.parse());
         const errors = parser.getErrors();
-        try std.testing.expect(errors.len >= 1);
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
         try std.testing.expectEqual(error_mod.ErrorKind.invalid_number, errors[0].kind);
     }
 }
@@ -9223,7 +9179,7 @@ test "an exponent with no digits is refused" {
         defer parser.deinit();
         try std.testing.expectError(error.InvalidNumber, parser.parse());
         const errors = parser.getErrors();
-        try std.testing.expect(errors.len >= 1);
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
         try std.testing.expectEqual(error_mod.ErrorKind.invalid_number, errors[0].kind);
     }
 }
@@ -9236,7 +9192,7 @@ test "a legacy octal literal is refused, and the message names it" {
     defer parser.deinit();
     try std.testing.expectError(error.InvalidNumber, parser.parse());
     const errors = parser.getErrors();
-    try std.testing.expect(errors.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.invalid_number, errors[0].kind);
     try std.testing.expect(std.mem.find(u8, errors[0].message, "octal") != null);
 }
@@ -9268,8 +9224,11 @@ test "get and set before a key without a parenthesis are refused" {
     for ([_][]const u8{ "const o = { get x: 1 };", "const o = { set x: 1 };" }) |source| {
         var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
         defer parser.deinit();
+        // Rule (docs/ts-restrictions.md, ZTS001): object getters and setters are refused.
         try std.testing.expectError(error.ParseError, parser.parse());
-        try std.testing.expect(parser.hasErrors());
+        const errors = parser.getErrors();
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
+        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
     }
     // `get` and `set` stay ordinary keys.
     var keys = try Parser.initAdmission(allocator, allocator, "const o = { get: 1, set: 2 };", .compile);
@@ -9287,7 +9246,7 @@ test "an unknown escape is refused rather than copied" {
     defer parser.deinit();
     try std.testing.expectError(error.InvalidEscapeSequence, parser.parse());
     const errors = parser.getErrors();
-    try std.testing.expect(errors.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.invalid_escape_sequence, errors[0].kind);
     // The source is one line.
     try std.testing.expectEqual(@as(u32, 1), errors[0].location.line);
@@ -9301,7 +9260,7 @@ test "a backslash before a real newline is refused" {
     defer parser.deinit();
     try std.testing.expectError(error.StringLineContinuation, parser.parse());
     const errors = parser.getErrors();
-    try std.testing.expect(errors.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.string_line_continuation, errors[0].kind);
 }
 
@@ -9354,18 +9313,14 @@ test "unsupported: prefix increment ++" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "++") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "x + 1") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): `++` is refused; write `x = x + 1`.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "++") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "x + 1") != null);
 }
 
 test "compound assignment +=" {
@@ -9408,11 +9363,11 @@ test "unsupported: logical compound assignment &&=" {
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "x &&= 5;", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        return;
-    };
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): logical compound assignment is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
 }
 
 test "array spread parses" {
@@ -9431,14 +9386,11 @@ test "array literal elisions are rejected" {
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "const xs = [1,,2];", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
-        return;
-    };
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): sparse array elisions are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[0].kind);
 }
 
 test "call spread parses before canonical-profile rejection" {
@@ -9457,56 +9409,47 @@ test "unsupported: pipe operator names the direct call" {
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "const r = 5 |> double;", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "|>") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "f(a)") != null);
-        // The span is the operator's, not the whole statement's: a repair
-        // client rewrites `a |> f` in place and needs to know where it sits.
-        try std.testing.expectEqual(@as(u32, 1), err.location.line);
-        try std.testing.expectEqual(@as(u32, 13), err.location.column);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): pipe operator is refused at the operator span.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "|>") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "f(a)") != null);
+    // The span is the operator's, not the whole statement's: a repair
+    // client rewrites `a |> f` in place and needs to know where it sits.
+    try std.testing.expectEqual(@as(u32, 1), err.location.line);
+    try std.testing.expectEqual(@as(u32, 13), err.location.column);
 }
 
 test "unsupported: a pipe chain is refused at its first operator" {
     // Refusing at the first operator is what keeps the reported column on a
-    // span the author can act on rather than on the end of the chain.
+    // span the author can act on rather than on the end of the chain (ZTS001).
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "const r = x |> f |> g |> h;", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const err = parser.getErrors()[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expectEqual(@as(u32, 13), err.location.column);
-        return;
-    };
-
-    try std.testing.expect(false);
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expectEqual(@as(u32, 13), err.location.column);
 }
 
 test "unsupported: guard and pipe are ordinary names once compose is gone" {
     // `guard(f) |> h` was one desugared construct. The refusal must come from
     // the operator, not from the callee: with no module to import them from,
-    // `guard` and `pipe` are undeclared identifiers like any other.
+    // `guard` and `pipe` are undeclared identifiers like any other (ZTS001).
     var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, "const h = guard(a) |> route;", .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        const err = parser.getErrors()[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "|>") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "|>") != null);
 }
 
 test "unsupported: instanceof operator" {
@@ -9516,18 +9459,14 @@ test "unsupported: instanceof operator" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "instanceof") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "discriminated") != null or std.mem.find(u8, err.message, "union") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): instanceof is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "instanceof") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "discriminated") != null or std.mem.find(u8, err.message, "union") != null);
 }
 
 test "unsupported: new operator" {
@@ -9537,18 +9476,14 @@ test "unsupported: new operator" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "new") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "factory") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): new operator is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "new") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "factory") != null);
 }
 
 test "unsupported: delete operator" {
@@ -9558,18 +9493,14 @@ test "unsupported: delete operator" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "delete") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "spread") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): delete operator is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "delete") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "spread") != null);
 }
 
 test "unsupported: unary void names the explicit undefined repair" {
@@ -9613,23 +9544,22 @@ test "a statement error after a semicolon inside a block terminates" {
     // comment naming this same failure; the loop now guarantees progress
     // instead of depending on every error site to remember.
     const allocator = std.testing.allocator;
-    const cases = [_][]const u8{
-        "function f() { const o = {a: 1}; delete o.a; return 1; }",
-        "function f() { const o = 1; yield o; }",
-        "function f() { const o = 1; ++o; }",
+    const Case = struct { source: []const u8, kind: error_mod.ErrorKind };
+    const cases = [_]Case{
+        .{ .source = "function f() { const o = {a: 1}; delete o.a; return 1; }", .kind = .unsupported_feature },
+        .{ .source = "function f() { const o = 1; yield o; }", .kind = .unsupported_feature },
+        .{ .source = "function f() { const o = 1; ++o; }", .kind = .unsupported_feature },
         // The same shape one block deeper.
-        "function f() { if (x) { const o = 1; delete o.a; } return 1; }",
+        .{ .source = "function f() { if (x) { const o = 1; delete o.a; } return 1; }", .kind = .unsupported_feature },
     };
 
-    for (cases) |source| {
-        var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
+    for (cases) |case| {
+        var parser = try Parser.initAdmission(allocator, allocator, case.source, .compile);
         defer parser.deinit();
-        _ = parser.parse() catch {
-            try std.testing.expect(parser.hasErrors());
-            continue;
-        };
-        // Reaching here means the parser accepted an unsupported construct.
-        try std.testing.expect(false);
+        try std.testing.expectError(error.ParseError, parser.parse());
+        const errors = parser.getErrors();
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
+        try std.testing.expectEqual(case.kind, errors[0].kind);
     }
 }
 
@@ -9742,17 +9672,14 @@ test "unsupported: import default" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expect(std.mem.find(u8, err.message, "default import") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "named import") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS002): default import is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "default import") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "named import") != null);
 }
 
 test "unsupported: import namespace star" {
@@ -9764,17 +9691,14 @@ test "unsupported: import namespace star" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expect(std.mem.find(u8, err.message, "namespace import") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "named import") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS002): namespace import is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "namespace import") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "named import") != null);
 }
 
 test "export default is refused with a named export repair" {
@@ -9814,7 +9738,7 @@ test "census: every keyword is refused as a name and admitted as a key and a mem
         defer allocator.free(refused);
         var refused_parser = try Parser.initAdmission(allocator, allocator, refused, .compile);
         defer refused_parser.deinit();
-        _ = refused_parser.parse() catch {};
+        try std.testing.expectError(error.UnexpectedToken, refused_parser.parse());
         const errors = refused_parser.getErrors();
         if (errors.len == 0 or errors[0].kind != .reserved_word_name) {
             std.debug.print("keyword `{s}` as a name is not refused with reserved_word_name\n", .{word});
@@ -9825,7 +9749,7 @@ test "census: every keyword is refused as a name and admitted as a key and a mem
         defer allocator.free(admitted);
         var admitted_parser = try Parser.initAdmission(allocator, allocator, admitted, .compile);
         defer admitted_parser.deinit();
-        _ = admitted_parser.parse() catch {};
+        _ = try admitted_parser.parse();
         if (admitted_parser.hasErrors()) {
             std.debug.print("keyword `{s}` as a record key or a member name is refused\n", .{word});
             return error.TestUnexpectedResult;
@@ -9842,17 +9766,14 @@ test "unsupported: export re-export braces" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expect(std.mem.find(u8, err.message, "export { }") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "named export") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS002): re-exports are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "export { }") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "named export") != null);
 }
 
 test "unsupported: export star" {
@@ -9864,17 +9785,14 @@ test "unsupported: export star" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expect(std.mem.find(u8, err.message, "export *") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "named export") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS002): export * is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "export *") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "named export") != null);
 }
 
 // ============ TypeScript Feature Detection (moved from stripper) ============
@@ -9886,18 +9804,14 @@ test "unsupported: enum statement" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "enum") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "object literals") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): enum is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "enum") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "object literals") != null);
 }
 
 test "unsupported: const enum" {
@@ -9907,17 +9821,13 @@ test "unsupported: const enum" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "const enum") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): const enum is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "const enum") != null);
 }
 
 test "unsupported: export enum" {
@@ -9927,17 +9837,13 @@ test "unsupported: export enum" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "enum") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): export enum is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "enum") != null);
 }
 
 test "unsupported: namespace statement" {
@@ -9947,18 +9853,14 @@ test "unsupported: namespace statement" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "namespace") != null);
-        try std.testing.expect(std.mem.find(u8, err.message, "ES6 modules") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): namespace is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "namespace") != null);
+    try std.testing.expect(std.mem.find(u8, err.message, "ES6 modules") != null);
 }
 
 test "unsupported: export namespace" {
@@ -9968,17 +9870,13 @@ test "unsupported: export namespace" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "namespace") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): export namespace is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "namespace") != null);
 }
 
 test "unsupported: implements keyword" {
@@ -9988,17 +9886,13 @@ test "unsupported: implements keyword" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "implements") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): implements is refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "implements") != null);
 }
 
 test "unsupported: rest parameter" {
@@ -10007,15 +9901,14 @@ test "unsupported: rest parameter" {
 
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
-    _ = parser.parse() catch {};
-
-    try std.testing.expect(parser.hasErrors());
-    var found = false;
-    for (parser.getErrors()) |err| {
-        if (err.kind == error_mod.ErrorKind.unsupported_feature and
-            std.mem.find(u8, err.message, "rest parameters") != null) found = true;
-    }
-    try std.testing.expect(found);
+    // Rule (docs/ts-restrictions.md, ZTS068 & ZTS001): the non-call-argument arrow
+    // is refused first, then the rest parameter inside its header is refused with ZTS001.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    try std.testing.expectEqual(error_mod.ErrorKind.arrow_outside_call_argument, errors[0].kind);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[1].kind);
+    try std.testing.expect(std.mem.find(u8, errors[1].message, "rest parameters") != null);
 }
 
 test "unsupported: default parameter" {
@@ -10038,17 +9931,13 @@ test "unsupported: public modifier" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "access modifiers") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): access modifiers are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "access modifiers") != null);
 }
 
 test "unsupported: private modifier" {
@@ -10058,17 +9947,13 @@ test "unsupported: private modifier" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "access modifiers") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): access modifiers are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "access modifiers") != null);
 }
 
 test "unsupported: protected modifier" {
@@ -10078,17 +9963,13 @@ test "unsupported: protected modifier" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "access modifiers") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): access modifiers are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "access modifiers") != null);
 }
 
 test "unsupported: decorator before class" {
@@ -10098,17 +9979,14 @@ test "unsupported: decorator before class" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "@decorator") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): both `@decorator` and `class` are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 2), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "@decorator") != null);
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, errors[1].kind);
 }
 
 test "unsupported: decorator before function" {
@@ -10118,17 +9996,13 @@ test "unsupported: decorator before function" {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
 
-    _ = parser.parse() catch {
-        try std.testing.expect(parser.hasErrors());
-        const errors = parser.getErrors();
-        try std.testing.expect(errors.len > 0);
-        const err = errors[0];
-        try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
-        try std.testing.expect(std.mem.find(u8, err.message, "@decorator") != null);
-        return;
-    };
-
-    try std.testing.expect(false);
+    // Rule (docs/ts-restrictions.md, ZTS001): decorators are refused.
+    try std.testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    const err = errors[0];
+    try std.testing.expectEqual(error_mod.ErrorKind.unsupported_feature, err.kind);
+    try std.testing.expect(std.mem.find(u8, err.message, "@decorator") != null);
 }
 
 test "keyword as property name: obj.enum" {
@@ -10596,7 +10470,7 @@ test "a statement that needs more local slots than a scope has fails the parse" 
             try source.print(allocator, "p{d}", .{index});
         }
         try source.appendSlice(allocator, shape.close);
-        try expectParseFailsWithTooMany(allocator, source.items);
+        try expectParseFailsWithTooMany(allocator, source.items, error.TooManyLocals);
     }
 
     // 255 locals fill a function scope. The next binding, made by a `for`
@@ -10612,17 +10486,19 @@ test "a statement that needs more local slots than a scope has fails the parse" 
         for (0..253) |index| try source.print(allocator, "const a{d} = 1;\n", .{index});
         try source.appendSlice(allocator, tail);
         try source.appendSlice(allocator, "\n}");
-        try expectParseFailsWithTooMany(allocator, source.items);
+        try expectParseFailsWithTooMany(allocator, source.items, error.ParseError);
     }
 }
 
-fn expectParseFailsWithTooMany(allocator: std.mem.Allocator, source: []const u8) !void {
+fn expectParseFailsWithTooMany(allocator: std.mem.Allocator, source: []const u8, expected_err: anyerror) !void {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
-    if (parser.parse()) |_| return error.ProgramWithTooManyLocalsWasAccepted else |_| {}
-    try std.testing.expect(parser.hasErrors());
-    for (parser.getErrors()) |recorded| {
-        if (std.mem.startsWith(u8, recorded.message, "too many ")) return;
+    // Rule (ZTS002): exceeding the 255-slot local/parameter cap fails parse with unexpected_token.
+    try std.testing.expectError(expected_err, parser.parse());
+    const errors = parser.getErrors();
+    try std.testing.expect(errors.len >= 1);
+    for (errors) |recorded| {
+        if (recorded.kind == .unexpected_token and std.mem.startsWith(u8, recorded.message, "too many ")) return;
     }
     return error.NoTooManyDiagnostic;
 }
@@ -10713,11 +10589,13 @@ test "an out-of-memory error inside a function body fails the parse" {
     }
 }
 
-fn firstNonAsciiError(allocator: std.mem.Allocator, source: []const u8, out: *Parser) !error_mod.ParseError {
+fn firstNonAsciiError(allocator: std.mem.Allocator, source: []const u8, expected_err: anyerror, out: *Parser) !error_mod.ParseError {
     out.* = try Parser.initAdmission(allocator, allocator, source, .compile);
-    _ = out.parse() catch 0;
+    errdefer out.deinit();
+    // Rule (docs/ts-restrictions.md, ZTS046): non-ASCII bytes fail parse once with non_ascii_identifier.
+    try std.testing.expectError(expected_err, out.parse());
     const errors = out.getErrors();
-    try std.testing.expect(errors.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
     try std.testing.expectEqual(error_mod.ErrorKind.non_ascii_identifier, errors[0].kind);
     return errors[0];
 }
@@ -10726,7 +10604,7 @@ test "ZTS046 names a minus sign outside an identifier and says what to write" {
     const allocator = std.testing.allocator;
     var parser: Parser = undefined;
     // `a − 1` holds U+2212, three bytes, at column 13 of line 2.
-    const err = try firstNonAsciiError(allocator, "const a = 2;\nconst b = a \xe2\x88\x92 1;", &parser);
+    const err = try firstNonAsciiError(allocator, "const a = 2;\nconst b = a \xe2\x88\x92 1;", error.MissingSemicolon, &parser);
     defer parser.deinit();
     try std.testing.expectEqualStrings("U+2212 MINUS SIGN is not ASCII", err.message);
     try std.testing.expectEqualStrings("write the ASCII hyphen-minus `-`", err.suggestion.?);
@@ -10741,7 +10619,7 @@ test "ZTS046 names a minus sign outside an identifier and says what to write" {
 test "ZTS046 narrows the span to the character inside an identifier run" {
     const allocator = std.testing.allocator;
     var parser: Parser = undefined;
-    const err = try firstNonAsciiError(allocator, "const caf\xc3\xa9 = 1;", &parser);
+    const err = try firstNonAsciiError(allocator, "const caf\xc3\xa9 = 1;", error.UnexpectedToken, &parser);
     defer parser.deinit();
     try std.testing.expectEqualStrings("U+00E9 is not allowed in an identifier", err.message);
     try std.testing.expectEqualStrings(
@@ -10758,7 +10636,7 @@ test "ZTS046 narrows the span to the character inside an identifier run" {
 test "ZTS046 does not call a stray symbol an identifier" {
     const allocator = std.testing.allocator;
     var parser: Parser = undefined;
-    const err = try firstNonAsciiError(allocator, "const price = \xe2\x82\xac5;", &parser);
+    const err = try firstNonAsciiError(allocator, "const price = \xe2\x82\xac5;", error.UnexpectedToken, &parser);
     defer parser.deinit();
     try std.testing.expectEqualStrings("U+20AC is not an ASCII character", err.message);
     try std.testing.expect(std.mem.find(u8, err.message, "identifier") == null);
@@ -10768,7 +10646,7 @@ test "ZTS046 does not call a stray symbol an identifier" {
 test "ZTS046 reports invalid UTF-8 in its own words" {
     const allocator = std.testing.allocator;
     var parser: Parser = undefined;
-    const err = try firstNonAsciiError(allocator, "const a = \xff;", &parser);
+    const err = try firstNonAsciiError(allocator, "const a = \xff;", error.UnexpectedToken, &parser);
     defer parser.deinit();
     try std.testing.expectEqualStrings("invalid UTF-8 byte 0xFF", err.message);
     try std.testing.expectEqual(@as(u32, 11), err.location.column);
@@ -10780,7 +10658,7 @@ test "ZTS046 names a truncated UTF-8 sequence as invalid" {
     const allocator = std.testing.allocator;
     var parser: Parser = undefined;
     // A three-byte lead with one continuation byte before the token ends.
-    const err = try firstNonAsciiError(allocator, "const a = \xe2\x88;", &parser);
+    const err = try firstNonAsciiError(allocator, "const a = \xe2\x88;", error.UnexpectedToken, &parser);
     defer parser.deinit();
     try std.testing.expectEqualStrings("invalid UTF-8 byte 0xE2", err.message);
 }
@@ -10805,7 +10683,7 @@ test "ZTS046 knows every lookalike in the table" {
         const source = try std.mem.concat(allocator, u8, &.{ "const a = 1 ", case.bytes, " 2;" });
         defer allocator.free(source);
         var parser: Parser = undefined;
-        const err = try firstNonAsciiError(allocator, source, &parser);
+        const err = try firstNonAsciiError(allocator, source, error.MissingSemicolon, &parser);
         defer parser.deinit();
         try std.testing.expect(std.mem.startsWith(u8, err.message, case.name));
         try std.testing.expect(std.mem.endsWith(u8, err.message, "is not ASCII") or
@@ -10819,7 +10697,7 @@ test "ZTS046 knows every lookalike in the table" {
 test "ZTS046 reports a byte order mark at the start of the file" {
     const allocator = std.testing.allocator;
     var parser: Parser = undefined;
-    const err = try firstNonAsciiError(allocator, "\xef\xbb\xbfconst a = 1;", &parser);
+    const err = try firstNonAsciiError(allocator, "\xef\xbb\xbfconst a = 1;", error.UnexpectedToken, &parser);
     defer parser.deinit();
     try std.testing.expect(std.mem.startsWith(u8, err.message, "U+FEFF"));
     try std.testing.expectEqual(@as(u32, 1), err.location.column);
@@ -10828,7 +10706,7 @@ test "ZTS046 reports a byte order mark at the start of the file" {
 fn parseErrorCount(allocator: std.mem.Allocator, source: []const u8) !usize {
     var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
-    _ = parser.parse() catch 0;
+    try std.testing.expectError(error.ParseError, parser.parse());
     return parser.getErrors().len;
 }
 
@@ -11067,7 +10945,8 @@ test "type-only module lexical exclusion and refusal keep root priority" {
         try std.testing.expectEqual(type_syntax.AdmissionKind.retired_types_import, parser.getAdmissionDiagnostics()[0].kind);
         // The retired import is line 3 of the source.
         try std.testing.expectEqual(@as(u32, 3), parser.getAdmissionDiagnostics()[0].positionIn(source).line);
-        try std.testing.expect(parser.errors.getErrors().len > 0);
+        try std.testing.expectEqual(@as(usize, 1), parser.errors.getErrors().len);
+        try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, parser.errors.getErrors()[0].kind);
         // `const broken = ;` is line 2 of the source.
         try std.testing.expectEqual(@as(u32, 2), parser.errors.getErrors()[0].location.line);
     }
@@ -11089,7 +10968,8 @@ test "retained type-only module refusal outranks a later ordinary error" {
     };
 
     try std.testing.expectError(error.TypeOnlyModuleRefused, parser.parse());
-    try std.testing.expect(parser.errors.getErrors().len > 0);
+    try std.testing.expectEqual(@as(usize, 1), parser.errors.getErrors().len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, parser.errors.getErrors()[0].kind);
     // The `;` that cannot start an expression is byte 15 of the source.
     try std.testing.expectEqual(@as(u32, 15), parser.errors.getErrors()[0].location.offset);
 }
@@ -12083,7 +11963,8 @@ test "fresh replay allocation failure preserves the runtime prefix and original 
     defer baseline.deinit();
     try std.testing.expect(try baseline.parseAdmission() == .parser_refused);
     try std.testing.expect(baseline_allocator.alloc_index > 0);
-    try std.testing.expect(baseline.getErrors().len > 0);
+    try std.testing.expectEqual(@as(usize, 1), baseline.getErrors().len);
+    try std.testing.expectEqual(error_mod.ErrorKind.unexpected_token, baseline.getErrors()[0].kind);
     try std.testing.expect(baseline.nodes.tags.items.len > 0);
     try std.testing.expectEqual(@as(usize, 0), baseline.getAdmissionDiagnostics().len);
 
@@ -12125,21 +12006,27 @@ test "source observer cleans partial printable captures through allocation failu
 }
 
 test "a parse refusal carries a fixed help string" {
-    const Case = struct { source: []const u8, help: []const u8 };
+    const Case = struct {
+        source: []const u8,
+        err: anyerror,
+        kind: error_mod.ErrorKind,
+        help: []const u8,
+    };
     const cases = [_]Case{
-        .{ .source = "const x = ;", .help = "Write a complete expression or statement at this position." },
-        .{ .source = "const x = 0x;", .help = "Write decimal digits, or 0x with digits. Use no underscore, no leading zero, and a digit before the point. Give an exponent a digit." },
-        .{ .source = "const s = \"a\\qb\";", .help = "Replace the escape with a supported one, or remove the backslash." },
-        .{ .source = "const s = \"a\\\nb\";", .help = "Join the string onto one line, or write the newline as \\n." },
-        .{ .source = "const x = 1\nconst y = 2;", .help = "Add a semicolon at the end of the statement." },
-        .{ .source = "function f() { return await g(); }", .help = "Remove await. Handlers run synchronously, so call the function directly." },
+        .{ .source = "const x = ;", .err = error.UnexpectedToken, .kind = .unexpected_token, .help = "Write a complete expression or statement at this position." },
+        .{ .source = "const x = 0x;", .err = error.InvalidNumber, .kind = .invalid_number, .help = "Write decimal digits, or 0x with digits. Use no underscore, no leading zero, and a digit before the point. Give an exponent a digit." },
+        .{ .source = "const s = \"a\\qb\";", .err = error.InvalidEscapeSequence, .kind = .invalid_escape_sequence, .help = "Replace the escape with a supported one, or remove the backslash." },
+        .{ .source = "const s = \"a\\\nb\";", .err = error.StringLineContinuation, .kind = .string_line_continuation, .help = "Join the string onto one line, or write the newline as \\n." },
+        .{ .source = "const x = 1\nconst y = 2;", .err = error.MissingSemicolon, .kind = .missing_semicolon, .help = "Add a semicolon at the end of the statement." },
+        .{ .source = "function f() { return await g(); }", .err = error.ParseError, .kind = .invalid_await, .help = "Remove await. Handlers run synchronously, so call the function directly." },
     };
     for (cases) |case| {
         var parser = try Parser.initAdmission(std.testing.allocator, std.testing.allocator, case.source, .compile);
         defer parser.deinit();
-        _ = parser.parse() catch {};
+        try std.testing.expectError(case.err, parser.parse());
         const errors = parser.getErrors();
-        try std.testing.expect(errors.len >= 1);
+        try std.testing.expectEqual(@as(usize, 1), errors.len);
+        try std.testing.expectEqual(case.kind, errors[0].kind);
         try std.testing.expectEqualStrings(case.help, errors[0].suggestion orelse "(null)");
     }
 }

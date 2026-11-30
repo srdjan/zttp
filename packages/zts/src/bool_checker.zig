@@ -2515,20 +2515,8 @@ test "sound: if (42) fails" {
     try checkSource("function f() { if (42) { let x = 1; } }", 1);
 }
 
-test "sound: if (0) fails" {
-    try checkSource("function f() { if (0) { let x = 1; } }", 1);
-}
-
-test "sound: if string fails" {
-    try checkSource("function f() { if (\"hello\") { let x = 1; } }", 1);
-}
-
 test "sound: if empty string fails" {
     try checkSource("function f() { if (\"\") { let x = 1; } }", 1);
-}
-
-test "sound: if undefined fails" {
-    try checkSourceFull("function f() { if (undefined) { let x = 1; } }", 1, 0);
 }
 
 test "sound: if ({}) fails - object always truthy" {

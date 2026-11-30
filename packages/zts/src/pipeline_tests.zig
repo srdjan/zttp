@@ -1387,12 +1387,12 @@ test "pipeline.resolve runs strict checker without type context" {
     defer resolved.deinit();
 
     try testing.expect(resolved.strict_checker != null);
-    try testing.expect(resolved.strict_error_count > 0);
-    var saw_avoidable_let = false;
-    for (resolved.strictDiagnostics()) |diag| {
-        if (diag.kind == .avoidable_let) saw_avoidable_let = true;
-    }
-    try testing.expect(saw_avoidable_let);
+    // Rules (docs/ts-restrictions.md): ZTS601 (unannotated handler) and ZTS604 (avoidable `let x = 1`).
+    try testing.expectEqual(@as(u32, 2), resolved.strict_error_count);
+    const strict_diags = resolved.strictDiagnostics();
+    try testing.expectEqual(@as(usize, 2), strict_diags.len);
+    try testing.expectEqual(strict_checker_mod.DiagnosticKind.missing_public_annotation, strict_diags[0].kind);
+    try testing.expectEqual(strict_checker_mod.DiagnosticKind.avoidable_let, strict_diags[1].kind);
 }
 
 test "extractContract accepts authored TypeScript and honors strict opt out" {
@@ -2295,26 +2295,35 @@ test "the error type exists only where a type error was reported" {
     // regression breaks: an error type with no diagnostic would be accepted
     // everywhere, silently. The converse holds too: a source with no refused
     // operator never produces the type.
-    const refusing = [_][]const u8{
-        "function f(n: number): number {\n  const m: number = n + \"y\";\n  return m;\n}",
-        "function f(n: number): string {\n  const s = n + \"y\" + \"z\";\n  return s;\n}",
-        "function f(n: number): string {\n  const s = n + \"y\";\n  return s.toUpperCase();\n}",
-        "function f(n: number): number {\n  return n === 1 ? n + \"y\" : 2;\n}",
-        "const n: number = 1;\nfunction f() { if (n + \"y\") { const k = 1; } }",
+    const RefusingCase = struct {
+        source: []const u8,
+        expected_refusals: usize,
+    };
+    const refusing = [_]RefusingCase{
+        .{ .source = "function f(n: number): number {\n  const m: number = n + \"y\";\n  return m;\n}", .expected_refusals = 1 },
+        .{ .source = "function f(n: number): string {\n  const s = n + \"y\" + \"z\";\n  return s;\n}", .expected_refusals = 2 },
+        .{ .source = "function f(n: number): string {\n  const s = n + \"y\";\n  return s.toUpperCase();\n}", .expected_refusals = 1 },
+        .{ .source = "function f(n: number): number {\n  return n === 1 ? n + \"y\" : 2;\n}", .expected_refusals = 1 },
+        .{ .source = "const n: number = 1;\nfunction f() { if (n + \"y\") { const k = 1; } }", .expected_refusals = 1 },
     };
     const clean = [_][]const u8{
         "function f(n: number): number {\n  const m: number = n + 2;\n  return m;\n}",
         "function f(parts: string[]): string {\n  return parts.join(\"\");\n}",
         "const a: string = \"x\";\nconst b = a === \"x\" ? 1 : 2;",
     };
-    inline for (refusing) |source| {
-        try withSession(testing.allocator, source, struct {
+    // Rule (docs/ts-restrictions.md, ZTS106): `+` accepts only `number + number`,
+    // so each `+` with a string operand produces one refused expression and one `string_add` error
+    // (`n + "y" + "z"` has two `+` expressions with string right-hand literals).
+    inline for (refusing) |case| {
+        try withSession(testing.allocator, case.source, struct {
             fn run(session: Session) anyerror!void {
-                try testing.expect(session.resolved.type_checker.?.refusedExpressionCount() > 0);
-                try testing.expect(session.resolved.typeErrorCount() > 0);
-                // Every source adds a string to the number `n`, so the first
-                // reported error is the string-add refusal.
-                try testing.expectEqual(type_checker_mod.DiagnosticKind.string_add, session.resolved.typeDiagnostics()[0].kind);
+                try testing.expectEqual(case.expected_refusals, session.resolved.type_checker.?.refusedExpressionCount());
+                try testing.expectEqual(@as(u32, @intCast(case.expected_refusals)), session.resolved.typeErrorCount());
+                const diags = session.resolved.typeDiagnostics();
+                try testing.expectEqual(case.expected_refusals, diags.len);
+                inline for (0..case.expected_refusals) |idx| {
+                    try testing.expectEqual(type_checker_mod.DiagnosticKind.string_add, diags[idx].kind);
+                }
             }
         }.run);
     }
@@ -2489,7 +2498,7 @@ test "a refused payload is a dynamic response schema in the contract, not an inf
         "  return Response.json({ error: \"Not Found\" }, { status: 404 });\n}";
     try withSession(testing.allocator, head ++ "  const joined = n + \"y\";" ++ tail, struct {
         fn run(session: Session) anyerror!void {
-            var contract = try extractContractOnlyForTest(session, true);
+            var contract = try extractContractOnlyForTest(session, 1);
             defer contract.deinit(session.allocator);
             try testing.expectEqual(@as(usize, 1), contract.api.routes.items.len);
             const route = contract.api.routes.items[0];
@@ -2501,7 +2510,7 @@ test "a refused payload is a dynamic response schema in the contract, not an inf
     // dynamic answer above comes from the refusal and not from the route shape.
     try withSession(testing.allocator, head ++ "  const joined = n + 2;" ++ tail, struct {
         fn run(session: Session) anyerror!void {
-            var contract = try extractContractOnlyForTest(session, false);
+            var contract = try extractContractOnlyForTest(session, 0);
             defer contract.deinit(session.allocator);
             const route = contract.api.routes.items[0];
             try testing.expect(route.responses.items[0].schema == .inline_json);
@@ -2522,7 +2531,7 @@ test "a request header read inside a spread operand is a header parameter of the
         "  return found.handler(req);\n}";
     try withSession(testing.allocator, source, struct {
         fn run(session: Session) anyerror!void {
-            var contract = try extractContractOnlyForTest(session, false);
+            var contract = try extractContractOnlyForTest(session, 0);
             defer contract.deinit(session.allocator);
             try testing.expectEqual(@as(usize, 1), contract.api.routes.items.len);
             const route = contract.api.routes.items[0];
@@ -2584,7 +2593,11 @@ test "dropRepeatsOfTypeErrors removes a strict diagnostic below a type error and
     try withSession(testing.allocator, source, struct {
         fn run(session: Session) anyerror!void {
             const resolved = session.resolved;
-            try testing.expect(resolved.typeErrorCount() > 0);
+            // Rule (docs/typescript.md, ZTS202): `one` takes 1 argument, called with 2.
+            try testing.expectEqual(@as(u32, 1), resolved.typeErrorCount());
+            const type_diags = resolved.typeDiagnostics();
+            try testing.expectEqual(@as(usize, 1), type_diags.len);
+            try testing.expectEqual(type_checker_mod.DiagnosticKind.arg_count_mismatch, type_diags[0].kind);
             const before = countKind(resolved.strictDiagnostics(), strict_checker_mod.DiagnosticKind.missing_public_annotation);
             resolved.dropRepeatsOfTypeErrors();
             const after = countKind(resolved.strictDiagnostics(), strict_checker_mod.DiagnosticKind.missing_public_annotation);
@@ -3266,12 +3279,12 @@ fn extractSoundSessionForTest(
     return analysis.extractContract("existing-checker.ts");
 }
 
-fn extractContractOnlyForTest(session: Session, expect_refusal: bool) !HandlerContract {
+fn extractContractOnlyForTest(session: Session, expected_refused_count: usize) !HandlerContract {
     var analysis: ModuleAnalysisSession = .{};
     try analysis.initContractOnly(session.allocator, session.parsed, .{ .extraction = .{ .strict = false } });
     defer analysis.deinit();
     try analysis.complete();
-    try testing.expectEqual(expect_refusal, analysis.contract_checker.?.refusedExpressionCount() > 0);
+    try testing.expectEqual(expected_refused_count, analysis.contract_checker.?.refusedExpressionCount());
     return analysis.extractContract("probe.ts");
 }
 
@@ -3894,7 +3907,7 @@ test "direct session population closes allocation failures without retry" {
         };
         try testing.expect(!failing.has_induced_failure);
     }
-    try testing.expect(failures > 0);
+    try testing.expectEqual(counting.alloc_index, failures);
 }
 
 test "direct callback effect projection closes every allocation failure" {
@@ -4014,7 +4027,7 @@ test "direct callback effect projection closes every allocation failure" {
         };
         try testing.expect(!failing.has_induced_failure);
     }
-    try testing.expect(failures > 0);
+    try testing.expectEqual(counting.alloc_index, failures);
 }
 
 test "direct extraction keeps attempted state across allocation failures" {
@@ -4121,6 +4134,7 @@ test "direct extraction keeps attempted state across allocation failures" {
             .failed_after_effects => failures_after_effects += 1,
         }
     }
+    try testing.expectEqual(allocation_count, failures_before_effects + failures_after_effects);
     try testing.expect(failures_before_effects > 0);
     try testing.expect(failures_after_effects > 0);
 }
@@ -4186,8 +4200,8 @@ test "serialization failure preserves a completed direct extraction" {
         defer allocator.free(after_failure);
         try testing.expectEqualStrings(baseline, after_failure);
     }
-    try testing.expect(failures > 0);
-    try testing.expect(failures_after_progress > 0);
+    try testing.expectEqual(counting.alloc_index, failures);
+    try testing.expectEqual(counting.alloc_index - 1, failures_after_progress);
 }
 
 test "prepared evaluation contracts omit authored signatures and capsules" {

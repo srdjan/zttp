@@ -62,5 +62,45 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "http-cache-status-text-401",
+            .file = "packages/zts/src/http_cache.zig",
+            .old = "            401 => cache.status_unauthorized,\n",
+            .new = "            401 => null,\n",
+            .killed_by = .{
+                "http.test.cached status text matches canonical lookup",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "parser-regex-literal-error-kind",
+            .file = "packages/zts/src/parser/parse.zig",
+            .old = "                self.errors.addErrorAt(.unsupported_feature, self.current, \"regular expressions are not supported; use string methods instead\");\n",
+            .new = "                self.errors.addErrorAt(.unexpected_token, self.current, \"regular expressions are not supported; use string methods instead\");\n",
+            .killed_by = .{
+                "parser.parse.test.parse regex literal rejected",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "parser-postfix-increment-error-kind",
+            .file = "packages/zts/src/parser/parse.zig",
+            .old = "                self.errors.addErrorAt(.unsupported_feature, self.current, \"'x++' is not supported; use 'x = x + 1' instead\");\n",
+            .new = "                self.errors.addErrorAt(.unexpected_token, self.current, \"'x++' is not supported; use 'x = x + 1' instead\");\n",
+            .killed_by = .{
+                "parser.root.test.postfix increment is rejected with helpful error",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-checker-chained-string-add",
+            .file = "packages/zts/src/type_checker.zig",
+            .old = "                if (bin.op == .add and\n                    (self.typeMayBeString(self.inferType(bin.left)) or\n                        self.typeMayBeString(self.inferType(bin.right))))\n",
+            .new = "                if (bin.op == .add and !self.isRefused(bin.left) and\n                    (self.typeMayBeString(self.inferType(bin.left)) or\n                        self.typeMayBeString(self.inferType(bin.right))))\n",
+            .killed_by = .{
+                "pipeline_tests.test.the error type exists only where a type error was reported",
+            },
+            .equivalent = null,
+        },
     },
 }

@@ -672,6 +672,7 @@ Dropped from revision 1, with reasons:
 |---|---|---|
 | A0 | done: verify exit 0, 2,329 s under load | `526bd6e7` |
 | T2 | done: `test-analyzer-mutants` exit 0 (floor 3,917/3,800; 4 rows: 2 killed, 2 `OPEN:` survivors, 0 problems; 162–194 s/row, mean 176 s with fresh per-row local cache); `test-proof-checker-mutants` exit 0 (202 rows, 193 killed, 9 equivalent); `verify.sh` exit 0 | `7716bf79` |
+| T1a | done: exact oracles in `pipeline_tests.zig`, `parser/root.zig`, `parser/parse.zig`, and `http.zig`, plus 5 `T5` duplicate deletions (`bool_checker.zig` ×3, `parser/trivia.zig` ×1, `type_checker.zig` ×1); added 4 `T2` rows (`http-cache-status-text-401`, `parser-regex-literal-error-kind`, `parser-postfix-increment-error-kind`, `type-checker-chained-string-add`), all 4 empirically verified surviving pre-`T1a` `HEAD` (`7bcdf927`); `test-zts` exit 0; `test-analyzer-mutants` exit 0 (floor 3,912/3,800; 8 rows: 6 killed, 2 `OPEN:` survivors, 0 problems; 157–172 s/row); `verify.sh` exit 0 | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.
