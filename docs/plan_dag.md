@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-D1` next by plan order)
+Current wave: Foundation reset (`FR-D2` next by plan order)
 
 ## Status
 
@@ -17,9 +17,10 @@ Current wave: Foundation reset (`FR-D1` next by plan order)
 - `FR-T2` is done at `7716bf79`.
 - `FR-T1a` is done at `278b4337`.
 - `FR-T1b` is done at `0698a759`.
-- `FR-T1c` is done: see the T1c row of the plan Progress table.
-- `FR-D1` is next by the plan order. The plan runs one unit at a time on local main, so the
-  ready set of this graph is wider than the next unit.
+- `FR-T1c` is done at `cead8a02`.
+- `FR-D1` is done: see the D1 row of the plan Progress table.
+- `FR-D2` is next by the plan order, with `FR-C1` beside it. The plan runs one unit at a time
+  on local main, so the ready set of this graph is wider than the next unit.
 
 ### Queued
 
@@ -55,7 +56,7 @@ Current wave: Foundation reset (`FR-D1` next by plan order)
 | 2 | FR-T1a | Done: T1a exact oracles in packages/zts | 80 calls | no | FR-T2 | `packages/zts/src/pipeline_tests.zig`, `packages/zts/src/parser/root.zig`, `packages/zts/src/parser/parse.zig`, `packages/zts/src/http.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/type_checker.zig` |
 | 2 | FR-T1b | Done: T1b exact oracles in the precompile check tests | 50 calls | no | FR-T2 | `packages/tools/src/precompile_check_tests.zig` |
 | 2 | FR-T1c | Done: T1c exact oracles in runtime and pi | 40 calls | no | FR-T2 | `packages/runtime/src/build_command.zig`, `packages/runtime/src/runtime_http.zig`, `packages/pi/src/test_support/lockdown.zig` |
-| 2 | FR-D1 | D1 literals inside types | 60 calls | no | FR-T2 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/type_pool.zig`, `tests/corpus/` |
+| 2 | FR-D1 | Done: D1 literals inside types | 60 calls | no | FR-T2 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/type_pool.zig`, `tests/corpus/` |
 | 0 | FR-D2 | D2 argument collector leak | 25 calls | no | none | `packages/tools/src/zts_cli.zig`, `packages/tools/src/precompile_args.zig` |
 | 0 | FR-C1 | C1 unreferenced declarations | 20 calls | no | none | `packages/runtime/src/self_extract.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/parser/parse.zig`, `scripts/manual-scripts.allow` |
 | 3 | FR-S1 | S1 remove the AOT fast path | 80 calls | no | FR-T1a | `packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/zts/src/contract_types.zig`, `packages/runtime/src/self_extract.zig`, `packages/tools/src/bytecode_identity_golden.txt` |

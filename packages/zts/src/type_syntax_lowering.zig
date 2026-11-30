@@ -136,7 +136,7 @@ pub fn lowerOwnedRange(
             },
             .union_type => |range| try lowerJoin(allocator, store, pool, lowered, index, range, true),
             .intersection => |range| try lowerJoin(allocator, store, pool, lowered, index, range, false),
-            .literal_string => |span| pool.addLiteralString(allocator, span.text(store.source)),
+            .literal_string => |span| try lowerStringLiteral(allocator, pool, span.text(store.source)),
             .literal_number => |value| pool.addLiteralNumber(allocator, value),
             .literal_bool => |value| pool.addLiteralBool(allocator, value),
             .template => |range| blk: {
@@ -164,6 +164,15 @@ pub fn lowerOwnedRange(
         };
         try pool.ensureHealthy();
     }
+}
+
+/// Lowers a string literal type by value. The parser refuses an invalid escape, so the
+/// decode reports a fault only for a store that skipped that check.
+fn lowerStringLiteral(allocator: std.mem.Allocator, pool: *TypePool, text: []const u8) !TypeIndex {
+    if (std.mem.findScalar(u8, text, '\\') == null) return pool.addLiteralString(allocator, text);
+    const decoded = try TypeSyntax.decodeStringLiteralContent(allocator, text);
+    defer allocator.free(decoded);
+    return pool.addLiteralString(allocator, decoded);
 }
 
 pub fn loweredChild(

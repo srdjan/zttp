@@ -205,6 +205,11 @@ pub const registration_exports = [_]RegistrationExport{
 /// each call of the extra names, which fails closed.
 const registration_capacity = 8;
 
+/// The messages of the literal rules. A value literal and a type literal report the same text.
+const invalid_escape_message = "unknown escape sequence; the escape set is closed to \\n \\r \\t \\b \\f \\v \\0 \\\\ \\' \\\" \\` \\$ \\xNN \\uNNNN and \\u{N..}";
+const string_line_continuation_message = "a string may not continue across a line; join the lines, or write the newline as \\n";
+const legacy_octal_message = "legacy octal literals are not supported; drop the leading zero for decimal, or write a `0x` literal";
+
 pub const Parser = struct {
     allocator: std.mem.Allocator,
     tokenizer: Tokenizer,
@@ -1193,9 +1198,18 @@ pub const Parser = struct {
             .typeof_query => "a type-position `typeof` is not supported; write the type",
             .record_comma => "a record type separates its fields with `;`; write `{ a: number; b: string }`",
             .readonly_record => "`readonly` applies to an array type only; write the record type",
+            .invalid_escape => invalid_escape_message,
+            .string_line_continuation => string_line_continuation_message,
+            .legacy_octal => legacy_octal_message,
             .unsupported => "this type syntax is not supported; write an admitted type from section 5.7 of the specification",
         };
-        self.errors.addErrorAt(.unsupported_feature, type_syntax.tokenAtOffset(self.source, refusal.offset), message);
+        const code: error_mod.ErrorKind = switch (refusal.kind) {
+            .invalid_escape => .invalid_escape_sequence,
+            .string_line_continuation => .string_line_continuation,
+            .legacy_octal => .invalid_number,
+            .keyof, .indexed_access, .index_signature, .mapped, .conditional, .typeof_query, .record_comma, .readonly_record, .unsupported => .unsupported_feature,
+        };
+        self.errors.addErrorAt(code, type_syntax.tokenAtOffset(self.source, refusal.offset), message);
     }
 
     fn classifyAdmissionGenericList(self: *Parser, span: type_syntax.Span) !void {
@@ -5579,7 +5593,7 @@ pub const Parser = struct {
                 // refused rather than assigned one of the two meanings. The
                 // code is `invalid_number`; this message is what names the
                 // fault, since the code is shared with the cases above.
-                return "legacy octal literals are not supported; drop the leading zero for decimal, or write a `0x` literal";
+                return legacy_octal_message;
             }
         }
 
@@ -7075,19 +7089,11 @@ pub const Parser = struct {
     fn unescapedStringOrDiagnostic(self: *Parser, content: []const u8, loc: SourceLocation, has_escape: bool) !u16 {
         return self.addUnescapedString(content, has_escape) catch |err| switch (err) {
             error.InvalidEscapeSequence => {
-                self.errors.addError(
-                    .invalid_escape_sequence,
-                    loc,
-                    "unknown escape sequence; the escape set is closed to \\n \\r \\t \\b \\f \\v \\0 \\\\ \\' \\\" \\` \\$ \\xNN \\uNNNN and \\u{N..}",
-                );
+                self.errors.addError(.invalid_escape_sequence, loc, invalid_escape_message);
                 return err;
             },
             error.StringLineContinuation => {
-                self.errors.addError(
-                    .string_line_continuation,
-                    loc,
-                    "a string may not continue across a line; join the lines, or write the newline as \\n",
-                );
+                self.errors.addError(.string_line_continuation, loc, string_line_continuation_message);
                 return err;
             },
             else => return err,

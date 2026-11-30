@@ -87,6 +87,16 @@ For releases prior to v0.16 see git tags and
   by its slot instead of searching all names for each key. A `routerMatch`
   request on 1000 routes took 123-140 us instead of 227-239 us.
 
+### Fixed
+
+- **Literals inside types (`packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/type_pool.zig`):**
+  A type string literal is now decoded and checked like a value literal. An
+  unknown escape reports ZTS013 and a backslash before a newline reports ZTS045.
+  The type `"\x41"` now equals `"A"`, so an assignment or a `match` arm that
+  uses `"A"` no longer fails. A legacy octal number type such as `017` reports
+  ZTS012. The type printer now writes a string literal with escapes, so a
+  diagnostic no longer holds a real line break.
+
 ## [0.27.2] - 2026-11-26
 
 ### Highlights

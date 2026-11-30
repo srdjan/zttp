@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS045","severity":"error","message":"a string may not continue across a line; join the lines, or write the newline as \\n","file":"parse/bad/type_literal_backslash_before_newline.ts","line":2,"column":10,"suggestion":"Join the string onto one line, or write the newline as \\n.","repair_intent":null}

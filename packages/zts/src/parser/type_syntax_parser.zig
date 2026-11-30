@@ -2264,6 +2264,22 @@ const SyntaxParser = struct {
         }
         const value_end = self.pos;
         _ = self.matchByte(quote);
+        // A value literal refuses an invalid escape and a line continuation. A type
+        // literal follows the same rules, so the lowering can decode it without a fault.
+        if (std.mem.findScalar(u8, self.source[value_start..value_end], '\\') != null) {
+            const decoded = scan_mod.decodeStringLiteralContent(self.allocator, self.source[value_start..value_end]) catch |err| switch (err) {
+                error.InvalidEscapeSequence => blk: {
+                    self.flag(.invalid_escape, start);
+                    break :blk null;
+                },
+                error.StringLineContinuation => blk: {
+                    self.flag(.string_line_continuation, start);
+                    break :blk null;
+                },
+                else => |other| return other,
+            };
+            if (decoded) |bytes| self.allocator.free(bytes);
+        }
         return self.makeNode(start, self.pos, .literal_string, .{
             .literal_string = .{ .start = value_start, .end = value_end },
         });
@@ -2288,6 +2304,10 @@ const SyntaxParser = struct {
             while (self.pos < self.end and std.ascii.isHex(self.source[self.pos])) self.pos += 1;
             if (self.pos == digits_start + 2) self.flag(.unsupported, start);
         } else {
+            // A value literal `0` followed by a digit is a legacy octal, refused as ZTS012.
+            if (self.pos + 1 < self.end and self.source[self.pos] == '0' and std.ascii.isDigit(self.source[self.pos + 1])) {
+                self.flag(.legacy_octal, start);
+            }
             while (self.pos < self.end and std.ascii.isDigit(self.source[self.pos])) self.pos += 1;
             if (self.pos < self.end and self.source[self.pos] == '.') {
                 integral = false;

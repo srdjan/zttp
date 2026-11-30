@@ -2357,7 +2357,16 @@ pub const TypePool = struct {
             .t_literal_string => {
                 const data = self.getData(idx) orelse return;
                 try writer.writeByte('"');
-                try writer.writeAll(self.getName(data.a, @intCast(data.b)));
+                // Write the value as a source literal under the closed escape set.
+                for (self.getName(data.a, @intCast(data.b))) |byte| switch (byte) {
+                    '\\' => try writer.writeAll("\\\\"),
+                    '"' => try writer.writeAll("\\\""),
+                    '\n' => try writer.writeAll("\\n"),
+                    '\r' => try writer.writeAll("\\r"),
+                    '\t' => try writer.writeAll("\\t"),
+                    0...8, 11, 12, 14...31, 127 => try writer.print("\\x{x:0>2}", .{byte}),
+                    else => try writer.writeByte(byte),
+                };
                 try writer.writeByte('"');
             },
             .t_literal_number => {
@@ -3072,6 +3081,16 @@ test "formatType" {
     try std.testing.expectEqualStrings("number", pool.formatType(pool.idx_number, &buf));
     try std.testing.expectEqualStrings("boolean", pool.formatType(pool.idx_boolean, &buf));
     try std.testing.expectEqualStrings("unknown", pool.formatType(null_type_idx, &buf));
+}
+
+test "formatType writes a string literal under the closed escape set" {
+    const allocator = std.testing.allocator;
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+
+    var buf: [256]u8 = undefined;
+    const literal = pool.addLiteralString(allocator, "a\\b\"c\n\r\t\x01\x1f\x7f\xc3\xa9");
+    try std.testing.expectEqualStrings("\"a\\\\b\\\"c\\n\\r\\t\\x01\\x1f\\x7f\xc3\xa9\"", pool.formatType(literal, &buf));
 }
 
 test "TypePool instantiate generic" {

@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS200","severity":"error","message":"type '\"a\\nb\\\"q\"' is not assignable to type '\"c\"'","file":"check/bad/type_literal_message_escapes.ts","line":3,"column":5,"suggestion":"Change the value or the declared type so that the two types match.","repair_intent":null}
