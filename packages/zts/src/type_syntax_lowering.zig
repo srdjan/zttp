@@ -146,7 +146,14 @@ pub fn lowerOwnedRange(
                 try result.ensureTotalCapacity(allocator, parts.len);
                 for (parts) |part| switch (part) {
                     .literal => |span| {
-                        const name = pool.addName(allocator, span.text(store.source));
+                        const text = span.text(store.source);
+                        const name = if (std.mem.findScalar(u8, text, '\\') == null)
+                            pool.addName(allocator, text)
+                        else decoded: {
+                            const bytes = try TypeSyntax.decodeStringLiteralContent(allocator, text);
+                            defer allocator.free(bytes);
+                            break :decoded pool.addName(allocator, bytes);
+                        };
                         try pool.ensureHealthy();
                         result.appendAssumeCapacity(.{
                             .kind = .literal,

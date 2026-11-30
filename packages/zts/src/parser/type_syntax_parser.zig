@@ -2214,12 +2214,17 @@ const SyntaxParser = struct {
                 const start = self.pos;
                 while (self.pos < self.end and self.source[self.pos] != '`') {
                     if (self.pos + 1 < self.end and self.source[self.pos] == '$' and self.source[self.pos + 1] == '{') break;
+                    // A backslash keeps the next byte in the part: \` and \$ do not end it.
+                    if (self.source[self.pos] == '\\' and self.pos + 1 < self.end) self.pos += 1;
                     self.pos += 1;
                 }
-                if (self.pos > start) try frame.parts.append(self.allocator, .{ .literal = .{
-                    .start = start,
-                    .end = self.pos,
-                } });
+                if (self.pos > start) {
+                    try self.checkLiteralEscapes(start, self.pos, frame.start);
+                    try frame.parts.append(self.allocator, .{ .literal = .{
+                        .start = start,
+                        .end = self.pos,
+                    } });
+                }
             },
             .wait_slot => {
                 const parsed = self.takeLast();
@@ -2255,6 +2260,20 @@ const SyntaxParser = struct {
         });
     }
 
+    /// A value literal refuses an invalid escape and a line continuation. A type literal
+    /// follows the same rules, so the lowering can decode it without a fault. The refusal is
+    /// located at `at`.
+    fn checkLiteralEscapes(self: *SyntaxParser, text_start: u32, text_end: u32, at: u32) !void {
+        const text = self.source[text_start..text_end];
+        if (std.mem.findScalar(u8, text, '\\') == null) return;
+        const decoded = scan_mod.decodeStringLiteralContent(self.allocator, text) catch |err| switch (err) {
+            error.InvalidEscapeSequence => return self.flag(.invalid_escape, at),
+            error.StringLineContinuation => return self.flag(.string_line_continuation, at),
+            else => |other| return other,
+        };
+        self.allocator.free(decoded);
+    }
+
     fn parseStringLiteral(self: *SyntaxParser, quote: u8, start: u32) !ParsedChild {
         self.pos += 1;
         const value_start = self.pos;
@@ -2264,22 +2283,7 @@ const SyntaxParser = struct {
         }
         const value_end = self.pos;
         _ = self.matchByte(quote);
-        // A value literal refuses an invalid escape and a line continuation. A type
-        // literal follows the same rules, so the lowering can decode it without a fault.
-        if (std.mem.findScalar(u8, self.source[value_start..value_end], '\\') != null) {
-            const decoded = scan_mod.decodeStringLiteralContent(self.allocator, self.source[value_start..value_end]) catch |err| switch (err) {
-                error.InvalidEscapeSequence => blk: {
-                    self.flag(.invalid_escape, start);
-                    break :blk null;
-                },
-                error.StringLineContinuation => blk: {
-                    self.flag(.string_line_continuation, start);
-                    break :blk null;
-                },
-                else => |other| return other,
-            };
-            if (decoded) |bytes| self.allocator.free(bytes);
-        }
+        try self.checkLiteralEscapes(value_start, value_end, start);
         return self.makeNode(start, self.pos, .literal_string, .{
             .literal_string = .{ .start = value_start, .end = value_end },
         });

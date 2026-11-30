@@ -95,7 +95,10 @@ For releases prior to v0.16 see git tags and
   The type `"\x41"` now equals `"A"`, so an assignment or a `match` arm that
   uses `"A"` no longer fails. A legacy octal number type such as `017` reports
   ZTS012. The type printer now writes a string literal with escapes, so a
-  diagnostic no longer holds a real line break.
+  diagnostic no longer holds a real line break. A template literal type follows
+  the same rules: the part `a\x41` equals `aA`, an unknown escape reports
+  ZTS013, and `` \` `` and `\$` stay inside the part. The printer writes a
+  template part with escapes.
 
 ## [0.27.2] - 2026-11-26
 

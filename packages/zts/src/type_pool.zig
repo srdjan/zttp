@@ -2267,6 +2267,28 @@ pub const TypePool = struct {
         return writer.buffer[0..writer.end];
     }
 
+    /// Writes decoded literal bytes as source text under the closed escape set. `quote` is the
+    /// delimiter that the text escapes: `"` for a string literal and a backtick for a template
+    /// part. In a template part, a `$` before `{` is escaped too.
+    fn writeEscapedLiteral(writer: *std.Io.Writer, bytes: []const u8, quote: u8) !void {
+        for (bytes, 0..) |byte, i| switch (byte) {
+            '\\' => try writer.writeAll("\\\\"),
+            '\n' => try writer.writeAll("\\n"),
+            '\r' => try writer.writeAll("\\r"),
+            '\t' => try writer.writeAll("\\t"),
+            0...8, 11, 12, 14...31, 127 => try writer.print("\\x{x:0>2}", .{byte}),
+            '$' => {
+                const slot_start = quote == '`' and i + 1 < bytes.len and bytes[i + 1] == '{';
+                if (slot_start) try writer.writeByte('\\');
+                try writer.writeByte('$');
+            },
+            else => {
+                if (byte == quote) try writer.writeByte('\\');
+                try writer.writeByte(byte);
+            },
+        };
+    }
+
     fn writeType(self: *const TypePool, idx: TypeIndex, writer: *std.Io.Writer) !void {
         const tag = self.getTag(idx) orelse {
             try writer.writeAll("unknown");
@@ -2357,16 +2379,7 @@ pub const TypePool = struct {
             .t_literal_string => {
                 const data = self.getData(idx) orelse return;
                 try writer.writeByte('"');
-                // Write the value as a source literal under the closed escape set.
-                for (self.getName(data.a, @intCast(data.b))) |byte| switch (byte) {
-                    '\\' => try writer.writeAll("\\\\"),
-                    '"' => try writer.writeAll("\\\""),
-                    '\n' => try writer.writeAll("\\n"),
-                    '\r' => try writer.writeAll("\\r"),
-                    '\t' => try writer.writeAll("\\t"),
-                    0...8, 11, 12, 14...31, 127 => try writer.print("\\x{x:0>2}", .{byte}),
-                    else => try writer.writeByte(byte),
-                };
+                try writeEscapedLiteral(writer, self.getName(data.a, @intCast(data.b)), '"');
                 try writer.writeByte('"');
             },
             .t_literal_number => {
@@ -2396,7 +2409,7 @@ pub const TypePool = struct {
                 try writer.writeByte('`');
                 for (self.getTemplateParts(idx)) |part| {
                     if (part.kind == .literal) {
-                        try writer.writeAll(self.getName(part.name_start, part.name_len));
+                        try writeEscapedLiteral(writer, self.getName(part.name_start, part.name_len), '`');
                     } else {
                         try writer.writeAll("${");
                         try self.writeType(part.type_idx, writer);
@@ -3081,6 +3094,16 @@ test "formatType" {
     try std.testing.expectEqualStrings("number", pool.formatType(pool.idx_number, &buf));
     try std.testing.expectEqualStrings("boolean", pool.formatType(pool.idx_boolean, &buf));
     try std.testing.expectEqualStrings("unknown", pool.formatType(null_type_idx, &buf));
+}
+
+test "formatType writes a template part under the closed escape set" {
+    const allocator = std.testing.allocator;
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+
+    var buf: [256]u8 = undefined;
+    const template = parseTypeText(&pool, allocator, "`a\\x0a\\`b\\${c}\"${string}`");
+    try std.testing.expectEqualStrings("`a\\n\\`b\\${c}\"${string}`", pool.formatType(template, &buf));
 }
 
 test "formatType writes a string literal under the closed escape set" {

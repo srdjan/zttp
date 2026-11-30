@@ -6986,13 +6986,12 @@ test "direct compound family and semantic quirk census is exhaustive" {
     families.insert(.function);
     quirks.insert(.named_function_parameters);
 
+    // `\$` is in the closed escape set (docs/ts-restrictions.md ZTS013 row), so the slot is literal text.
     const escaped_template = try parseDirectAnnotation(&pool, "`\\${string}`");
     const escaped_parts = pool.getTemplateParts(escaped_template);
-    try std.testing.expectEqual(@as(usize, 2), escaped_parts.len);
+    try std.testing.expectEqual(@as(usize, 1), escaped_parts.len);
     try std.testing.expectEqual(.literal, escaped_parts[0].kind);
-    try std.testing.expectEqualStrings("\\", pool.getName(escaped_parts[0].name_start, escaped_parts[0].name_len));
-    try std.testing.expectEqual(.type_slot, escaped_parts[1].kind);
-    try std.testing.expectEqual(pool.idx_string, escaped_parts[1].type_idx);
+    try std.testing.expectEqualStrings("${string}", pool.getName(escaped_parts[0].name_start, escaped_parts[0].name_len));
     quirks.insert(.escaped_template_slot);
 
     const empty_slot = try parseDirectAnnotation(&pool, "`x${}`");

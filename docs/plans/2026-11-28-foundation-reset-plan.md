@@ -96,6 +96,7 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 | T1b tools oracles | Sonnet | ready |
 | T1c runtime and pi oracles | Sonnet | ready |
 | D1 literals inside types | Sonnet | ready |
+| D1b literals inside template types | Sonnet | ready (owner Decision 1 (a), 2026-11-30) |
 | D2 argument collector | Sonnet | ready |
 | C1 unreferenced declarations | Sonnet | ready |
 | S1 AOT fast path | Sonnet | ready |
@@ -115,7 +116,7 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 | V1 adversarial review | Opus, Fable, Codex | ready |
 | V2 docs and decisions | Sonnet | ready |
 
-Order: A0; T2; T1a, T1b, T1c, D1, with D2 and C1 beside them; S1; S5; F4a to F4d; F2; F3;
+Order: A0; T2; T1a, T1b, T1c, D1, D1b, with D2 and C1 beside them; S1; S5; F4a to F4d; F2; F3;
 F1a, F1b1, F1b2, F1c, F1d; T4; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
 
 ## Phase A: tests and defects
@@ -244,6 +245,34 @@ Steps:
 Gates: `zig build test-diagnostic-corpus`, `zig build test-ts-restrictions`,
 `zig build test-zts`, `zig build test-bytecode-identity`, and the replay in
 `zig build test-expert-app` (the D-012 gate). Budget: 60 tool calls.
+
+### D1b. Literals inside template types (Sonnet)
+
+The D1 review found that a template literal type keeps the raw text of its literal parts.
+The owner chose a follow-up unit on 2026-11-30 (Decision 1 (a)).
+
+Defect, reproduced at `c7a81212` with `zts check`:
+- `` type T = `a\x41`; const s: T = "a\\x41"; `` passes: an unsound accept, because the type
+  is the string `"aA"`.
+- `` const s: T = "aA" `` with the same type gives ZTS200: a false refusal.
+- `` type T = `a\q`; `` passes. A value literal gets ZTS013.
+
+Cause: `stepTemplate` in `type_syntax_parser.zig` scans a literal part with no escape
+handling, so an escaped backtick or an escaped `${` probably ends the part early (not yet
+probed). The `.template` arm of `type_syntax_lowering.zig` adds the raw part text. The
+`.t_template_literal` printer in `type_pool.zig` writes the parts without escapes.
+
+Steps:
+1. Probe the escaped backtick and the escaped `${` forms and record the result.
+2. Add a `tests/corpus` case for each defect, write each golden, confirm that it shows the
+   defect, and raise `minimum_cases`.
+3. Make the scanner skip the byte after a backslash. Check and lower each literal part with
+   `decodeStringLiteralContent`, with the D1 refusal kinds (ZTS013, ZTS045).
+4. Make the template printer write each literal part under the closed escape set, with `` \` ``
+   for a backtick and `\$` for a `$` before `{`.
+5. Regenerate the goldens and confirm the new verdicts.
+
+Gates: the D1 gates. Budget: 50 tool calls.
 
 ### D2. Argument collector leak (Sonnet)
 
@@ -675,7 +704,8 @@ Dropped from revision 1, with reasons:
 | T1a | done: exact oracles in `pipeline_tests.zig`, `parser/root.zig`, `parser/parse.zig`, and `http.zig`, plus 5 `T5` duplicate deletions (`bool_checker.zig` ×3, `parser/trivia.zig` ×1, `type_checker.zig` ×1); added 4 `T2` rows (`http-cache-status-text-401`, `parser-regex-literal-error-kind`, `parser-postfix-increment-error-kind`, `type-checker-chained-string-add`), all 4 empirically verified surviving pre-`T1a` `HEAD` (`7bcdf927`); `test-zts` exit 0; `test-analyzer-mutants` exit 0 (floor 3,912/3,800; 8 rows: 6 killed, 2 `OPEN:` survivors, 0 problems; 157–172 s/row); `verify.sh` exit 0 | `278b4337` |
 | T1b | done: 17 assertions in `precompile_check_tests.zig` changed from `> 0` to exact values, each with a comment that cites its rule; the `mint` hole now asserts exactly `pure` and `deterministic`; 4 lines kept with a reason (private allocator state, two per-case lists whose literal diagnostics already fix the count, and a hole list that no rule fixes); new table `precompile_mutants.zon` with 3 rows, which `test-analyzer-mutants` runs after the analyzer table; all 3 rows survived the old tests (228–241 s/row) and all 3 are killed by the new tests (floor 685/680; 304–506 s/row; 0 problems); `test-precompile` exit 0; `verify.sh` exit 0 (2,773 s) | `0698a759` |
 | T1c | done: 3 tests made exact: in `build_command.zig`, compile returns `verify_failed` with no bytecode and no evidence, and the check gives exactly one `ZTS302` (`docs/verification.md` section 1); in `runtime_http.zig`, the case-differing host gives exactly `null`; in `lockdown.zig`, a missing scan root fails the test; owner Decision 1 (a) on 2026-11-30: the mutant runner floor accepts skipped tests when none fail and the passing count reaches the minimum, and the runner reads the `test-cli` output; new table `runtime_mutants.zon` with 3 rows, which `test-analyzer-mutants` runs after the precompile table; all 3 rows survived the old tests (78–82 s/row) and all 3 are killed by the new tests (floor 2,319/2,300 with 4 skips; 65–66 s/row; 0 problems); `test-cli`, `test-zruntime`, and `test-expert-app` exit 0; `verify.sh` exit 0 before each commit | `7461330a`, `cead8a02` |
-| D1 | done: a string literal type is checked like a value literal (ZTS013, ZTS045) and lowered by its decoded value; a legacy octal number type gets ZTS012 (`docs/ts-restrictions.md` rows); the literal type printer escapes under the closed escape set; 6 corpus cases (3 `parse/bad`, 2 `check/good`, 1 `check/bad`), all 6 failed before the fix; `minimum_cases` 212; R7c census counts 173 and 163; the identity golden gains the 2 good cases (64 inputs); reported, not fixed: `0b1`, `0o17`, `10n`, `1_000`, and `0x` in type position get ZTS001 where rows 79–84 give ZTS012; a template literal type keeps its raw text, so `` `a\x41` `` accepts the value `"a\\x41"`, refuses `"aA"`, and `` `a\q` `` gets no ZTS013; `test-diagnostic-corpus`, `test-ts-restrictions`, `test-zts`, `test-bytecode-identity`, and `test-expert-app` exit 0; `verify.sh` exit 0 | this commit |
+| D1 | done: a string literal type is checked like a value literal (ZTS013, ZTS045) and lowered by its decoded value; a legacy octal number type gets ZTS012 (`docs/ts-restrictions.md` rows); the literal type printer escapes under the closed escape set; 6 corpus cases (3 `parse/bad`, 2 `check/good`, 1 `check/bad`), all 6 failed before the fix; `minimum_cases` 212; R7c census counts 173 and 163; the identity golden gains the 2 good cases (64 inputs); reported, not fixed: `0b1`, `0o17`, `10n`, `1_000`, and `0x` in type position get ZTS001 where rows 79–84 give ZTS012; a template literal type keeps its raw text, so `` `a\x41` `` accepts the value `"a\\x41"`, refuses `"aA"`, and `` `a\q` `` gets no ZTS013; `test-diagnostic-corpus`, `test-ts-restrictions`, `test-zts`, `test-bytecode-identity`, and `test-expert-app` exit 0; `verify.sh` exit 0 | `c7a81212` |
+| D1b | done: each template literal type part is checked like a value literal (ZTS013, ZTS045), with the refusal at the opening backtick, and lowered by its decoded bytes; `` \` `` and `\$` stay inside the part; the template printer escapes a part under the closed escape set, with `` \` `` and `\$` before `{`; 6 corpus cases (1 `parse/bad`, 2 `check/bad`, 3 `check/good`), all 6 failed before the fix; `minimum_cases` 218; R7c census counts 176 and 166; the identity golden gains the 3 good cases (67 inputs); the frontend quirk census pinned the defect (`` `\${string}` `` as a `\` part and a `string` slot) and now asserts one literal part `${string}`; the implementer used 59 of 50 calls and left its gate script running, so the lead ran every gate; `test-diagnostic-corpus`, `test-ts-restrictions`, `test-zts`, `test-bytecode-identity`, and `test-expert-app` exit 0; `verify.sh` exit 0 | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.
