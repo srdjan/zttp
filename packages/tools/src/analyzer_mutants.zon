@@ -1,0 +1,66 @@
+// Committed mutants for the analyzer test suites, run by `zig build test-analyzer-mutants`.
+//
+// `steps` are the `zig build` steps that run in a copy of the tracked repository files.
+// A row replaces `old` with `new` in `file` (a repository path), where `old` matches once.
+// `killed_by` lists the exact test names that must fail, as the step prints them between
+// `error: '` and `' failed:`. A row with `equivalent` survives. An `equivalent` text that
+// starts with `OPEN:` records a survivor that a later unit must kill: the row passes only
+// while the mutant survives. Write an early return as `if (true) return;`.
+.{
+    .steps = .{"test-zts"},
+    .minimum_tests = 3800,
+    .rows = .{
+        .{
+            .id = "bool-checker-require-boolean-assignable",
+            .file = "packages/zts/src/bool_checker.zig",
+            .old = "break :blk checker.env.isAssignableTo(inferred, checker.env.pool.idx_boolean);",
+            .new = "break :blk true;",
+            .killed_by = .{
+                "pipeline_tests.test.pipeline.resolve rejects optional module value in boolean context",
+                "pipeline_tests.test.dropRepeatsOfTypeErrors keeps a boolean diagnostic on a different node",
+                "pipeline_tests.test.dropRepeatsOfTypeErrors does nothing without a type error",
+                "pipeline_tests.test.a guard does not reach an operand the left side does not decide",
+                "pipeline_tests.test.a guard of && ends with the expression it guards",
+                "pipeline_tests.test.isDict and isBytes are booleans in every boolean context",
+                "pipeline_tests.test.a member read through a record parameter's named field is typed",
+                "pipeline_tests.test.typeof over an unknown value refines it to the named primitive",
+                "pipeline_tests.test.the element variable of for-of over an array takes the element type",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "handler-verifier-report-typed-absent-reads-entry",
+            .file = "packages/zts/src/handler_verifier.zig",
+            .old = "fn reportTypedAbsentReads(self: *HandlerVerifier) void {\n",
+            .new = "fn reportTypedAbsentReads(self: *HandlerVerifier) void {\n        if (true) return;\n",
+            .killed_by = .{},
+            .equivalent = "OPEN: no test fails when reportTypedAbsentReads returns at entry; T1 or T3 must add the test",
+        },
+        .{
+            .id = "pipeline-checked-module-flow-scopes",
+            .file = "packages/zts/src/pipeline.zig",
+            .old = "        flow.scopes = resolved.parsed.scopes;\n",
+            .new = "",
+            .killed_by = .{},
+            .equivalent = "OPEN: no test fails when CheckedModule.init leaves flow.scopes unset; T1 or T3 must add the test",
+        },
+        .{
+            .id = "strict-checker-check-entry",
+            .file = "packages/zts/src/strict_checker.zig",
+            .old = "        self.scanImports();\n",
+            .new = "        if (true) return 0;\n        self.scanImports();\n",
+            .killed_by = .{
+                "typed_frontend_tests.test.direct phase two consumer matrix preserves generics and headers",
+                "typed_frontend_tests.test.direct phase three preserves actual call construction",
+                "typed_frontend_tests.test.direct source pilot retains independent type and strict failures",
+                "strict_checker.test.missing_public_annotation fires once for an exported function",
+                "strict_checker.test.mutable_live_iteration fires when the loop pushes to the collection it reads",
+                "strict_checker.test.strict checker flags avoidable let",
+                "strict_checker.test.StrictChecker fails closed when profile facts cannot allocate",
+                "strict_checker.test.canonical_compound_assignment fires on +=",
+                "strict_checker.test.chained ternary fires chain diagnostic",
+            },
+            .equivalent = null,
+        },
+    },
+}

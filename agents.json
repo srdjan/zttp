@@ -96,6 +96,16 @@
       "requiredWhen": "after acceptance logic or mutation coverage changes"
     },
     {
+      "task": "test-analyzer-mutants",
+      "route": "manual",
+      "reason": "slow-mutation-probe",
+      "intent": "verify",
+      "effect": "local-write",
+      "approval": "none",
+      "does": "runs committed analyzer mutants against the zts test suites",
+      "requiredWhen": "after analyzer logic or analyzer test changes"
+    },
+    {
       "task": "test-proof-checker-purity",
       "route": "aggregate",
       "intent": "verify",

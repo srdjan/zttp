@@ -96,6 +96,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&pkgs.run_modules_tests.step);
     test_step.dependOn(&pkgs.run_proof_checker_tests.step);
     test_step.dependOn(&proofs.run_proof_ratchet_tests.step);
+    test_step.dependOn(&proofs.run_proof_checker_mutants_tests.step);
+    test_step.dependOn(&proofs.run_analyzer_mutants_tests.step);
     test_step.dependOn(&proofs.proof_ratchet_drift.step);
     test_step.dependOn(&proofs.proof_checker_purity.step);
     test_step.dependOn(&proofs.diagnostic_producers.step);

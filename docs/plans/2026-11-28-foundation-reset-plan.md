@@ -1,7 +1,7 @@
 # Foundation reset plan
 
 Status: revision 2, approved by the owner on 2026-11-28 ("as recommended": option (a) of R1, R2, and R3).
-No unit has started.
+A0 and T2 complete; T1a next.
 Base: local `main` at `5f74f5a7`.
 
 Revision 2 folds in a Fable review (14 findings) and a Codex astra fact-check (10 findings) of
@@ -670,5 +670,6 @@ Dropped from revision 1, with reasons:
 
 | Unit | Status | Commit |
 |---|---|---|
-| A0 | done: verify exit 0, 2,329 s under load | this commit |
-| T2 | next | |
+| A0 | done: verify exit 0, 2,329 s under load | `526bd6e7` |
+| T2 | done: `test-analyzer-mutants` exit 0 (floor 3,917/3,800; 4 rows: 2 killed, 2 `OPEN:` survivors, 0 problems; 162–194 s/row, mean 176 s with fresh per-row local cache); `test-proof-checker-mutants` exit 0 (202 rows, 193 killed, 9 equivalent); `verify.sh` exit 0 | this commit |
+| T1a | next | |

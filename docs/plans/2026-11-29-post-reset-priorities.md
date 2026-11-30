@@ -23,7 +23,7 @@ is excluded from this queue.
 ## Authority and sequencing rules
 
 - **No overlapping plans**: [Foundation reset](2026-11-28-foundation-reset-plan.md)
-  remains the sole active execution plan (`A0` done; `T2` next). Wave 1
+  remains the sole active execution plan (`A0` and `T2` done; `T1a` next). Wave 1
   (`P1` to `P7`, including `P6b`) was authorized out-of-band by the owner on
   2026-11-29 and landed on local `main` with zero `D-012` divergence and zero
   `D-005` kernel edits. Wave 2 (`P8` to `P11`) and Wave 3 stay queued behind

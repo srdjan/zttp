@@ -13,6 +13,8 @@ pub const Result = struct {
     residual_guards_drift: *std.Build.Step.Run,
     residual_guards_drift_step: *std.Build.Step,
     run_proof_ratchet_tests: *std.Build.Step.Run,
+    run_proof_checker_mutants_tests: *std.Build.Step.Run,
+    run_analyzer_mutants_tests: *std.Build.Step.Run,
 };
 
 pub fn add(ctx: Context, tools: tooling.Result) Result {
@@ -42,6 +44,38 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     proof_checker_mutants_cmd.has_side_effects = true;
     const proof_checker_mutants_step = b.step("test-proof-checker-mutants", "Run the committed mutants against the acceptance kernel suite");
     proof_checker_mutants_step.dependOn(&proof_checker_mutants_cmd.step);
+
+    // The analyzer table runs `zig build` steps in a copy of the tracked files,
+    // because packages/zts has build roots with build-time imports. One table
+    // run takes minutes, so the step is manual like the one above.
+    const analyzer_mutants_mod = b.createModule(.{
+        .root_source_file = tools_dep.path("src/analyzer_mutants.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const analyzer_mutants_exe = b.addExecutable(.{
+        .name = "analyzer-mutants",
+        .root_module = analyzer_mutants_mod,
+    });
+    const analyzer_mutants_cmd = b.addRunArtifact(analyzer_mutants_exe);
+    analyzer_mutants_cmd.addArg(b.graph.zig_exe);
+    analyzer_mutants_cmd.addDirectoryArg(b.path("."));
+    analyzer_mutants_cmd.addFileArg(tools_dep.path("src/analyzer_mutants.zon"));
+    analyzer_mutants_cmd.has_side_effects = true;
+    const analyzer_mutants_step = b.step("test-analyzer-mutants", "Run the committed mutants against the analyzer test suites");
+    analyzer_mutants_step.dependOn(&analyzer_mutants_cmd.step);
+
+    // The two runners' own parser tests run in the aggregate, because the
+    // manual steps above run the runners, not their tests.
+    const run_proof_checker_mutants_tests = ctx.addRunTest(ctx.addTest(.{
+        .filters = test_filters,
+        .root_module = proof_checker_mutants_mod,
+    }));
+    const run_analyzer_mutants_tests = ctx.addRunTest(ctx.addTest(.{
+        .filters = test_filters,
+        .root_module = analyzer_mutants_mod,
+    }));
 
     // The kernel's own floor: the suite above reports a pass whether it
     // collected two hundred tests or none, so a separate gate asserts the
@@ -153,5 +187,7 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
         .residual_guards_drift = residual_guards_drift.run,
         .residual_guards_drift_step = residual_guards_drift.step,
         .run_proof_ratchet_tests = run_proof_ratchet_tests,
+        .run_proof_checker_mutants_tests = run_proof_checker_mutants_tests,
+        .run_analyzer_mutants_tests = run_analyzer_mutants_tests,
     };
 }

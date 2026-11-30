@@ -510,6 +510,25 @@ takes about 100 seconds. Run it after any change to `packages/proof-checker`.
 A reused cache gave stale verdicts during the review that introduced it, so the
 fresh cache is not optional.
 
+`zig build test-analyzer-mutants` does the same for the analyzers in
+`packages/zts`, which `zig test` cannot build alone because its roots take
+build-time imports. The runner (`packages/tools/src/analyzer_mutants.zig`)
+copies the tracked repository files once, applies each row of
+`analyzer_mutants.zon` in the copy, runs the table's `zig build` steps, and
+reads the failed test names from the output. A row is `{id, file, old, new,
+killed_by, equivalent}`. `killed_by` lists the exact test names that must fail,
+and the row is killed only when all of them failed. A step that fails with no
+failed test name is `NOCOMPILE`, and a timeout is an error. A survivor fails
+the gate unless the row carries an `equivalent` reason, and a killed equivalent
+row fails it. A reason that starts with `OPEN:` records a survivor that a later
+unit must kill: the row passes only while it survives. The step is manual.
+Each build in the copy gets a fresh cache, as in the runner above: a cached
+step runs no test, so the unmutated build must run cold to show the count
+that the floor checks. A row recompiles the analyzers in any case, and one
+row takes about 3 minutes (measured 162 to 194 s). The runners' own parser tests run in
+`zig build test`. The copy holds only tracked files, so stage a new file with
+`git add` before a run.
+
 `zig build test-proof-ratchet` compiles a corpus of real handlers, builds real
 certificates, runs the real acceptance kernel over them, and asserts the exact
 edge each property was answered with. It is rooted at
