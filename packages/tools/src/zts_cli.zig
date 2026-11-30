@@ -684,17 +684,7 @@ fn defaultProjectEntry(allocator: std.mem.Allocator) ![]u8 {
     return error.NoProjectConfig;
 }
 
-pub fn collectArgs(allocator: std.mem.Allocator, args_vector: std.process.Args) ![]const []const u8 {
-    var args_iter = std.process.Args.Iterator.init(args_vector);
-    defer args_iter.deinit();
-
-    var args = std.ArrayList([]const u8).empty;
-    errdefer args.deinit(allocator);
-    while (args_iter.next()) |arg| {
-        try args.append(allocator, try allocator.dupe(u8, arg));
-    }
-    return args.toOwnedSlice(allocator);
-}
+pub const collectArgs = precompile_args.collectArgs;
 
 const help_head =
     \\zts - compiler and analysis tools for zttp handlers
@@ -957,6 +947,24 @@ test "an unmapped analyzer error is one ZTS000 diagnostic" {
     try std.testing.expectError(error.OutOfMemory, writeUnmappedAnalyzerErrorToWriter(allocator, &none_aw.writer, true, "handler.ts", error.OutOfMemory));
     none_buf = none_aw.toArrayList();
     try std.testing.expectEqual(@as(usize, 0), none_buf.items.len);
+}
+
+fn collectArgsThenFree(allocator: std.mem.Allocator, args: std.process.Args) !void {
+    const argv = try collectArgs(allocator, args);
+    defer {
+        for (argv) |item| allocator.free(item);
+        allocator.free(argv);
+    }
+    try std.testing.expectEqual(@as(usize, 3), argv.len);
+    try std.testing.expectEqualStrings("zts", argv[0]);
+    try std.testing.expectEqualStrings("check", argv[1]);
+    try std.testing.expectEqualStrings("handler.ts", argv[2]);
+}
+
+// Every allocation is released on the error path (AGENTS.md "errdefer on all allocations").
+test "collectArgs frees every copied argument when an allocation fails" {
+    const args: std.process.Args = .{ .vector = &[_][*:0]const u8{ "zts", "check", "handler.ts" } };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, collectArgsThenFree, .{args});
 }
 
 test {
