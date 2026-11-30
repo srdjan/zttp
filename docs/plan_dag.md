@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-T1b` next by plan order)
+Current wave: Foundation reset (`FR-T1c` next by plan order)
 
 ## Status
 
@@ -16,7 +16,8 @@ Current wave: Foundation reset (`FR-T1b` next by plan order)
 - `FR-A0` is done at `526bd6e7`.
 - `FR-T2` is done at `7716bf79`.
 - `FR-T1a` is done at `278b4337`.
-- `FR-T1b` is next by the plan order. The plan runs one unit at a time on local main, so the
+- `FR-T1b` is done: see the T1b row of the plan Progress table.
+- `FR-T1c` is next by the plan order. The plan runs one unit at a time on local main, so the
   ready set of this graph is wider than the next unit.
 
 ### Queued
@@ -51,7 +52,7 @@ Current wave: Foundation reset (`FR-T1b` next by plan order)
 | 0 | FR-A0 | Done: A0 baseline | 10 calls | no | none | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 1 | FR-T2 | Done: T2 committed mutants for the analyzers | 70 calls | no | FR-A0 | `packages/tools/src/analyzer_mutants.zig`, `packages/tools/src/analyzer_mutants.zon`, `build/proof_gates.zig`, `agents.json` |
 | 2 | FR-T1a | Done: T1a exact oracles in packages/zts | 80 calls | no | FR-T2 | `packages/zts/src/pipeline_tests.zig`, `packages/zts/src/parser/root.zig`, `packages/zts/src/parser/parse.zig`, `packages/zts/src/http.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/type_checker.zig` |
-| 2 | FR-T1b | T1b exact oracles in the precompile check tests | 50 calls | no | FR-T2 | `packages/tools/src/precompile_check_tests.zig` |
+| 2 | FR-T1b | Done: T1b exact oracles in the precompile check tests | 50 calls | no | FR-T2 | `packages/tools/src/precompile_check_tests.zig` |
 | 2 | FR-T1c | T1c exact oracles in runtime and pi | 40 calls | no | FR-T2 | `packages/runtime/src/build_command.zig`, `packages/runtime/src/runtime_http.zig`, `packages/pi/src/test_support/lockdown.zig` |
 | 2 | FR-D1 | D1 literals inside types | 60 calls | no | FR-T2 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/type_pool.zig`, `tests/corpus/` |
 | 0 | FR-D2 | D2 argument collector leak | 25 calls | no | none | `packages/tools/src/zts_cli.zig`, `packages/tools/src/precompile_args.zig` |

@@ -63,8 +63,18 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     analyzer_mutants_cmd.addDirectoryArg(b.path("."));
     analyzer_mutants_cmd.addFileArg(tools_dep.path("src/analyzer_mutants.zon"));
     analyzer_mutants_cmd.has_side_effects = true;
-    const analyzer_mutants_step = b.step("test-analyzer-mutants", "Run the committed mutants against the analyzer test suites");
+    const analyzer_mutants_step = b.step("test-analyzer-mutants", "Run the committed mutants against the analyzer and precompile test suites");
     analyzer_mutants_step.dependOn(&analyzer_mutants_cmd.step);
+
+    // The precompile table runs after the analyzer table: both copy the repository
+    // and run `zig build`, so they never run at the same time.
+    const precompile_mutants_cmd = b.addRunArtifact(analyzer_mutants_exe);
+    precompile_mutants_cmd.addArg(b.graph.zig_exe);
+    precompile_mutants_cmd.addDirectoryArg(b.path("."));
+    precompile_mutants_cmd.addFileArg(tools_dep.path("src/precompile_mutants.zon"));
+    precompile_mutants_cmd.has_side_effects = true;
+    precompile_mutants_cmd.step.dependOn(&analyzer_mutants_cmd.step);
+    analyzer_mutants_step.dependOn(&precompile_mutants_cmd.step);
 
     // The two runners' own parser tests run in the aggregate, because the
     // manual steps above run the runners, not their tests.

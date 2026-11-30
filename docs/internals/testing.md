@@ -529,6 +529,11 @@ row takes about 3 minutes (measured 162 to 194 s). The runners' own parser tests
 `zig build test`. The copy holds only tracked files, so stage a new file with
 `git add` before a run.
 
+The same step then runs a second table, `precompile_mutants.zon`, against
+`zig build test-precompile`. The second table runs after the first, because
+both tables copy the repository and run `zig build`. One precompile row takes
+about 4 to 8 minutes (measured 228 to 506 s).
+
 `zig build test-proof-ratchet` compiles a corpus of real handlers, builds real
 certificates, runs the real acceptance kernel over them, and asserts the exact
 edge each property was answered with. It is rooted at

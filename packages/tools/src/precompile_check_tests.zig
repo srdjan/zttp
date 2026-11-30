@@ -256,7 +256,7 @@ test "runCheckOnlyFromSource: helper reaching outside its Effects ceiling gets Z
     }
     try std.testing.expect(saw_503);
     try std.testing.expect(saw_505);
-    try std.testing.expect(contract.function_effect_capsules.items.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), contract.function_effect_capsules.items.len); // docs/verification.md, Effects: only `digest` carries an Effects ceiling, so one capsule.
 
     // `digest` declares "env" and calls sha256, which reaches "crypto".
     var digest_index: ?usize = null;
@@ -403,7 +403,7 @@ test "runCheckOnlyFromSource: one-way public helper proof diagnostic" {
     // `stable` is the only exported helper, so one diagnostic and one canonical error.
     try std.testing.expectEqual(@as(u32, 1), n611);
     try std.testing.expectEqual(n611, result.canonical_errors);
-    try std.testing.expect(result.totalErrors() > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.totalErrors()); // docs/ts-restrictions.md: one-way helper, one ZTS611.
 }
 
 test "runCheckOnlyFromSource: proof capsule diagnostic covers an unreachable exported helper" {
@@ -474,7 +474,7 @@ test "formatProofCard: a parse failure marks the stages that did not run as skip
     const allocator = std.testing.allocator;
     var result = try runCheckOnlyFromSourceWithOptions(allocator, "const b = while;\n", "bad.ts", .{});
     defer result.deinit(allocator);
-    try std.testing.expect(result.parse_errors > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.parse_errors); // docs/ts-restrictions.md: `while` is one refusal.
 
     var aw: std.Io.Writer.Allocating = .init(allocator);
     defer aw.deinit();
@@ -513,7 +513,7 @@ test "formatProofCard: canonical public helper diagnostics are visible in text m
     ;
     var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "one-way-effects-text.ts", .{});
     defer result.deinit(allocator);
-    try std.testing.expect(result.canonical_errors > 0);
+    try std.testing.expectEqual(@as(u32, 2), result.canonical_errors); // docs/ts-restrictions.md rows ZTS610 and ZTS611: the exported `digest` has no Effects ceiling and no Proof capsule.
 
     var aw: std.Io.Writer.Allocating = .init(allocator);
     defer aw.deinit();
@@ -609,7 +609,7 @@ test "formatProofCard: spec-less handler renders ZTS500 lines matching the foote
     for (contract.spec_diagnostics.items) |d| {
         if (d.kind.severity() == .err) spec_err_count += 1;
     }
-    try std.testing.expect(spec_err_count > 0);
+    try std.testing.expectEqual(@as(usize, 1), spec_err_count); // docs/verification.md, default profile: one ZTS500.
     // The footer count is exactly the error-severity spec diagnostics for this
     // handler (no other error category fires), so the printed lines must match.
     try std.testing.expectEqual(@as(u32, @intCast(spec_err_count)), result.totalErrors());
@@ -673,7 +673,7 @@ test "formatProofCard: the card names the demotion site --json already carried" 
     }
     // The floor: with no caused diagnostic the assertions below would pass over
     // a card that renders nothing at all.
-    try std.testing.expect(caused > 0);
+    try std.testing.expectEqual(@as(usize, 1), caused); // docs/verification.md: `deterministic` is demoted at one site, `Date.now()`.
 
     var aw: std.Io.Writer.Allocating = .init(allocator);
     defer aw.deinit();
@@ -839,7 +839,7 @@ test "formatProofCard: strict canonical diagnostics are visible in text mode" {
     var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "one-way-arrow-text.ts", .{});
     defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u32, 0), result.canonical_errors);
-    try std.testing.expect(result.strict_errors > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.strict_errors); // docs/ts-restrictions.md: a `let` never reassigned is one ZTS604.
 
     var aw: std.Io.Writer.Allocating = .init(allocator);
     defer aw.deinit();
@@ -1044,11 +1044,12 @@ test "holes: each site reports the properties its own function has not discharge
             // Attributed to the helper, so the handler's own failures are not
             // on this list: `pure` is there because `mint` breaks it, not
             // because the handler does.
-            var saw_deterministic = false;
-            for (h.undischarged.items) |name| {
-                if (std.mem.eql(u8, name, "deterministic")) saw_deterministic = true;
-            }
-            try std.testing.expect(saw_deterministic);
+            // docs/verification.md, helper capsules: of the set `total`, `pure`,
+            // `read_only`, `deterministic`, a `uuid()` call (capability `random`,
+            // effect read) breaks `pure` and `deterministic`.
+            try std.testing.expectEqual(@as(usize, 2), h.undischarged.items.len);
+            try std.testing.expectEqualStrings("pure", h.undischarged.items[0]);
+            try std.testing.expectEqualStrings("deterministic", h.undischarged.items[1]);
         }
     }
 }
@@ -1272,7 +1273,7 @@ test "runCheckOnly keeps mirrored properties aligned with finalized fault covera
     defer result.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(u32, 0), result.totalErrors());
-    try std.testing.expect(result.fault_total > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.fault_total); // docs/verification.md, fault_covered: `jwtVerify` is the one failable call.
 
     const mirrored = result.properties orelse return error.MissingProperties;
     const contract = result.contract orelse return error.TestUnexpectedResult;
@@ -1301,8 +1302,8 @@ test "runCheckOnlyFromSource keeps diagnostics off stderr in test mode" {
     defer result.deinit(std.testing.allocator);
 
     // Strict mode (default) rejects the implicit-unknown fetchSync result.
-    try std.testing.expect(result.strict_errors > 0);
-    try std.testing.expect(result.totalErrors() > 0);
+    try std.testing.expectEqual(@as(u32, 2), result.strict_errors); // docs/ts-restrictions.md: ZTS600 (implicit unknown) and ZTS629 (`fetchSync` outside the ambient names).
+    try std.testing.expectEqual(@as(u32, 2), result.totalErrors()); // The two strict errors are the only errors.
 }
 
 test "runCheckOnlyFromSource: ZTS202 arg-count message survives json capture without use-after-free" {
@@ -1422,7 +1423,7 @@ test "zts check --types path rejects exported handler local mismatch" {
     defer result.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(u32, 1), result.type_errors);
-    try std.testing.expect(result.totalErrors() >= 1);
+    try std.testing.expectEqual(@as(u32, 1), result.totalErrors()); // The one type error is the only error.
 }
 
 test "check reports a boolean error and a type error on different nodes" {
@@ -1510,7 +1511,7 @@ test "check still stops before the verifier when a computed stage has an error" 
     defer result.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(u32, 1), result.type_errors);
-    try std.testing.expect(result.totalErrors() > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.totalErrors()); // The one type error is the only error; the verifier did not run.
     try std.testing.expect(!result.verify_ran);
 }
 
@@ -1536,7 +1537,7 @@ test "runCheckOnlyFromSource: no Spec activates all supported specs for TS" {
     for (contract.spec_diagnostics.items) |d| {
         if (d.kind.severity() == .err) spec_err_count += 1;
     }
-    try std.testing.expect(spec_err_count > 0);
+    try std.testing.expectEqual(@as(usize, 1), spec_err_count); // docs/verification.md, default profile: one ZTS500.
     try std.testing.expectEqual(@as(u32, @intCast(spec_err_count)), result.totalErrors());
 }
 
@@ -3530,7 +3531,7 @@ fn expectRefusedAt(fixture: *const SiblingFixture, result: *const CheckResult, c
     defer allocator.free(expected);
     try std.testing.expect(result.contract == null);
     try std.testing.expectEqual(@as(u32, 1), result.totalErrors());
-    try std.testing.expect(result.json_diagnostics.items.len >= 1);
+    try std.testing.expectEqual(@as(usize, 1), result.json_diagnostics.items.len); // One error counted, one diagnostic listed.
     try std.testing.expectEqualStrings(code, result.json_diagnostics.items[0].code);
     try std.testing.expectEqualStrings(expected, result.json_diagnostics.items[0].file);
 }
@@ -5207,10 +5208,10 @@ test "CHECK reports the type error of a dependency that the base reader serves, 
     });
     defer result.deinit(allocator);
 
-    try std.testing.expect(result.json_diagnostics.items.len > 0);
+    try std.testing.expectEqual(@as(usize, 1), result.json_diagnostics.items.len); // The one type error of `lib.ts`.
     try std.testing.expectEqualStrings("ZTS200", result.json_diagnostics.items[0].code);
     try std.testing.expectEqualStrings(lib_path, result.json_diagnostics.items[0].file);
-    try std.testing.expect(result.totalErrors() > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.totalErrors()); // The one type error of `lib.ts` is the only error.
 }
 
 test "text mode counts a dependency type error and prints its Types line" {
@@ -13581,7 +13582,7 @@ test "a direct handler mutation is still the ZTS310 error" {
     var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "direct-count.ts", .{ .json_mode = true });
     defer result.deinit(allocator);
     try std.testing.expect(!result.state_isolated);
-    try std.testing.expect(result.totalErrors() > 0);
+    try std.testing.expectEqual(@as(u32, 1), result.totalErrors()); // docs/ts-restrictions.md: a handler write to module scope is one ZTS310.
     const diagnostics = result.json_diagnostics.items;
     try std.testing.expectEqual(@as(usize, 1), diagnostics.len);
     try std.testing.expectEqualStrings("ZTS310", diagnostics[0].code);

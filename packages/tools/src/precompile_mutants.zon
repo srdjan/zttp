@@ -1,0 +1,46 @@
+// Committed mutants for the precompile check suite, run by `zig build test-analyzer-mutants`
+// after the analyzer table.
+//
+// `steps` are the `zig build` steps that run in a copy of the tracked repository files.
+// A row replaces `old` with `new` in `file` (a repository path), where `old` matches once.
+// `killed_by` lists the exact test names that must fail, as the step prints them between
+// `error: '` and `' failed:`. A row with `equivalent` survives. An `equivalent` text that
+// starts with `OPEN:` records a survivor that a later unit must kill: the row passes only
+// while the mutant survives. Write an early return as `if (true) return;`.
+// Each row here targets a test that T1b changed from `> 0` to an exact value.
+.{
+    .steps = .{"test-precompile"},
+    .minimum_tests = 680,
+    .rows = .{
+        .{
+            .id = "check-run-fault-total-off-by-one",
+            .file = "packages/tools/src/precompile_check_run.zig",
+            .old = "        result.fault_total = path_analysis.fault_coverage.total_failable;\n",
+            .new = "        result.fault_total = path_analysis.fault_coverage.total_failable + 1;\n",
+            .killed_by = .{
+                "precompile_check_tests.test.runCheckOnly keeps mirrored properties aligned with finalized fault coverage",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "contract-builder-hole-drops-pure",
+            .file = "packages/zts/src/contract_builder.zig",
+            .old = "                    if (part.len == 0) continue;\n                    try summary.undischarged.append(",
+            .new = "                    if (part.len == 0 or std.mem.eql(u8, part, \"pure\")) continue;\n                    try summary.undischarged.append(",
+            .killed_by = .{
+                "precompile_check_tests.test.holes: each site reports the properties its own function has not discharged",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "contract-builder-hole-repeats-property",
+            .file = "packages/zts/src/contract_builder.zig",
+            .old = "                    if (part.len == 0) continue;\n                    try summary.undischarged.append(\n                        self.allocator,\n                        try self.allocator.dupe(u8, part),\n                    );\n",
+            .new = "                    if (part.len == 0) continue;\n                    try summary.undischarged.append(\n                        self.allocator,\n                        try self.allocator.dupe(u8, part),\n                    );\n                    try summary.undischarged.append(\n                        self.allocator,\n                        try self.allocator.dupe(u8, part),\n                    );\n",
+            .killed_by = .{
+                "precompile_check_tests.test.holes: each site reports the properties its own function has not discharged",
+            },
+            .equivalent = null,
+        },
+    },
+}
