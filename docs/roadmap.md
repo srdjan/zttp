@@ -1,6 +1,7 @@
 # Roadmap
 
-This document owns work status and scheduling. Phase R13 of the 2026-10-25 reset
+This document owns the agenda and deferred work. The [plan DAG](plan_dag.md)
+owns the status, dependencies, and next action of each active plan unit. Phase R13 of the 2026-10-25 reset
 reviewed it on 2026-10-25. Shipped changes live in
 [CHANGELOG.md](../CHANGELOG.md); current behavior lives in the
 [User Guide](user-guide.md). The [plan index](plans/README.md) separates open
@@ -27,7 +28,7 @@ TypeScript syntax migration. See [Convergence](convergence.md) for measured
 replay results. The owner runs subsequent recording windows.
 
 Next work: the [foundation reset plan](plans/2026-11-28-foundation-reset-plan.md)
-is the active reset plan (`A0` and `T2` done, `T1a` next). Wave 1 (`P1` to `P7`,
+is the active reset plan; its unit status is in the [plan DAG](plan_dag.md). Wave 1 (`P1` to `P7`,
 including `P6b`) of [Post-reset priorities](plans/2026-11-29-post-reset-priorities.md)
 landed on local `main` on 2026-11-29 with zero `D-012` divergence and zero
 `D-005` kernel edits; Wave 2 (`P8` to `P11`, the next batched `D-012` / `F5`

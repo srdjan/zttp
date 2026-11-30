@@ -121,7 +121,7 @@ Run `deno task verify` before committing website changes. Commit locally and do 
 | `docs/feature-detection.md` | Unsupported feature detection matrix |
 | `docs/verification.md` | `-Dverify` compile-time proof of handler correctness |
 | `docs/roadmap.md` | What is deferred from the current beta and what comes next |
-| `docs/plan_dag.md` | Proposed dependency graph and live status of the active plan units, in the zed-dev-dag format. Only the lead edits it; the rules are in `.claude/skills/zttp-dev-dag/SKILL.md` |
+| `docs/plan_dag.md` | Status, dependencies, and next action of the active plan units, in the zed-dev-dag format. Only the lead edits it; the rules are in `.claude/skills/zttp-dev-dag/SKILL.md` |
 | `docs/convergence.md` | Measured first-draft veto-pass rate over the frozen prompt corpus; regenerate with `scripts/update-convergence.sh` |
 | `docs/coverage.md` | Which advertised rules the corpus trips, and what the offline suite does and does not prove; regenerate with `scripts/update-coverage.sh`. The replay fails when it drifts |
 | `docs/solutions/` | Categorized solutions to past bugs and engineering problems, searchable by YAML frontmatter (`module`, `tags`, `problem_type`); relevant when implementing or debugging in documented areas |

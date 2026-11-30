@@ -11,12 +11,11 @@ they disagree.
 
 ## Authority
 
-`docs/plan_dag.md` holds the dependency graph and live status of the active plan units.
+The owner approved `docs/plan_dag.md` as the authority on 2026-11-29. It owns the status,
+dependencies, and next action of each active plan unit.
 The plan files under `docs/plans/` keep the unit specifications: scope, gates, and budgets.
-
-The owner has not yet approved `docs/plan_dag.md` as the status authority. Until approval,
-the plan files and `docs/roadmap.md` stay the authority. When a status changes, update the
-plan file, `docs/roadmap.md`, and `docs/plan_dag.md`.
+When a unit is done, add its result row to the Progress table of its plan file.
+Do not copy status or dependencies into a plan file or `docs/roadmap.md`.
 
 The lead (the Opus session) is the steward of `docs/plan_dag.md`. An implementer does not
 edit it.
@@ -69,7 +68,7 @@ node ~/.claude/skills/zed-dev-dag/src/server.ts \
 The structural part passes only when `problems` is empty.
 
 The edges of an approved plan are owner decisions. When the semantic part finds a missing
-edge, do not add it. Record it under "Audit findings for the owner" in `## Status`, with the
+edge, do not add it. Record it under "Audit findings" in `## Status`, with the
 reason. Add the edge after the owner approves it.
 
 Stop the viewer when the audit ends.

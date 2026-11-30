@@ -1,10 +1,11 @@
 # Documentation
 
 These docs describe the current codebase. Release history lives in
-`CHANGELOG.md`, and [Roadmap](roadmap.md) owns work status and scheduling.
+`CHANGELOG.md`, and [Roadmap](roadmap.md) owns the agenda and deferred work.
 The [plan index](plans/README.md) identifies active work, retained design
-references, and parked proposals. A plan can define a design; the roadmap
-states its status, dependencies, next action, and completion checks. Finished
+references, and parked proposals. A plan defines each unit and its completion
+check; the [plan DAG](plan_dag.md) states the status, dependencies, and next
+action of each active unit. Finished
 and superseded execution records live in the `pre-rebase` git tag, under
 `pre-rebase:docs/archive/`. Repository-level
 [advisory plans](../advisor-plans/README.md) require a decision before execution.

@@ -1,7 +1,7 @@
 # Foundation reset plan
 
 Status: revision 2, approved by the owner on 2026-11-28 ("as recommended": option (a) of R1, R2, and R3).
-A0 and T2 complete; T1a next.
+Unit status and dependencies: [plan DAG](../plan_dag.md).
 Base: local `main` at `5f74f5a7`.
 
 Revision 2 folds in a Fable review (14 findings) and a Codex astra fact-check (10 findings) of
@@ -88,32 +88,32 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 
 ## Units
 
-| Unit | Model | State | Depends on |
-|---|---|---|---|
-| A0 baseline | Opus | ready | none |
-| T2 analyzer mutants | Sonnet | ready | A0 |
-| T1a zts oracles | Sonnet | ready | T2 |
-| T1b tools oracles | Sonnet | ready | T2 |
-| T1c runtime and pi oracles | Sonnet | ready | T2 |
-| D1 literals inside types | Sonnet | ready | T2 |
-| D2 argument collector | Sonnet | ready | none |
-| C1 unreferenced declarations | Sonnet | ready | none |
-| S1 AOT fast path | Sonnet | ready | T1a |
-| S5 one Result classifier | Sonnet | ready | T2 |
-| F4a to F4d CLI removals | Sonnet | ready | none |
-| F2 scripted model client | Sonnet | ready | none |
-| F3 one evidence record | Opus, then Sonnet | design | F2 |
-| F1a, F1b1, F1b2, F1c, F1d serve runs the check | Sonnet | ready | none |
-| T4 frontend verdicts | Sonnet | ready | T2 |
-| T3a fixture typing and count | Opus | ready | F1 |
-| T3 file units | Sonnet | design | T3a |
-| S2 one driver | Opus, then Sonnet | design | T1b, F1 |
-| S3a specialization measurement | Opus | ready | F1 |
-| S3b one specialization rule | Sonnet | design | S3a, S2 |
-| S4 boolean lattice | Sonnet | design | T3 for bool_checker, S3b |
-| S7 one copy of each lexical rule | Sonnet | ready | D1, T4 |
-| V1 adversarial review | Opus, Fable, Codex | ready | all above |
-| V2 docs and decisions | Sonnet | ready | V1 |
+| Unit | Model | State |
+|---|---|---|
+| A0 baseline | Opus | ready |
+| T2 analyzer mutants | Sonnet | ready |
+| T1a zts oracles | Sonnet | ready |
+| T1b tools oracles | Sonnet | ready |
+| T1c runtime and pi oracles | Sonnet | ready |
+| D1 literals inside types | Sonnet | ready |
+| D2 argument collector | Sonnet | ready |
+| C1 unreferenced declarations | Sonnet | ready |
+| S1 AOT fast path | Sonnet | ready |
+| S5 one Result classifier | Sonnet | ready |
+| F4a to F4d CLI removals | Sonnet | ready |
+| F2 scripted model client | Sonnet | ready |
+| F3 one evidence record | Opus, then Sonnet | design |
+| F1a, F1b1, F1b2, F1c, F1d serve runs the check | Sonnet | ready |
+| T4 frontend verdicts | Sonnet | ready |
+| T3a fixture typing and count | Opus | ready |
+| T3 file units | Sonnet | design |
+| S2 one driver | Opus, then Sonnet | design |
+| S3a specialization measurement | Opus | ready |
+| S3b one specialization rule | Sonnet | design |
+| S4 boolean lattice | Sonnet | design |
+| S7 one copy of each lexical rule | Sonnet | ready |
+| V1 adversarial review | Opus, Fable, Codex | ready |
+| V2 docs and decisions | Sonnet | ready |
 
 Order: A0; T2; T1a, T1b, T1c, D1, with D2 and C1 beside them; S1; S5; F4a to F4d; F2; F3;
 F1a, F1b1, F1b2, F1c, F1d; T4; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
@@ -671,5 +671,7 @@ Dropped from revision 1, with reasons:
 | Unit | Status | Commit |
 |---|---|---|
 | A0 | done: verify exit 0, 2,329 s under load | `526bd6e7` |
-| T2 | done: `test-analyzer-mutants` exit 0 (floor 3,917/3,800; 4 rows: 2 killed, 2 `OPEN:` survivors, 0 problems; 162–194 s/row, mean 176 s with fresh per-row local cache); `test-proof-checker-mutants` exit 0 (202 rows, 193 killed, 9 equivalent); `verify.sh` exit 0 | this commit |
-| T1a | next | |
+| T2 | done: `test-analyzer-mutants` exit 0 (floor 3,917/3,800; 4 rows: 2 killed, 2 `OPEN:` survivors, 0 problems; 162–194 s/row, mean 176 s with fresh per-row local cache); `test-proof-checker-mutants` exit 0 (202 rows, 193 killed, 9 equivalent); `verify.sh` exit 0 | `7716bf79` |
+
+This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
+status of the other units.

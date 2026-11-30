@@ -1,7 +1,8 @@
 # Plans and design references
 
-[Roadmap](../roadmap.md) owns work status, dependencies, next actions, and
-completion checks. A file here does not authorize implementation. Update this
+The [plan DAG](../plan_dag.md) owns the status, dependencies, and next action of
+each active plan unit. A plan file owns the specification and completion check of
+each unit. A file here does not authorize implementation. Update this
 index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
