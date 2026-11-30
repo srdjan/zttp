@@ -572,18 +572,6 @@ fn parseDeps(allocator: std.mem.Allocator, data: []const u8) ![]const []const u8
 // Canonicalizing here also makes the same policy serialize to the same bytes,
 // which is what the certificate identity commits to.
 
-pub const PolicyFormatError = error{
-    PolicyTooLarge,
-    PolicyTooManyEntries,
-    PolicyEntryTooLong,
-    PolicyEntryEmpty,
-    PolicyDuplicateEntry,
-    /// A SQL name with no operation. The wire format carries one read-only flag
-    /// per entry, so a name that is allowed for both reads and writes cannot be
-    /// written down. Refusing beats serializing half of it.
-    PolicySqlOperationUnknown,
-};
-
 pub fn serializePolicy(allocator: std.mem.Allocator, policy: *const zts.RuntimePolicy) ![]u8 {
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(allocator);

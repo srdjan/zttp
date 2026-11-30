@@ -901,16 +901,6 @@ pub const HandlerInstance = struct {
         _ = try self.loadCodeWithCachingInternal(source.code, filename, .none, true, true);
     }
 
-    pub fn loadPreparedEvalWithCaching(
-        self: *Self,
-        source: execution_spec.PreparedEvalSource,
-        filename: []const u8,
-        cache_buffer: ?[]u8,
-    ) !?[]const u8 {
-        const target: CacheTarget = if (cache_buffer) |b| .{ .slice = b } else .none;
-        return self.loadCodeWithCachingInternal(source.code, filename, target, true, true);
-    }
-
     pub fn loadPreparedEvalWithCachingAlloc(
         self: *Self,
         source: execution_spec.PreparedEvalSource,

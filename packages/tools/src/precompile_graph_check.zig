@@ -439,20 +439,6 @@ pub const GraphCheck = struct {
         return self.entryModule().source;
     }
 
-    /// The signature table of the file imports of the entry: what each checked
-    /// dependency exports under the imported name. It lives as long as `self`.
-    pub fn entryFileImports(self: *GraphCheck, view: zts.IrView) !*const zts.FileImportSignatures {
-        self.entry_imports = try contract_mod.fileImportSignatures(
-            self.link_arena.allocator(),
-            &self.graph,
-            self.entryModule().path,
-            view,
-            &self.atoms,
-            &self.exports,
-        );
-        return &self.entry_imports.?;
-    }
-
     /// The flow modules of the graph, each once, over the parsers that code
     /// generation kept.
     pub fn flowModules(self: *GraphCheck) !FlowModuleGraph {

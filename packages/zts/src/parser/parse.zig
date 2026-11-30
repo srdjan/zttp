@@ -7109,31 +7109,6 @@ pub const Parser = struct {
         return self.constants.addOwnedString(try self.unescape(content));
     }
 
-    /// Decode the `\uNNNN` or `\u{N..}` escape that starts at the backslash
-    /// `input[at]`, and report the index just past it.
-    fn decodeUnicodeEscape(input: []const u8, at: usize) !struct { codepoint: u21, next: usize } {
-        if (at + 2 < input.len and input[at + 2] == '{') {
-            // Only a `}` within six digits can produce an accepted answer, so
-            // bound the search there rather than scanning the whole literal to
-            // reject it.
-            const limit = @min(at + 10, input.len);
-            const close = std.mem.findScalarPos(u8, input[0..limit], at + 3, '}') orelse
-                return error.InvalidEscapeSequence;
-            const hex = input[at + 3 .. close];
-            if (hex.len == 0) return error.InvalidEscapeSequence;
-            return .{
-                .codepoint = std.fmt.parseInt(u21, hex, 16) catch return error.InvalidEscapeSequence,
-                .next = close + 1,
-            };
-        }
-        if (at + 5 >= input.len) return error.InvalidEscapeSequence;
-        return .{
-            .codepoint = std.fmt.parseInt(u16, input[at + 2 .. at + 6], 16) catch
-                return error.InvalidEscapeSequence,
-            .next = at + 6,
-        };
-    }
-
     /// Unescape a JavaScript string literal, converting escape sequences to
     /// actual characters. Handles `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\\`,
     /// `\'`, `\"`, `\0`, `\xNN`, `\uNNNN`, and `\u{N..}`; other escapes are

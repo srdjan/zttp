@@ -13,13 +13,6 @@
 #
 # The list only ratchets down. Adding a row is a deliberate widening.
 
-# Manual macOS experiment in dyld load overhead. Builds and times the binary;
-# asserts nothing, so there is no verdict for a gate to consume.
-
-# Two lines: build a TSX example ReleaseFast and serve it on port 3000. A
-# convenience for looking at the JSX frontend by hand; it blocks on a server, so
-# nothing automated can wait on it.
-
 # Regenerates docs/restrictions-to-proofs.md from restriction_registry.zig. The
 # drift between the two is already gated - check-docs-drift.sh compares the
 # rendered table against the registry row by row - so this script is the

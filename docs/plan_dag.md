@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-C1` next by plan order)
+Current wave: Foundation reset (`FR-S1` next by plan order)
 
 ## Status
 
@@ -20,8 +20,9 @@ Current wave: Foundation reset (`FR-C1` next by plan order)
 - `FR-T1c` is done at `cead8a02`.
 - `FR-D1` is done at `c7a81212`.
 - `FR-D1b` is done at `a4c94965`. The owner added it on 2026-11-30 (Decision 1 (a)).
-- `FR-D2` is done.
-- `FR-C1` is next by the plan order.
+- `FR-D2` is done at `eb5883ff`.
+- `FR-C1` is done.
+- `FR-S1` is next by the plan order.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -62,7 +63,7 @@ Current wave: Foundation reset (`FR-C1` next by plan order)
 | 2 | FR-D1 | Done: D1 literals inside types | 60 calls | no | FR-T2 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/type_pool.zig`, `tests/corpus/` |
 | 3 | FR-D1b | Done: D1b literals inside template types | 50 calls | no | FR-D1 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/type_pool.zig`, `tests/corpus/` |
 | 0 | FR-D2 | Done: D2 argument collector leak | 25 calls | no | none | `packages/tools/src/zts_cli.zig`, `packages/tools/src/precompile_args.zig` |
-| 0 | FR-C1 | C1 unreferenced declarations | 20 calls | no | none | `packages/runtime/src/self_extract.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/parser/parse.zig`, `scripts/manual-scripts.allow` |
+| 0 | FR-C1 | Done: C1 unreferenced declarations | 20 calls | no | none | `packages/runtime/src/self_extract.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/parser/parse.zig`, `scripts/manual-scripts.allow` |
 | 3 | FR-S1 | S1 remove the AOT fast path | 80 calls | no | FR-T1a | `packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/zts/src/contract_types.zig`, `packages/runtime/src/self_extract.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
 | 2 | FR-S5 | S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
 | 0 | FR-F4 | F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
