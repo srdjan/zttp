@@ -74,7 +74,7 @@ packages/pi/
       catalog.zig         # same shape, seven templates
       *.md
     simulator/            # cassette recorder, replay runner, promotion, corpus testdata
-    standin/              # deterministic stand-in model server (non-streaming Chat Completions on loopback) for offline loop tests
+    standin/              # defect and hole seeds that the stand-in tests drive through the real loop with a scripted model client
     test_support/
       tmp.zig             # shared IsolatedTmp for filesystem tests
       env.zig             # EnvOverride for setenv/unsetenv

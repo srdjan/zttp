@@ -511,7 +511,7 @@ test "metric collection enforces the required package floor" {
             std.testing.allocator,
             &.{
                 "packages/modules/src/root.zig",
-                "packages/pi/src/standin_main.zig",
+                "packages/pi/src/loop.zig",
                 "packages/proof-checker/src/root.zig",
                 "packages/tools/src/precompile.zig",
                 "packages/zts/src/root.zig",

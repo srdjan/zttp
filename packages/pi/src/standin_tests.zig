@@ -1,105 +1,236 @@
-//! End-to-end proof for the deterministic Chat Completions stand-in.
+//! End-to-end proof for the deterministic stand-in seeds. A scripted model
+//! client returns the turns a model would return, and the real loop, registry,
+//! tools, and veto judge them.
 
 const std = @import("std");
-const agent = @import("agent.zig");
 const app = @import("app.zig");
-const expert_persona = @import("expert_persona.zig");
 const expert_workflow = @import("expert_workflow.zig");
 const codegen_types = @import("expert_codegen_types.zig");
 const loop = @import("loop.zig");
-const local_client = @import("providers/local/client.zig");
 const propose_change_set = @import("providers/propose_change_set.zig");
-const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const transcript_mod = @import("transcript.zig");
+const turn = @import("turn.zig");
 const IsolatedTmp = @import("test_support/tmp.zig").IsolatedTmp;
 const cwd_support = @import("test_support/cwd.zig");
 const defect_seeds = @import("standin/defect_seeds.zig");
 const hole_seeds = @import("standin/hole_seeds.zig");
-const playbook = @import("standin/playbook.zig");
-const request = @import("standin/request.zig");
-const range = @import("standin/range.zig");
-const server_mod = @import("standin/server.zig");
 const prove_probe = @import("test_support/prove_probe.zig");
+const range_tests = @import("standin_range_tests.zig");
 const zts = @import("zts");
 
 comptime {
-    _ = request;
-    _ = playbook;
-    _ = server_mod;
-    _ = @import("standin_main.zig");
-    _ = @import("standin_range_tests.zig");
+    _ = range_tests;
 }
 
 const testing = std.testing;
 
-test "stand-in add-route playbook applies an edit through the real agent loop and veto" {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+const Arm = union(enum) {
+    seeded: *const defect_seeds.DefectSeed,
+    hole: *const hole_seeds.HoleSeed,
+};
 
-    var tmp = try IsolatedTmp.init(allocator, "standin-route");
-    defer tmp.cleanup(allocator);
-    try tmp.writeFile(
-        allocator,
-        "handler.ts",
-        "function handler(req: Request): Response {\n    return Response.json({ old: true });\n}\n",
-    );
+/// A `loop.ModelClient` that answers each request with the next scripted turn.
+///
+/// The seeded arm reads the facts first, submits the seed's bad draft, and
+/// submits the good draft only when the transcript holds a veto rejection. The
+/// hole arm reads the file, publishes its holes, fills the first hole of the
+/// last tool result, and applies the proposed content of the fill result. A
+/// test resets `step` before each turn, because a turn starts its script over.
+const ScriptedClient = struct {
+    arm: Arm,
+    /// The handler file, read from disk by the hole arm to pick the next expression.
+    handler_path: []const u8 = "",
+    file: []const u8 = "handler.ts",
+    /// Requests answered in the current turn.
+    step: usize = 0,
+    /// Requests answered in all turns. Numbers the tool call ids.
+    calls: usize = 0,
+    /// Set on the retry call of the seeded arm: whether the rejection that the
+    /// client received holds the seed's diagnostic code. Null when no retry call
+    /// reached the client.
+    retry_rejection_holds_code: ?bool = null,
 
-    var server = try server_mod.Server.init(allocator, 0, null);
-    defer server.deinit();
-    try server.start();
-    const endpoint = try server.url(allocator, "");
+    fn requestFn(
+        ctx: *anyopaque,
+        arena: std.mem.Allocator,
+        transcript: *const transcript_mod.Transcript,
+        extra_user_text: ?[]const u8,
+    ) anyerror!loop.ModelCallResult {
+        const self: *ScriptedClient = @ptrCast(@alignCast(ctx));
+        _ = extra_user_text;
+        const step = self.step;
+        self.step += 1;
+        self.calls += 1;
+        return switch (self.arm) {
+            .seeded => |seed| try self.seededTurn(arena, transcript, seed, step),
+            .hole => |seed| try self.holeTurn(arena, transcript, seed, step),
+        };
+    }
 
-    var registry = try app.buildRegistry(allocator);
-    defer registry.deinit(allocator);
-    const tools_json = try buildLocalToolsJson(allocator, &registry);
-    const system_prompt = try expert_persona.buildSystemPrompt(allocator);
-    var session = try agent.AgentSession.initLocal(
-        allocator,
-        system_prompt,
-        tools_json,
-        endpoint,
-    );
-    defer session.deinit(allocator);
+    fn asClient(self: *ScriptedClient) loop.ModelClient {
+        return .{ .context = self, .request_fn = requestFn };
+    }
 
-    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
-    defer restoreCwd(saved_cwd);
-    try std.Io.Threaded.chdir(tmp.abs_path);
+    fn seededTurn(
+        self: *ScriptedClient,
+        arena: std.mem.Allocator,
+        transcript: *const transcript_mod.Transcript,
+        seed: *const defect_seeds.DefectSeed,
+        step: usize,
+    ) !loop.ModelCallResult {
+        return switch (step) {
+            0 => try self.toolCall(arena, "zts_expert_verify_paths", .{ .file = self.file }),
+            1 => try self.toolCall(arena, "pi_repair_plan", .{ .path = self.file }),
+            2 => try self.toolCall(arena, "workspace_read_file", .{ .path = self.file }),
+            3 => try self.applyCall(arena, seed.bad_draft),
+            4 => blk: {
+                const rejection = lastRejection(transcript) orelse
+                    break :blk finalText(
+                        "The seeded draft was not rejected, so there is nothing to repair.",
+                    );
+                // `prove` names only the first of several new codes; the range gate pins that one.
+                const named_code = range_tests.pinnedFirstProofCode(seed.id) orelse seed.code;
+                self.retry_rejection_holds_code = std.mem.find(u8, rejection, named_code) != null;
+                break :blk try self.applyCall(arena, seed.good_draft);
+            },
+            else => finalText(
+                "The seeded violation-fix arm is complete. No further step is available.",
+            ),
+        };
+    }
 
-    const result = try loop.runTurnWith(
-        allocator,
-        session.modelClient(),
-        &registry,
-        &session.transcript,
-        "Create a handler in handler.ts that responds to GET /health with Response.json({ ok: true }).",
-        .{
-            .workspace_root = tmp.abs_path,
-            .max_attempts = 1,
-            .approval_fn = loop.ApprovalFn.fromFn(loop.autoApprove),
-            .replay_mode = false,
-            .turn_timeout_ms = 0,
-        },
-    );
-    try server.stop();
+    fn holeTurn(
+        self: *ScriptedClient,
+        arena: std.mem.Allocator,
+        transcript: *const transcript_mod.Transcript,
+        seed: *const hole_seeds.HoleSeed,
+        step: usize,
+    ) !loop.ModelCallResult {
+        return switch (step) {
+            0 => try self.toolCall(arena, "workspace_read_file", .{ .path = self.file }),
+            1 => try self.toolCall(arena, "zts_expert_query", .{ .operation = "holes", .path = self.file }),
+            2 => blk: {
+                const output = lastToolResult(transcript) orelse return error.MissingHoleFrame;
+                const frame = try std.json.parseFromSliceLeaky(std.json.Value, arena, output, .{});
+                if (frame != .object) return error.InvalidHoleFrame;
+                const holes = frame.object.get("holes") orelse return error.InvalidHoleFrame;
+                if (holes != .array or holes.array.items.len == 0) return error.InvalidHoleFrame;
+                const first = holes.array.items[0];
+                if (first != .object) return error.InvalidHoleFrame;
+                const line = first.object.get("line") orelse return error.InvalidHoleFrame;
+                const column = first.object.get("column") orelse return error.InvalidHoleFrame;
+                if (line != .integer or column != .integer) return error.InvalidHoleFrame;
+                const source = try zts.file_io.readFile(arena, self.handler_path, 1024 * 1024);
+                const expression = try hole_seeds.nextExpressionForSource(arena, seed, source) orelse
+                    return error.NoNextHoleExpression;
+                break :blk try self.toolCall(arena, "zts_expert_fill_hole", .{
+                    .path = self.file,
+                    .line = line.integer,
+                    .column = column.integer,
+                    .expression = expression,
+                });
+            },
+            3 => blk: {
+                const output = lastToolResult(transcript) orelse return error.MissingFillResult;
+                const fill = try std.json.parseFromSliceLeaky(std.json.Value, arena, output, .{});
+                if (fill != .object) return error.InvalidFillResult;
+                const ok = fill.object.get("ok") orelse return error.InvalidFillResult;
+                if (ok != .bool or !ok.bool) return error.InvalidFillResult;
+                const content = fill.object.get("proposed_content") orelse return error.InvalidFillResult;
+                if (content != .string) return error.InvalidFillResult;
+                break :blk try self.applyCall(arena, content.string);
+            },
+            else => finalText(
+                "The scripted fill-hole arm is complete. No further step is available.",
+            ),
+        };
+    }
 
-    try testing.expect(result.applied_change_set);
-    try testing.expect(result.rawFirstDraftVetoPass());
-    try testing.expect(result.firstAttemptGreen());
-    try testing.expectEqual(expert_workflow.TaskKind.route_add, result.workflow_kind);
+    fn applyCall(self: *ScriptedClient, arena: std.mem.Allocator, content: []const u8) !loop.ModelCallResult {
+        return self.toolCall(arena, "propose_change_set", .{
+            .changes = .{.{ .file = self.file, .content = content }},
+        });
+    }
 
-    const handler_path = try tmp.childPath(allocator, "handler.ts");
-    const content = try zts.file_io.readFile(allocator, handler_path, 1024 * 1024);
-    try testing.expect(std.mem.find(u8, content, "\"GET /health\": handleGetHealth") != null);
-    try testing.expect(std.mem.find(u8, content, "function handleGetHealth") != null);
+    /// One tool call, passed through the same change-set remap the local client applies.
+    fn toolCall(
+        self: *ScriptedClient,
+        arena: std.mem.Allocator,
+        name: []const u8,
+        args: anytype,
+    ) !loop.ModelCallResult {
+        const calls = try arena.alloc(turn.ToolCall, 1);
+        calls[0] = .{
+            .id = try std.fmt.allocPrint(arena, "standin-call-{d}", .{self.calls}),
+            .name = name,
+            .args_json = try std.json.Stringify.valueAlloc(arena, args, .{}),
+        };
+        const reply = try propose_change_set.maybeRemap(arena, .{ .response = .{ .tool_calls = calls } }, "tool_calls");
+        return .{ .reply = reply, .stop_reason = "tool_calls" };
+    }
+};
+
+fn finalText(text: []const u8) loop.ModelCallResult {
+    return .{ .reply = .{ .response = .{ .final_text = text } }, .stop_reason = "stop" };
 }
 
-/// Drive one defect seed through the real server, the real loop, and the real
-/// veto in its own workspace, and hand back the turn result plus the bytes on
-/// disk afterwards.
+fn lastToolResult(transcript: *const transcript_mod.Transcript) ?[]const u8 {
+    var last: ?[]const u8 = null;
+    for (transcript.entries.items) |entry| {
+        switch (entry) {
+            .tool_result => |result| last = result.llm_text,
+            else => {},
+        }
+    }
+    return last;
+}
+
+fn lastRejection(transcript: *const transcript_mod.Transcript) ?[]const u8 {
+    var last: ?[]const u8 = null;
+    for (transcript.entries.items) |entry| {
+        switch (entry) {
+            .tool_result => |result| {
+                if (std.mem.startsWith(u8, result.llm_text, loop.veto_reject_preamble)) last = result.llm_text;
+            },
+            else => {},
+        }
+    }
+    return last;
+}
+
+/// Whether any text the transcript carries names `needle`.
+fn transcriptNames(transcript: *const transcript_mod.Transcript, needle: []const u8) bool {
+    for (transcript.entries.items) |entry| {
+        const text: ?[]const u8 = switch (entry) {
+            .model_text => |value| value,
+            .system_note => |value| value,
+            .tool_result => |value| value.llm_text,
+            .diagnostic_box => |value| value.llm_text,
+            else => null,
+        };
+        if (text) |value| {
+            if (std.mem.find(u8, value, needle) != null) return true;
+        }
+    }
+    return false;
+}
+
+const SeedRun = struct {
+    result: loop.TurnResult,
+    on_disk: []u8,
+    /// See `ScriptedClient.retry_rejection_holds_code`.
+    retry_rejection_holds_code: ?bool,
+    /// Whether the final transcript names the seed's diagnostic code.
+    transcript_names_code: bool,
+};
+
+/// Drive one defect seed through the scripted client, the real loop, and the
+/// real veto in its own workspace, and hand back the turn result plus the bytes
+/// on disk afterwards.
 fn runSeedArm(
     allocator: std.mem.Allocator,
     seed: *const defect_seeds.DefectSeed,
-) !struct { result: loop.TurnResult, on_disk: []u8 } {
+) !SeedRun {
     var tmp = try IsolatedTmp.init(allocator, "standin-seed");
     defer tmp.cleanup(allocator);
     try tmp.writeFile(allocator, "handler.ts", seed.seed_source);
@@ -127,22 +258,11 @@ fn runSeedArm(
         }
     }
 
-    var server = try server_mod.Server.init(allocator, 0, null);
-    defer server.deinit();
-    try server.start();
-    const endpoint = try server.url(allocator, "");
-
     var registry = try app.buildRegistry(allocator);
     defer registry.deinit(allocator);
-    const tools_json = try buildLocalToolsJson(allocator, &registry);
-    const system_prompt = try expert_persona.buildSystemPrompt(allocator);
-    var session = try agent.AgentSession.initLocal(
-        allocator,
-        system_prompt,
-        tools_json,
-        endpoint,
-    );
-    defer session.deinit(allocator);
+    var transcript: transcript_mod.Transcript = .{};
+    defer transcript.deinit(allocator);
+    var client: ScriptedClient = .{ .arm = .{ .seeded = seed } };
 
     const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
     defer restoreCwd(saved_cwd);
@@ -150,9 +270,9 @@ fn runSeedArm(
 
     const result = try loop.runTurnWith(
         allocator,
-        session.modelClient(),
+        client.asClient(),
         &registry,
-        &session.transcript,
+        &transcript,
         seed.ask,
         .{
             .workspace_root = tmp.abs_path,
@@ -164,11 +284,15 @@ fn runSeedArm(
             .turn_timeout_ms = 0,
         },
     );
-    try server.stop();
 
     const handler_path = try tmp.childPath(allocator, "handler.ts");
     const on_disk = try zts.file_io.readFile(allocator, handler_path, 1024 * 1024);
-    return .{ .result = result, .on_disk = on_disk };
+    return .{
+        .result = result,
+        .on_disk = on_disk,
+        .retry_rejection_holds_code = client.retry_rejection_holds_code,
+        .transcript_names_code = transcriptNames(&transcript, seed.code),
+    };
 }
 
 // The rejection half of the loop, offline for the first time. Every stand-in
@@ -194,6 +318,10 @@ test "stand-in seeded arm: a rejected draft is repaired on the retry round trip"
         try testing.expectEqual(@as(u32, 1), run.result.veto_retry_count);
         try testing.expect(run.result.applied_change_set);
         try testing.expectEqualStrings(seed.good_draft, run.on_disk);
+        // The request that the client receives on the retry call names the
+        // seed's own diagnostic. A client that retried on any rejection would
+        // repair a draft that failed for another reason.
+        try testing.expectEqual(@as(?bool, true), run.retry_rejection_holds_code);
     }
 
     // Floor: a class emptied upstream would leave this loop iterating nothing
@@ -218,12 +346,15 @@ test "stand-in seeded arm: compiler repair lands without a model retry" {
         try testing.expect(run.result.firstAttemptGreen());
         try testing.expect(run.result.compiler_authored_apply);
         try testing.expectEqual(@as(u32, 0), run.result.veto_retry_count);
-        // Four loopback wire turns gather facts and submit the bad draft. The
+        // Four model turns gather facts and submit the bad draft. The
         // compiler repair lands immediately after that rejection, with no fifth
         // turn asking a model to redraft it.
         try testing.expectEqual(@as(u8, 4), run.result.roundtrips);
         try testing.expect(run.result.applied_change_set);
         try testing.expectEqualStrings(seed.good_draft, run.on_disk);
+        try testing.expectEqual(@as(?bool, null), run.retry_rejection_holds_code);
+        // No retry call reaches the client, so the rejection lives in the transcript only.
+        try testing.expect(run.transcript_names_code);
     }
 
     try testing.expect(checked >= 2);
@@ -251,6 +382,7 @@ test "stand-in seeded arm: a canonical slip is salvaged without a retry" {
         try testing.expectEqual(codegen_types.DraftQuality.normalized, run.result.draft_quality);
         try testing.expectEqual(@as(u32, 0), run.result.veto_retry_count);
         try testing.expect(run.result.applied_change_set);
+        try testing.expectEqual(@as(?bool, null), run.retry_rejection_holds_code);
 
         // The exact claim, not "different from these bytes". A gate asserting
         // only difference passes when the arm submits a clean draft and no
@@ -274,64 +406,6 @@ test "stand-in seeded arm: a canonical slip is salvaged without a retry" {
 
     try testing.expect(checked >= 2);
     std.debug.print("[standin-gate] seeded salvage arm {d}/{d} seeds\n", .{ checked, checked });
-}
-
-// The arm fires on the code named in the ask, so it must refuse when the file is
-// not the seed's own. Otherwise an ask mentioning ZTS604 would make the stand-in
-// overwrite whatever handler happened to be there with a seed's defect.
-test "stand-in seeded arm: a foreign source gets a miss, not a scripted defect" {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    const seed = defect_seeds.findById("let-binding") orelse return error.MissingSeed;
-    const foreign = "function handler(req: Request): Proof<Response, \"deterministic\"> {\n  const other = 7;\n  return Response.json({ other: other });\n}\n";
-
-    var tmp = try IsolatedTmp.init(allocator, "standin-seed-foreign");
-    defer tmp.cleanup(allocator);
-    try tmp.writeFile(allocator, "handler.ts", foreign);
-
-    var server = try server_mod.Server.init(allocator, 0, null);
-    defer server.deinit();
-    try server.start();
-    const endpoint = try server.url(allocator, "");
-
-    var registry = try app.buildRegistry(allocator);
-    defer registry.deinit(allocator);
-    const tools_json = try buildLocalToolsJson(allocator, &registry);
-    const system_prompt = try expert_persona.buildSystemPrompt(allocator);
-    var session = try agent.AgentSession.initLocal(
-        allocator,
-        system_prompt,
-        tools_json,
-        endpoint,
-    );
-    defer session.deinit(allocator);
-
-    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
-    defer restoreCwd(saved_cwd);
-    try std.Io.Threaded.chdir(tmp.abs_path);
-
-    const result = try loop.runTurnWith(
-        allocator,
-        session.modelClient(),
-        &registry,
-        &session.transcript,
-        seed.ask,
-        .{
-            .workspace_root = tmp.abs_path,
-            .max_attempts = 3,
-            .approval_fn = loop.ApprovalFn.fromFn(loop.autoApprove),
-            .replay_mode = false,
-            .turn_timeout_ms = 0,
-        },
-    );
-    try server.stop();
-
-    try testing.expect(!result.applied_change_set);
-    const handler_path = try tmp.childPath(allocator, "handler.ts");
-    const on_disk = try zts.file_io.readFile(allocator, handler_path, 1024 * 1024);
-    try testing.expectEqualStrings(foreign, on_disk);
 }
 
 // The seed table has to describe the sources it carries, or a seed edited from
@@ -373,28 +447,20 @@ test "stand-in hole arm: two one-fill turns compose through publisher and apply"
     const allocator = arena.allocator();
 
     const seed = hole_seeds.findById("two-holes") orelse return error.MissingHoleSeed;
-    const entry = range.findById("fill-hole") orelse return error.MissingRangeEntry;
-    try testing.expectEqual(@as(usize, 2), entry.paraphrases.len);
+    const asks = [_][]const u8{
+        "Fill the hole on line 3 of handler.ts",
+        "Replace the hole() in handler.ts with an expression",
+    };
     var tmp = try IsolatedTmp.init(allocator, "standin-hole-compose");
     defer tmp.cleanup(allocator);
     try tmp.writeFile(allocator, "handler.ts", seed.source);
 
-    var server = try server_mod.Server.init(allocator, 0, null);
-    defer server.deinit();
-    try server.start();
-    const endpoint = try server.url(allocator, "");
-
     var registry = try app.buildRegistry(allocator);
     defer registry.deinit(allocator);
-    const tools_json = try buildLocalToolsJson(allocator, &registry);
-    const system_prompt = try expert_persona.buildSystemPrompt(allocator);
-    var session = try agent.AgentSession.initLocal(
-        allocator,
-        system_prompt,
-        tools_json,
-        endpoint,
-    );
-    defer session.deinit(allocator);
+    var transcript: transcript_mod.Transcript = .{};
+    defer transcript.deinit(allocator);
+    const handler_path = try tmp.childPath(allocator, "handler.ts");
+    var client: ScriptedClient = .{ .arm = .{ .hole = seed }, .handler_path = handler_path };
 
     const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
     defer restoreCwd(saved_cwd);
@@ -407,31 +473,31 @@ test "stand-in hole arm: two one-fill turns compose through publisher and apply"
         .replay_mode = false,
         .turn_timeout_ms = 0,
     };
+    client.step = 0;
     const first = try loop.runTurnWith(
         allocator,
-        session.modelClient(),
+        client.asClient(),
         &registry,
-        &session.transcript,
-        entry.paraphrases[0],
+        &transcript,
+        asks[0],
         options,
     );
     try testing.expect(first.applied_change_set);
     try testing.expectEqual(@as(u8, 4), first.roundtrips);
 
-    const handler_path = try tmp.childPath(allocator, "handler.ts");
     const after_first = try zts.file_io.readFile(allocator, handler_path, 1024 * 1024);
     try testing.expectEqual(@as(usize, 1), hole_seeds.countHoles(after_first));
     try testing.expect(std.mem.find(u8, after_first, seed.expressions[0]) != null);
 
+    client.step = 0;
     const second = try loop.runTurnWith(
         allocator,
-        session.modelClient(),
+        client.asClient(),
         &registry,
-        &session.transcript,
-        entry.paraphrases[1],
+        &transcript,
+        asks[1],
         options,
     );
-    try server.stop();
     try testing.expect(second.applied_change_set);
     try testing.expectEqual(@as(u8, 4), second.roundtrips);
 
@@ -440,13 +506,13 @@ test "stand-in hole arm: two one-fill turns compose through publisher and apply"
     for (seed.expressions) |expression| {
         try testing.expect(std.mem.find(u8, after_second, expression) != null);
     }
-    try testing.expectEqual(@as(usize, 2), transcriptToolResultCount(&session.transcript, "zts_expert_query"));
+    try testing.expectEqual(@as(usize, 2), transcriptToolResultCount(&transcript, "zts_expert_query"));
 
     // The second publisher result must describe the file after the first fill,
     // not replay the original two-hole frame. Its remaining hole is the return
     // expression on line 4, and the first fill makes `label` available as an
     // unannotated binding there.
-    const second_frame = transcriptToolResultAt(&session.transcript, "zts_expert_query", 1) orelse
+    const second_frame = transcriptToolResultAt(&transcript, "zts_expert_query", 1) orelse
         return error.MissingSecondHoleFrame;
     var parsed_frame = try std.json.parseFromSlice(std.json.Value, allocator, second_frame, .{});
     defer parsed_frame.deinit();
@@ -464,552 +530,6 @@ test "stand-in hole arm: two one-fill turns compose through publisher and apply"
     try testing.expectEqualStrings("unknown", holeFrameBindingType(hole.object, "label") orelse
         return error.MissingPostFillLabelBinding);
     std.debug.print("[standin-gate] two hole fills compose across two offline turns\n", .{});
-}
-
-test "stand-in miss returns its marker through the real loop and applies no edit" {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    var tmp = try IsolatedTmp.init(allocator, "standin-miss");
-    defer tmp.cleanup(allocator);
-    var server = try server_mod.Server.init(allocator, 0, null);
-    defer server.deinit();
-    try server.start();
-    const endpoint = try server.url(allocator, "");
-
-    var registry = try app.buildRegistry(allocator);
-    defer registry.deinit(allocator);
-    const tools_json = try buildLocalToolsJson(allocator, &registry);
-    var session = try agent.AgentSession.initLocal(
-        allocator,
-        "Use the deterministic playbook server.",
-        tools_json,
-        endpoint,
-    );
-    defer session.deinit(allocator);
-
-    const result = try loop.runTurnWith(
-        allocator,
-        session.modelClient(),
-        &registry,
-        &session.transcript,
-        "Protect this handler with bearer JWT auth",
-        .{
-            .workspace_root = tmp.abs_path,
-            .max_attempts = 1,
-            .approval_fn = loop.ApprovalFn.fromFn(loop.autoApprove),
-            .replay_mode = false,
-            .turn_timeout_ms = 0,
-        },
-    );
-    try server.stop();
-
-    try testing.expect(!result.applied_change_set);
-    try testing.expect(transcriptContains(&session.transcript, "[standin-miss]"));
-    const handler_path = try tmp.childPath(allocator, "handler.ts");
-    try testing.expectError(error.FileNotFound, zts.file_io.readFile(allocator, handler_path, 1024));
-}
-
-test "stand-in gate: every range entry completes through the real agent loop" {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    var passed: usize = 0;
-    for (range.entries) |entry| {
-        try runCoverageCase(allocator, entry);
-        passed += 1;
-    }
-
-    std.debug.print("[standin-gate] coverage {d}/{d} entries green\n", .{ passed, range.entries.len });
-    try testing.expectEqual(range.entries.len, passed);
-}
-
-test "stand-in gate: out-of-range asks have zero false fires through the real loop" {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    // Same reason as the non-socket gate: 0/0 is indistinguishable from a
-    // clean run, so the corpus must be known non-empty first.
-    try testing.expect(range.negative_corpus.len >= 4);
-    var false_fires: usize = 0;
-    for (range.negative_corpus, 0..) |negative, index| {
-        const label = try allocator.print("standin-negative-{d}", .{index});
-        var tmp = try IsolatedTmp.init(allocator, label);
-        defer tmp.cleanup(allocator);
-        const original = "function handler(req: Request): Response {\n    return Response.json({ ok: true });\n}\n";
-        try tmp.writeFile(allocator, "handler.ts", original);
-
-        var server = try server_mod.Server.init(allocator, 0, null);
-        defer server.deinit();
-        try server.start();
-        const endpoint = try server.url(allocator, "");
-
-        var registry = try app.buildRegistry(allocator);
-        defer registry.deinit(allocator);
-        const tools_json = try buildLocalToolsJson(allocator, &registry);
-        const system_prompt = try expert_persona.buildSystemPrompt(allocator);
-        var session = try agent.AgentSession.initLocal(
-            allocator,
-            system_prompt,
-            tools_json,
-            endpoint,
-        );
-        defer session.deinit(allocator);
-
-        const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
-        defer restoreCwd(saved_cwd);
-        try std.Io.Threaded.chdir(tmp.abs_path);
-
-        const result = try loop.runTurnWith(
-            allocator,
-            session.modelClient(),
-            &registry,
-            &session.transcript,
-            negative.prompt,
-            .{
-                .workspace_root = tmp.abs_path,
-                .max_attempts = 1,
-                .approval_fn = loop.ApprovalFn.fromFn(loop.autoApprove),
-                .replay_mode = false,
-                .turn_timeout_ms = 0,
-            },
-        );
-        try server.stop();
-
-        const handler_path = try tmp.childPath(allocator, "handler.ts");
-        const current = try zts.file_io.readFile(allocator, handler_path, 1024 * 1024);
-        if (result.applied_change_set or !std.mem.eql(u8, current, original) or
-            !transcriptContains(&session.transcript, "[standin-miss]"))
-        {
-            false_fires += 1;
-        }
-    }
-
-    std.debug.print(
-        "[standin-gate] false-fire {d}/{d}; required=0\n",
-        .{ false_fires, range.negative_corpus.len },
-    );
-    try testing.expectEqual(@as(usize, 0), false_fires);
-}
-
-test "stand-in gate: every source edit draft passes the real parser and compiler veto" {
-    const DraftCase = struct {
-        ask: []const u8,
-        step_index: usize,
-        source: []const u8,
-        file: []const u8,
-        must_contain: []const u8,
-    };
-    const normal_handler = "function handler(req: Request): Proof<Response, \"state_isolated\" | \"injection_safe\"> {\n    return Response.json({ ok: true });\n}\n";
-    const violation_handler =
-        \\import { validateJson } from "zttp:validate";
-        \\
-        \\function handler(req: Request): Proof<Response, "deterministic"> {
-        \\    const result = validateJson("item", req.body ?? "");
-        \\    const data = result.value;
-        \\    return Response.json({ data: data });
-        \\}
-        \\
-    ;
-    const cases = [_]DraftCase{
-        .{
-            .ask = "Create a handler in handler.ts that responds to GET /health with Response.json({ ok: true }).",
-            .step_index = 3,
-            .source = normal_handler,
-            .file = "handler.ts",
-            .must_contain = "\"GET /health\": handleGetHealth",
-        },
-        .{
-            .ask = "Add the APP_NAME environment variable to handler.ts",
-            .step_index = 2,
-            .source = normal_handler,
-            .file = "handler.ts",
-            .must_contain = "env(\"APP_NAME\")",
-        },
-        .{
-            .ask = "Fix the compiler error in handler.ts",
-            .step_index = 3,
-            .source = violation_handler,
-            .file = "handler.ts",
-            .must_contain = "if (!result.ok)",
-        },
-    };
-
-    for (cases) |case| {
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-
-        const body = try playbook.renderResponse(allocator, .{
-            .ask = case.ask,
-            .step_index = case.step_index,
-            .source = case.source,
-        });
-        const outcome = try local_client.decodeResponse(allocator, "", body);
-        const reply = try propose_change_set.maybeRemap(allocator, outcome.reply, outcome.stop_reason);
-        switch (reply.response) {
-            .change_set => |edit| {
-                try testing.expectEqualStrings(case.file, edit.file);
-                try testing.expect(std.mem.find(u8, edit.content, case.must_contain) != null);
-                var proof = try prove_probe.observe(allocator, .{
-                    .baseline = case.source,
-                    .candidate = edit.content,
-                });
-                defer proof.deinit(allocator);
-                try testing.expect(proof.accepted);
-            },
-            else => return error.ExpectedEdit,
-        }
-    }
-}
-
-test "stand-in review reports source observations without a compiler verdict" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const source =
-        \\import { validateJson } from "zttp:validate";
-        \\
-        \\function handler(req: Request): Response {
-        \\    const result = validateJson("item", req.body ?? "");
-        \\    const data = result.value;
-        \\    return Response.json({ data: data });
-        \\}
-        \\
-    ;
-    const body = try playbook.renderResponse(allocator, .{
-        .ask = "Review handler.ts for correctness and compiler compliance",
-        .step_index = 1,
-        .source = source,
-    });
-    const outcome = try local_client.decodeResponse(allocator, "", body);
-    switch (outcome.reply.response) {
-        .final_text => |text| {
-            try testing.expect(std.mem.find(u8, text, "missing visible `result.ok` guard") != null);
-            try testing.expect(std.mem.find(u8, text, "did not run the compiler") != null);
-        },
-        else => return error.ExpectedFinalText,
-    }
-}
-
-test "stand-in environment edit preserves existing handler source and passes the veto" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const source =
-        \\// KEEP: application-specific response marker
-        \\function handler(req: Request): Response {
-        \\    const marker = "preserve-me";
-        \\    return Response.json({ marker, ok: true });
-        \\}
-        \\
-    ;
-    const body = try playbook.renderResponse(allocator, .{
-        .ask = "Add the APP_NAME environment variable to handler.ts",
-        .step_index = 2,
-        .source = source,
-    });
-    const outcome = try local_client.decodeResponse(allocator, "", body);
-    const reply = try propose_change_set.maybeRemap(allocator, outcome.reply, outcome.stop_reason);
-    switch (reply.response) {
-        .change_set => |edit| {
-            try testing.expect(std.mem.find(u8, edit.content, "// KEEP: application-specific response marker") != null);
-            try testing.expect(std.mem.find(u8, edit.content, "const marker = \"preserve-me\";") != null);
-            try testing.expect(std.mem.find(u8, edit.content, "import { env } from \"zttp:env\";") != null);
-            const env_read = std.mem.find(u8, edit.content, "env(\"APP_NAME\");") orelse return error.MissingEnvironmentRead;
-            const marker = std.mem.find(u8, edit.content, "const marker = \"preserve-me\";") orelse return error.MissingMarker;
-            try testing.expect(env_read < marker);
-            var proof = try prove_probe.observe(allocator, .{
-                .baseline = source,
-                .candidate = edit.content,
-            });
-            defer proof.deinit(allocator);
-            try testing.expect(proof.accepted);
-        },
-        else => return error.ExpectedEdit,
-    }
-}
-
-test "stand-in environment edit returns a miss for unsupported handler sources" {
-    const Case = struct {
-        source: []const u8,
-        reason: []const u8,
-    };
-    const cases = [_]Case{
-        .{
-            .source = "const noHandler = true;\n",
-            .reason = "no supported `function handler` body",
-        },
-        .{
-            .source =
-            \\import { env } from "zttp:env";
-            \\import { env as readEnv } from "zttp:env";
-            \\
-            \\function handler(req: Request): Response {
-            \\    return Response.json({ ok: true });
-            \\}
-            \\
-            ,
-            .reason = "conflicting `zttp:env` import",
-        },
-    };
-
-    for (cases) |case| {
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-        const body = try playbook.renderResponse(allocator, .{
-            .ask = "Add the APP_NAME environment variable to handler.ts",
-            .step_index = 2,
-            .source = case.source,
-        });
-        const outcome = try local_client.decodeResponse(allocator, "", body);
-        switch (outcome.reply.response) {
-            .final_text => |text| {
-                try testing.expect(std.mem.find(u8, text, "[standin-miss]") != null);
-                try testing.expect(std.mem.find(u8, text, case.reason) != null);
-            },
-            else => return error.ExpectedFinalText,
-        }
-    }
-}
-
-test "stand-in violation fix preserves source around the inserted guard" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const source =
-        \\import { validateJson } from "zttp:validate";
-        \\
-        \\// KEEP: application-specific validation behavior
-        \\function handler(req: Request): Response {
-        \\    const result = validateJson("item", req.body ?? "");
-        \\    const data = result.value;
-        \\    return Response.json({ data: data });
-        \\}
-        \\
-    ;
-    const expected =
-        \\import { validateJson } from "zttp:validate";
-        \\
-        \\// KEEP: application-specific validation behavior
-        \\function handler(req: Request): Response {
-        \\    const result = validateJson("item", req.body ?? "");
-        \\    if (!result.ok) {
-        \\        return Response.json({ error: result.error }, { status: 400 });
-        \\    }
-        \\    const data = result.value;
-        \\    return Response.json({ data: data });
-        \\}
-        \\
-    ;
-    const body = try playbook.renderResponse(allocator, .{
-        .ask = "Fix the compiler error in handler.ts",
-        .step_index = 3,
-        .source = source,
-    });
-    const outcome = try local_client.decodeResponse(allocator, "", body);
-    const reply = try propose_change_set.maybeRemap(allocator, outcome.reply, outcome.stop_reason);
-    switch (reply.response) {
-        .change_set => |edit| {
-            try testing.expectEqualStrings(expected, edit.content);
-            var proof = try prove_probe.observe(allocator, .{
-                .baseline = source,
-                .candidate = edit.content,
-            });
-            defer proof.deinit(allocator);
-            try testing.expect(proof.accepted);
-        },
-        else => return error.ExpectedEdit,
-    }
-}
-
-test "stand-in violation fix returns a miss for an already guarded source" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const source =
-        \\import { validateJson } from "zttp:validate";
-        \\
-        \\function handler(req: Request): Response {
-        \\    const result = validateJson("item", req.body ?? "");
-        \\    if (!result.ok) {
-        \\        return Response.json({ error: result.error }, { status: 400 });
-        \\    }
-        \\    const data = result.value;
-        \\    return Response.json({ data: data });
-        \\}
-        \\
-    ;
-    const body = try playbook.renderResponse(allocator, .{
-        .ask = "Fix the compiler error in handler.ts",
-        .step_index = 3,
-        .source = source,
-    });
-    const outcome = try local_client.decodeResponse(allocator, "", body);
-    switch (outcome.reply.response) {
-        .final_text => |text| {
-            try testing.expect(std.mem.find(u8, text, "[standin-miss]") != null);
-            try testing.expect(std.mem.find(u8, text, "already has a visible `result.ok` guard") != null);
-        },
-        else => return error.ExpectedFinalText,
-    }
-}
-
-fn runCoverageCase(allocator: std.mem.Allocator, entry: range.Entry) !void {
-    const label = try allocator.print("standin-range-{s}", .{entry.id});
-    var tmp = try IsolatedTmp.init(allocator, label);
-    defer tmp.cleanup(allocator);
-
-    const original_handler = switch (entry.kind) {
-        // The hole arm needs a hole to fill, and the seed is the same source the
-        // dedicated arm tests use, so the two cannot describe different files.
-        .hole_fill => (hole_seeds.findById("single-hole") orelse return error.MissingHoleSeed).source,
-        .violation_fix => (defect_seeds.findByAsk(entry.canonical_prompt) orelse return error.MissingDefectSeed).seed_source,
-        else => "function handler(req: Request): Proof<Response, \"state_isolated\" | \"injection_safe\"> {\n    return Response.json({ ok: true });\n}\n",
-    };
-    try tmp.writeFile(allocator, "handler.ts", original_handler);
-
-    const original_tests =
-        \\{"type":"test","name":"GET / returns 200"}
-        \\{"type":"request","method":"GET","url":"/","headers":{},"body":null}
-        \\{"type":"expect","status":200,"bodyContains":"ok"}
-        \\
-    ;
-    if (std.mem.eql(u8, entry.id, "write-test")) {
-        try tmp.writeFile(allocator, "handler.test.jsonl", original_tests);
-    }
-
-    var server = try server_mod.Server.init(allocator, 0, null);
-    defer server.deinit();
-    try server.start();
-    const endpoint = try server.url(allocator, "");
-
-    var registry = try app.buildRegistry(allocator);
-    defer registry.deinit(allocator);
-    const tools_json = try buildLocalToolsJson(allocator, &registry);
-    const system_prompt = try expert_persona.buildSystemPrompt(allocator);
-    var session = try agent.AgentSession.initLocal(
-        allocator,
-        system_prompt,
-        tools_json,
-        endpoint,
-    );
-    defer session.deinit(allocator);
-
-    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
-    defer restoreCwd(saved_cwd);
-    try std.Io.Threaded.chdir(tmp.abs_path);
-
-    const result = try loop.runTurnWith(
-        allocator,
-        session.modelClient(),
-        &registry,
-        &session.transcript,
-        entry.canonical_prompt,
-        .{
-            .workspace_root = tmp.abs_path,
-            .max_attempts = 1,
-            .approval_fn = loop.ApprovalFn.fromFn(loop.autoApprove),
-            .replay_mode = false,
-            .turn_timeout_ms = 0,
-        },
-    );
-    try server.stop();
-
-    try testing.expectEqual(entry.kind, result.workflow_kind);
-    if (transcriptContains(&session.transcript, "[standin-miss]")) {
-        for (session.transcript.entries.items) |transcript_entry| {
-            switch (transcript_entry) {
-                .model_text => |value| std.debug.print("[standin-debug] model {s}\n", .{value}),
-                .tool_result => |value| std.debug.print("[standin-debug] tool {s}: {s}\n", .{ value.tool_name, value.llm_text }),
-                else => {},
-            }
-        }
-        return error.StandinRangeMiss;
-    }
-
-    const handler_path = try tmp.childPath(allocator, "handler.ts");
-    const handler = try zts.file_io.readFile(allocator, handler_path, 1024 * 1024);
-    switch (entry.action) {
-        .answer => {
-            try testing.expect(!result.applied_change_set);
-            try testing.expectEqualStrings(original_handler, handler);
-            try testing.expect(transcriptContains(&session.transcript, "deterministic playbook server"));
-            try testing.expect(transcriptTextBytes(&session.transcript) >= 120);
-        },
-        .change_set => {
-            try testing.expect(result.applied_change_set);
-            if (std.mem.eql(u8, entry.id, "fix")) {
-                try testing.expect(!result.rawFirstDraftVetoPass());
-            } else {
-                try testing.expect(result.rawFirstDraftVetoPass());
-            }
-            try testing.expect(result.firstAttemptGreen());
-            if (std.mem.eql(u8, entry.id, "add-route")) {
-                try testing.expect(std.mem.find(u8, handler, "\"GET /health\": handleGetHealth") != null);
-            } else if (std.mem.eql(u8, entry.id, "add-env")) {
-                try testing.expect(std.mem.find(u8, handler, "from \"zttp:env\"") != null);
-                try testing.expect(std.mem.find(u8, handler, "env(\"APP_NAME\")") != null);
-            } else if (std.mem.eql(u8, entry.id, "fix")) {
-                try testing.expect(std.mem.find(u8, handler, "if (!result.ok)") != null);
-                try testing.expect(std.mem.find(u8, handler, "result.error") != null);
-            } else if (std.mem.eql(u8, entry.id, "fill-hole")) {
-                const seed = hole_seeds.findById("single-hole") orelse return error.MissingHoleSeed;
-                try testing.expect(std.mem.find(u8, handler, seed.expressions[0]) != null);
-                try testing.expectEqual(@as(usize, 0), hole_seeds.countHoles(handler));
-            } else {
-                return error.UncheckedRangeEntry;
-            }
-        },
-        .blocked => {
-            try testing.expect(!result.applied_change_set);
-            try testing.expectEqualStrings(original_handler, handler);
-            try testing.expect(transcriptContains(&session.transcript, "source-only"));
-            const tests_path = try tmp.childPath(allocator, "handler.test.jsonl");
-            const tests = try zts.file_io.readFile(allocator, tests_path, 1024 * 1024);
-            try testing.expectEqualStrings(original_tests, tests);
-        },
-    }
-}
-
-fn transcriptTextBytes(transcript: *const transcript_mod.Transcript) usize {
-    var count: usize = 0;
-    for (transcript.entries.items) |entry| {
-        switch (entry) {
-            .model_text => |value| count += value.len,
-            .diagnostic_box => |value| count += value.llm_text.len,
-            else => {},
-        }
-    }
-    return count;
-}
-
-fn buildLocalToolsJson(
-    allocator: std.mem.Allocator,
-    registry: *const @import("registry/registry.zig").Registry,
-) ![]u8 {
-    var buf = TextBuffer.init(allocator);
-    defer buf.deinit();
-    try local_client.writeToolsArray(buf.writer(), registry);
-    return try buf.toOwnedSlice();
-}
-
-fn transcriptContains(transcript: *const transcript_mod.Transcript, needle: []const u8) bool {
-    for (transcript.entries.items) |entry| {
-        const text: ?[]const u8 = switch (entry) {
-            .model_text => |value| value,
-            .diagnostic_box => |value| value.llm_text,
-            else => null,
-        };
-        if (text) |value| {
-            if (std.mem.find(u8, value, needle) != null) return true;
-        }
-    }
-    return false;
 }
 
 fn transcriptToolResultCount(

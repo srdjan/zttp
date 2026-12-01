@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F2` active)
+Current wave: Foundation reset (`FR-F3` next)
 
 ## Status
 
@@ -29,8 +29,10 @@ Current wave: Foundation reset (`FR-F2` active)
 - `F4a` is done at `ecd61419`.
 - `F4b` is done at `f7402434`.
 - `F4c` is done at `3a7795a6`.
-- `F4d` is done. Its commit hash is recorded when `FR-F2` is committed.
-- `FR-F2` is active.
+- `F4d` is done at `7b9480e9`.
+- `FR-F2` is done. Its commit hash is recorded when the next unit is committed.
+- `FR-F3` is next. It is a design unit, so it needs a written design, a Fable and Codex astra
+  review, and an owner report before dispatch.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -75,7 +77,7 @@ Current wave: Foundation reset (`FR-F2` active)
 | 3 | FR-S1 | Done: S1 remove the AOT fast path | 80 calls | no | FR-T1a | `packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/zts/src/contract_types.zig`, `packages/runtime/src/self_extract.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
 | 2 | FR-S5 | Done: S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
 | 0 | FR-F4 | Done: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
-| 0 | FR-F2 | Active [sonnet]: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
+| 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | F3 one evidence record | design | yes | FR-F2 | `tooling/evidence_publish.zig`, `tooling/evidence_marker.zig`, `tooling/coverage_union.zig`, `tooling/release_provenance.zig`, `tooling/release_check.zig`, `docs/coverage.json`, `docs/convergence.json` |
 | 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | no | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 2 | FR-T4 | T4 frontend tests assert verdicts | 80 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `tests/corpus/` |

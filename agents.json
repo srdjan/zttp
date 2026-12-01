@@ -493,16 +493,6 @@
       "requiredWhen": "after branch metric changes"
     },
     {
-      "task": "zttp-standin",
-      "route": "manual",
-      "reason": "interactive-server",
-      "intent": "run",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "runs the deterministic local playbook server",
-      "requiredWhen": "when an offline expert server is needed"
-    },
-    {
       "task": "test-kernel-safety",
       "route": "aggregate",
       "intent": "verify",

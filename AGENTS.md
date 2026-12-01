@@ -191,7 +191,7 @@ The native port and its limits are described in `docs/internals/agent-spine.md`.
 | --- | --- |
 | [`build/`](build/AGENTS.md) | This area owns the root Zig build graph, package wiring, named tasks, and aggregate task reach. |
 | [`packages/modules/`](packages/modules/AGENTS.md) | This area owns native implementations and binding metadata for each `zttp:` virtual module. |
-| [`packages/pi/`](packages/pi/AGENTS.md) | This area owns the expert loop, provider adapters, deterministic stand-in, veto, transcripts, and change receipts. |
+| [`packages/pi/`](packages/pi/AGENTS.md) | This area owns the expert loop, provider adapters, stand-in seeds with their scripted model client, veto, transcripts, and change receipts. |
 | [`packages/proof-checker/`](packages/proof-checker/AGENTS.md) | This area owns the consumer acceptance kernel. |
 | [`packages/runtime/`](packages/runtime/AGENTS.md) | This area owns the CLI, server, request isolation, artifact activation, and the bridge to the analyzer. |
 | [`packages/zts/`](packages/zts/AGENTS.md) | This area owns parsing, analysis, bytecode, proof facts, and the interpreter for the restricted TypeScript profile. |

@@ -102,6 +102,13 @@ For releases prior to v0.16 see git tags and
 
 ### Removed
 
+- **`zig build zttp-standin` and the stand-in playbook server (`packages/pi/src/standin/`):**
+  The step, the `zttp-standin` executable, the playbook server, its request
+  parser, its range, and its prompt and source grammars are gone. The stand-in
+  seed tests now drive the real loop and veto with a scripted model client.
+  `zig build test-standin` stays and keeps its `[standin-gate]` and
+  `[seed-coverage]` output.
+
 - **`proofs export` and `proofs badge` (`packages/runtime/src/proofs_cli.zig`):**
   `zttp proofs export` (markdown, HTML, and SVG renderers) and `zttp proofs
   badge` are gone. Both now exit with the unknown-subcommand error. `proofs

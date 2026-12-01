@@ -72,10 +72,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&tools.run_coverage_union_tests.step);
     test_step.dependOn(tools.production_branch_metric_test_step);
     test_step.dependOn(golden.generic_intersection_cli_step);
-    // `zttp-standin` is deliberately not installed, so nothing else forces it
-    // to compile and a break in that path would surface only when somebody ran
-    // the step by hand. Compile it here, without installing it.
-    test_step.dependOn(&tools.standin_exe.step);
     // The docs drift and link gates run here, and only here: neither Run step is
     // cached, so `zig build test` always executes both scripts.
     // scripts/verify.sh deliberately does not invoke test-docs-drift or

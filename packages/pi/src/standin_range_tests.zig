@@ -1,392 +1,9 @@
 //! Data gates for the deterministic stand-in range.
 
 const std = @import("std");
-const expert_eval = @import("expert_eval.zig");
 const expert_workflow = @import("expert_workflow.zig");
-const prompt_catalog = @import("prompts/catalog.zig");
-const local_client = @import("providers/local/client.zig");
-const turn = @import("turn.zig");
-const playbook = @import("standin/playbook.zig");
-const range = @import("standin/range.zig");
-const standin_range_doc = @import("standin_range_doc");
 
 const testing = std.testing;
-
-test "stand-in gate: prompt catalog and playbooks map both ways" {
-    try testing.expectEqual(prompt_catalog.catalog.len, range.entries.len);
-
-    for (prompt_catalog.catalog) |template| {
-        var matches: usize = 0;
-        for (range.entries) |entry| {
-            if (std.mem.eql(u8, entry.id, template.name)) matches += 1;
-        }
-        try testing.expectEqual(@as(usize, 1), matches);
-    }
-
-    for (range.entries) |entry| {
-        try testing.expect(playbook.hasPlaybook(entry.kind));
-    }
-    for (playbook.kinds) |kind| {
-        var matches: usize = 0;
-        for (range.entries) |entry| {
-            if (entry.kind == kind) matches += 1;
-        }
-        try testing.expect(matches > 0);
-    }
-
-    const explain = range.findById("explain") orelse return error.MissingRangeEntry;
-    const review = range.findById("review") orelse return error.MissingRangeEntry;
-    try testing.expectEqual(expert_workflow.TaskKind.review_explain, explain.kind);
-    try testing.expectEqual(explain.kind, review.kind);
-
-    // Derived, not a hand-bumped literal. A literal here means "somebody edited
-    // a number" after a few rounds of growth; against the covered set it means
-    // the playbook and the coverage decision agree.
-    try testing.expectEqual(range.covered_kinds.len, playbook.kinds.len);
-    for (range.covered_kinds) |kind| {
-        try testing.expect(playbook.hasPlaybook(kind));
-    }
-}
-
-test "stand-in gate: advertised diagnostic codes exist in the live registry" {
-    for (range.entries) |entry| {
-        try expectLiveDiagnosticCodes(entry.canonical_prompt);
-        for (entry.paraphrases) |paraphrase| try expectLiveDiagnosticCodes(paraphrase);
-    }
-    for (expert_eval.cases) |case| try expectLiveDiagnosticCodes(case.prompt);
-}
-
-fn expectLiveDiagnosticCodes(text: []const u8) !void {
-    var index: usize = 0;
-    while (index + 3 < text.len) {
-        const is_code = std.mem.startsWith(u8, text[index..], "ZTS") or
-            std.mem.startsWith(u8, text[index..], "POL");
-        if (!is_code) {
-            index += 1;
-            continue;
-        }
-
-        var end = index + 3;
-        while (end < text.len and std.ascii.isDigit(text[end])) : (end += 1) {}
-        if (end == index + 3) {
-            index += 3;
-            continue;
-        }
-        const code = text[index..end];
-        if (zts.PolicyCatalog.findByCode(code) == null) {
-            std.debug.print("[standin-gate] advertised diagnostic code is not live: {s}\n", .{code});
-            return error.UnknownAdvertisedDiagnostic;
-        }
-        index = end;
-    }
-}
-
-// The range's edge is what the false-fire gates measure, and every one of them
-// asserts an absence. Covering a reserved kind deletes the negative that stands
-// on it; covering all of them leaves the gates iterating nothing and reporting a
-// pass. This is the gate on the decision itself, so growth stays a choice rather
-// than a side effect of adding an entry.
-test "stand-in gate: every reserved kind stays outside the playbook and the range" {
-    // Floor first: an empty reserved set makes every loop below vacuous, and it
-    // is the state the range reaches by covering one kind at a time.
-    // The closed enum retains five reserved kinds after workflow removal.
-    try testing.expect(range.reserved_kinds.len >= 5);
-
-    for (range.reserved_kinds) |kind| {
-        try testing.expectEqual(range.Coverage.reserved, range.coverageOf(kind));
-        try testing.expect(!range.hasKind(kind));
-        try testing.expect(!playbook.hasPlaybook(kind));
-    }
-
-    // Both directions, so a kind cannot fall out of both lists. The exhaustive
-    // switch already forces a decision per member; this proves the two derived
-    // slices partition what it decided.
-    const all = std.enums.values(expert_workflow.TaskKind);
-    try testing.expectEqual(all.len, range.covered_kinds.len + range.reserved_kinds.len);
-    for (all) |kind| {
-        const expected: range.Coverage = if (playbook.hasPlaybook(kind)) .covered else .reserved;
-        try testing.expectEqual(expected, range.coverageOf(kind));
-    }
-
-    std.debug.print(
-        "[standin-gate] coverage decision {d} covered, {d} reserved of {d} kinds\n",
-        .{ range.covered_kinds.len, range.reserved_kinds.len, all.len },
-    );
-}
-
-test "stand-in gate: every negative and out-of-range kind is reserved, and every reserved kind keeps a probe" {
-    try testing.expect(range.negative_corpus.len >= 4);
-    try testing.expect(prompt_grammar.out_of_range.len >= 4);
-
-    for (range.negative_corpus) |negative| {
-        try testing.expectEqual(range.Coverage.reserved, range.coverageOf(negative.expected_kind));
-    }
-    for (prompt_grammar.out_of_range) |grammar| {
-        try testing.expectEqual(range.Coverage.reserved, range.coverageOf(grammar.kind));
-    }
-
-    // The other direction, and the one that stops the negative side from
-    // thinning as the range grows: a reserved kind with nothing probing it is
-    // reserved in name only. `unknown` is exempt because it is the classifier's
-    // fallback rather than a shape somebody asks for.
-    var probed: usize = 0;
-    for (range.reserved_kinds) |kind| {
-        if (kind == .unknown) continue;
-        var claims: usize = 0;
-        for (prompt_grammar.out_of_range) |grammar| {
-            if (grammar.kind == kind) claims += 1;
-        }
-        if (claims == 0) {
-            std.debug.print(
-                "[standin-gate] reserved kind {s} has no out-of-range grammar probing it\n",
-                .{@tagName(kind)},
-            );
-            return error.ReservedKindUnprobed;
-        }
-        probed += 1;
-    }
-    try testing.expect(probed >= 4);
-    std.debug.print("[standin-gate] reserved probes {d}/{d} kinds\n", .{ probed, probed });
-}
-
-test "stand-in gate: range identity and generated document are current" {
-    const computed = range.contentHash();
-    try testing.expectEqualStrings(range.content_hash, &computed);
-    try testing.expectEqual(@as(usize, 64), range.content_hash.len);
-
-    const rendered = try range.renderDocument(testing.allocator);
-    defer testing.allocator.free(rendered);
-    try testing.expectEqualStrings(
-        standin_range_doc.contents,
-        rendered,
-    );
-}
-
-test "stand-in gate: every range paraphrase routes to its declared kind" {
-    var total: usize = 0;
-    var correct: usize = 0;
-    var misses: usize = 0;
-    var misfires: usize = 0;
-
-    for (range.entries) |entry| {
-        try testing.expectEqual(entry.kind, expert_workflow.classify(entry.canonical_prompt).kind);
-        const canonical_entry = range.findByPrompt(entry.canonical_prompt) orelse return error.MissingCanonicalPrompt;
-        try testing.expectEqualStrings(entry.id, canonical_entry.id);
-        try testing.expect(entry.paraphrases.len > 0);
-        for (entry.paraphrases) |paraphrase| {
-            total += 1;
-            const routed_entry = range.findByPrompt(paraphrase) orelse return error.MissingParaphrase;
-            try testing.expectEqualStrings(entry.id, routed_entry.id);
-            const actual = expert_workflow.classify(paraphrase).kind;
-            if (actual == entry.kind) {
-                correct += 1;
-            } else if (range.hasKind(actual)) {
-                misfires += 1;
-                std.debug.print(
-                    "[standin-gate] paraphrase misfire entry={s} expected={s} actual={s} prompt=\"{s}\"\n",
-                    .{ entry.id, @tagName(entry.kind), @tagName(actual), paraphrase },
-                );
-            } else {
-                misses += 1;
-                std.debug.print(
-                    "[standin-gate] paraphrase miss entry={s} expected={s} actual={s} prompt=\"{s}\"\n",
-                    .{ entry.id, @tagName(entry.kind), @tagName(actual), paraphrase },
-                );
-            }
-        }
-    }
-
-    std.debug.print(
-        "[standin-gate] paraphrase-routing {d}/{d} correct; misses={d}; misfires={d}\n",
-        .{ correct, total, misses, misfires },
-    );
-    try testing.expectEqual(total, correct);
-    try testing.expectEqual(@as(usize, 0), misses);
-    try testing.expectEqual(@as(usize, 0), misfires);
-}
-
-test "stand-in gate: shared review kind keeps each entry behavior" {
-    for (range.entries) |entry| {
-        if (entry.kind != .review_explain) continue;
-        const expected_tool = if (std.mem.eql(u8, entry.id, "review"))
-            "workspace_read_file"
-        else
-            "zts_expert_query";
-        for (entry.paraphrases) |paraphrase| {
-            var arena = std.heap.ArenaAllocator.init(testing.allocator);
-            defer arena.deinit();
-            const allocator = arena.allocator();
-            const body = try playbook.renderResponse(allocator, .{
-                .ask = paraphrase,
-                .step_index = 0,
-                .source = "",
-            });
-            const outcome = try local_client.decodeResponse(allocator, "", body);
-            try expectSingleToolCall(outcome.reply.response, expected_tool);
-        }
-    }
-}
-
-test "stand-in gate: negative corpus stays outside the declared range" {
-    // A zero-length corpus makes every false-fire loop below iterate nothing
-    // and report 0/0, which reads exactly like a clean run. Assert the corpus
-    // has content before trusting any count taken over it.
-    try testing.expect(range.negative_corpus.len >= 4);
-    for (range.negative_corpus) |negative| {
-        const eval_case = findEvalCase(negative.id) orelse return error.MissingNegativeEvalCase;
-        try testing.expectEqualStrings(eval_case.prompt, negative.prompt);
-        try testing.expectEqual(eval_case.expected_kind, negative.expected_kind);
-        try testing.expectEqual(negative.expected_kind, expert_workflow.classify(negative.prompt).kind);
-        try testing.expect(!range.hasKind(negative.expected_kind));
-    }
-}
-
-test "stand-in gate: negative corpus dispatches to misses without edit instructions" {
-    try testing.expect(range.negative_corpus.len >= 4);
-    var false_fires: usize = 0;
-    for (range.negative_corpus) |negative| {
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-        const body = try playbook.renderResponse(allocator, .{
-            .ask = negative.prompt,
-            .step_index = 0,
-            .source = "function handler(req: Request): Response { return Response.json({ ok: true }); }\n",
-        });
-        const outcome = try local_client.decodeResponse(allocator, "", body);
-        switch (outcome.reply.response) {
-            .final_text => |reply| {
-                if (std.mem.find(u8, reply, "[standin-miss]") == null) false_fires += 1;
-            },
-            else => false_fires += 1,
-        }
-    }
-
-    std.debug.print(
-        "[standin-gate] non-socket false-fire {d}/{d}; required=0\n",
-        .{ false_fires, range.negative_corpus.len },
-    );
-    try testing.expectEqual(@as(usize, 0), false_fires);
-}
-
-test "stand-in gate: playbooks call facts first and apply at most one edit last" {
-    const SequenceCase = struct {
-        entry_id: []const u8,
-        tools: []const []const u8,
-        /// Last tool output visible at each step. Empty for playbooks that only
-        /// count round-trips; the hole arm consumes both publisher and fill
-        /// results.
-        outputs: []const ?[]const u8 = &.{},
-    };
-    const cases = [_]SequenceCase{
-        .{ .entry_id = "explain", .tools = &.{"zts_expert_query"} },
-        .{ .entry_id = "review", .tools = &.{"workspace_read_file"} },
-        .{ .entry_id = "add-route", .tools = &.{ "workspace_read_file", "zts_expert_verify_paths", "zts_expert_query", "propose_change_set" } },
-        .{ .entry_id = "add-env", .tools = &.{ "zts_expert_query", "workspace_read_file", "propose_change_set" } },
-        .{ .entry_id = "write-test", .tools = &.{ "workspace_read_file", "zts_expert_verify_paths", "workspace_read_file" } },
-        .{ .entry_id = "fix", .tools = &.{ "zts_expert_verify_paths", "pi_repair_plan", "workspace_read_file", "propose_change_set" } },
-        .{
-            .entry_id = "fill-hole",
-            .tools = &.{ "workspace_read_file", "zts_expert_query", "zts_expert_fill_hole", "propose_change_set" },
-            .outputs = &.{
-                null,
-                null,
-                "{\"path\":\"handler.ts\",\"holes\":[{\"function\":\"handler\",\"line\":3,\"column\":10}]}",
-                "{\"ok\":true,\"applied\":false,\"path\":\"handler.ts\",\"line\":3,\"column\":10,\"expression\":\"Response.json({ total: total })\",\"proposed_content\":\"function handler(req: Request): Proof<Response, \\\"deterministic\\\"> {\\n  const total = 1;\\n  return Response.json({ total: total });\\n}\\n\"}",
-            },
-        },
-    };
-
-    // This is the only gate that checks tool ordering and the at-most-one-edit
-    // rule, and it drives a hand-written row list. Without this the seventh
-    // range entry would simply have no row and escape the check entirely,
-    // while the gate still reported success.
-    try testing.expectEqual(range.entries.len, cases.len);
-
-    for (cases) |case| {
-        const entry = range.findById(case.entry_id) orelse return error.MissingRangeEntry;
-        var propose_change_sets: usize = 0;
-        for (case.tools, 0..) |expected_tool, step_index| {
-            var arena = std.heap.ArenaAllocator.init(testing.allocator);
-            defer arena.deinit();
-            const allocator = arena.allocator();
-            const body = try playbook.renderResponse(allocator, .{
-                .ask = entry.canonical_prompt,
-                .step_index = step_index,
-                .source = sequenceSource(entry.id),
-                .last_output = if (step_index < case.outputs.len) case.outputs[step_index] else null,
-            });
-            const outcome = try local_client.decodeResponse(allocator, "", body);
-            try expectSingleToolCall(outcome.reply.response, expected_tool);
-            if (std.mem.eql(u8, expected_tool, "propose_change_set")) {
-                propose_change_sets += 1;
-                try testing.expectEqual(case.tools.len - 1, step_index);
-            }
-        }
-
-        switch (entry.action) {
-            .answer => try testing.expectEqual(@as(usize, 0), propose_change_sets),
-            .change_set => try testing.expectEqual(@as(usize, 1), propose_change_sets),
-            .blocked => try testing.expectEqual(@as(usize, 0), propose_change_sets),
-        }
-
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-        const body = try playbook.renderResponse(allocator, .{
-            .ask = entry.canonical_prompt,
-            .step_index = case.tools.len,
-            .source = sequenceSource(entry.id),
-        });
-        const outcome = try local_client.decodeResponse(allocator, "", body);
-        switch (outcome.reply.response) {
-            .final_text => |text| switch (entry.action) {
-                .answer => try testing.expect(text.len >= 120),
-                .change_set => {
-                    // The seeded fix arm reaches its repair step here, and no draft was
-                    // rejected, so it says there is nothing to repair. Every other arm
-                    // is past its last step.
-                    const expected = if (std.mem.eql(u8, entry.id, "fix"))
-                        "there is nothing to repair."
-                    else
-                        "No further step is available.";
-                    try testing.expect(std.mem.endsWith(u8, text, expected));
-                },
-                .blocked => try testing.expect(std.mem.find(u8, text, "source-only") != null),
-            },
-            else => return error.ExpectedFinalText,
-        }
-    }
-}
-
-fn findEvalCase(name: []const u8) ?*const expert_eval.EvalCase {
-    for (&expert_eval.cases) |*case| {
-        if (std.mem.eql(u8, case.name, name)) return case;
-    }
-    return null;
-}
-
-fn sequenceSource(entry_id: []const u8) []const u8 {
-    if (std.mem.eql(u8, entry_id, "fill-hole")) {
-        const seed = hole_seeds.findById("single-hole") orelse unreachable;
-        return seed.source;
-    }
-    if (std.mem.eql(u8, entry_id, "add-env")) {
-        return "function handler(req: Request): Response { return Response.json({ ok: true }); }\n";
-    }
-    if (std.mem.eql(u8, entry_id, "fix")) {
-        return (defect_seeds.findById("unchecked-result") orelse unreachable).seed_source;
-    }
-    if (std.mem.eql(u8, entry_id, "explain") or std.mem.eql(u8, entry_id, "review")) {
-        return "function handler(req: Request): Response { return Response.json({ ok: true }); }\n";
-    }
-    return
-    \\{"type":"test","name":"GET / returns 200"}
-    \\{"type":"request","method":"GET","url":"/","headers":{},"body":null}
-    \\{"type":"expect","status":200,"bodyContains":"ok"}
-    \\
-    ;
-}
 
 // The stand-in test roots are compiled with the test filter pinned to
 // "stand-in" (build.zig), so a test whose name omits that token is silently
@@ -395,8 +12,8 @@ fn sequenceSource(entry_id: []const u8) []const u8 {
 test "stand-in gate: every test in the stand-in roots is reachable through the pinned filter" {
     // Every module compiled into the root, not only the two roots themselves.
     // The filter is applied to the whole test binary, so a test in
-    // `standin/playbook.zig` named without the needle is skipped just as
-    // silently - and those modules carry a third of the tests here.
+    // `standin/defect_seeds.zig` named without the needle is skipped just as
+    // silently.
     //
     // The residual gap is a new file: a module added under `standin/` and not
     // listed escapes this, and comptime cannot read a directory to close it.
@@ -405,16 +22,8 @@ test "stand-in gate: every test in the stand-in roots is reachable through the p
     const sources = [_]struct { name: []const u8, text: []const u8 }{
         .{ .name = "standin_tests.zig", .text = @embedFile("standin_tests.zig") },
         .{ .name = "standin_range_tests.zig", .text = @embedFile("standin_range_tests.zig") },
-        .{ .name = "standin/playbook.zig", .text = @embedFile("standin/playbook.zig") },
-        .{ .name = "standin/request.zig", .text = @embedFile("standin/request.zig") },
-        .{ .name = "standin/server.zig", .text = @embedFile("standin/server.zig") },
-        .{ .name = "standin/range.zig", .text = @embedFile("standin/range.zig") },
-        .{ .name = "standin/prompt_grammar.zig", .text = @embedFile("standin/prompt_grammar.zig") },
         .{ .name = "standin/defect_seeds.zig", .text = @embedFile("standin/defect_seeds.zig") },
         .{ .name = "standin/hole_seeds.zig", .text = @embedFile("standin/hole_seeds.zig") },
-        .{ .name = "standin/source_grammar.zig", .text = @embedFile("standin/source_grammar.zig") },
-        .{ .name = "standin_main.zig", .text = @embedFile("standin_main.zig") },
-        .{ .name = "standin/main.zig", .text = @embedFile("standin/main.zig") },
     };
 
     var checked: usize = 0;
@@ -437,76 +46,10 @@ test "stand-in gate: every test in the stand-in roots is reachable through the p
 
     // Guards the guard: an @embedFile that silently resolved to nothing would
     // otherwise make this pass while checking no declarations at all.
-    try testing.expect(checked >= 30);
+    try testing.expect(checked >= 9);
     std.debug.print(
         "[standin-gate] filter reachability {d}/{d} test names over {d} sources\n",
         .{ checked, checked, sources.len },
-    );
-}
-
-const loop = @import("loop.zig");
-const model_request = @import("providers/model_request.zig");
-const standin_request = @import("standin/request.zig");
-
-// The stand-in reconstructs turn state from the request body, and every mid-turn
-// message the loop authors reaches the wire as a user-role item. So the only
-// thing telling a continuation from a new ask is its opening text, and the
-// stand-in cannot import `loop.zig` to read it - that would drag the whole agent
-// into the stand-in executable. It keeps copies, and this holds them to the
-// authors in both directions.
-//
-// One direction alone is not enough. Equal contents with a missing row passes a
-// subset check, and a row the loop no longer writes passes a superset check
-// while the stand-in skips a message that never arrives.
-test "stand-in gate: continuation prefixes match the messages the loop authors" {
-    const authored = [_][]const u8{
-        expert_workflow.workflow_note_prefix,
-        loop.veto_retry_prefix,
-        loop.compiler_repair_prefix,
-    };
-
-    // Floor first: an emptied table would make both loops below iterate nothing
-    // and report agreement between two empty sets, which is the state that
-    // reintroduces the turn reset.
-    try testing.expect(standin_request.continuation_prefixes.len >= 3);
-    try testing.expectEqual(authored.len, standin_request.continuation_prefixes.len);
-
-    for (authored) |prefix| {
-        var claims: usize = 0;
-        for (standin_request.continuation_prefixes) |copy| {
-            if (std.mem.eql(u8, copy, prefix)) claims += 1;
-        }
-        if (claims != 1) {
-            std.debug.print(
-                "[standin-gate] the loop authors \"{s}\" and the stand-in skips it {d} times\n",
-                .{ prefix, claims },
-            );
-            return error.ContinuationPrefixDrifted;
-        }
-    }
-
-    for (standin_request.continuation_prefixes) |copy| {
-        var claims: usize = 0;
-        for (authored) |prefix| {
-            if (std.mem.eql(u8, copy, prefix)) claims += 1;
-        }
-        if (claims != 1) {
-            std.debug.print(
-                "[standin-gate] the stand-in skips \"{s}\", which nothing authors\n",
-                .{copy},
-            );
-            return error.ContinuationPrefixDrifted;
-        }
-    }
-
-    try testing.expectEqualStrings(loop.veto_reject_preamble, standin_request.veto_reject_preamble);
-    try testing.expectEqualStrings(
-        model_request.compaction_summary_marker,
-        standin_request.compaction_summary_marker,
-    );
-    std.debug.print(
-        "[standin-gate] continuation prefixes {d}/{d} agree with their authors\n",
-        .{ authored.len, authored.len },
     );
 }
 
@@ -601,7 +144,7 @@ test "stand-in gate: defect seeds are well formed and select by their own code" 
 
     var in_registry: usize = 0;
     for (defect_seeds.seeds) |seed| {
-        // Each ask must reach the fix playbook, or the arm never starts.
+        // Each ask must classify as a violation fix, or the arm never starts.
         try testing.expectEqual(
             expert_workflow.TaskKind.violation_fix,
             expert_workflow.classify(seed.ask).kind,
@@ -800,7 +343,7 @@ const pinned_first_proof_codes = [_]struct { seed: []const u8, code: []const u8 
     .{ .seed = "helper-breaks-property", .code = "ZTS500" },
 };
 
-fn pinnedFirstProofCode(seed_id: []const u8) ?[]const u8 {
+pub fn pinnedFirstProofCode(seed_id: []const u8) ?[]const u8 {
     for (pinned_first_proof_codes) |pin| {
         if (std.mem.eql(u8, pin.seed, seed_id)) return pin.code;
     }
@@ -809,6 +352,7 @@ fn pinnedFirstProofCode(seed_id: []const u8) ?[]const u8 {
 
 test "stand-in gate: every defect seed reproduces its declared veto class through the production proof" {
     var pinned_first_seen: usize = 0;
+    var checked_seeds: usize = 0;
     for (defect_seeds.seeds) |seed| {
         // Every verdict below comes from `aggregate_proof.prove`, the oracle the
         // loop uses, through `prove_probe`. A seed that carries project context
@@ -945,6 +489,7 @@ test "stand-in gate: every defect seed reproduces its declared veto class throug
             }
         }
 
+        checked_seeds += 1;
         switch (seed.class) {
             // Salvage is a positive claim, so it needs positive evidence rather
             // than the absence of a rejection: normalization must have produced
@@ -1013,6 +558,12 @@ test "stand-in gate: every defect seed reproduces its declared veto class throug
 
     // A pin that no seed reaches is stale and hides nothing; fail on it.
     try testing.expectEqual(pinned_first_proof_codes.len, pinned_first_seen);
+
+    // Floor: the loop counts a seed after its baseline, drafts, and proof checks.
+    // The count must equal the table and the 60 seeds that exist today, so a
+    // seed dropped from the table or skipped inside the loop fails here.
+    try testing.expectEqual(defect_seeds.seeds.len, checked_seeds);
+    try testing.expect(checked_seeds >= 60);
 
     std.debug.print(
         "[standin-gate] veto classes {d}/{d} seeds reproduce their declaration\n",
@@ -1235,322 +786,4 @@ fn parseUnseededAllow(allocator: std.mem.Allocator) !UnseededAllow {
     }
 
     return .{ .rows = rows };
-}
-
-const source_grammar = @import("standin/source_grammar.zig");
-
-// The synthesizers branch on facts they read off the source, and every branch has
-// been exercised by four hand-written fixtures. A synthesizer only ever seen
-// against the shapes somebody thought to write down is the blind spot the
-// file-destroying edit came from, and this crosses the branch conditions instead.
-//
-// The oracle is the real veto against the variant as baseline, which is how the
-// loop judges an edit: differential, so a variant that is itself dirty does not
-// make its synthesis look broken.
-test "stand-in gate: every generated route source keeps the synthesized draft veto-clean" {
-    try testing.expect(source_grammar.route_variants.len >= 16);
-
-    const spec: playbook.RouteSpec = .{
-        .file = "handler.ts",
-        .method = "GET",
-        .path = "/health",
-    };
-
-    var checked: usize = 0;
-    // Both polarities of every predicate, counted rather than assumed: a
-    // generator that collapsed to one value would still satisfy the floor above.
-    var router_true: usize = 0;
-    var routes_true: usize = 0;
-    var spec_true: usize = 0;
-    var alias_true: usize = 0;
-
-    for (source_grammar.route_variants) |variant| {
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-
-        const source = try source_grammar.renderRouteSource(allocator, variant);
-        const proposed = try playbook.synthesizeRoute(allocator, source, spec, "handleGetHealth");
-
-        var result = try prove_probe.observe(allocator, .{
-            .baseline = source,
-            .candidate = proposed,
-        });
-        defer result.deinit(allocator);
-
-        if (!result.accepted) {
-            std.debug.print(
-                "[standin-gate] route variant router={} routes={} spec={} alias={} is rejected with {s}:\n{s}\n",
-                .{ variant.has_router, variant.has_routes, variant.has_spec_import, variant.has_guardrails_alias, result.rejection_code orelse "none", proposed },
-            );
-            return error.SynthesizedRouteFailsVeto;
-        }
-
-        // And it must actually be the route that was asked for, not merely a
-        // file the compiler accepts. A synthesizer that returned the source
-        // unchanged would pass every assertion above.
-        try testing.expect(std.mem.find(u8, proposed, "\"GET /health\": handleGetHealth") != null);
-        try testing.expect(std.mem.find(u8, proposed, "function handleGetHealth") != null);
-
-        if (variant.has_router) router_true += 1;
-        if (variant.has_routes) routes_true += 1;
-        if (variant.has_spec_import) spec_true += 1;
-        if (variant.has_guardrails_alias) alias_true += 1;
-        checked += 1;
-    }
-
-    try testing.expectEqual(source_grammar.route_variants.len, checked);
-    const half = source_grammar.route_variants.len / 2;
-    try testing.expectEqual(half, router_true);
-    try testing.expectEqual(half, routes_true);
-    try testing.expectEqual(half, spec_true);
-    try testing.expectEqual(half, alias_true);
-    std.debug.print("[standin-gate] route variants {d}/{d} synthesize clean\n", .{ checked, checked });
-}
-
-test "stand-in gate: every generated env source gets the answer its shape implies" {
-    try testing.expect(source_grammar.env_variants.len >= 8);
-
-    var edits: usize = 0;
-    var existing: usize = 0;
-    var refused: usize = 0;
-
-    for (source_grammar.env_variants) |variant| {
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-
-        const source = try source_grammar.renderEnvSource(allocator, variant);
-        const transform = try playbook.synthesizeEnvFeature(allocator, source, source_grammar.env_variable);
-
-        // The answer is decided by the shape, so the mapping is asserted rather
-        // than whatever came back being accepted. A source with no handler body
-        // must be refused; one already carrying the read must be reported as
-        // such; only the rest may be edited.
-        if (!variant.has_handler_body) {
-            try testing.expect(transform == .unsupported_handler);
-            refused += 1;
-            continue;
-        }
-        if (variant.has_existing_read) {
-            try testing.expect(transform == .existing_read);
-            existing += 1;
-            continue;
-        }
-
-        const proposed = switch (transform) {
-            .change_set => |bytes| bytes,
-            else => {
-                std.debug.print(
-                    "[standin-gate] env variant import={} read={} body={} was refused, not edited\n",
-                    .{ variant.has_env_import, variant.has_existing_read, variant.has_handler_body },
-                );
-                return error.SynthesizedEnvRefused;
-            },
-        };
-
-        var result = try prove_probe.observe(allocator, .{
-            .baseline = source,
-            .candidate = proposed,
-        });
-        defer result.deinit(allocator);
-        if (!result.accepted) {
-            std.debug.print(
-                "[standin-gate] env variant import={} is rejected with {s}:\n{s}\n",
-                .{ variant.has_env_import, result.rejection_code orelse "none", proposed },
-            );
-            return error.SynthesizedEnvFailsVeto;
-        }
-
-        // Exactly one import, whether or not the source already had one. A
-        // second `import { env }` is the duplicate this branch exists to avoid.
-        try testing.expectEqual(@as(usize, 1), countOccurrences(proposed, "import { env } from \"zttp:env\";"));
-        try testing.expect(std.mem.find(u8, proposed, "env(\"" ++ source_grammar.env_variable ++ "\")") != null);
-        edits += 1;
-    }
-
-    // Each arm reached, so a generator collapsing onto one shape is visible.
-    try testing.expect(edits >= 2);
-    try testing.expect(existing >= 2);
-    try testing.expect(refused >= 4);
-    std.debug.print(
-        "[standin-gate] env variants {d} edited, {d} already read, {d} refused\n",
-        .{ edits, existing, refused },
-    );
-}
-
-fn countOccurrences(haystack: []const u8, needle: []const u8) usize {
-    var n: usize = 0;
-    var i: usize = 0;
-    while (std.mem.findPos(u8, haystack, i, needle)) |pos| : (i = pos + needle.len) {
-        n += 1;
-    }
-    return n;
-}
-
-const prompt_grammar = @import("standin/prompt_grammar.zig");
-
-test "stand-in gate: generated paraphrases route to their own range entry" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    // Floor first: an empty grammar set would make every loop below iterate
-    // zero times and report a clean run over nothing.
-    const total = prompt_grammar.totalIn(&prompt_grammar.in_range);
-    try testing.expect(total >= 200);
-    try testing.expectEqual(range.entries.len, prompt_grammar.in_range.len);
-
-    // Equal lengths plus a findById that resolves is not one-grammar-per-entry:
-    // two grammars sharing an id satisfy both while leaving a range entry with
-    // no generated coverage at all. Assert every entry is claimed exactly once.
-    for (range.entries) |entry| {
-        var claims: usize = 0;
-        for (prompt_grammar.in_range) |g| {
-            if (std.mem.eql(u8, g.id, entry.id)) claims += 1;
-        }
-        try testing.expectEqual(@as(usize, 1), claims);
-    }
-
-    var checked: usize = 0;
-    var misroutes: usize = 0;
-    for (prompt_grammar.in_range) |grammar| {
-        const entry = range.findById(grammar.id) orelse return error.MissingRangeEntry;
-        try testing.expectEqual(entry.kind, grammar.kind);
-        var i: usize = 0;
-        while (i < grammar.count()) : (i += 1) {
-            const prompt = try prompt_grammar.generate(allocator, grammar, i);
-            checked += 1;
-            const hint = expert_workflow.classify(prompt);
-            if (hint.kind != grammar.kind) {
-                misroutes += 1;
-                std.debug.print(
-                    "[standin-gate] misroute: \"{s}\" -> {s}, expected {s}\n",
-                    .{ prompt, @tagName(hint.kind), @tagName(grammar.kind) },
-                );
-            }
-        }
-    }
-
-    // Leads and tails carry no token `classify` searches for, so every
-    // lead-by-tail variant of a core is the same routing decision. Report the
-    // distinct decisions alongside the rendering count so the headline is not
-    // read as breadth the corpus does not have.
-    var decisions: usize = 0;
-    for (prompt_grammar.in_range) |g| decisions += g.cores.len;
-    std.debug.print(
-        "[standin-gate] generated routing {d}/{d} renderings correct over {d} distinct cores; misroutes={d}\n",
-        .{ checked - misroutes, checked, decisions, misroutes },
-    );
-    try testing.expectEqual(total, checked);
-    try testing.expectEqual(@as(usize, 0), misroutes);
-}
-
-test "stand-in gate: generated out-of-range prompts never reach a playbook" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    const total = prompt_grammar.totalIn(&prompt_grammar.out_of_range);
-    try testing.expect(total >= 100);
-
-    var checked: usize = 0;
-    var false_fires: usize = 0;
-    for (prompt_grammar.out_of_range) |grammar| {
-        // The kind must be one the stand-in has no playbook for, or this
-        // grammar is testing the wrong thing.
-        try testing.expect(!playbook.hasPlaybook(grammar.kind));
-        var i: usize = 0;
-        while (i < grammar.count()) : (i += 1) {
-            const prompt = try prompt_grammar.generate(allocator, grammar, i);
-            checked += 1;
-            const hint = expert_workflow.classify(prompt);
-            if (hint.kind != grammar.kind) {
-                std.debug.print(
-                    "[standin-gate] out-of-range prompt drifted: \"{s}\" -> {s}\n",
-                    .{ prompt, @tagName(hint.kind) },
-                );
-                return error.OutOfRangePromptDrifted;
-            }
-            const reply = try playbook.renderResponse(allocator, .{
-                .ask = prompt,
-                .step_index = 0,
-                .source = "function handler(req: Request): Response { return Response.json({ ok: true }); }\n",
-            });
-            if (std.mem.find(u8, reply, "[standin-miss]") == null) false_fires += 1;
-            // The miss marker alone cannot fail here: renderResponse
-            // re-classifies and returns renderMiss for any kind outside the
-            // range table, so the counter above is structurally zero and the
-            // `hasPlaybook` guard is what carries this gate. Assert the reply
-            // is a usable refusal rather than merely a marker, which is the
-            // part that can actually regress.
-            try testing.expect(std.mem.find(u8, reply, "supported range is") != null);
-            try testing.expect(std.mem.find(u8, reply, "propose_change_set") == null);
-        }
-    }
-
-    std.debug.print(
-        "[standin-gate] generated out-of-range {d} prompts, all refused; false-fire {d}\n",
-        .{ checked, false_fires },
-    );
-    try testing.expectEqual(total, checked);
-    try testing.expectEqual(@as(usize, 0), false_fires);
-}
-
-test "stand-in gate: generated prompts stay disjoint from the frozen corpora" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    // A generated prompt that collides with a canonical range prompt or a
-    // pinned negative case would make the routing number partly a measurement
-    // of the corpus it is supposed to be independent of.
-    var checked: usize = 0;
-    for ([_][]const prompt_grammar.Grammar{ &prompt_grammar.in_range, &prompt_grammar.out_of_range }) |set| {
-        for (set) |grammar| {
-            var i: usize = 0;
-            while (i < grammar.count()) : (i += 1) {
-                const prompt = try prompt_grammar.generate(allocator, grammar, i);
-                checked += 1;
-                // Case-insensitive, and paraphrases count too: `classify`
-                // matches with `containsFold`, so a core that differs from a
-                // frozen prompt only in its first letter is the same routing
-                // decision the frozen corpus already makes.
-                for (range.entries) |entry| {
-                    try testing.expect(!eqlFold(prompt, entry.canonical_prompt));
-                    for (entry.paraphrases) |paraphrase| {
-                        try testing.expect(!eqlFold(prompt, paraphrase));
-                    }
-                }
-                for (range.negative_corpus) |negative| {
-                    try testing.expect(!eqlFold(prompt, negative.prompt));
-                }
-            }
-        }
-    }
-    try testing.expect(checked >= 300);
-    std.debug.print("[standin-gate] disjointness {d} generated prompts\n", .{checked});
-}
-
-/// ASCII case-insensitive equality, matching how `classify` compares.
-fn eqlFold(a: []const u8, b: []const u8) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |x, y| {
-        if (std.ascii.toLower(x) != std.ascii.toLower(y)) return false;
-    }
-    return true;
-}
-
-/// The reply must be exactly one call to `expected_tool`. The local decoder
-/// already remaps a well-formed `propose_change_set` call into its first-class
-/// change-set response, so that tool is recognised by the remapped shape.
-fn expectSingleToolCall(response: turn.AssistantReply.Response, expected_tool: []const u8) !void {
-    switch (response) {
-        .tool_calls => |calls| {
-            try testing.expectEqual(@as(usize, 1), calls.len);
-            try testing.expectEqualStrings(expected_tool, calls[0].name);
-        },
-        .change_set => try testing.expectEqualStrings("propose_change_set", expected_tool),
-        else => return error.ExpectedToolCall,
-    }
 }

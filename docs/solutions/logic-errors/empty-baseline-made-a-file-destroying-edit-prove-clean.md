@@ -26,8 +26,6 @@ tags:
   - proof-boundary
   - empty-baseline
 binds:
-  - packages/pi/src/standin/request.zig
-  - packages/pi/src/standin/playbook.zig
   - packages/pi/src/loop.zig
 proves: zig build test-standin
 ---

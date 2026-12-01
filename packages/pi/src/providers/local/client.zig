@@ -1815,6 +1815,49 @@ test "a connection that closes inside the response head is a transport failure" 
     try testing.expectError(ClientError.LocalServerUnavailable, result);
 }
 
+const chat_completion_body =
+    "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null," ++
+    "\"tool_calls\":[{\"id\":\"c0\",\"type\":\"function\",\"function\":{\"name\":\"workspace_read_file\"," ++
+    "\"arguments\":\"{\\\"path\\\":\\\"handler.ts\\\"}\"}}]}}]," ++
+    "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}";
+
+test "a complete chat completion over a loopback socket decodes into a tool call" {
+    const allocator = testing.allocator;
+    var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
+    defer io_backend.deinit();
+    const io = io_backend.io();
+    const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+    // `PartialHeadServer` sends `sent` verbatim, so a whole response is one more value for it.
+    var server: PartialHeadServer = .{
+        .listener = try address.listen(io, .{ .reuse_address = true }),
+        .io = io,
+        .sent = std.fmt.comptimePrint(
+            "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{s}",
+            .{ chat_completion_body.len, chat_completion_body },
+        ),
+    };
+    defer server.listener.deinit(io);
+    const port = server.listener.socket.address.getPort();
+    const thread = try std.Thread.spawn(.{}, PartialHeadServer.run, .{&server});
+    defer thread.join();
+
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const base = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}", .{port});
+    var transcript: transcript_mod.Transcript = .{};
+    defer transcript.deinit(allocator);
+    try transcript.append(allocator, .{ .user_text = "hi" });
+    var client = Client.init(.{ .base_url = base, .model = "m", .system_prompt = "s" });
+    const outcome = try client.sendTurn(arena, &transcript, null);
+
+    try testing.expectEqual(@as(usize, 1), outcome.reply.response.tool_calls.len);
+    try testing.expectEqualStrings("workspace_read_file", outcome.reply.response.tool_calls[0].name);
+    try testing.expectEqualStrings("{\"path\":\"handler.ts\"}", outcome.reply.response.tool_calls[0].args_json);
+    try testing.expectEqualStrings("tool_calls", outcome.stop_reason.?);
+    try testing.expectEqual(@as(u64, 3), outcome.usage.input_tokens);
+}
+
 test "a server that sends no response times out at the request budget" {
     const allocator = testing.allocator;
     var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });

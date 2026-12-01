@@ -17,7 +17,6 @@ pub const Result = struct {
     run_coverage_union_tests: *std.Build.Step.Run,
     run_release_check_tests: *std.Build.Step.Run,
     production_branch_metric_test_step: *std.Build.Step,
-    standin_exe: *std.Build.Step.Compile,
 };
 
 pub fn add(ctx: Context) Result {
@@ -25,7 +24,6 @@ pub fn add(ctx: Context) Result {
     const optimize = ctx.optimize;
     const test_filters = ctx.test_filters;
     const zts_host_mod = ctx.zts_host_mod;
-    const pi_host_dep = ctx.pi_host_dep;
 
     const repo_gate_mod = b.createModule(.{
         .root_source_file = b.path("tooling/repo_gate.zig"),
@@ -282,24 +280,6 @@ pub fn add(ctx: Context) Result {
     evidence_stream_probe.has_side_effects = true;
     native_gate_test_step.dependOn(&evidence_stream_probe.step);
 
-    // Development-only deterministic author. It speaks non-streaming Chat
-    // Completions on loopback and is never part of the install step.
-    const standin_mod = b.createModule(.{
-        .root_source_file = pi_host_dep.path("src/standin_main.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    const standin_exe = b.addExecutable(.{
-        .name = "zttp-standin",
-        .root_module = standin_mod,
-    });
-    const standin_cmd = b.addRunArtifact(standin_exe);
-    standin_cmd.has_side_effects = true;
-    standin_cmd.addPassthruArgs();
-    const standin_step = b.step("zttp-standin", "Run the deterministic playbook server");
-    standin_step.dependOn(&standin_cmd.step);
-
     return .{
         .repo_gate_exe = repo_gate_exe,
         .zts_graph_gate_exe = zts_graph_gate_exe,
@@ -311,6 +291,5 @@ pub fn add(ctx: Context) Result {
         .run_coverage_union_tests = run_coverage_union_tests,
         .run_release_check_tests = run_release_check_tests,
         .production_branch_metric_test_step = production_branch_metric_test_step,
-        .standin_exe = standin_exe,
     };
 }

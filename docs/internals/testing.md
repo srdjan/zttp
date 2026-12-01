@@ -43,6 +43,10 @@ separate.
 test in that root whose name omits the token never runs.
 A gate in `packages/pi/src/standin_range_tests.zig` enforces the naming rule the
 filter depends on. See "Adding A Test Root" for the rule behind it.
+The tests in that root drive each seed through the real loop and veto with a scripted
+`loop.ModelClient` in `packages/pi/src/standin_tests.zig`. No server or socket takes part. The
+success path of the local client over a loopback socket has its own test in
+`packages/pi/src/providers/local/client.zig`.
 
 Typed analyzer tests parse through the production mode, `JsParser.initAdmission(..., .compile)`. A test
 whose expectation depends on a parse mode that no user runs proves nothing about production.
