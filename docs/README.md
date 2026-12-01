@@ -21,11 +21,10 @@ and superseded execution records live in the `pre-rebase` git tag, under
   module list, exports, capabilities, effects, and runtime requirements.
 - [Roadmap](roadmap.md) - supported platforms, current limitations, planned
   runtime work, artifact-assurance ratchets, and the reset status.
-- [Convergence](convergence.md) - the measured first-draft veto-pass rate over
-  the frozen prompt corpus, with the corpus version and policy hash each figure
-  was recorded against.
-- [Coverage](coverage.md) - which of the compiler's advertised rules the corpus
-  actually trips, and what the offline suite does and does not prove.
+- [Evidence record](evidence.json) - the measured first-draft veto-pass numbers
+  and the advertised rules that the frozen prompt corpus trips, with the corpus
+  version they were recorded against. The expert replay compares it at each
+  commit.
 
 ## Reference
 
@@ -66,8 +65,7 @@ and superseded execution records live in the `pre-rebase` git tag, under
   why the zruntime suite is standalone.
 - [Cassette Recording](internals/cassette-recording.md) - when a codegen
   cassette goes stale, how to re-record the corpus against DeepSeek or a local
-  MLX server, and how to republish the convergence and
-  coverage pages.
+  MLX server, and how to rewrite the evidence record.
 - [zts Expert Contract](internals/zts-expert-contract.md) - stable
   structured-tool output used by compiler-in-the-loop workflows.
 - [Agent Protocol v2](internals/agent-protocol-v2.md) - the

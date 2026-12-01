@@ -131,4 +131,4 @@ model stopped finding the containment shape would.
 
 - [empty-label-set-claimed-a-value-was-clean](../security-issues/empty-label-set-claimed-a-value-was-clean.md) - the fail-open this widening closed, and the reason the union exists
 - [normalize-unions-without-dropping-members](./normalize-unions-without-dropping-members.md) - the polarity rule: when something cannot see, it must widen or fail, never narrow to a pass
-- [docs/convergence.md](../../convergence.md) - where the pinned case is published
+- [docs/convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md) - where the pinned case is published

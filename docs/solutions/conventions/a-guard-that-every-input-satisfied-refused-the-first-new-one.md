@@ -96,11 +96,11 @@ the two announced, is where the floor refused.
 
 That refusal was also a cycle, and its shape is worth stating exactly, because
 a bypass already existed on the same path and did not reach the floor.
-`assertCoveragePageCurrent` (`packages/pi/src/expert_codegen_record.zig#assertCoveragePageCurrent`) fails the replay
+`assertCoveragePageCurrent` (https://github.com/srdjan/zttp/blob/v0.27.2/packages/pi/src/expert_codegen_record.zig#L2863) fails the replay
 when the page's `corpusVersion`, `rulesTotal` or `rulesTripped` differ from the
-run (`packages/pi/src/expert_codegen_record.zig#assertCoveragePageCurrent`). It runs when `on_headline and !evidencePublicationMode()`
-(`packages/pi/src/expert_codegen_record.zig#assertCoveragePageCurrent`), and `evidencePublicationMode()` is `ZTTP_EVIDENCE_PUBLISH`
-equal to `"1"` (`packages/pi/src/expert_codegen_record.zig#evidencePublicationMode`). `test-expert-app` is a host test root
+run (https://github.com/srdjan/zttp/blob/v0.27.2/packages/pi/src/expert_codegen_record.zig#L2863). It runs when `on_headline and !evidencePublicationMode()`
+(https://github.com/srdjan/zttp/blob/v0.27.2/packages/pi/src/expert_codegen_record.zig#L2863), and `evidencePublicationMode()` is `ZTTP_EVIDENCE_PUBLISH`
+equal to `"1"` (https://github.com/srdjan/zttp/blob/v0.27.2/packages/pi/src/expert_codegen_record.zig#L2679). `test-expert-app` is a host test root
 (`host_test_roots` in `build/host_tests.zig`) and every host root is a dependency
 of the aggregate `test` step (`for (host.runs)` in `build.zig`), which `scripts/verify.sh:59-64` runs. So after the
 re-record every plain `zig build test` was red on the stale page and would stay
@@ -142,7 +142,7 @@ Apply it in three steps.
 refusal is either a defect the workflow must never produce, or a first that the
 workflow produces by construction. The deleted floor's comment at `build.zig`
 says what the refusal protects against and not which kind it is. The port says
-which: `compute`'s doc comment at `tooling/coverage_union.zig#compute` reads
+which: `compute`'s doc comment at https://github.com/srdjan/zttp/blob/v0.27.2/tooling/coverage_union.zig#L270 reads
 "Refusing instead - as the shell version did - makes the first publication of a
 new identity impossible, and the corpus identity moves by construction whenever
 a prompt is edited." That sentence is the sort. A branch that refuses a first
@@ -151,7 +151,7 @@ that would have to be wrong.
 
 The port sorts its own new refusal the same way, and it is worth walking
 through because it is also a guard on a first. `error.FirstRunWithoutCodes`
-(in the `Failure` set at `tooling/coverage_union.zig#Failure`, with its messages beside that declaration)
+(in the `Failure` set at https://github.com/srdjan/zttp/blob/v0.27.2/tooling/coverage_union.zig#L83, with its messages beside that declaration)
 refuses a new identity whose pending run names no codes, which is what the
 original floor was actually protecting against: counting an empty set as an
 observation. Is a first run with zero codes a legitimate first? It is not, and

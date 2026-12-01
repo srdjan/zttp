@@ -126,7 +126,7 @@ multi-turn composition. Neither sequence measures a model.
 
 ## Related
 
-- [Offline coverage contract](../../coverage.md)
+- [Offline coverage contract](https://github.com/srdjan/zttp/blob/v0.27.2/docs/coverage.md)
 - [Roadmap history and the live-only boundary](../../roadmap.md)
 - [A Veto retry read as a new ask and restarted the turn](../integration-issues/a-veto-retry-read-as-a-new-ask-and-restarted-the-turn.md)
 - [Two hole fills in one turn do not compose](../logic-errors/two-hole-fills-in-one-turn-do-not-compose.md)

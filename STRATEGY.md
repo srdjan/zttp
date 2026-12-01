@@ -106,14 +106,13 @@ propose, simulate, verify cycle with no in-process access. PI's aggregate change
 transaction is the only source-write authority: it proves the simultaneous overlay,
 checks the complete proof read set, and records one crash-consistent receipt. Capability
 ceilings are declared per export rather than per module. First-draft pass, median
-round-trips, and intent pass are published per row and dated in
-[docs/convergence.md](docs/convergence.md), each carrying the corpus version and policy
-hash it was measured under, and `zttp ledger stats` aggregates the same metrics per
-workspace.
+round-trips, and intent pass are recorded in
+[docs/evidence.json](docs/evidence.json) with the corpus version that they were measured
+under. `zttp ledger stats` aggregates the same metrics per workspace.
 
 What is thin: some validator repair intents grade as mechanical repairs. Most
 rewrites remain proposed refactors that an outside client must judge.
-Generated convergence and coverage pages remain the authority for published counts.
+The evidence record remains the authority for recorded counts.
 
 Bounded provable-set reach is now measured. The first fresh DeepSeek run on 2026-09-21
 reached [8/8 reference-backed tasks](docs/provable-reach.md#first-full-measurement)

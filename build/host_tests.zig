@@ -88,7 +88,8 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
     const optimize = ctx.optimize;
     const residual_guards_drift_step = gates.residual_guards_drift_step;
 
-    // The accounting list behind docs/coverage.md's unseeded remainder. Kept as
+    // The accounting list for advertised rules that no seed trips; the record
+    // docs/evidence.json lists the rules that the replay leaves untripped. Kept as
     // a text file rather than a Zig table so it reads like the repository's
     // other allowlists.
     const unseeded_rules = b.addOptions();

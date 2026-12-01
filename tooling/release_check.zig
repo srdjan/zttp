@@ -3,7 +3,7 @@
 //! Self-contained pipeline: parses options, collects a set of
 //! release-readiness checks, renders the result as text or JSON, and returns
 //! a verdict (ready / ready_with_known_issues / blocked). Checks read existing
-//! repository files; provenance delegates to its authoritative Zig gate.
+//! repository files.
 //!
 //! This shipped as `zttp doctor --release` until it moved here. Every check
 //! reads paths that exist in this repository and nowhere else (README.md,
@@ -14,7 +14,6 @@
 
 const std = @import("std");
 const zts = @import("zts");
-const release_provenance = @import("release_provenance");
 const release_version = @import("release_version.zig");
 
 const release_verify_commands = [_][]const u8{
@@ -37,7 +36,6 @@ const build_gate_markers = [_][]const u8{
     "test-module-governance",
     "test-capability-audit",
     "test-docs-drift",
-    "test-evidence-marker",
     // The example suites are a dependency of `zig build test`. The gate follows
     // the wiring rather than a call site, so it still asserts that something
     // runs them.
@@ -50,10 +48,9 @@ const build_gate_markers = [_][]const u8{
 // still does, so a script that verifies and builds but never publishes fails.
 const release_publish_marker = "gh release create";
 
-// Release-evidence provenance is a release gate, not a per-commit one: it fails
-// until coverage and convergence are republished from a source commit the tree
-// still matches. A plain `scripts/verify.sh` run omits it; only the release
-// script passes `--release`, and this asserts it still does.
+// Some verification routes run only under `--release`. A plain
+// `scripts/verify.sh` run omits them; only the release script passes
+// `--release`, and this asserts it still does.
 const release_only_verify_marker = "bash scripts/verify.sh --release";
 
 pub const ReleaseDoctorOptions = struct {
@@ -265,14 +262,6 @@ pub fn parseReleaseDoctorOptions(argv: []const []const u8) !ReleaseDoctorOptions
 }
 
 pub fn collectReleasePassport(allocator: std.mem.Allocator, io: std.Io) !ReleasePassport {
-    return collectReleasePassportWithProvenance(allocator, io, releaseProvenancePasses(allocator, io));
-}
-
-fn collectReleasePassportWithProvenance(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    provenance_ok: bool,
-) !ReleasePassport {
     const zon = readOptionalFile(allocator, "build.zig.zon", 256 * 1024);
     defer if (zon) |bytes| allocator.free(bytes);
     const version = if (zon) |bytes| release_version.extractZonVersion(bytes) orelse "unknown" else "unknown";
@@ -281,7 +270,6 @@ fn collectReleasePassportWithProvenance(
 
     try addVersionCheck(allocator, &passport, zon);
     try addReleaseEvidenceCheck(allocator, &passport);
-    try addReleaseProvenanceCheck(allocator, &passport, provenance_ok);
     try addReleaseGateCheck(allocator, io, &passport);
     try addPublicClaimsCheck(allocator, &passport);
     try addCurrentDocsScopeCheck(allocator, &passport);
@@ -347,37 +335,6 @@ fn addReleaseEvidenceCheck(allocator: std.mem.Allocator, passport: *ReleasePassp
     } else {
         try passport.add(allocator, "release_evidence", "Documentation evidence", .fail, "missing maintained README, user guide, roadmap, or module index", "bash scripts/audit-docs.sh .");
     }
-}
-
-fn addReleaseProvenanceCheck(
-    allocator: std.mem.Allocator,
-    passport: *ReleasePassport,
-    provenance_ok: bool,
-) !void {
-    if (!provenance_ok) {
-        try passport.add(
-            allocator,
-            "release_provenance",
-            "Release evidence provenance",
-            .fail,
-            "the authoritative provenance validator rejected coverage or convergence evidence",
-            "zig build release-provenance",
-        );
-        return;
-    }
-
-    try passport.add(
-        allocator,
-        "release_provenance",
-        "Release evidence provenance",
-        .ok,
-        "the authoritative validator accepted clean, ancestral release evidence",
-        "zig build release-provenance",
-    );
-}
-
-fn releaseProvenancePasses(allocator: std.mem.Allocator, io: std.Io) bool {
-    return release_provenance.passes(allocator, io, ".");
 }
 
 fn addReleaseGateCheck(allocator: std.mem.Allocator, io: std.Io, passport: *ReleasePassport) !void {
@@ -656,7 +613,7 @@ test "pending receipt-backed measurement note tolerates markdown wrapping" {
 test "release gate requirements require semantics and doctor wiring" {
     const build_zig =
         "smoke-v1 test-panic-isolation smoke-getting-started " ++
-        "test-module-governance test-capability-audit test-docs-drift test-evidence-marker " ++
+        "test-module-governance test-capability-audit test-docs-drift " ++
         "test-examples";
     const release_sh =
         "bash scripts/verify.sh --release\n" ++
@@ -670,7 +627,7 @@ test "release gate requirements require semantics and doctor wiring" {
     try std.testing.expect(!releaseGateRequirementsPresent("// no gate markers\n", release_sh, verify_sh));
 
     // The release script must run the release form. A script that runs only
-    // the per-commit verifier never reaches the evidence-provenance gate, and
+    // the per-commit verifier never reaches the release-only routes, and
     // the passport would still report every gate wired.
     const per_commit_release_sh =
         "bash scripts/verify.sh\n" ++
@@ -717,7 +674,7 @@ test "release passport accepts matching VERSION and reports pending measurement"
 
     try writeReleaseDoctorFixture(io, &tmp, .{});
 
-    var passport = try collectReleasePassportWithProvenance(testing.allocator, io, true);
+    var passport = try collectReleasePassport(testing.allocator, io);
     defer passport.deinit(testing.allocator);
     try testing.expectEqual(ReleaseVerdict.ready_with_known_issues, passport.verdict());
 
@@ -804,7 +761,7 @@ test "release passport version check ignores the README heading" {
     // manifests, the zts version string, and the installer comment.
     try writeReleaseDoctorFixture(io, &tmp, .{ .version_marker = .stale_readme_heading });
 
-    var passport = try collectReleasePassportWithProvenance(testing.allocator, io, true);
+    var passport = try collectReleasePassport(testing.allocator, io);
     defer passport.deinit(testing.allocator);
     try testing.expectEqual(ReleaseCheckStatus.ok, passport.checks.items[0].status);
 }
@@ -825,24 +782,7 @@ test "release passport blocks stale public claims" {
 
     try writeReleaseDoctorFixture(io, &tmp, .{ .stale_readme = true });
 
-    var passport = try collectReleasePassportWithProvenance(testing.allocator, io, true);
-    defer passport.deinit(testing.allocator);
-    try testing.expectEqual(ReleaseVerdict.blocked, passport.verdict());
-}
-
-test "release passport blocks a failed provenance validator" {
-    const testing = std.testing;
-    const io = testing.io;
-
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const old_cwd = try chdirTmpForTest(&tmp);
-    defer testing.allocator.free(old_cwd);
-    defer std.Io.Threaded.chdir(old_cwd) catch {};
-
-    try writeReleaseDoctorFixture(io, &tmp, .{});
-
-    var passport = try collectReleasePassportWithProvenance(testing.allocator, io, false);
+    var passport = try collectReleasePassport(testing.allocator, io);
     defer passport.deinit(testing.allocator);
     try testing.expectEqual(ReleaseVerdict.blocked, passport.verdict());
 }
@@ -873,7 +813,7 @@ fn expectVersionFixtureBlocked(version_marker: VersionMarkerFixture) !void {
 
     try writeReleaseDoctorFixture(io, &tmp, .{ .version_marker = version_marker });
 
-    var passport = try collectReleasePassportWithProvenance(testing.allocator, io, true);
+    var passport = try collectReleasePassport(testing.allocator, io);
     defer passport.deinit(testing.allocator);
     try testing.expectEqual(ReleaseVerdict.blocked, passport.verdict());
     if (version_marker == .malformed) {
@@ -959,7 +899,6 @@ fn writeReleaseDoctorFixture(io: std.Io, tmp: *std.testing.TmpDir, opts: Release
         \\// test-module-governance
         \\// test-capability-audit
         \\// test-docs-drift
-        \\// test-evidence-marker
         \\// test-examples
         ,
     });
@@ -1032,10 +971,6 @@ fn writeReleaseDoctorFixture(io: std.Io, tmp: *std.testing.TmpDir, opts: Release
         .sub_path = "docs/performance.md",
         .data = "Performance: 3.5 ms floor, 7-15 ms typical, 13 MB RSS, 112k req/s. These numbers are pending receipt-backed measurement.\n",
     });
-    const evidence_json =
-        "{\"complete\":true,\"publishable\":true,\"publicationMode\":true,\"sourceCommit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sourceDirty\":false}\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "docs/coverage.json", .data = evidence_json });
-    try tmp.dir.writeFile(io, .{ .sub_path = "docs/convergence.json", .data = evidence_json });
     try tmp.dir.writeFile(io, .{
         .sub_path = "packages/runtime/src/cli_help.zig",
         .data = "zttp verify <url>\nproofs\n",
@@ -1064,7 +999,7 @@ test "release gate markers are read from build.zig and build/*.zig together" {
     try tmp.dir.writeFile(io, .{ .sub_path = "build.zig", .data = "// orchestrator\n" });
     try tmp.dir.createDirPath(io, "build");
     try tmp.dir.writeFile(io, .{ .sub_path = "build/smoke.zig", .data = "// smoke-v1 test-panic-isolation smoke-getting-started\n" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "build/gates.zig", .data = "// test-module-governance test-capability-audit test-docs-drift test-evidence-marker test-examples\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "build/gates.zig", .data = "// test-module-governance test-capability-audit test-docs-drift test-examples\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "build/notes.txt", .data = "// not a build file\n" });
 
     const sources = readBuildSources(testing.allocator, io) orelse return error.BuildSourcesUnread;

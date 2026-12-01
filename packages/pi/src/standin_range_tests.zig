@@ -622,16 +622,9 @@ test "stand-in gate: every defect seed reproduces its declared veto class throug
         );
     }
 
-    // The publishable figure, emitted only here and only after every assertion
-    // above passed, so the marker means "these rules were observed firing"
-    // rather than "this table lists them". `scripts/update-coverage.sh` lifts
-    // it; `scripts/check-convergence-emitter.sh` holds it to this one producer.
-    //
-    // Deliberately not routed through `scripts/extract-evidence-marker.py`:
-    // that validates a complete publishable *model run* and requires a runId,
-    // provider, model and the identity hashes. This is a claim about the
-    // compiler with no model in it, and borrowing that schema would dress it up
-    // as something it is not.
+    // Rule accounting: every advertised rule is seed-verified or carries an
+    // allowlist row, and no row names a rule that a seed now verifies. The
+    // counts below are claims about the compiler with no model in them.
     {
         var codes: std.ArrayList([]const u8) = .empty;
         defer codes.deinit(testing.allocator);
@@ -643,13 +636,7 @@ test "stand-in gate: every defect seed reproduces its declared veto class throug
             }
             if (!seen) try codes.append(testing.allocator, seed.code);
         }
-        std.mem.sort([]const u8, codes.items, {}, struct {
-            fn less(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.lessThan(u8, x, y);
-            }
-        }.less);
-
-        // Floor: an emptied seed table would otherwise publish "0 of 72
+        // Floor: an emptied seed table would otherwise report "0 of 72
         // verified" as though that were a measurement rather than a broken run.
         try testing.expect(codes.items.len > 0);
 
@@ -659,7 +646,7 @@ test "stand-in gate: every defect seed reproduces its declared veto class throug
         // reader fills that in with "nobody has written those seeds yet". For
         // most of the remainder that is false: the code names a diagnostic
         // nothing in the tree ever constructs, so no draft can trip it and no
-        // corpus draw can either. Publishing 53 of 72 without saying which of
+        // corpus draw can either. Counting 53 of 72 without saying which of
         // the other 19 are unwritten and which are unreachable invites the
         // wrong reading of both halves.
         //
@@ -722,17 +709,6 @@ test "stand-in gate: every defect seed reproduces its declared veto class throug
             "[standin-gate] rule accounting {d} advertised = {d} seed-verified + {d} accounted unseeded\n",
             .{ zts.PolicyCatalog.rules().len, codes.items.len, unseeded.rows.items.len },
         );
-
-        var buf: std.Io.Writer.Allocating = .init(testing.allocator);
-        defer buf.deinit();
-        try std.json.Stringify.value(.{
-            .seedsTotal = defect_seeds.seeds.len,
-            .rulesTotal = zts.PolicyCatalog.rules().len,
-            .verifiedRules = codes.items.len,
-            .verified = codes.items,
-            .unseeded = unseeded.rows.items,
-        }, .{}, &buf.writer);
-        std.debug.print("[seed-coverage] {s}\n", .{buf.written()});
     }
 }
 

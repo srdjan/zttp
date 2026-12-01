@@ -8,7 +8,7 @@ The first full fresh measurement on 2026-09-21 reached all eight tasks: four who
 The result and its limits are recorded below, with the machine-readable report (`pre-rebase:docs/provable-reach.json`).
 An offline smoke result verifies the harness and does not measure the model.
 The measurement tooling, the task suite, and the machine-readable report live at the `pre-rebase` tag and are no longer in the working tree.
-The [existing convergence corpus](convergence.md) remains a separate measurement.
+The convergence corpus and its record, [evidence.json](evidence.json), remain a separate measurement.
 
 ## Task suite
 

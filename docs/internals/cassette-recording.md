@@ -157,37 +157,28 @@ averaging both.
 
 ## After recording
 
-Replay offline to confirm the new cassettes are sound, then publish:
+Replay offline to confirm that the new cassettes are sound. Then write the
+record:
 
 ```bash
-zig build test-expert-app          # must pass with no stale case
-bash scripts/update-convergence.sh # appends a row to docs/convergence.md
-bash scripts/update-coverage.sh    # rewrites docs/coverage.md
+zig build test-expert-app                          # must pass with no stale case
+zig build test-expert-app -Devidence-publish=true  # rewrites docs/evidence.json
 ```
 
-Both scripts build `zttp` first, because the intent checks drive the built
-binary rather than the engine directly. Both read a single machine-readable
-line from the replay: `[codegen-convergence]` and `[proof-coverage]`
-respectively. `scripts/check-convergence-emitter.sh` holds each marker to one
-producer and one publisher, so neither page can be written from the other's
-measurement.
+The `test-expert-app` step installs `zttp` first, because the intent checks
+drive the built binary rather than the engine directly. When the recording moves
+a number, the first command fails with `EvidenceRecordStale`. The second command
+replays again and writes the record.
 
-Never edit the generated Markdown or JSON by hand. Both publishers require a
-clean tree and a replay marker from clean source. Run them one at a time.
-Publish and commit convergence first. Then publish coverage from that clean
-convergence commit.
+Never edit `docs/evidence.json` by hand. The replay writes it.
 
 A recording that moves a case's runtime intent outcome also moves its
 `expect_committed_intent_pass` pin, and the gate that checks it requires the pin
 to move in the same commit as the cassettes.
 
-Publish last. `zig build release-provenance` accepts the two pages only when
-every commit after the one they name touches nothing but `docs/coverage.json`,
-`docs/coverage.md`, `docs/convergence.json`, and `docs/convergence.md`. So the
-cassettes, the pins, and every other source and doc change land first, and the
-two publisher runs are the final commits of a release. Publishing earlier costs
-one full republish cycle per later commit, and each cycle appends another row to
-`docs/convergence.md`.
+The pages `docs/convergence.md` and `docs/coverage.md`, their JSON files, and
+their publish scripts no longer exist. The tag `v0.27.2` and the earlier tags
+keep them readable.
 
 ## The evidence record
 
@@ -213,6 +204,8 @@ published claim.
 
 ## See also
 
-- [Convergence](../convergence.md) - the published table and what a row means.
-- [Coverage](../coverage.md) - which advertised rules the corpus trips.
+- [Convergence at v0.27.2](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md) - the earlier
+  published table and what a row means.
+- [Coverage at v0.27.2](https://github.com/srdjan/zttp/blob/v0.27.2/docs/coverage.md) - the earlier
+  page of the advertised rules that the corpus trips.
 - [Test Steps](testing.md) - what each `zig build test*` step runs.

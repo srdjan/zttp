@@ -24,7 +24,7 @@ complete (U1 to U20) and is not an authority. Release v0.27.0 ships the plans of
 
 Standing rule D-012 in [decisions.md](decisions.md): a model-visible change
 waits for one batched re-record window. The latest window covered the
-TypeScript syntax migration. See [Convergence](convergence.md) for measured
+TypeScript syntax migration. See [the evidence record](evidence.json) for measured
 replay results. The owner runs subsequent recording windows.
 
 Next work: the [foundation reset plan](plans/2026-11-28-foundation-reset-plan.md)
@@ -360,9 +360,9 @@ plan below is a record of its own work, not an authority.
   [worklog](plans/2026-10-25-reset-worklog.md)). Complete through R13.
 - Legacy removal of 2026-10-30 ([plan](plans/2026-10-30-legacy-removal-plan.md),
   [worklog](plans/2026-10-30-legacy-removal-worklog.md)). Complete through L9.
-  It took over reset units 9e and 9f. The next release republishes
-  `docs/convergence.json` and `docs/coverage.json`, which hold the earlier
-  `semanticsHash`.
+  It took over reset units 9e and 9f. The record `docs/evidence.json`
+  replaced `docs/convergence.json` and `docs/coverage.json`, which held the
+  earlier `semanticsHash`.
 - Reset of 2026-10-30 ([plan](plans/2026-10-30-reset-implementation-plan.md),
   [worklog](plans/2026-10-30-reset-worklog.md)). Closed on 2026-10-31. Unit 9d
   stays deferred for a re-record window, and unit 9g did not run.

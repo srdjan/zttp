@@ -16,6 +16,10 @@ For releases prior to v0.16 see git tags and
 
 ### Added
 
+- **The evidence record `docs/evidence.json`.** The expert replay now renders the
+  record on every headline run and compares its bytes with the committed file.
+  A changed number fails the replay with `EvidenceRecordStale`. The command
+  `zig build test-expert-app -Devidence-publish=true` writes the record.
 - **Ledger symbiosis telemetry and repair provenance (`packages/pi/src/ledger.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/session/events.zig`):**
   `zttp ledger stats` now reports compiler-authored apply counts/share and a
   per-code veto-outcome breakdown (`salvaged`, `compiler_repaired`,
@@ -102,6 +106,16 @@ For releases prior to v0.16 see git tags and
 
 ### Removed
 
+- **The convergence and coverage pages, their publishers, and the provenance check were removed.**
+  The record `docs/evidence.json` replaces them. The files `docs/convergence.md`,
+  `docs/convergence.json`, `docs/coverage.md`, and `docs/coverage.json` are gone.
+  So are `scripts/update-convergence.sh`, `scripts/update-coverage.sh`,
+  `scripts/check-convergence-emitter.sh`, and `scripts/test-evidence-marker.sh`.
+  The build steps `evidence-publish`, `test-evidence-publish`, `release-provenance`,
+  `test-release-provenance`, `coverage-union`, `test-coverage-union`,
+  `test-convergence-emitter`, and `test-evidence-marker` are gone too. The old
+  pages stay readable at the [v0.27.2 tag](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md)
+  and at earlier tags.
 - **`zig build zttp-standin` and the stand-in playbook server (`packages/pi/src/standin/`):**
   The step, the `zttp-standin` executable, the playbook server, its request
   parser, its range, and its prompt and source grammars are gone. The stand-in
@@ -1650,8 +1664,8 @@ certificates, and bundles built by 0.21.0 remain valid.
   100% (18/18) intent pass, against 42% (8/19) and 77% (14/18) at 0.20.0. The
   two rows measure different prompts and a different analyzer and are not a
   difference to subtract. The compiler advertises 61 rules. See
-  [docs/convergence.md](docs/convergence.md) and
-  [docs/coverage.md](docs/coverage.md).
+  [docs/convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md) and
+  [docs/coverage.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/coverage.md).
 
 ### Fixed
 
@@ -1763,7 +1777,7 @@ certificates, and bundles built by 0.21.0 remain valid.
   that regressed, only `sql-users` and `cache-counter-holes` carry
   spec-discharge codes this change can cause, and one draw per case cannot
   separate a three-case move from noise. See
-  [docs/convergence.md](docs/convergence.md).
+  [docs/convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md).
 
 ### Fixed
 

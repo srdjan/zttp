@@ -20,7 +20,6 @@ pub const routes = [_]Route{
     .{ .label = "installer archive safety", .argv = &.{ "bash", "scripts/test-install-archive-safety.sh" } },
     .{ .label = "strict semantics specification", .argv = &.{ "bash", "scripts/check-semantics-spec.sh" } },
     .{ .label = "curated release notes", .argv = &.{ "sh", "scripts/test-release-notes.sh" }, .release_only = true },
-    .{ .label = "release evidence provenance", .argv = &.{ "zig", "build", "release-provenance" }, .release_only = true },
     // Release-only checks. Keeping them here makes their executable route and
     // classification one fact.
     .{ .label = "getting started smoke", .argv = &.{ "zig", "build", "smoke-getting-started" }, .release_only = true, .release_pipeline = true },

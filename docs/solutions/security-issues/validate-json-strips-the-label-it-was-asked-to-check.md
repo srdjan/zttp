@@ -163,7 +163,7 @@ itself, so a regression names which export lost the propagation.
 The corpus ratchet flipped on the fix, which is the confirmation that matters:
 `jwt-auth` no longer converges through the validator. Re-recorded, the model
 tried it, was refused, and returned a confirmation envelope instead of the
-claims. See the twelfth row of [convergence.md](../../convergence.md).
+claims. See the twelfth row of [convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md).
 
 ## Related Issues
 

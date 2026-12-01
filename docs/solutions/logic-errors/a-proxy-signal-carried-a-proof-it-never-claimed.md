@@ -105,7 +105,7 @@ Verified on the full gate:
 Suites: 43 total, 43 passed, 0 failed
 ```
 
-The published first-draft veto-pass rate held at 90% (10/11) ([docs/convergence.md](../../convergence.md)); no case in the eleven-case corpus returns a value it read out of a store.
+The published first-draft veto-pass rate held at 90% (10/11) ([docs/convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md)); no case in the eleven-case corpus returns a value it read out of a store.
 
 ## Why This Works
 

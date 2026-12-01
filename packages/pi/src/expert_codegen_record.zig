@@ -10,11 +10,9 @@
 
 const std = @import("std");
 const zts = @import("zts");
-const zts_cli = @import("zts_cli");
 const local = @import("providers/local/client.zig");
 const deepseek = @import("providers/deepseek/client.zig");
 const model_request = @import("providers/model_request.zig");
-const tool_catalog = @import("providers/tool_catalog.zig");
 const registry_mod = @import("registry/registry.zig");
 const flow_artifact = @import("simulator/artifact.zig");
 const flow_promotion = @import("simulator/promotion.zig");
@@ -32,7 +30,6 @@ const evidence_identity = @import("expert_evidence_identity.zig");
 const security_probes = @import("expert_security_probes.zig");
 const expert_persona = @import("expert_persona.zig");
 const models = @import("providers/models.zig");
-const tool_common = @import("tools/common.zig");
 const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const IsolatedTmp = @import("test_support/tmp.zig").IsolatedTmp;
 const cwdPathAlloc = @import("test_support/cwd.zig").cwdPathAlloc;
@@ -450,8 +447,8 @@ fn greenRecordingRequired() bool {
 /// `required` stays a parameter rather than an `if` at the call site: the only
 /// call site is inside the live-gated recorder test, so guarding there leaves
 /// "a non-required run refuses nothing" with no offline assertion at all. That
-/// branch is the one that keeps the measured-failure corpus behind
-/// docs/convergence.md and docs/coverage.md populated.
+/// branch is the one that keeps the measured-failure corpus
+/// populated.
 fn requireGreenRecording(required: bool, applied_change_set: bool, intent_passed: bool) !void {
     if (!required) return;
     if (!applied_change_set) return error.RecordedEditNotApplied;
@@ -593,7 +590,7 @@ test "empirical recording requires declared intent to pass" {
     try requireRecordedIntent(testing.allocator, intent, "/workspace", "/zttp", Probe.passed);
 }
 
-/// The headline model for the published convergence number.
+/// The headline model for the recorded convergence number.
 ///
 /// Derived from the product default rather than written down twice, so the
 /// number always describes the model a user actually gets. `ZTTP_CODEGEN_MODEL`
@@ -629,63 +626,8 @@ pub fn headlineInputIdentity() evidence_identity.HeadlineInputIdentity {
     return evidence_identity.headlineInput(&cases);
 }
 
-pub fn intentSuiteIdentity() evidence_identity.IntentSuiteIdentity {
-    var scenarios: [record_corpus.len]evidence_identity.IntentScenario = undefined;
-    for (record_corpus, 0..) |rc, index| {
-        scenarios[index] = .{ .runtime = .{
-            .name = rc.name,
-            .spec = rc.intent.tests_jsonl,
-            .runner = "zttp-test-runtime-scenario-v1",
-            .handler_path = rc.intent.handler_path,
-            .config = rc.intent.zttp_json,
-            .runtime_files = rc.intent.runtime_files,
-        } };
-    }
-    return evidence_identity.intentSuite(&scenarios);
-}
-
-pub fn securityProbeIdentity() evidence_identity.SecurityProbeCorpusIdentity {
-    return security_probes.identity();
-}
-
-pub fn thresholdIdentity() evidence_identity.ThresholdIdentity {
-    var outcomes: [record_corpus.len * 2]evidence_identity.ExpectedOutcome = undefined;
-    for (record_corpus, 0..) |rc, index| {
-        outcomes[index * 2] = .{
-            .scenario = rc.name,
-            .metric = .first_attempt_green,
-            .verdict = if (rc.expect_first_attempt_green) .pass else .fail,
-        };
-        outcomes[index * 2 + 1] = .{
-            .scenario = rc.name,
-            .metric = .runtime_intent,
-            .verdict = if (rc.expect_committed_intent_pass) .pass else .fail,
-        };
-    }
-    return evidence_identity.thresholds(&outcomes, &.{});
-}
-
-pub fn evaluationManifestIdentity() evidence_identity.ManifestIdentity {
-    return evidence_identity.manifest(.{
-        .headline_input = headlineInputIdentity(),
-        .intent_suite = intentSuiteIdentity(),
-        .security_probes = securityProbeIdentity(),
-        .thresholds = thresholdIdentity(),
-    });
-}
-
-test "evaluation identities are deterministic" {
-    const headline = headlineInputIdentity();
-    const intents = intentSuiteIdentity();
-    const probes = securityProbeIdentity();
-    const expected = thresholdIdentity();
-    const aggregate = evaluationManifestIdentity();
-
-    try testing.expect(headline.eql(headlineInputIdentity()));
-    try testing.expect(intents.eql(intentSuiteIdentity()));
-    try testing.expect(probes.eql(securityProbeIdentity()));
-    try testing.expect(expected.eql(thresholdIdentity()));
-    try testing.expect(aggregate.eql(evaluationManifestIdentity()));
+test "headline input identity is deterministic" {
+    try testing.expect(headlineInputIdentity().eql(headlineInputIdentity()));
 }
 
 test "intent cohort is explicit and non-vacuous" {
@@ -699,7 +641,7 @@ test "intent cohort is explicit and non-vacuous" {
 // The last five cases were added because eleven could not separate nine
 // consecutive builds - every row read 90%, which was the corpus reporting its
 // own resolution rather than the compiler holding still. Each targets one fence
-// docs/convergence.md names as invisible to the original eleven: none of them
+// that was invisible to the original eleven: none of them
 // logged a timestamp, none returned a value read from a store, none wrote the
 // shapes the flow-checker fail-opens hid behind. A fence no case stands on
 // cannot move a number.
@@ -2547,128 +2489,6 @@ fn sortedCodes(a: std.mem.Allocator, set: *const codegen.CodeSet) ![][]const u8 
     return codes;
 }
 
-const OptionalStringConsensus = struct {
-    observed: bool = false,
-    value: ?[]const u8 = null,
-
-    fn observe(
-        self: *OptionalStringConsensus,
-        allocator: std.mem.Allocator,
-        candidate: ?[]const u8,
-    ) !void {
-        if (!self.observed) {
-            self.observed = true;
-            self.value = if (candidate) |bytes| try allocator.dupe(u8, bytes) else null;
-            return;
-        }
-        if ((self.value == null) != (candidate == null)) return error.MixedCorpusIdentity;
-        if (self.value) |expected| {
-            if (!std.mem.eql(u8, expected, candidate.?)) return error.MixedCorpusIdentity;
-        }
-    }
-};
-
-const RuntimeConsensus = struct {
-    observed: bool = false,
-    value: ?evidence_identity.RuntimeRevision = null,
-
-    fn observe(
-        self: *RuntimeConsensus,
-        allocator: std.mem.Allocator,
-        candidate: ?evidence_identity.RuntimeRevision,
-    ) !void {
-        if (!self.observed) {
-            if (candidate) |runtime| {
-                const name_copy = try allocator.dupe(u8, runtime.name);
-                errdefer allocator.free(name_copy);
-                const revision_copy = try allocator.dupe(u8, runtime.revision);
-                self.value = .{
-                    .name = name_copy,
-                    .revision = revision_copy,
-                };
-            } else {
-                self.value = null;
-            }
-            self.observed = true;
-            return;
-        }
-        if ((self.value == null) != (candidate == null)) return error.MixedCorpusIdentity;
-        if (self.value) |expected| {
-            const actual = candidate.?;
-            if (!std.mem.eql(u8, expected.name, actual.name) or
-                !std.mem.eql(u8, expected.revision, actual.revision))
-            {
-                return error.MixedCorpusIdentity;
-            }
-        }
-    }
-};
-
-fn manifestRuntime(manifest: *const flow_artifact.FlowManifest) !?evidence_identity.RuntimeRevision {
-    if (manifest.mlx_lm_version) |revision| {
-        if (manifest.runtime_name != null or manifest.runtime_version != null) {
-            return error.AmbiguousProviderRuntime;
-        }
-        return .{ .name = "mlx-lm", .revision = revision };
-    }
-    if ((manifest.runtime_name == null) != (manifest.runtime_version == null)) {
-        return error.IncompleteProviderRuntime;
-    }
-    if (manifest.runtime_name) |name| {
-        return .{ .name = name, .revision = manifest.runtime_version.? };
-    }
-    return null;
-}
-
-fn artifactIdentity(resolved: *const ResolvedSteps) !evidence_identity.ContentDigest {
-    const flow_case = resolved.flow_case orelse return error.ExpectedFlowArtifact;
-    return evidence_identity.contentDigest("flow-artifact", flow_case.flow_version.slice());
-}
-
-const SourceIdentity = struct {
-    revision: evidence_identity.SourceRevision,
-    known: bool,
-};
-
-fn isLowerHex(bytes: []const u8) bool {
-    if (bytes.len == 0) return false;
-    for (bytes) |byte| {
-        if (!(std.ascii.isDigit(byte) or (byte >= 'a' and byte <= 'f'))) return false;
-    }
-    return true;
-}
-
-fn readSourceIdentity(allocator: std.mem.Allocator, repo_root: []const u8) SourceIdentity {
-    var head = tool_common.runCommand(
-        allocator,
-        repo_root,
-        &.{ "git", "rev-parse", "HEAD" },
-    ) catch return .{ .revision = .{ .commit = "unknown", .dirty = true }, .known = false };
-    defer head.deinit(allocator);
-    const commit = std.mem.trim(u8, head.stdout, " \t\r\n");
-    if (!head.ok or commit.len != 40 or !isLowerHex(commit)) {
-        return .{ .revision = .{ .commit = "unknown", .dirty = true }, .known = false };
-    }
-
-    var status = tool_common.runCommand(
-        allocator,
-        repo_root,
-        &.{ "git", "status", "--porcelain", "--untracked-files=normal" },
-    ) catch return .{ .revision = .{ .commit = "unknown", .dirty = true }, .known = false };
-    defer status.deinit(allocator);
-    if (!status.ok) {
-        return .{ .revision = .{ .commit = "unknown", .dirty = true }, .known = false };
-    }
-    return .{
-        .revision = .{
-            .commit = allocator.dupe(u8, commit) catch
-                return .{ .revision = .{ .commit = "unknown", .dirty = true }, .known = false },
-            .dirty = std.mem.trim(u8, status.stdout, " \t\r\n").len != 0,
-        },
-        .known = true,
-    };
-}
-
 fn replayIsFiltered() bool {
     inline for (&.{ "ZTTP_CODEGEN_ONLY", "ZTTP_CODEGEN_LIMIT", "ZTTP_CODEGEN_TOOLS" }) |name| {
         if (envValue(name)) |value| if (value.len != 0) return true;
@@ -2768,18 +2588,6 @@ test "evidence record renders each field from its own source" {
     , rendered);
 }
 
-fn publishableEvidence(
-    filtered: bool,
-    publication_mode: bool,
-    source_known: bool,
-    expected: usize,
-    completed: usize,
-    corpus_cases: usize,
-) bool {
-    return !filtered and publication_mode and source_known and expected == record_corpus.len and completed == expected and
-        corpus_cases == expected;
-}
-
 /// Whether a run's numbers are sound enough to publish - not whether they are
 /// good.
 ///
@@ -2799,105 +2607,7 @@ fn expertMeasurementGate(summary: codegen.CodegenSummary) bool {
     return true;
 }
 
-fn neutralCatalogIdentity(
-    allocator: std.mem.Allocator,
-    registry: *const registry_mod.Registry,
-) !evidence_identity.ProviderNeutralCatalogIdentity {
-    var definitions: std.ArrayList(tool_catalog.Definition) = .empty;
-    defer definitions.deinit(allocator);
-    var it = tool_catalog.iterator(registry);
-    while (it.next()) |definition| try definitions.append(allocator, definition);
-    if (definitions.items.len == 0) return error.EmptyToolCatalog;
-    return evidence_identity.providerNeutralCatalog(definitions.items);
-}
-
-fn compilerEvidenceIdentities(allocator: std.mem.Allocator) !evidence_identity.CompilerIdentities {
-    const schema_hash = zts_cli.agent_protocol.schemaHash();
-    const grammar_hash = zts.grammarHash();
-    const semantics_hash = zts.semanticsHash();
-    const diagnostic_hash = zts.diagnosticCatalogHash();
-    const policy_hash = zts.policyHash();
-    const idiom_hash = zts.idiomTableHash();
-    const restriction_hash = zts.restrictionMatrixHash();
-    const builtin_hash = zts.ModuleMetadata.builtinRegistryHash();
-    const module_graph_hash = zts_cli.module_graph_record.contextFreeHash();
-
-    const meta_bytes = try allocator.print("compiler-version\x00{s}\x00policy-version\x00{s}\x00profile-id\x00{s}" ++
-        "\x00schema\x00{s}\x00policy\x00{s}\x00grammar\x00{s}\x00idioms\x00{s}" ++
-        "\x00restrictions\x00{s}\x00builtins\x00{s}\x00module-graph\x00{s}" ++
-        "\x00semantics\x00{s}\x00diagnostics\x00{s}", .{
-        zts_cli.expert_meta.compiler_version,
-        zts_cli.expert_meta.policy_version,
-        zts_cli.agent_identity.profile_id,
-        schema_hash,
-        policy_hash,
-        grammar_hash,
-        idiom_hash,
-        restriction_hash,
-        builtin_hash,
-        module_graph_hash,
-        semantics_hash,
-        diagnostic_hash,
-    });
-    defer allocator.free(meta_bytes);
-    return .{
-        .schema = evidence_identity.schema(&schema_hash),
-        .meta = evidence_identity.meta(meta_bytes),
-        .grammar = evidence_identity.grammar(&grammar_hash),
-        .semantics = evidence_identity.semantics(&semantics_hash),
-        .diagnostics = evidence_identity.diagnostics(&diagnostic_hash),
-        .policy = evidence_identity.policy(&policy_hash),
-    };
-}
-
-const MarkerRequestPolicy = struct {
-    maxOutputTokens: u32,
-    reserveTokens: u64,
-    stream: bool,
-    purpose: []const u8,
-    cachePolicy: []const u8,
-};
-
-const MarkerRuntime = struct {
-    name: []const u8,
-    revision: []const u8,
-};
-
-fn markerJson(allocator: std.mem.Allocator, value: anytype) ![]u8 {
-    var out = TextBuffer.init(allocator);
-    defer out.deinit();
-    try std.json.Stringify.value(value, .{}, out.writer());
-    return try out.toOwnedSlice();
-}
-
-test "corpus evidence consensus and publication floor fail closed" {
-    var optional: OptionalStringConsensus = .{};
-    try optional.observe(testing.allocator, "r1");
-    defer testing.allocator.free(optional.value.?);
-    try optional.observe(testing.allocator, "r1");
-    try testing.expectError(error.MixedCorpusIdentity, optional.observe(testing.allocator, null));
-    try testing.expectError(error.MixedCorpusIdentity, optional.observe(testing.allocator, "r2"));
-
-    var runtime: RuntimeConsensus = .{};
-    try runtime.observe(testing.allocator, .{ .name = "mlx-lm", .revision = "1" });
-    defer {
-        testing.allocator.free(runtime.value.?.name);
-        testing.allocator.free(runtime.value.?.revision);
-    }
-    try runtime.observe(testing.allocator, .{ .name = "mlx-lm", .revision = "1" });
-    try testing.expectError(
-        error.MixedCorpusIdentity,
-        runtime.observe(testing.allocator, .{ .name = "mlx-lm", .revision = "2" }),
-    );
-
-    const expected = record_corpus.len;
-    try testing.expect(publishableEvidence(false, true, true, expected, expected, expected));
-    try testing.expect(!publishableEvidence(true, true, true, expected, expected, expected));
-    try testing.expect(!publishableEvidence(false, false, true, expected, expected, expected));
-    try testing.expect(!publishableEvidence(false, true, false, expected, expected, expected));
-    try testing.expect(!publishableEvidence(false, true, true, expected, expected - 1, expected));
-    try testing.expect(!publishableEvidence(false, true, true, expected, expected, 0));
-
+test "measurement gate refuses an unsound run" {
     const passing_quality: codegen.CodegenSummary = .{
         .total = 13,
         .routed = 13,
@@ -2937,75 +2647,6 @@ test "corpus evidence consensus and publication floor fail closed" {
     try testing.expect(expertMeasurementGate(measured));
 }
 
-/// Fail when `docs/coverage.json` no longer describes this run.
-///
-/// The page is generated from the line this replay prints, so a corpus that
-/// grew, a rule that was added, or a compiler change that moved what the corpus
-/// reaches all leave it stale - and a stale coverage page is worse than none,
-/// because it is cited as the current answer. Three fields are enough to catch
-/// every one of those: the corpus identity, the denominator, and the count.
-///
-/// A missing or unparseable file is a failure, never a skip. An absent page
-/// reads exactly like a page that agrees.
-fn assertCoveragePageCurrent(
-    a: std.mem.Allocator,
-    repo_root: []const u8,
-    version: []const u8,
-    tripped_count: usize,
-) !void {
-    const path = try a.print("{s}/docs/coverage.json", .{repo_root});
-    defer a.free(path);
-    const bytes = zts.file_io.readFile(a, path, 64 * 1024) catch |err| {
-        std.debug.print(
-            "[proof-coverage] cannot read docs/coverage.json ({s}); regenerate with" ++
-                " `bash scripts/update-coverage.sh`\n",
-            .{@errorName(err)},
-        );
-        return error.CoveragePageUnreadable;
-    };
-    defer a.free(bytes);
-
-    const parsed = std.json.parseFromSlice(std.json.Value, a, bytes, .{}) catch |err| {
-        std.debug.print(
-            "[proof-coverage] docs/coverage.json does not parse ({s}); regenerate with" ++
-                " `bash scripts/update-coverage.sh`\n",
-            .{@errorName(err)},
-        );
-        return error.CoveragePageUnreadable;
-    };
-    defer parsed.deinit();
-    if (parsed.value != .object) return error.CoveragePageUnreadable;
-
-    const published_version = parsed.value.object.get("corpusVersion") orelse return error.CoveragePageUnreadable;
-    const published_total = parsed.value.object.get("rulesTotal") orelse return error.CoveragePageUnreadable;
-    const published_tripped = parsed.value.object.get("rulesTripped") orelse return error.CoveragePageUnreadable;
-    if (published_version != .string or published_total != .integer or published_tripped != .integer) {
-        return error.CoveragePageUnreadable;
-    }
-
-    const total: i64 = @intCast(zts.PolicyCatalog.rules().len);
-    const count: i64 = @intCast(tripped_count);
-    if (!std.mem.eql(u8, published_version.string, version) or
-        published_total.integer != total or
-        published_tripped.integer != count)
-    {
-        std.debug.print(
-            "[proof-coverage] docs/coverage.json is stale: it says corpus {s}, {d} of {d};" ++
-                " this run measured {s}, {d} of {d}. Regenerate with" ++
-                " `bash scripts/update-coverage.sh`\n",
-            .{
-                published_version.string[0..@min(12, published_version.string.len)],
-                published_tripped.integer,
-                published_total.integer,
-                version[0..@min(12, version.len)],
-                count,
-                total,
-            },
-        );
-        return error.CoveragePageStale;
-    }
-}
-
 /// The registry rules no case tripped, in registry order.
 fn untrippedCodes(a: std.mem.Allocator, tripped: *const codegen.CodeSet) ![][]const u8 {
     var codes: std.ArrayList([]const u8) = .empty;
@@ -3039,8 +2680,6 @@ test "codegen baseline replays at the committed first-attempt green rate" {
     var intent_checked: usize = 0;
     var results: std.ArrayList(codegen.CaseResult) = .empty;
     defer results.deinit(a);
-    var observations: std.ArrayList(evidence_identity.ObservedResult) = .empty;
-    defer observations.deinit(a);
     var missing: std.ArrayList([]const u8) = .empty;
     defer missing.deinit(a);
     var stale: std.ArrayList([]const u8) = .empty;
@@ -3050,15 +2689,12 @@ test "codegen baseline replays at the committed first-attempt green rate" {
     // which would publish one row averaging two models.
     var corpus_model: ?[]const u8 = null;
     var models_read: usize = 0;
-    var model_revision: OptionalStringConsensus = .{};
-    var provider_runtime: RuntimeConsensus = .{};
     // How many cases replayed from a flow artifact. Reported with the case
     // count so a case that resolved from nothing shows as a gap.
     var flow_backed: usize = 0;
     // Which fences the corpus actually stands on, accumulated across cases.
-    // Published under its own marker: this is a fact about the corpus and the
-    // compiler, not a measurement of a model, and the two must never be lifted
-    // into the same table.
+    // This is a fact about the corpus and the compiler, not a measurement of a
+    // model.
     var tripped: codegen.CodeSet = .empty;
     defer tripped.deinit(a);
     var off_registry: codegen.CodeSet = .empty;
@@ -3080,14 +2716,8 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         }
         if (resolved.source == .flow_artifact) flow_backed += 1;
 
-        const case_artifact_identity = try artifactIdentity(&resolved);
         if (resolved.flow_case) |flow_case| {
             if (flow_case.manifest.provider != replay_provider) return error.MixedProviderCorpus;
-            try model_revision.observe(a, flow_case.manifest.model_revision);
-            try provider_runtime.observe(a, try manifestRuntime(&flow_case.manifest));
-        } else {
-            try model_revision.observe(a, null);
-            try provider_runtime.observe(a, null);
         }
 
         if (resolved.model()) |model| {
@@ -3242,14 +2872,6 @@ test "codegen baseline replays at the committed first-attempt green rate" {
             .proven_guarantees = result.proven_guarantees,
             .intent = case_intent,
         });
-        try observations.append(a, .{
-            .scenario = rc.name,
-            .artifact_identity = case_artifact_identity,
-            .draft_quality = result.draft_quality,
-            .intent_outcome = case_intent,
-            .applied = result.applied_change_set,
-            .roundtrips = result.roundtrips,
-        });
         passes += 1;
     }
 
@@ -3314,8 +2936,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
     var untripped_sorted: []const []const u8 = &.{};
     var off_sorted: []const []const u8 = &.{};
 
-    // What the corpus covers, published apart from the headline and under its
-    // own marker.
+    // What the corpus covers, apart from the headline.
     //
     // The headline says how often exact model-authored bytes pass. It cannot say whether the
     // corpus stands on the fences that moved, and for nine consecutive rows over
@@ -3334,7 +2955,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         // measurement.
         if (zts.PolicyCatalog.rules().len < 56) {
             std.debug.print(
-                "[proof-coverage] the rule registry carries {d} rules; the denominator is not credible\n",
+                "[coverage] the rule registry carries {d} rules; the denominator is not credible\n",
                 .{zts.PolicyCatalog.rules().len},
             );
             return error.RuleRegistryTooSmall;
@@ -3343,24 +2964,24 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         // complete recording may make zero registered-rule mistakes.
         const baseline = coverageBaseline(replay_provider, published_model, headline_input);
         try validateCoverageObservation(a, .{ .declared = record_corpus.len, .replayed = passes, .artifacts = flow_backed, .models = models_read }, baseline, &tripped, &off_registry);
-        std.debug.print("[proof-coverage-calibration] 3 diagnostic paths cover all {d} registry rules; negative transcript reports zero\n", .{zts.PolicyCatalog.rules().len});
+        std.debug.print("[coverage-calibration] 3 diagnostic paths cover all {d} registry rules; negative transcript reports zero\n", .{zts.PolicyCatalog.rules().len});
 
         tripped_sorted = try sortedCodes(a, &tripped);
         off_sorted = try sortedCodes(a, &off_registry);
         // The complement is carried on the line rather than left to be derived,
-        // so a reader of docs/coverage.json needs no copy of the registry to see
+        // so a reader of docs/evidence.json needs no copy of the registry to see
         // what the corpus does not reach. It is also the half worth reading.
         untripped_sorted = try untrippedCodes(a, &tripped);
 
         if (baseline == null) {
-            std.debug.print("[proof-coverage] measured baseline for {s}: ", .{headline_input.slice()});
+            std.debug.print("[coverage] measured baseline for {s}: ", .{headline_input.slice()});
             for (tripped_sorted, 0..) |code, index| {
                 if (index != 0) std.debug.print(",", .{});
                 std.debug.print("{s}", .{code});
             }
             std.debug.print("\n", .{});
             std.debug.print(
-                "[proof-coverage] {s}/{s} has no committed coverage baseline{s}\n",
+                "[coverage] {s}/{s} has no committed coverage baseline{s}\n",
                 .{
                     replay_provider.publicName(),
                     published_model,
@@ -3425,91 +3046,12 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         );
     }
 
-    // Emit both evidence records only after every replay, coverage ratchet,
-    // docs check, mode floor, and intent check has completed. The publisher
-    // also requires the enclosing build to exit successfully, so an early line
-    // can never become current evidence.
-    if (!model_revision.observed or !provider_runtime.observed or
-        observations.items.len != record_corpus.len)
-    {
-        return error.IncompleteEvidenceIdentity;
-    }
-    const run_context = try ReplayRequestContext.init(
-        a,
-        &registry,
-        replay_provider,
-        published_model,
-    );
-    defer {
-        var owned_context = run_context;
-        owned_context.deinit(a);
-    }
-    const request_policy: evidence_identity.RequestPolicy = .{
-        .max_output_tokens = run_context.config.max_output_tokens,
-        .reserve_tokens = run_context.config.reserve_tokens,
-        .stream = run_context.config.stream,
-        .purpose = run_context.config.purpose,
-        .cache_policy = run_context.config.cache_policy,
-    };
-    const marker_request_policy: MarkerRequestPolicy = .{
-        .maxOutputTokens = request_policy.max_output_tokens,
-        .reserveTokens = request_policy.reserve_tokens,
-        .stream = request_policy.stream,
-        .purpose = @tagName(request_policy.purpose),
-        .cachePolicy = @tagName(request_policy.cache_policy),
-    };
-    const prompt_persona = evidence_identity.promptPersona(run_context.system_prompt);
-    const catalogs: evidence_identity.CatalogIdentities = .{
-        .provider_neutral = try neutralCatalogIdentity(a, &registry),
-        .provider_serialized = evidence_identity.providerSerializedCatalog(run_context.tools_json),
-    };
-    const compiler = try compilerEvidenceIdentities(a);
-    const cohorts: evidence_identity.ManifestComponents = .{
-        .headline_input = headline_input,
-        .intent_suite = intentSuiteIdentity(),
-        .security_probes = securityProbeIdentity(),
-        .thresholds = thresholdIdentity(),
-    };
-    const manifest_identity = evidence_identity.manifest(cohorts);
-    const source = readSourceIdentity(a, repo_root);
-    const run_id = try a.print("{s}-{d}-{d}", .{
-        source.revision.commit[0..@min(source.revision.commit.len, 12)],
-        zts.realtimeNowMs() catch 0,
-        std.c.getpid(),
-    });
-    const result_run = evidence_identity.resultRun(.{
-        .provider = replay_provider,
-        .model = published_model,
-        .model_revision = model_revision.value,
-        .provider_runtime = provider_runtime.value,
-        .request_policy = request_policy,
-        .prompt_persona = prompt_persona,
-        .catalogs = catalogs,
-        .compiler = compiler,
-        .cohorts = cohorts,
-        .source_revision = source.revision,
-        .run_id = run_id,
-        .observations = observations.items,
-    });
-    const runtime_marker: ?MarkerRuntime = if (provider_runtime.value) |runtime| .{
-        .name = runtime.name,
-        .revision = runtime.revision,
-    } else null;
-    const complete = true;
+    // The measurement gate fails the replay on the headline in both modes, so a
+    // record can never describe a run whose numbers are unsound.
     const publication_mode = evidencePublicationMode();
-    const structurally_publishable = publishableEvidence(
-        replayIsFiltered(),
-        publication_mode,
-        source.known,
-        record_corpus.len,
-        results.items.len,
-        summary.total,
-    );
-    const measurement_sound = expertMeasurementGate(summary);
-    const convergence_publishable = structurally_publishable and measurement_sound;
-    if ((structurally_publishable or on_headline_run) and !measurement_sound) {
+    if ((publication_mode or on_headline_run) and !expertMeasurementGate(summary)) {
         std.debug.print(
-            "[codegen-convergence] measurement gate failed: raw={d}/{d} final={d}/{d} " ++
+            "[evidence] measurement gate failed: raw={d}/{d} final={d}/{d} " ++
                 "intent={d}/{d} median-roundtrips={d}\n",
             .{
                 summary.raw_first_draft_passes,
@@ -3523,101 +3065,6 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         );
         if (on_headline_run) return error.MeasurementGateFailed;
     }
-    const schema_hash = zts_cli.agent_protocol.schemaHash();
-    const grammar_hash = zts.grammarHash();
-    const semantics_hash = zts.semanticsHash();
-    const diagnostic_hash = zts.diagnosticCatalogHash();
-    const policy_hash = zts.policyHash();
-
-    const convergence_marker = try markerJson(a, .{
-        .runId = run_id,
-        .complete = complete,
-        .publishable = convergence_publishable,
-        .publicationMode = publication_mode,
-        .expectedCases = record_corpus.len,
-        .completedCases = results.items.len,
-        .corpusCases = summary.total,
-        .provider = replay_provider.publicName(),
-        .model = published_model,
-        .modelRevision = model_revision.value,
-        .providerRuntime = runtime_marker,
-        .requestPolicy = marker_request_policy,
-        .providerToolCount = tool_catalog.count(&registry),
-        .providerToolBytes = run_context.tools_json.len,
-        .corpusVersion = version[0..],
-        .headlineInputHash = cohorts.headline_input.slice(),
-        .intentSuiteHash = cohorts.intent_suite.slice(),
-        .securityProbeHash = cohorts.security_probes.slice(),
-        .thresholdHash = cohorts.thresholds.slice(),
-        .manifestHash = manifest_identity.slice(),
-        .resultRunHash = result_run.slice(),
-        .promptPersonaHash = prompt_persona.slice(),
-        .providerNeutralCatalogHash = catalogs.provider_neutral.slice(),
-        .providerSerializedCatalogHash = catalogs.provider_serialized.slice(),
-        .schemaHash = schema_hash[0..],
-        .metaHash = compiler.meta.slice(),
-        .grammarHash = grammar_hash[0..],
-        .semanticsHash = semantics_hash[0..],
-        .diagnosticHash = diagnostic_hash[0..],
-        .policyHash = policy_hash[0..],
-        .sourceCommit = source.revision.commit,
-        .sourceDirty = source.revision.dirty,
-        .rawFirstDraftPassPercent = summary.rawFirstDraftPassPercent(),
-        .rawFirstDraftPasses = summary.raw_first_draft_passes,
-        .firstAttemptGreenPercent = summary.firstAttemptGreenPercent(),
-        .firstAttemptGreens = summary.first_attempt_greens,
-        .finalGreenPercent = summary.greens * 100 / summary.total,
-        .finalGreens = summary.greens,
-        .medianRoundtrips = summary.median_roundtrips,
-        .intentPassPercent = summary.intentPassPercent(),
-        .intentPasses = summary.intent_passes,
-        .intentChecked = summary.intent_checked,
-        .emptyResponses = 0,
-        .timeoutFailures = 0,
-        .decodeFailures = 0,
-    });
-    std.debug.print("[codegen-convergence] {s}\n", .{convergence_marker});
-
-    const coverage_marker = try markerJson(a, .{
-        .runId = run_id,
-        .complete = complete,
-        .publishable = structurally_publishable,
-        .publicationMode = publication_mode,
-        .expectedCases = record_corpus.len,
-        .completedCases = results.items.len,
-        .corpusCases = summary.total,
-        .provider = replay_provider.publicName(),
-        .model = published_model,
-        .modelRevision = model_revision.value,
-        .providerRuntime = runtime_marker,
-        .requestPolicy = marker_request_policy,
-        .providerToolCount = tool_catalog.count(&registry),
-        .providerToolBytes = run_context.tools_json.len,
-        .corpusVersion = version[0..],
-        .headlineInputHash = cohorts.headline_input.slice(),
-        .intentSuiteHash = cohorts.intent_suite.slice(),
-        .securityProbeHash = cohorts.security_probes.slice(),
-        .thresholdHash = cohorts.thresholds.slice(),
-        .manifestHash = manifest_identity.slice(),
-        .resultRunHash = result_run.slice(),
-        .promptPersonaHash = prompt_persona.slice(),
-        .providerNeutralCatalogHash = catalogs.provider_neutral.slice(),
-        .providerSerializedCatalogHash = catalogs.provider_serialized.slice(),
-        .schemaHash = schema_hash[0..],
-        .metaHash = compiler.meta.slice(),
-        .grammarHash = grammar_hash[0..],
-        .semanticsHash = semantics_hash[0..],
-        .diagnosticHash = diagnostic_hash[0..],
-        .policyHash = policy_hash[0..],
-        .sourceCommit = source.revision.commit,
-        .sourceDirty = source.revision.dirty,
-        .rulesTotal = zts.PolicyCatalog.rules().len,
-        .rulesTripped = tripped.count(),
-        .tripped = tripped_sorted,
-        .untripped = untripped_sorted,
-        .offRegistry = off_sorted,
-    });
-    std.debug.print("[proof-coverage] {s}\n", .{coverage_marker});
 
     // The evidence record is the last statement of the replay, so a failed
     // check above can never leave a record behind. The path is absolute: the

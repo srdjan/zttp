@@ -1,5 +1,5 @@
 //! Repository shell gates: module boundaries, swallowed errors, layering,
-//! release evidence, and docs drift against the registry.
+//! and docs drift against the registry.
 
 const std = @import("std");
 const Context = @import("Context.zig");
@@ -26,8 +26,6 @@ pub const Result = struct {
     release_workflow: *std.Build.Step.Run,
     proof_swallow: *std.Build.Step.Run,
     zts_layering: *std.Build.Step.Run,
-    convergence_emitter: *std.Build.Step.Run,
-    evidence_marker: *std.Build.Step.Run,
     docs_drift_step: *std.Build.Step,
     idiom_table: *std.Build.Step.Run,
     canonical_style: *std.Build.Step.Run,
@@ -103,14 +101,6 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     zts_layering.setCwd(ctx.b.path("."));
     zts_layering.has_side_effects = true;
     ctx.b.step("test-zts-layering", "Check zts tier assignments import only downward").dependOn(&zts_layering.step);
-    const convergence_emitter = ctx.addGate(&.{ "/bin/bash", "scripts/check-convergence-emitter.sh" }, "test-convergence-emitter", "Check the convergence marker has one producer and one consumer");
-
-    const evidence_marker = ctx.addGate(&.{ "/bin/bash", "scripts/test-evidence-marker.sh" }, "test-evidence-marker", "Check release evidence marker and publisher boundaries");
-    evidence_marker.run.addArtifactArg(tools.evidence_marker_tests);
-    evidence_marker.run.addArtifactArg(tools.evidence_publish_exe);
-    evidence_marker.run.step.dependOn(&tools.run_evidence_publish_tests.step);
-    evidence_marker.run.step.dependOn(&tools.run_release_provenance_tests.step);
-    convergence_emitter.run.step.dependOn(&evidence_marker.run.step);
 
     const docs_drift = ctx.addGate(&.{ "/bin/bash", "scripts/check-docs-drift.sh" }, "test-docs-drift", "Check docs against current registry and build paths");
     const idiom_table = ctx.addGate(&.{ "/bin/bash", "scripts/check-idiom-table.sh" }, "test-idiom-table", "Check spec 4.2.1's idiom table against the registry");
@@ -131,8 +121,6 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
         .release_workflow = release_workflow,
         .proof_swallow = proof_swallow.run,
         .zts_layering = zts_layering,
-        .convergence_emitter = convergence_emitter.run,
-        .evidence_marker = evidence_marker.run,
         .docs_drift_step = docs_drift.step,
         .idiom_table = idiom_table.run,
         .canonical_style = canonical_style.run,

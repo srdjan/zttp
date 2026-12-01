@@ -164,8 +164,8 @@ Start at the [Documentation Index](docs/README.md).
   [Architecture](docs/internals/architecture.md).
 - [Cassette Recording](docs/internals/cassette-recording.md) - how to
   re-record the codegen corpus against DeepSeek (the default) or a local MLX
-  server, and how to republish
-  [convergence](docs/convergence.md) and [coverage](docs/coverage.md) after.
+  server, and how to rewrite
+  [the evidence record](docs/evidence.json) after.
 
 ## Contributing
 

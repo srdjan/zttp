@@ -254,7 +254,7 @@ run against.
 **Which side of the identity a fix lands on decides what it costs.** Seed bytes
 and prompts hash into `headlineInputIdentity`, so editing them forces a paid
 whole-corpus re-record. An intent spec hashes into `intentSuiteIdentity()`
-(`packages/pi/src/expert_codegen_record.zig#intentSuiteIdentity`) and not into the corpus version, so a spec edit leaves the committed
+(https://github.com/srdjan/zttp/blob/v0.27.2/packages/pi/src/expert_codegen_record.zig#L632) and not into the corpus version, so a spec edit leaves the committed
 recordings replayable. `workflow-saga-compensation` is the precedent:
 `5fe52ae5` (2026-09-20, a local-main commit) changed the spec rather than the
 prompt and needed no re-record, and that case's

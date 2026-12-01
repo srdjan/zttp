@@ -20,10 +20,6 @@ inside Apple's `container` CLI.
 - [ ] `docs/roadmap.md` is the only roadmap.
 - [ ] `docs/virtual-modules/README.md` matches the built-in module registry.
 - [ ] `docs/performance.md` contains the current public benchmark claims.
-- [ ] `zig build release-provenance` confirms that coverage and
-      convergence evidence came from complete, publishable, clean-source runs
-      whose source commits cover the release commit except for generated
-      evidence outputs.
 - [ ] Release notes link to `docs/user-guide.md`, `docs/cli.md`, and `examples/README.md`.
 - [ ] No maintained docs point to release snapshots or stale transition notes.
 

@@ -391,62 +391,6 @@
       "requiredWhen": "after native gate changes"
     },
     {
-      "task": "evidence-publish",
-      "route": "manual",
-      "reason": "release-operation",
-      "intent": "operate",
-      "effect": "local-write",
-      "approval": "explicit-user",
-      "does": "rewrites committed release evidence after validation",
-      "requiredWhen": "only when the operator requests evidence publication"
-    },
-    {
-      "task": "test-evidence-publish",
-      "route": "aggregate",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "runs native evidence publisher tests",
-      "requiredWhen": "after evidence publisher changes"
-    },
-    {
-      "task": "release-provenance",
-      "route": "release",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "validates release evidence provenance",
-      "requiredWhen": "before release readiness is claimed"
-    },
-    {
-      "task": "test-release-provenance",
-      "route": "aggregate",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "runs release provenance tests",
-      "requiredWhen": "after provenance validation changes"
-    },
-    {
-      "task": "coverage-union",
-      "route": "manual",
-      "reason": "release-operation",
-      "intent": "operate",
-      "effect": "local-write",
-      "approval": "explicit-user",
-      "does": "rewrites the committed union of published corpus coverage",
-      "requiredWhen": "only when the operator requests coverage regeneration"
-    },
-    {
-      "task": "test-coverage-union",
-      "route": "aggregate",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "runs coverage-union tests",
-      "requiredWhen": "after coverage-union changes"
-    },
-    {
       "task": "release-check",
       "route": "release",
       "intent": "verify",
@@ -536,24 +480,6 @@
       "approval": "none",
       "does": "checks that zts tiers import only lower tiers",
       "requiredWhen": "after zts imports or tier assignments change"
-    },
-    {
-      "task": "test-convergence-emitter",
-      "route": "aggregate",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "checks the convergence marker producer and consumer",
-      "requiredWhen": "after convergence evidence changes"
-    },
-    {
-      "task": "test-evidence-marker",
-      "route": "aggregate",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "checks evidence marker and publisher boundaries",
-      "requiredWhen": "after evidence marker or publisher changes"
     },
     {
       "task": "test-docs-drift",

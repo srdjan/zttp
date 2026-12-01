@@ -108,7 +108,7 @@ Verified on the full gate after each change:
 Suites: 43 total, 43 passed, 0 failed
 ```
 
-The published first-draft veto-pass rate held at 90% (10/11) across all five fixes ([docs/convergence.md](../../convergence.md)) - the replay is a ratchet that fails if a recorded first-draft outcome flips, so that is a checked result. It also says the eleven-case corpus is too small to see this fence move.
+The published first-draft veto-pass rate held at 90% (10/11) across all five fixes ([docs/convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md)) - the replay is a ratchet that fails if a recorded first-draft outcome flips, so that is a checked result. It also says the eleven-case corpus is too small to see this fence move.
 
 ## Why This Works
 

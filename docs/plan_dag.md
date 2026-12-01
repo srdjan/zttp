@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F3` in progress, `F3b` next)
+Current wave: Foundation reset (`FR-F1` next)
 
 ## Status
 
@@ -31,10 +31,11 @@ Current wave: Foundation reset (`FR-F3` in progress, `F3b` next)
 - `F4c` is done at `3a7795a6`.
 - `F4d` is done at `7b9480e9`.
 - `FR-F2` is done at `db3c06d4`.
-- `FR-F3` is in progress. The owner chose option (a) of Decisions F3-1 and F3-2 on
-  2026-12-01. Its sub-units run in the order F3a, F3b, with one commit each.
-- `F3a` is done. Its commit hash is recorded at the `F3b` commit.
-- `F3b` is next.
+- `FR-F3` is done. The owner chose option (a) of Decisions F3-1 and F3-2 on
+  2026-12-01. Its sub-units ran in the order F3a, F3b, with one commit each.
+- `F3a` is done at `4113402b`.
+- `F3b` is done. Its commit hash is recorded at the next commit.
+- `FR-F1` is next. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -80,7 +81,7 @@ Current wave: Foundation reset (`FR-F3` in progress, `F3b` next)
 | 2 | FR-S5 | Done: S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
 | 0 | FR-F4 | Done: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
 | 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
-| 1 | FR-F3 | F3 one evidence record | 160 calls | yes | FR-F2 | `tooling/evidence_publish.zig`, `tooling/evidence_marker.zig`, `tooling/coverage_union.zig`, `tooling/release_provenance.zig`, `tooling/release_check.zig`, `docs/coverage.json`, `docs/convergence.json` |
+| 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
 | 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | no | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 2 | FR-T4 | T4 frontend tests assert verdicts | 80 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `tests/corpus/` |
 | 1 | FR-T3a | T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |

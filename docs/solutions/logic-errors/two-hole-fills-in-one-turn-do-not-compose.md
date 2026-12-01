@@ -102,4 +102,4 @@ remains. After turn two no holes remain and both seeded expressions are on disk.
 - [empty-baseline-made-a-file-destroying-edit-prove-clean](./empty-baseline-made-a-file-destroying-edit-prove-clean.md) - the differential-veto weakness that lets the unfinished program through
 - [a gate that counts nothing still reports a pass](../conventions/a-gate-that-counts-nothing-still-reports-a-pass.md) - why the veto passing here is not evidence
 - `docs/roadmap.md` item 3 - the typed-holes item and its measurement
-- [docs/convergence.md](../../convergence.md) - where the hole-mode comparison is published
+- [docs/convergence.md](https://github.com/srdjan/zttp/blob/v0.27.2/docs/convergence.md) - where the hole-mode comparison is published

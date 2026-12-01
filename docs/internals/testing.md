@@ -7,13 +7,10 @@ test` deliberately leaves out, and why. `zig build -l` lists the steps.
 `zig build test-step-coverage` reports how the build graph reaches each step.
 `zig build brief -- <path>` lists the gates for a path.
 
-`bash scripts/verify.sh --release` adds curated release-note checks and
-`zig build release-provenance`, which checks that `docs/coverage.json` and
-`docs/convergence.json` were published from a clean source commit the tree still
-matches apart from generated evidence. Every ordinary source commit fails that
-check until the corpus is replayed and both pages republished, so it belongs to
-the release path (`scripts/release.sh`, `RELEASE_CHECKLIST.md`) rather than to
-every commit.
+`bash scripts/verify.sh --release` adds curated release-note checks and the
+release-only routes that `tooling/verification_routes.zig` lists. The record
+`docs/evidence.json` has no provenance check. The expert replay compares it with
+the replay of the checked commit, so the release replay checks the record at the release commit.
 
 The authority is `build.zig` and `build/`. When the two disagree, the build is right and
 this document is stale.
@@ -302,8 +299,7 @@ build step of their own: `scripts/check-normalize-idempotent.sh`,
 and `scripts/test-release-notes.sh` (release routes only), plus
 `zig fmt --check`. `test-docs-drift` runs `zts module-spec-render --check` and
 rejects a stale catalog in an isolated copy. The release routes also run
-`release-provenance`, `smoke-getting-started`, `release-check`, and
-`bench-check`. `tooling/verification_routes.zig` is the list that
+`smoke-getting-started`, `release-check`, and `bench-check`. `tooling/verification_routes.zig` is the list that
 `scripts/verify.sh` follows.
 
 `scripts/test-examples.sh` used to be on that list and is not any more. Being
@@ -434,7 +430,7 @@ produce coverage without instrumented binaries and raw profiles, and the
 repository has no profile producer or coverage artifacts to feed them.
 
 Do not infer source coverage from test counts or from
-[`docs/coverage.md`](../coverage.md), which measures expert replay diagnostics.
+[`docs/evidence.json`](../evidence.json), which records expert replay diagnostics.
 Until Zig supplies a stable producer for normal test binaries, a high-risk
 change to the contract decoder, server lifecycle, or
 verifier must instead add an explicit behavior matrix and demonstrate that the
@@ -591,7 +587,7 @@ Adding an advertised rule needs either a seed in
 row in `scripts/unseeded-rules.allow` giving the reason a seed cannot reach it,
 and a row for a code a seed now verifies fails the same gate. Both directions
 run inside `zig build test-standin`. This one is not about a build edge: it is
-what stops `docs/coverage.md` publishing "53 of 72" while leaving a reader to
+what stops the rule accounting from counting "53 of 72" while leaving a reader to
 assume the other 19 are unwritten work when 17 of them name a diagnostic no
 code path constructs.
 
