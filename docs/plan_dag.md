@@ -38,8 +38,9 @@ Current wave: Foundation reset (`FR-F1` active)
 - `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
 - `F1a` is done at `989cc43d`.
 - `F1b1` is done at `0254ea68`.
-- `F1b2` is done. Its commit hash is recorded at the next commit.
-- `F1c` is next.
+- `F1b2` is done at `88ba708d`.
+- `F1c` is done. Its commit hash is recorded at the next commit.
+- `F1d` is next.
 - `F1d` is a design unit by owner Decision F1-1 (b), 2026-12-01. Its design needs a Fable and
   Codex astra review and an owner report before dispatch.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
@@ -120,7 +121,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | FR-F1 | F1a | F1a convert the test-cli fixtures and feature-probes.ts | none | `examples/handler/feature-probes.ts` |
 | FR-F1 | F1b1 | F1b1 waking join and the first half of the zruntime fixtures | none | `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1b2 | F1b2 the other zruntime fixtures and the benchmark sources | F1b1 | `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/bench/compile_benchmark.zig` |
-| FR-F1 | F1c | F1c script heredocs, smoke-v1 sources, and the remaining fixtures | F1a, F1b2 | `scripts/`, `scripts/smoke-v1.sh` |
+| FR-F1 | F1c | F1c server_test fixtures and the utils.ts example | F1a, F1b2 | `packages/runtime/src/server_test.zig`, `packages/runtime/src/example_census_test.zig`, `examples/handler/utils.ts` |
 | FR-F1 | F1d | F1d serve runs the check for every source form (design, Decision F1-1 (b)) | F1c | `packages/runtime/src/runtime_cli.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/cli.md`, `docs/decisions.md` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |

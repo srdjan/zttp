@@ -55,7 +55,7 @@ fn getRequest(allocator: std.mem.Allocator, url: []const u8) !HttpRequestOwned {
 test "Server.init/deinit round-trips an inline handler without leaking" {
     const allocator = std.testing.allocator;
     var srv = try Server.init(allocator, .{
-        .handler = .{ .inline_code = "function handler(req) { return Response.text('ok'); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.text('ok'); }" },
         .log_requests = false,
         .pool_size = 1,
     });
@@ -69,7 +69,7 @@ test "Server.init/deinit round-trips an inline handler without leaking" {
 test "Server.init auto-sizes the pool when pool_size is zero" {
     const allocator = std.testing.allocator;
     var srv = try Server.init(allocator, .{
-        .handler = .{ .inline_code = "function handler(req) { return Response.text('ok'); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.text('ok'); }" },
         .log_requests = false,
         .pool_size = 0,
     });
@@ -82,7 +82,7 @@ test "Server.init auto-sizes the pool when pool_size is zero" {
 test "Server.start rejects a malformed present contract" {
     const allocator = std.testing.allocator;
     var srv = try Server.init(allocator, .{
-        .handler = .{ .inline_code = "function handler(req) { return Response.text('ok'); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.text('ok'); }" },
         .contract_json = "{not-json",
         .log_requests = false,
         .pool_size = 1,
@@ -101,7 +101,7 @@ test "Server.start rejects a malformed present contract" {
 test "Server.start accepts an absent contract" {
     const allocator = std.testing.allocator;
     var srv = try Server.init(allocator, .{
-        .handler = .{ .inline_code = "function handler(req) { return Response.text('ok'); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.text('ok'); }" },
         .contract_json = null,
         .log_requests = false,
         .pool_size = 1,
@@ -122,7 +122,7 @@ test "executeHandler returns 200 with the handler body" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.json({ ok: true }); }",
+        "function handler(req: Request): Response { return Response.json({ ok: true }); }",
         "<server-test>",
         1,
         0,
@@ -146,7 +146,7 @@ test "executeHandler echoes request method and url back to the handler" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text([req.method, ' ', req.url].join('')); }",
+        "function handler(req: Request): Response { return Response.text([req.method, ' ', req.url].join('')); }",
         "<server-test>",
         1,
         0,
@@ -168,7 +168,7 @@ test "pool occupancy is zero before and after a completed request" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<server-test>",
         2,
         0,
@@ -196,7 +196,7 @@ test "an early return guard answers with the guard response" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { if (req.method !== 'POST') { return Response.text('method not allowed', { status: 405 }); } return Response.text('ok'); }",
+        "function handler(req: Request): Response { if (req.method !== 'POST') { return Response.text('method not allowed', { status: 405 }); } return Response.text('ok'); }",
         "<server-test>",
         1,
         0,
@@ -219,7 +219,7 @@ test "a failed assert call without a message answers without the frame's values"
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "import { assert } from 'zttp:core'; function handler(req) { const s = 'held-in-a-local'; assert(req.method === 'POST'); return Response.text(s.length > 0 ? 'ok' : 'empty'); }",
+        "import { assert } from 'zttp:core'; function handler(req: Request): Response { const s = 'held-in-a-local'; assert(req.method === 'POST'); return Response.text(s.length > 0 ? 'ok' : 'empty'); }",
         "<server-test>",
         1,
         0,
@@ -541,7 +541,7 @@ test "B2: per-request timeout aborts a slow handler and recycles slot on the sam
     var pool = try HandlerPool.init(
         allocator,
         .{ .request_timeout_ms = 50 },
-        "function handler(req) { if (req.path === '/slow') { let x = 0; for (let i of range(1000000000)) { x = x + 1; } return Response.text('unreachable'); } return Response.text('alive'); }",
+        "function handler(req: Request): Proof<Response, \"result_safe\"> { if (req.path === '/slow') { let x = 0; for (const i of range(1000000000)) { x = x + 1; } return Response.text('unreachable'); } return Response.text('alive'); }",
         "<server-test>",
         1,
         0,
@@ -564,7 +564,7 @@ test "B2: per-request timeout aborts a slow handler and recycles slot on the sam
     try std.testing.expectEqualStrings("alive", resp.body);
 }
 
-const fib_source = "function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }";
+const fib_source = "function fib(n: number): number { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }";
 const fib_n = "30";
 const map_n = 100;
 
@@ -581,14 +581,14 @@ const map_items = blk: {
 // 50 ms deadline used below, and none of them executes a loop back-edge outside
 // a native callback.
 const slow_recursion_handler = fib_source ++
-    "function handler(req) { return Response.text(String(fib(" ++ fib_n ++ "))); }";
+    "function handler(req: Request): Response { return Response.text(String(fib(" ++ fib_n ++ "))); }";
 const slow_map_handler =
-    "function addPair(a, y) { return a + y; }" ++
-    "function handler(req) { const xs = " ++ map_items ++ "; const r = xs.map((x) => xs.map((z) => xs.reduce(addPair, 0) + xs.reduce(addPair, 0) + xs.reduce(addPair, 0) + xs.reduce(addPair, 0)));" ++
+    "function addPair(a: number, y: number): number { return a + y; }" ++
+    "function handler(req: Request): Response { const xs = " ++ map_items ++ "; const r = xs.map((x: number): number[] => xs.map((z: number): number => xs.reduce(addPair, 0) + xs.reduce(addPair, 0) + xs.reduce(addPair, 0) + xs.reduce(addPair, 0)));" ++
     " return Response.text(String(r.length)); }";
 const slow_component_handler = fib_source ++
-    "function Comp(props) { return h('p', {}, String(fib(" ++ fib_n ++ "))); }" ++
-    "function handler(req) { return Response.html(renderToString(h(Comp, {}))); }";
+    "function Comp(props: unknown): unknown { return h('p', {}, String(fib(" ++ fib_n ++ "))); }" ++
+    "function handler(req: Request): Proof<Response, \"result_safe\"> { return Response.html(renderToString(h(Comp, {}))); }";
 
 fn expectTimeout(handler_source: []const u8) !void {
     const allocator = std.heap.c_allocator;
@@ -613,8 +613,8 @@ test "a function component that runs past the deadline times out" {
 
 const rate_limit = 5;
 const rate_handler = "import { rateCheck } from \"zttp:ratelimit\";" ++
-    "function handler(req) { return Response.json({ ok: rateCheck(\"k\", " ++
-    std.fmt.comptimePrint("{d}", .{rate_limit}) ++ ", 60).ok }); }";
+    "function handler(req: Request): Proof<Response, \"result_safe\"> { const r = rateCheck(\"k\", " ++
+    std.fmt.comptimePrint("{d}", .{rate_limit}) ++ ", 60); return Response.json({ ok: r.ok }); }";
 
 test "zttp:ratelimit counts across the runtimes held at the same time" {
     const allocator = std.heap.c_allocator;
@@ -666,7 +666,7 @@ test "B3: Server.shutdown() is safe before start" {
     // server.zig, which owns the accept loop and in-flight request machinery.
     const allocator = std.testing.allocator;
     var srv = try Server.init(allocator, .{
-        .handler = .{ .inline_code = "function handler(req) { return Response.text('ok'); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.text('ok'); }" },
         .log_requests = false,
         .pool_size = 1,
     });
@@ -685,7 +685,7 @@ test "coverage note: health/readiness socket path is exercised in server.zig" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<server-test>",
         2,
         0,
@@ -702,7 +702,7 @@ test "B1: panic isolation: HandlerPanicked quarantines the slot and leaves pool 
     var pool = try HandlerPool.init(
         allocator,
         .{ .debug_panic_path = "/boom" },
-        "function handler(req) { return Response.text('alive'); }",
+        "function handler(req: Request): Response { return Response.text('alive'); }",
         "<server-test>",
         1,
         0,
@@ -747,7 +747,7 @@ test "Server.start retains prepared evaluation through its handler pool" {
 
 test "a second server on a busy port fails with AddressInUse and the port reopens after shutdown" {
     const allocator = std.testing.allocator;
-    const handler = "function handler(req) { return Response.text('ok'); }";
+    const handler = "function handler(req: Request): Response { return Response.text('ok'); }";
     var first = try Server.init(allocator, .{
         .handler = .{ .inline_code = handler },
         .log_requests = false,

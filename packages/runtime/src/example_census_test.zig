@@ -230,7 +230,10 @@ fn probeNotRun(allocator: std.mem.Allocator, entry: NotRun) !bool {
                 var pool = loaded;
                 pool.deinit();
                 return false;
-            } else |err| return err == error.NoHandler;
+            } else |err| {
+                if (err == error.NoHandler) return true;
+                return err;
+            }
         },
         .hard_coded_upstream => {
             var pool = try HandlerPool.init(allocator, .{ .arena_size = guard_arena_size }, source, entry.file, 1, 0);

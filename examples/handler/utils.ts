@@ -1,14 +1,19 @@
 // Shared utility functions for handler examples
 
+import { nominal } from "zttp:core";
+import type { Nominal } from "zttp:core";
 import { stringifyJson } from "zttp:json";
 
-export type GreetingName = string;
-export type GreetingText = string;
+declare const greetingNameBrand: unique symbol;
+export type GreetingName = Nominal<string, typeof greetingNameBrand>;
+declare const greetingTextBrand: unique symbol;
+export type GreetingText = Nominal<string, typeof greetingTextBrand>;
 export type JsonData = { greeting: GreetingText; status: string };
-export type JsonText = string;
+declare const jsonTextBrand: unique symbol;
+export type JsonText = Nominal<string, typeof jsonTextBrand>;
 
 export function greet(name: GreetingName): GreetingText {
-  return ["Hello, ", name, "!"].join("");
+  return nominal<GreetingText>(["Hello, ", name, "!"].join(""));
 }
 
 export function formatJson(data: JsonData): JsonText {
@@ -16,8 +21,8 @@ export function formatJson(data: JsonData): JsonText {
   if (text.ok) {
     const encoded = text.value;
     if (typeof encoded === "string") {
-      return encoded;
+      return nominal<JsonText>(encoded);
     }
   }
-  return "{}";
+  return nominal<JsonText>("{}");
 }
