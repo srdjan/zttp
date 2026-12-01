@@ -57,19 +57,6 @@ pub fn deriveProofLevel(contract: *const HandlerContract) ProofLevel {
     return .partial;
 }
 
-/// How strong a behavioral-equivalence claim a handler supports, from its
-/// proven properties. A pure or deterministic handler's output is a function
-/// of its request, so a verdict over it is a real behavioral claim; anything
-/// else is `"structural"` - a claim about the contract surface only, never an
-/// overstated behavioral equivalence. Shared by `prove-behavior` and the
-/// equivalence receipt so the scoping stays consistent.
-pub fn claimScope(properties: ?handler_contract.HandlerProperties) []const u8 {
-    const props = properties orelse return "structural";
-    if (props.pure) return "pure";
-    if (props.deterministic) return "deterministic";
-    return "structural";
-}
-
 // -------------------------------------------------------------------------
 // Diff data types
 // -------------------------------------------------------------------------
@@ -369,7 +356,7 @@ pub const ContractDiff = struct {
     /// covers added routes -> additive, canonical laws -> modulo_laws).
     ///
     /// This is opt-in (callers that want the surface answer keep calling
-    /// `classify()`); the `prove-behavior` command and the equivalence
+    /// `classify()`); `proofs gate` and the equivalence
     /// receipt both call this.
     pub fn behavioralVerdict(self: *const ContractDiff) Classification {
         if (self.behavior_diff) |bd| {
@@ -403,7 +390,7 @@ pub const ContractDiff = struct {
                 .unchanged => {},
                 // A response that became (or stayed) unprovable cannot be
                 // certified equivalent. The Classification enum has no "review"
-                // state and prove-behavior / pr_gate / the equivalence receipt
+                // state and pr_gate / the equivalence receipt
                 // all treat anything != .breaking as auto-safe, so fail closed:
                 // an unprovable response must not auto-approve. The human diff
                 // already renders this case as `~ REVIEW`.
@@ -1316,7 +1303,7 @@ fn compareResponses(
             // that was ALREADY unprovable and stays so is not a NEW regression,
             // so an unchanged computed-response handler must not classify as
             // breaking on an unrelated edit (that broke `dev --prove` hot-swap,
-            // `prove`, prove-behavior, and the expert receipt for every dynamic
+            // `prove`, and the expert receipt for every dynamic
             // handler). Gaining provability (old dynamic, new not) is also safe.
             return if (new_dyn and !old_dyn) .dynamic else .unchanged;
         }
@@ -2284,7 +2271,7 @@ test "diffContracts api response going dynamic is breaking" {
     // Regression: a route whose response was a provable literal schema but
     // becomes computed/unprovable (a dynamic response schema) must not classify
     // as equivalent. compareResponses returns .dynamic; classifyStructural used
-    // to drop it into the .unchanged no-op arm, so prove-behavior/pr_gate
+    // to drop it into the .unchanged no-op arm, so pr_gate
     // auto-approved a change that turned a provable response into an arbitrary
     // one (fail-open). It must fail closed to .breaking.
     const allocator = std.testing.allocator;
@@ -2325,7 +2312,7 @@ test "diffContracts unchanged already-dynamic response is NOT breaking" {
     // Counterpart to the test above: a response that was ALREADY unprovable on
     // both sides (the common computed-response handler shape) must classify as
     // equivalent on a no-op edit - `.dynamic` is reserved for LOST provability,
-    // not "either side is dynamic". Otherwise dev --prove / prove / prove-behavior
+    // not "either side is dynamic". Otherwise dev --prove / prove
     // / the expert receipt flag every edit on a dynamic-response handler.
     const allocator = std.testing.allocator;
 
@@ -2905,13 +2892,6 @@ test "behavioralVerdict leaves a clean diff at the surface verdict" {
     };
     defer diff.deinit(std.testing.allocator);
     try std.testing.expectEqual(Classification.equivalent, diff.behavioralVerdict());
-}
-
-test "claimScope maps handler properties to claim strength" {
-    try std.testing.expectEqualStrings("structural", claimScope(null));
-    try std.testing.expectEqualStrings("pure", claimScope(.{ .pure = true, .read_only = true, .stateless = true, .retry_safe = true, .deterministic = true, .has_egress = false }));
-    try std.testing.expectEqualStrings("deterministic", claimScope(.{ .pure = false, .read_only = true, .stateless = true, .retry_safe = true, .deterministic = true, .has_egress = false }));
-    try std.testing.expectEqualStrings("structural", claimScope(.{ .pure = false, .read_only = false, .stateless = false, .retry_safe = false, .deterministic = false, .has_egress = true }));
 }
 
 test "propertyLossSeverity: eight critical properties, a warning tier, everything else info" {

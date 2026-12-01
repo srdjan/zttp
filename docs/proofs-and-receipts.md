@@ -379,7 +379,7 @@ merge-decision signal.
 ### The verdict is the answer to "is this safe to merge?"
 
 For each changed handler the gate compiles the base and head versions and runs
-the same `contract_diff` the expert loop and `zttp prove-behavior` use, then
+the same `contract_diff` the expert loop uses, then
 aggregates one repo-level verdict:
 
 | Verdict | Meaning | Merge signal |
@@ -602,5 +602,3 @@ pull request; the gate still posts the comment but does not fail the check.
   save. The gate shows it to a reviewer at merge time.
 - `zttp proofs show` / `diff` re-render a single ledger entry. The gate
   aggregates across a git range.
-- `zttp prove-behavior <before.ts> <after.ts>` is the one-shot, two-file form
-  of the same per-handler verdict the gate computes for each changed file.

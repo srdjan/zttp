@@ -9152,7 +9152,7 @@ test "CHECK import path selection preserves explicit names and normalized cycle 
     try std.testing.expectEqualStrings("/virtual/helper.custom", explicit);
 }
 
-/// The behavioral verdict that `zts prove-behavior` reports for an edit.
+/// The behavioral verdict that `proofs gate` and the expert receipt report for an edit.
 fn proveBehaviorVerdict(
     allocator: std.mem.Allocator,
     before_src: []const u8,

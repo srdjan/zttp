@@ -5,7 +5,7 @@
 //! is author-facing on the author's own machine. This command carries the
 //! verdict to where review happens. Given a git range, for every changed
 //! handler it compiles the before and after versions, runs the same
-//! `contract_diff` the expert loop and `prove-behavior` compute, aggregates a
+//! `contract_diff` the expert loop computes, aggregates a
 //! repo-level behavioral verdict, and emits a PR-ready Markdown report (or a
 //! machine JSON object) plus a process exit code.
 //!

@@ -109,6 +109,11 @@ For releases prior to v0.16 see git tags and
   runtime refuses an artifact built at format 7 and tells you to rebuild it. A
   contract that still carries `aot` parses, and the parser ignores the key.
 
+- **`prove-behavior` command (`packages/tools/src/prove_behavior.zig`):**
+  `zts prove-behavior` and `zttp prove-behavior` are gone. `zttp proofs gate`
+  and the expert receipt keep the same behavioral diff, because they call
+  `contract_diff` and `behavior_canonical`, which stay.
+
 ## [0.27.2] - 2026-11-26
 
 ### Highlights

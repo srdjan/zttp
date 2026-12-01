@@ -125,7 +125,6 @@ const cases = [_]Case{
     .{ .name = "canonicalize analyzer failure, json", .command = "canonicalize", .input = .unmapped_type, .mode = .json, .exit_code = 1, .diagnostic_code = "ZTS000" },
     .{ .name = "normalize analyzer failure, json", .command = "normalize", .input = .unmapped_type, .mode = .json, .exit_code = 1, .diagnostic_code = "ZTS000" },
     .{ .name = "normalize analyzer failure, text", .command = "normalize", .input = .unmapped_type, .mode = .text, .exit_code = 1, .stderr_contains = "ZTS000", .stderr_excludes = " in assignableIn" },
-    .{ .name = "behavior analyzer failure, json", .command = "prove-behavior", .input = .unmapped_type, .mode = .json, .exit_code = 2, .diagnostic_code = "ZTS000" },
     .{ .name = "normalize write failure emits one json document", .command = "normalize", .input = .readonly_file, .mode = .json, .exit_code = 1, .diagnostic_code = "ZTS000" },
     .{ .name = "gen-tests source refusal is not an internal error", .command = "gen-tests", .input = .deep_nesting, .mode = .text, .exit_code = 1, .stderr_excludes = "ZTS000" },
     .{ .name = "compile source refusal is not an internal error", .command = "compile", .input = .admission_refusal, .mode = .text, .exit_code = 1, .stderr_excludes = "ZTS000" },
@@ -420,10 +419,6 @@ fn runCase(check: *Check, case: Case) void {
     argv[argc] = case.command;
     argc += 1;
     if (case.input != .no_argument) {
-        argv[argc] = fileFor(case.input);
-        argc += 1;
-    }
-    if (std.mem.eql(u8, case.command, "prove-behavior")) {
         argv[argc] = fileFor(case.input);
         argc += 1;
     }

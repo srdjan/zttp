@@ -388,10 +388,6 @@ pub const ContractProof = struct {
     pub fn level(contract: *const HandlerContract) Level {
         return contract_diff.deriveProofLevel(contract);
     }
-
-    pub fn claimScope(contract: *const HandlerContract) []const u8 {
-        return contract_diff.claimScope(contract.properties);
-    }
 };
 
 /// Stable identity of the analyzer policy linked into this build.
@@ -1086,7 +1082,6 @@ test "ContractProof projects proof metadata through the stable surface" {
     var contract = handler_contract.emptyContract("handler.ts");
 
     try std.testing.expectEqual(ContractProof.Level.none, ContractProof.level(&contract));
-    try std.testing.expectEqualStrings("structural", ContractProof.claimScope(&contract));
 
     contract.verification = .{
         .exhaustive_returns = true,
@@ -1104,13 +1099,11 @@ test "ContractProof projects proof metadata through the stable surface" {
     };
 
     try std.testing.expectEqual(ContractProof.Level.complete, ContractProof.level(&contract));
-    try std.testing.expectEqualStrings("pure", ContractProof.claimScope(&contract));
 
     contract.env.dynamic = true;
     contract.properties.?.pure = false;
 
     try std.testing.expectEqual(ContractProof.Level.partial, ContractProof.level(&contract));
-    try std.testing.expectEqualStrings("deterministic", ContractProof.claimScope(&contract));
 }
 
 test "create and destroy context" {
