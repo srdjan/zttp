@@ -1691,7 +1691,6 @@ fn makeTestContract(allocator: std.mem.Allocator) !HandlerContract {
         .sql = handler_contract.emptySqlInfo(),
         .api = handler_contract.emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
 }
 
@@ -1873,7 +1872,6 @@ test "diffContracts added route is additive" {
         .field = "path",
         .status = 200,
         .content_type = "application/json",
-        .aot = true,
     });
 
     var diff = try diffContracts(allocator, &old, &new);
@@ -1897,7 +1895,6 @@ test "diffContracts removed route is breaking" {
         .field = "path",
         .status = 200,
         .content_type = "application/json",
-        .aot = true,
     });
 
     var new = try makeTestContract(allocator);
@@ -2993,7 +2990,6 @@ test "diffContractsWithOptions handles OOM without double-free or leak" {
         .field = "path",
         .status = 200,
         .content_type = "application/json",
-        .aot = true,
     });
     try old.env.literal.append(allocator, try allocator.dupe(u8, "API_KEY"));
     try old.egress.endpoints.append(allocator, try allocator.dupe(u8, "example.com"));
@@ -3007,7 +3003,6 @@ test "diffContractsWithOptions handles OOM without double-free or leak" {
         .field = "path",
         .status = 200,
         .content_type = "application/json",
-        .aot = true,
     });
     try new.env.literal.append(allocator, try allocator.dupe(u8, "API_KEY"));
     try new.egress.endpoints.append(allocator, try allocator.dupe(u8, "example.com"));

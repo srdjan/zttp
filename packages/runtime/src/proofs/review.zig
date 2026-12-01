@@ -1903,7 +1903,6 @@ test "ReviewFacts carries every HandlerProperties flag that Properties names, th
                 .routes_dynamic = false,
             },
             .verification = null,
-            .aot = null,
         };
         defer contract.deinit(allocator);
         var source = std.mem.zeroes(zts.HandlerProperties);

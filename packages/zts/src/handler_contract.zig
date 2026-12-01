@@ -51,7 +51,6 @@ pub const emptyApiInfo = contract_types.emptyApiInfo;
 pub const emptySqlInfo = contract_types.emptySqlInfo;
 pub const emptyContract = contract_types.emptyContract;
 pub const VerificationInfo = contract_types.VerificationInfo;
-pub const AotInfo = contract_types.AotInfo;
 pub const FaultCoverageInfo = contract_types.FaultCoverageInfo;
 pub const HandlerProperties = contract_types.HandlerProperties;
 pub const RateLimitInfo = contract_types.RateLimitInfo;
@@ -123,7 +122,6 @@ pub fn initMergedContract(allocator: std.mem.Allocator, handler_path: []const u8
             .routes_dynamic = false,
         },
         .verification = null,
-        .aot = null,
     };
 }
 
@@ -174,7 +172,6 @@ pub fn mergeModuleContract(
         target.handler.line = source.handler.line;
         target.handler.column = source.handler.column;
         target.verification = source.verification;
-        target.aot = source.aot;
 
         for (source.routes.items) |route| {
             const pattern = try allocator.dupe(u8, route.pattern);
@@ -185,7 +182,6 @@ pub fn mergeModuleContract(
                 .field = route.field,
                 .status = route.status,
                 .content_type = route.content_type,
-                .aot = route.aot,
             });
         }
     }
@@ -409,8 +405,7 @@ test "parseFromJson minimal" {
         \\  "egress": { "endpoints": [], "dynamic": false },
         \\  "cache": { "namespaces": [], "dynamic": false },
         \\  "api": {},
-        \\  "verification": null,
-        \\  "aot": null
+        \\  "verification": null
         \\}
     ;
 
@@ -464,7 +459,6 @@ test "parseFromJson roundtrip preserves declared specs and diagnostics" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
         .declared_specs = declared_specs,
         .spec_diagnostics = spec_diagnostics,
     };
@@ -528,7 +522,6 @@ test "parseFromJson roundtrip preserves partner extensions section" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
         .extensions = extensions,
     };
     defer original.deinit(allocator);
@@ -582,7 +575,6 @@ test "parseFromJson roundtrip preserves partner contract_section field" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
         .extensions = extensions,
     };
     defer original.deinit(allocator);
@@ -681,7 +673,6 @@ test "parseFromJson roundtrip preserves api route response schema" {
             .routes_dynamic = false,
         },
         .verification = null,
-        .aot = null,
     };
     defer contract.deinit(allocator);
 
@@ -738,7 +729,6 @@ test "writeContractJson minimal" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
     defer contract.deinit(allocator);
 
@@ -775,7 +765,6 @@ test "behaviors serialization roundtrip" {
         \\  "cache": { "namespaces": [], "dynamic": false },
         \\  "api": {},
         \\  "verification": null,
-        \\  "aot": null,
         \\  "behaviors": [
         \\    {
         \\      "method": "GET",
@@ -914,7 +903,6 @@ test "contract without costEnvelope parses with null envelope (back-compat)" {
         \\  "cache": { "namespaces": [], "dynamic": false },
         \\  "api": {},
         \\  "verification": null,
-        \\  "aot": null,
         \\  "behaviors": [],
         \\  "behaviorsExhaustive": true
         \\}
@@ -939,7 +927,6 @@ test "unknown sibling keys around costEnvelope are skipped" {
         \\  "cache": { "namespaces": [], "dynamic": false },
         \\  "api": {},
         \\  "verification": null,
-        \\  "aot": null,
         \\  "behaviors": [],
         \\  "behaviorsExhaustive": true,
         \\  "unknownBeforeCost": { "nested": [1, { "x": true }] },
@@ -1007,7 +994,6 @@ test "intent assertions roundtrip through writer and parser" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
         .intent = .{
             .assertions = assertions,
             .dynamic = false,
@@ -1071,7 +1057,6 @@ test "intent dynamic flag roundtrips and assertions empty" {
         \\  "cache": { "namespaces": [], "dynamic": false },
         \\  "api": {},
         \\  "verification": null,
-        \\  "aot": null,
         \\  "intent": { "dynamic": true, "assertions": [] }
         \\}
     ;
@@ -1099,7 +1084,6 @@ test "intent absent roundtrips as null" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
     defer contract.deinit(allocator);
 
@@ -1135,7 +1119,6 @@ test "sandbox block roundtrips through writeContractJson and parseFromJson" {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
     // Built here rather than resolved through the module registry: this test is
     // about the contract's JSON round-trip, and reaching `builtin_modules` for a

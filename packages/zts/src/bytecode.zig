@@ -4,7 +4,6 @@
 
 const std = @import("std");
 const compat = @import("zts-base").compat;
-const statusTextFor = @import("zts-base").status_text.forCode;
 const value = @import("value.zig");
 const object = @import("object.zig");
 
@@ -453,8 +452,6 @@ pub const FunctionBytecode = struct {
     source_map: ?[]const u8,
     line_table: ?[]const LineEntry = null,
 
-    // HTTP handler fast path (native dispatch)
-    pattern_dispatch: ?*PatternDispatchTable = null,
     handler_flags: HandlerFlags = .{},
 };
 
@@ -501,10 +498,6 @@ pub const HandlerPattern = struct {
     static_body: []const u8, // Pre-serialized JSON body
     status: u16,
     content_type_idx: u8, // 0=json, 1=text, 2=html
-    /// Pre-built complete HTTP response (status line + headers + body)
-    /// When set, can be written directly without any header construction
-    prebuilt_response: ?[]const u8 = null,
-
     pub fn deinit(self: *HandlerPattern, allocator: std.mem.Allocator) void {
         if (self.url_bytes.len > 0) {
             allocator.free(self.url_bytes);
@@ -512,95 +505,17 @@ pub const HandlerPattern = struct {
         if (self.static_body.len > 0) {
             allocator.free(self.static_body);
         }
-        if (self.prebuilt_response) |prebuilt| {
-            allocator.free(prebuilt);
-        }
-    }
-
-    /// Build the pre-serialized HTTP response for static patterns.
-    /// Should be called after pattern analysis to enable zero-copy fast path.
-    pub fn buildPrebuiltResponse(self: *HandlerPattern, allocator: std.mem.Allocator) !void {
-        if (self.pattern_type != .exact) return; // Only for exact matches
-
-        const content_type = switch (self.content_type_idx) {
-            0 => "application/json",
-            1 => "text/plain; charset=utf-8",
-            else => "text/html; charset=utf-8",
-        };
-        const status_text = statusTextFor(self.status);
-
-        // Calculate total size needed
-        // "HTTP/1.1 XXX STATUS\r\nContent-Type: ...\r\nContent-Length: NNN\r\nConnection: keep-alive\r\n\r\nBODY"
-        var size: usize = 0;
-        size += 9; // "HTTP/1.1 "
-        size += 3; // status code
-        size += 1; // space
-        size += status_text.len;
-        size += 2; // \r\n
-        size += 14 + content_type.len + 2; // "Content-Type: " + value + \r\n
-        size += 16 + 10 + 2; // "Content-Length: " + max 10 digits + \r\n
-        size += 24; // "Connection: keep-alive\r\n"
-        size += 2; // \r\n (end of headers)
-        size += self.static_body.len;
-
-        const buf = try allocator.alloc(u8, size);
-        errdefer allocator.free(buf);
-
-        // Build the response
-        var pos: usize = 0;
-        const response = std.fmt.bufPrint(buf, "HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nContent-Length: {d}\r\nConnection: keep-alive\r\n\r\n", .{
-            self.status,
-            status_text,
-            content_type,
-            self.static_body.len,
-        }) catch unreachable;
-        pos = response.len;
-
-        // Append body
-        @memcpy(buf[pos..][0..self.static_body.len], self.static_body);
-        pos += self.static_body.len;
-
-        // Trim to actual size
-        self.prebuilt_response = try allocator.realloc(buf, pos);
     }
 };
 
-test "prebuilt response uses canonical status text" {
-    const cases = [_]struct {
-        status: u16,
-        status_line: []const u8,
-    }{
-        .{ .status = 413, .status_line = "HTTP/1.1 413 Payload Too Large\r\n" },
-        .{ .status = 202, .status_line = "HTTP/1.1 202 Accepted\r\n" },
-        .{ .status = 599, .status_line = "HTTP/1.1 599 Network Connect Timeout Error\r\n" },
-    };
-
-    for (cases) |case| {
-        var pattern = HandlerPattern{
-            .pattern_type = .exact,
-            .url_atom = .null,
-            .url_bytes = try std.testing.allocator.dupe(u8, "/"),
-            .static_body = try std.testing.allocator.dupe(u8, "body"),
-            .status = case.status,
-            .content_type_idx = 1,
-        };
-        defer pattern.deinit(std.testing.allocator);
-
-        try pattern.buildPrebuiltResponse(std.testing.allocator);
-        try std.testing.expect(std.mem.startsWith(u8, pattern.prebuilt_response.?, case.status_line));
-    }
-}
-
-/// Fast dispatch table for handler
+/// Route patterns the handler analyzer found, read by the contract builder
 pub const PatternDispatchTable = struct {
     patterns: []HandlerPattern,
-    exact_match_map: std.AutoHashMapUnmanaged(u64, u16), // hash -> pattern idx
     allocator: std.mem.Allocator,
 
     pub fn init(allocator: std.mem.Allocator) PatternDispatchTable {
         return .{
             .patterns = &.{},
-            .exact_match_map = .{},
             .allocator = allocator,
         };
     }
@@ -613,7 +528,6 @@ pub const PatternDispatchTable = struct {
         if (self.patterns.len > 0) {
             self.allocator.free(self.patterns);
         }
-        self.exact_match_map.deinit(self.allocator);
     }
 };
 

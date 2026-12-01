@@ -92,9 +92,7 @@ fn writeContractJsonVersion(
         try writer.print("      \"status\": {d},\n", .{route.status});
         try writer.writeAll("      \"" ++ comptime contractKey(json_version, "contentType") ++ "\": ");
         try writeJsonString(writer, route.content_type);
-        try writer.writeAll(",\n");
-        try writer.print("      \"aot\": {s}\n", .{if (route.aot) "true" else "false"});
-        try writer.writeAll("    }");
+        try writer.writeAll("\n    }");
     }
     if (contract.routes.items.len > 0) {
         try writer.writeAll("\n  ");
@@ -366,16 +364,6 @@ fn writeContractJsonVersion(
         try writer.writeAll("  },\n");
     } else {
         try writer.writeAll("  \"verification\": null,\n");
-    }
-
-    // aot (optional)
-    if (contract.aot) |a| {
-        try writer.writeAll("  \"aot\": {\n");
-        try writer.print("    \"" ++ comptime contractKey(json_version, "patternCount") ++ "\": {d},\n", .{a.pattern_count});
-        try writer.print("    \"" ++ comptime contractKey(json_version, "hasDefault") ++ "\": {s}\n", .{if (a.has_default) "true" else "false"});
-        try writer.writeAll("  },\n");
-    } else {
-        try writer.writeAll("  \"aot\": null,\n");
     }
 
     // faultCoverage (optional)
@@ -982,7 +970,6 @@ fn populateVersionTwoTestContract(
             .field = "path",
             .status = 202,
             .content_type = "application/json",
-            .aot = true,
         });
     }
     try appendTestString(allocator, &contract.modules, "zttp:fetch");
@@ -1085,7 +1072,6 @@ fn populateVersionTwoTestContract(
         .unreachable_code = false,
         .bytecode_verified = true,
     };
-    contract.aot = .{ .pattern_count = 1, .has_default = true };
     contract.properties = .{
         .pure = false,
         .read_only = false,
@@ -1135,8 +1121,8 @@ test "version 2 writes only snake_case keys" {
 
     var visited: usize = 0;
     try expectSnakeCaseKeys(&parsed.value, &visited);
-    // Measured from the populated retained fixture after the Phase 3 removal.
-    try std.testing.expect(visited >= 136);
+    // Measured from the populated retained fixture after the aot removal.
+    try std.testing.expect(visited >= 132);
 }
 
 test "version 1 keeps its version and camelCase keys" {
@@ -1237,8 +1223,8 @@ test "version 2's key set is exactly the snake_case image of version 1's" {
     defer v2_parsed.deinit();
 
     try std.testing.expectEqual(v1_keys.items.len, v2_keys.items.len);
-    // Measured from the populated retained fixture after the Phase 3 removal.
-    try std.testing.expect(v1_keys.items.len >= 136);
+    // Measured from the populated retained fixture after the aot removal.
+    try std.testing.expect(v1_keys.items.len >= 132);
 
     // Document order is the same traversal on both sides, so the images line
     // up index for index and a mismatch names the key that moved.

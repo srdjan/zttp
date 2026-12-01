@@ -2952,7 +2952,6 @@ fn emptyProbeContract(allocator: std.mem.Allocator) !zts.HandlerContract {
             .routes_dynamic = false,
         },
         .verification = null,
-        .aot = null,
         .properties = .{
             .pure = false,
             .read_only = true,
@@ -3405,8 +3404,8 @@ test "direct source contracts preserve certificate bytes and proof IR" {
     };
     try std.testing.expectEqual(@as(usize, 2), fixtures.len);
     const expected_certificates = [_]struct { len: usize, sha256: []const u8, proof_nodes: usize }{
-        .{ .len = 1349, .sha256 = "3e8814418ac8d56de80b28417bba5ea9a8bae7dbe3fdaf2856166201d11b9200", .proof_nodes = 5 },
-        .{ .len = 1729, .sha256 = "10e1525d60b100e12e2086c32f465c7cd50092a2a082adc5000ec4ea42338cc1", .proof_nodes = 9 },
+        .{ .len = 1349, .sha256 = "31241ae97ce2e884d5311ab17335a33672edb2d2e88aac3768f8ffd4ad4eb65c", .proof_nodes = 5 },
+        .{ .len = 1729, .sha256 = "a668d0dc776e6464fedcefacb8b38f50e07791cf9a200a3243355c448d095bfd", .proof_nodes = 9 },
     };
     for (fixtures, expected_certificates) |source, expected| {
         var direct: zts.DirectCheckSource = undefined;
@@ -3433,11 +3432,11 @@ test "direct source contracts preserve certificate bytes and proof IR" {
         defer direct_contract.deinit(allocator);
         const direct_json = try serializeContractJson(allocator, &direct_contract);
         defer allocator.free(direct_json);
-        try std.testing.expectEqual(@as(usize, 2242), direct_json.len);
+        try std.testing.expectEqual(@as(usize, 2227), direct_json.len);
         var contract_digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(direct_json, &contract_digest, .{});
         const contract_hex = std.fmt.bytesToHex(contract_digest, .lower);
-        try std.testing.expectEqualStrings("2beb2785c7532f646460f56747a3ca8e98a23586cb1e5e22753fcbf39bab4018", &contract_hex);
+        try std.testing.expectEqualStrings("ea1c12968cb034817a3069dc5d78add93f2683fe202c091e0d1bf020db378480", &contract_hex);
 
         // Contract parity is independent of compiler and certificate encoding.
         // Both certificate builds receive the same completed compilation.

@@ -447,7 +447,6 @@ test "a type fault on a path the compiler claims safe writes one incident line" 
             .routes_dynamic = false,
         },
         .verification = null,
-        .aot = null,
         .source_identity = engine.sourceIdentityForPath("handler.ts"),
         .properties = .{
             .pure = false,
@@ -804,7 +803,6 @@ test "Zttp-Proofs grades each claim by the checker verdict" {
             .routes_dynamic = false,
         },
         .verification = null,
-        .aot = null,
         .source_identity = engine.sourceIdentityForPath("handler.ts"),
         .properties = .{
             .pure = true,

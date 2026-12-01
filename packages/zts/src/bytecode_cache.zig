@@ -177,34 +177,8 @@ pub fn serializeFunctionBytecode(func: *const bytecode.FunctionBytecode, writer:
     // Recursively serialize constants
     try serializeConstants(func.constants, writer, allocator);
 
-    // Serialize handler flags and pattern dispatch table
+    // Serialize handler flags
     try writer.writeByte(@as(u8, @bitCast(func.handler_flags)));
-    try serializePatternDispatch(func.pattern_dispatch, writer);
-}
-
-/// Serialize pattern dispatch table for handler fast path
-fn serializePatternDispatch(dispatch: ?*bytecode.PatternDispatchTable, writer: anytype) SerializeError!void {
-    if (dispatch) |d| {
-        try writer.writeInt(u16, @intCast(d.patterns.len), .little);
-        for (d.patterns) |pattern| {
-            // Pattern type
-            try writer.writeByte(@backingInt(pattern.pattern_type));
-            // Route source atom (`url` or `path`)
-            const route_atom_code: u16 = @intCast(@backingInt(pattern.url_atom));
-            try writer.writeInt(u16, route_atom_code, .little);
-            // URL bytes
-            try writer.writeInt(u16, @intCast(pattern.url_bytes.len), .little);
-            try writer.writeAll(pattern.url_bytes);
-            // Static body
-            try writer.writeInt(u32, @intCast(pattern.static_body.len), .little);
-            try writer.writeAll(pattern.static_body);
-            // Status and content type
-            try writer.writeInt(u16, pattern.status, .little);
-            try writer.writeByte(pattern.content_type_idx);
-        }
-    } else {
-        try writer.writeInt(u16, 0, .little);
-    }
 }
 
 /// Error type for deserialization operations
@@ -244,16 +218,6 @@ fn requireInput(reader: anytype, count: usize, min_bytes_each: usize) Deserializ
 /// version-skewed cache payload.
 fn decodeTag(comptime E: type, raw: u8) DeserializeError!E {
     return std.enums.fromInt(E, raw) orelse error.InvalidTag;
-}
-
-fn destroyPatternDispatch(
-    allocator: std.mem.Allocator,
-    dispatch: ?*bytecode.PatternDispatchTable,
-) void {
-    if (dispatch) |table| {
-        table.deinit();
-        allocator.destroy(table);
-    }
 }
 
 fn destroyDeserializedConstant(allocator: std.mem.Allocator, constant: value.JSValue) void {
@@ -430,10 +394,8 @@ fn deserializeFunctionAtDepth(
     const constants = try deserializeConstantsAtDepth(reader, allocator, strings_table, depth + 1);
     errdefer destroyDeserializedConstants(allocator, constants, constants.len);
 
-    // Deserialize handler flags and pattern dispatch
+    // Deserialize handler flags
     const handler_flags: bytecode.HandlerFlags = @bitCast(try reader.readByte());
-    const pattern_dispatch = try deserializePatternDispatch(reader, allocator);
-    errdefer destroyPatternDispatch(allocator, pattern_dispatch);
 
     // Allocate and populate FunctionBytecode
     const func = try allocator.create(bytecode.FunctionBytecode);
@@ -451,79 +413,9 @@ fn deserializeFunctionAtDepth(
         .source_map = null,
         .line_table = line_table,
         .handler_flags = handler_flags,
-        .pattern_dispatch = pattern_dispatch,
     };
 
     return func;
-}
-
-/// Deserialize pattern dispatch table for handler fast path
-fn deserializePatternDispatch(reader: anytype, allocator: std.mem.Allocator) DeserializeError!?*bytecode.PatternDispatchTable {
-    const pattern_count = try reader.readInt(u16, .little);
-    if (pattern_count == 0) return null;
-    // A pattern takes at least twelve bytes: type, route atom, url length,
-    // body length, status and content type.
-    try requireInput(reader, pattern_count, 12);
-
-    const dispatch = try allocator.create(bytecode.PatternDispatchTable);
-    errdefer allocator.destroy(dispatch);
-    dispatch.* = bytecode.PatternDispatchTable.init(allocator);
-
-    const patterns = try allocator.alloc(bytecode.HandlerPattern, pattern_count);
-    var initialized_count: usize = 0;
-    errdefer {
-        for (patterns[0..initialized_count]) |*pattern| pattern.deinit(allocator);
-        allocator.free(patterns);
-        dispatch.exact_match_map.deinit(allocator);
-    }
-
-    for (patterns, 0..) |*pattern, i| {
-        pattern.* = .{
-            .pattern_type = .exact,
-            .url_atom = .url,
-            .url_bytes = &.{},
-            .static_body = &.{},
-            .status = 200,
-            .content_type_idx = 0,
-            .prebuilt_response = null,
-        };
-        initialized_count += 1;
-
-        // Pattern type
-        pattern.pattern_type = try decodeTag(bytecode.PatternType, try reader.readByte());
-        // Route source atom (`url` or `path`). object.Atom is a
-        // non-exhaustive enum (trailing `_,`), so @enumFromInt here cannot
-        // panic/UB and is out of scope for the bounds-checked decode helper.
-        const url_atom_raw = try reader.readInt(u16, .little);
-        pattern.url_atom = @fromBackingInt(@intCast(url_atom_raw));
-
-        // URL bytes
-        const url_len = try reader.readInt(u16, .little);
-        try requireInput(reader, url_len, 1);
-        pattern.url_bytes = try allocator.alloc(u8, url_len);
-        const url_read = try reader.readAll(@constCast(pattern.url_bytes));
-        if (url_read != url_len) return error.IncompleteRead;
-
-        // Static body
-        const body_len = try reader.readInt(u32, .little);
-        try requireInput(reader, body_len, 1);
-        pattern.static_body = try allocator.alloc(u8, body_len);
-        const body_read = try reader.readAll(@constCast(pattern.static_body));
-        if (body_read != body_len) return error.IncompleteRead;
-
-        // Status and content type
-        pattern.status = try reader.readInt(u16, .little);
-        pattern.content_type_idx = try reader.readByte();
-
-        // Build exact match hash map entry
-        if (pattern.pattern_type == .exact) {
-            const hash = std.hash.Wyhash.hash(0, pattern.url_bytes);
-            try dispatch.exact_match_map.put(allocator, hash, @intCast(i));
-        }
-    }
-
-    dispatch.patterns = patterns;
-    return dispatch;
 }
 
 /// Conservative default for the in-memory bytecode cache. One runtime pool
@@ -889,53 +781,10 @@ test "deserializeConstant rejects out-of-range SpecialCode byte" {
     try std.testing.expectError(error.InvalidTag, result);
 }
 
-fn serializePatternDispatchFixture(buffer: []u8) ![]const u8 {
-    var patterns = [_]bytecode.HandlerPattern{
-        .{
-            .pattern_type = .exact,
-            .url_atom = .url,
-            .url_bytes = "/api/a",
-            .static_body = "alpha",
-            .status = 200,
-            .content_type_idx = 0,
-        },
-        .{
-            .pattern_type = .prefix,
-            .url_atom = .path,
-            .url_bytes = "/api/b/",
-            .static_body = "beta",
-            .status = 201,
-            .content_type_idx = 1,
-        },
-    };
-    var dispatch = bytecode.PatternDispatchTable.init(std.testing.allocator);
-    dispatch.patterns = &patterns;
-    var writer = SliceWriter{ .buffer = buffer };
-    try serializePatternDispatch(&dispatch, &writer);
-    return writer.getWritten();
-}
-
-fn deserializePatternDispatchForAllocationTest(
-    allocator: std.mem.Allocator,
-    serialized: []const u8,
-) !void {
-    var reader = SliceReader{ .data = serialized };
-    const dispatch = (try deserializePatternDispatch(&reader, allocator)) orelse
-        return error.MissingPatternDispatch;
-    defer destroyPatternDispatch(allocator, dispatch);
-}
-
-fn serializeFunctionWithPatternDispatch(
+fn serializeHandlerFunctionFixture(
     allocator: std.mem.Allocator,
     buffer: []u8,
 ) ![]const u8 {
-    var dispatch_buffer: [512]u8 = undefined;
-    const dispatch_bytes = try serializePatternDispatchFixture(&dispatch_buffer);
-    var dispatch_reader = SliceReader{ .data = dispatch_bytes };
-    const dispatch = (try deserializePatternDispatch(&dispatch_reader, allocator)) orelse
-        return error.MissingPatternDispatch;
-    defer destroyPatternDispatch(allocator, dispatch);
-
     const code = [_]u8{@backingInt(bytecode.Opcode.ret_undefined)};
     const func = bytecode.FunctionBytecode{
         .header = .{},
@@ -947,7 +796,6 @@ fn serializeFunctionWithPatternDispatch(
         .code = &code,
         .constants = &.{},
         .source_map = null,
-        .pattern_dispatch = dispatch,
         .handler_flags = .{ .is_http_handler = true, .has_static_routes = true },
     };
     var writer = SliceWriter{ .buffer = buffer };
@@ -964,12 +812,12 @@ fn deserializeFunctionForAllocationTest(
     defer destroyDeserializedFunction(allocator, func);
 }
 
-fn serializeFullPatternDispatchFixture(
+fn serializeFullHandlerFixture(
     allocator: std.mem.Allocator,
     buffer: []u8,
 ) ![]const u8 {
     var function_buffer: [1024]u8 = undefined;
-    const function_bytes = try serializeFunctionWithPatternDispatch(allocator, &function_buffer);
+    const function_bytes = try serializeHandlerFunctionFixture(allocator, &function_buffer);
     var function_reader = SliceReader{ .data = function_bytes };
     const func = try deserializeFunctionBytecode(&function_reader, allocator, null);
     defer destroyDeserializedFunction(allocator, func);
@@ -983,7 +831,7 @@ fn serializeFullPatternDispatchFixture(
     return writer.getWritten();
 }
 
-fn deserializeFullPatternDispatchForAllocationTest(
+fn deserializeFullHandlerForAllocationTest(
     allocator: std.mem.Allocator,
     serialized: []const u8,
 ) !void {
@@ -1028,44 +876,9 @@ fn deserializeOwnedConstantsForAllocationTest(
     defer destroyDeserializedConstants(allocator, constants, constants.len);
 }
 
-test "deserializePatternDispatch rejects invalid pattern tags without leaks" {
-    var buffer: [512]u8 = undefined;
-    const serialized = try serializePatternDispatchFixture(&buffer);
-    buffer[2] = 0xff;
-
-    var reader = SliceReader{ .data = serialized };
-    try std.testing.expectError(
-        error.InvalidTag,
-        deserializePatternDispatch(&reader, std.testing.allocator),
-    );
-}
-
-test "deserializePatternDispatch cleans every truncated partial pattern" {
-    var buffer: [512]u8 = undefined;
-    const serialized = try serializePatternDispatchFixture(&buffer);
-
-    for (0..serialized.len) |truncated_len| {
-        var reader = SliceReader{ .data = serialized[0..truncated_len] };
-        if (deserializePatternDispatch(&reader, std.testing.allocator)) |dispatch| {
-            destroyPatternDispatch(std.testing.allocator, dispatch);
-            return error.UnexpectedSuccessfulDecode;
-        } else |_| {}
-    }
-}
-
-test "deserializePatternDispatch cleans every allocation failure" {
-    var buffer: [512]u8 = undefined;
-    const serialized = try serializePatternDispatchFixture(&buffer);
-    try std.testing.checkAllAllocationFailures(
-        std.testing.allocator,
-        deserializePatternDispatchForAllocationTest,
-        .{serialized},
-    );
-}
-
-test "deserializeFunctionBytecode cleans dispatch before function ownership" {
+test "deserializeFunctionBytecode cleans every allocation failure" {
     var buffer: [1024]u8 = undefined;
-    const serialized = try serializeFunctionWithPatternDispatch(std.testing.allocator, &buffer);
+    const serialized = try serializeHandlerFunctionFixture(std.testing.allocator, &buffer);
     try std.testing.checkAllAllocationFailures(
         std.testing.allocator,
         deserializeFunctionForAllocationTest,
@@ -1073,12 +886,12 @@ test "deserializeFunctionBytecode cleans dispatch before function ownership" {
     );
 }
 
-test "full bytecode dispatch ownership is leak-free through shapes and deinit" {
+test "full bytecode ownership is leak-free through shapes and deinit" {
     var buffer: [2048]u8 = undefined;
-    const serialized = try serializeFullPatternDispatchFixture(std.testing.allocator, &buffer);
+    const serialized = try serializeFullHandlerFixture(std.testing.allocator, &buffer);
     try std.testing.checkAllAllocationFailures(
         std.testing.allocator,
-        deserializeFullPatternDispatchForAllocationTest,
+        deserializeFullHandlerForAllocationTest,
         .{serialized},
     );
 }
@@ -1714,21 +1527,6 @@ const SpanWalker = struct {
         }
     }
 
-    fn skipPatternDispatch(self: *SpanWalker) SpanWalkError!void {
-        const count = try self.u16At();
-        var i: u16 = 0;
-        while (i < count) : (i += 1) {
-            _ = try self.u8At(); // pattern type
-            _ = try self.u16At(); // route source atom
-            const url_len = try self.u16At();
-            _ = try self.take(url_len);
-            const body_len = try self.u32At();
-            _ = try self.take(body_len);
-            _ = try self.u16At(); // status
-            _ = try self.u8At(); // content type index
-        }
-    }
-
     fn walkConstants(self: *SpanWalker) SpanWalkError!void {
         const count = try self.u16At();
         var i: u16 = 0;
@@ -1778,7 +1576,6 @@ const SpanWalker = struct {
         const constants_end = self.at;
 
         _ = try self.u8At(); // handler flags
-        try self.skipPatternDispatch();
 
         self.out[slot] = .{
             .index = @intCast(slot),
@@ -2411,13 +2208,6 @@ fn serializeSweepFixture(allocator: std.mem.Allocator, buffer: []u8) ![]const u8
         value.JSValue.fromExternPtr(@constCast(&nested)),
     };
 
-    var dispatch_buffer: [512]u8 = undefined;
-    const dispatch_bytes = try serializePatternDispatchFixture(&dispatch_buffer);
-    var dispatch_reader = SliceReader{ .data = dispatch_bytes };
-    const dispatch = (try deserializePatternDispatch(&dispatch_reader, allocator)) orelse
-        return error.MissingPatternDispatch;
-    defer destroyPatternDispatch(allocator, dispatch);
-
     const top_code = [_]u8{
         @backingInt(bytecode.Opcode.push_const),
         0,
@@ -2434,7 +2224,6 @@ fn serializeSweepFixture(allocator: std.mem.Allocator, buffer: []u8) ![]const u8
         .code = &top_code,
         .constants = &top_constants,
         .source_map = null,
-        .pattern_dispatch = dispatch,
         .handler_flags = .{ .is_http_handler = true, .has_static_routes = true },
     };
 
@@ -2546,10 +2335,9 @@ const Craft = struct {
         try self.word(constant_count);
     }
 
-    /// The handler flags and an empty pattern table that end a function.
+    /// The handler flags that end a function.
     fn functionTail(self: *Craft) !void {
         try self.byte(0); // handler flags
-        try self.word(0); // pattern count
     }
 
     /// An empty atom table and a function with nothing in it.
@@ -2643,48 +2431,6 @@ test "decoder crafted: a string length the input cannot hold" {
     try craft.functionToConstants(1);
     try craft.byte(@backingInt(ConstantTag.string));
     try craft.word(std.math.maxInt(u16));
-    try expectDecodeFails(error.InvalidLength, craft.bytes.items);
-}
-
-test "decoder crafted: a pattern count the input cannot hold" {
-    var craft = Craft{ .allocator = std.testing.allocator };
-    defer craft.deinit();
-    try craft.word(0); // atom count
-    try craft.functionToConstants(0);
-    try craft.byte(0); // handler flags
-    try craft.word(std.math.maxInt(u16)); // pattern count
-    try expectDecodeFails(error.InvalidLength, craft.bytes.items);
-}
-
-test "decoder crafted: a pattern url length the input cannot hold" {
-    var craft = Craft{ .allocator = std.testing.allocator };
-    defer craft.deinit();
-    try craft.word(0); // atom count
-    try craft.functionToConstants(0);
-    try craft.byte(0); // handler flags
-    try craft.word(1); // pattern count
-    try craft.byte(0); // pattern type
-    try craft.word(0); // route atom
-    try craft.word(std.math.maxInt(u16)); // url length
-    try craft.dword(0); // body length
-    try craft.word(200); // status
-    try craft.byte(0); // content type
-    try expectDecodeFails(error.InvalidLength, craft.bytes.items);
-}
-
-test "decoder crafted: a pattern body length the input cannot hold" {
-    var craft = Craft{ .allocator = std.testing.allocator };
-    defer craft.deinit();
-    try craft.word(0); // atom count
-    try craft.functionToConstants(0);
-    try craft.byte(0); // handler flags
-    try craft.word(1); // pattern count
-    try craft.byte(0); // pattern type
-    try craft.word(0); // route atom
-    try craft.word(0); // url length
-    try craft.dword(std.math.maxInt(u32)); // body length
-    try craft.word(200); // status
-    try craft.byte(0); // content type
     try expectDecodeFails(error.InvalidLength, craft.bytes.items);
 }
 

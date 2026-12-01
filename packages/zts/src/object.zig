@@ -1578,11 +1578,6 @@ pub const JSObject = extern struct {
             if (gop.found_existing) return;
         }
 
-        if (func.pattern_dispatch) |dispatch| {
-            dispatch.deinit();
-            allocator.destroy(dispatch);
-        }
-
         for (func.constants) |constant| {
             destroyConstant(allocator, constant, seen);
         }

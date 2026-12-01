@@ -263,8 +263,8 @@ test "graph admission preserves reads bytecode and complete atoms" {
         .{ .entry = "import { value } from \"./dep.ts\"; /* unfinished\n", .dependency = "export const value = 1;\n", .reads = 0, .build_error = error.UnterminatedComment },
         .{ .entry = "import { value } from \"./dep.ts\"; export const result = value;\n", .dependency = "export const value = 1; /* unfinished\n", .reads = 1, .build_error = error.UnterminatedComment },
         .{ .entry = "import { value } from \"./dep.ts\"; /* closed */\n", .dependency = "export const value = 1; /* closed */\n", .reads = 1, .bytecode = &.{
-            .{ .len = 51, .sha256 = "aa6352585d0b7732aa25aefee8d07a573c4c62c9aa0ed3ebdc29377fc89e27c6" },
-            .{ .len = 53, .sha256 = "a18994befbbfb3e5240251fef74d30491434ffdb9d3991b9299412834ae84636" },
+            .{ .len = 49, .sha256 = "09bc976c408f99745d095be5c99a1ce96f0822496e96fade7a4a75f42042611d" },
+            .{ .len = 51, .sha256 = "be3d7b1cede638083accd77d10f8dbe8acbc19fdabbe1326777fad743f25823c" },
         }, .atom_names = &.{"existing_prefix"} },
         .{ .entry = "/*\n", .reads = 0, .build_error = error.UnterminatedComment },
         .{ .entry = "import { value } from \"./dep.ts\"; /* unfinished", .dependency = "export const value = 1;\n", .reads = 0, .build_error = error.UnterminatedComment },

@@ -22,72 +22,28 @@ const check_run_mod = @import("precompile_check_run.zig");
 const refreshContractSpecDiagnostics = check_mod.refreshContractSpecDiagnostics;
 const applyContractFacts = check_run_mod.applyContractFacts;
 
-const AotAnalysis = struct {
-    dispatch: ?*zts.PatternDispatchTable = null,
-    default_response: ?zts.HandlerAnalyzer.StaticResponseInfo = null,
-
-    pub fn deinit(self: *AotAnalysis, allocator: std.mem.Allocator) void {
-        if (self.dispatch) |dispatch| {
-            dispatch.deinit();
-            allocator.destroy(dispatch);
-        }
-        if (self.default_response) |resp| {
-            if (resp.body.len > 0) {
-                allocator.free(resp.body);
-            }
-        }
-    }
-};
-
-pub fn analyzeAot(
+/// The route patterns of the handler, or null when the handler has none.
+pub fn analyzeRoutes(
     allocator: std.mem.Allocator,
     js_parser: *zts.parser.JsParser,
     atoms: *zts.AtomTable,
     root: ir.NodeIndex,
-) !?AotAnalysis {
+) !?*zts.PatternDispatchTable {
     const ir_view = zts.IrView.fromIRStore(&js_parser.nodes, &js_parser.constants);
     const handler_fn = findHandlerFunction(ir_view, root) orelse return null;
 
     var analyzer = zts.HandlerAnalyzer.init(allocator, ir_view, atoms);
     defer analyzer.deinit();
-
-    var dispatch = try analyzer.analyze(handler_fn);
-    const default_response = try analyzer.analyzeDirectReturn(handler_fn);
-
-    if (dispatch) |d| {
-        const emittable = countAotPatterns(d);
-        if (emittable == 0) {
-            d.deinit();
-            allocator.destroy(d);
-            dispatch = null;
-        }
-    }
-
-    if (dispatch == null and default_response == null) {
-        return null;
-    }
-
-    return .{
-        .dispatch = dispatch,
-        .default_response = default_response,
-    };
+    return try analyzer.analyze(handler_fn);
 }
 
-fn countAotPatterns(dispatch: *const zts.PatternDispatchTable) usize {
-    var count: usize = 0;
-    for (dispatch.patterns) |pattern| {
-        switch (pattern.pattern_type) {
-            .exact => count += 1,
-            .prefix => {},
-            // exhaustive: .dynamic routes are not ahead-of-time patterns; this count only reports them.
-            else => {},
-        }
-    }
-    return count;
+pub fn destroyRoutes(allocator: std.mem.Allocator, routes: *zts.PatternDispatchTable) void {
+    routes.deinit();
+    allocator.destroy(routes);
 }
 
 const ContractExtractionOptions = struct {
-    aot: ?AotAnalysis = null,
+    routes: ?*zts.PatternDispatchTable = null,
     verification: ?VerificationInfo = null,
     imported_effects: []const zts.pipeline.ImportedEffect = &.{},
 };
@@ -98,8 +54,7 @@ pub fn extractContractFromAnalysis(
     opts: ContractExtractionOptions,
 ) !HandlerContract {
     try analysis.setContractContext(.{
-        .dispatch = if (opts.aot) |aot_analysis| aot_analysis.dispatch else null,
-        .has_default_response = if (opts.aot) |aot_analysis| aot_analysis.default_response != null else false,
+        .dispatch = opts.routes,
         .verification = opts.verification,
         .imported_effects = opts.imported_effects,
     });
@@ -664,14 +619,14 @@ pub fn buildMultiModuleContract(
     );
     defer allocator.free(entry_imported_effects);
 
-    var temp_aot = if (inputs.emit_contract)
-        try analyzeAot(allocator, entry_parser, atoms, entry_root)
+    const entry_routes = if (inputs.emit_contract)
+        try analyzeRoutes(allocator, entry_parser, atoms, entry_root)
     else
         null;
-    defer if (temp_aot) |*aot| aot.deinit(allocator);
+    defer if (entry_routes) |routes| destroyRoutes(allocator, routes);
 
     var contract = try extractContractFromAnalysis(&analysis, inputs.filename, .{
-        .aot = temp_aot,
+        .routes = entry_routes,
         .verification = verify_info,
         .imported_effects = entry_imported_effects,
     });

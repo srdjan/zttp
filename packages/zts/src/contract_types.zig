@@ -43,7 +43,6 @@ pub const RouteInfo = struct {
     field: []const u8, // static literal, not owned
     status: u16,
     content_type: []const u8, // static literal, not owned
-    aot: bool,
 };
 
 pub const EnvInfo = struct {
@@ -376,7 +375,6 @@ pub fn emptyContract(path: []const u8) HandlerContract {
         .sql = emptySqlInfo(),
         .api = emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
 }
 
@@ -386,11 +384,6 @@ pub const VerificationInfo = struct {
     unreachable_code: bool,
     /// Bytecode passed structural verification (opcode validity, bounds, stack discipline)
     bytecode_verified: bool = false,
-};
-
-pub const AotInfo = struct {
-    pattern_count: u32,
-    has_default: bool,
 };
 
 pub const FaultCoverageInfo = struct {
@@ -1701,7 +1694,6 @@ pub const HandlerContract = struct {
     sql: SqlInfo,
     api: ApiInfo,
     verification: ?VerificationInfo,
-    aot: ?AotInfo,
     fault_coverage: ?FaultCoverageInfo = null,
     rate_limiting: ?RateLimitInfo = null,
     /// Set only when a decoded rate-limit namespace does not also appear in

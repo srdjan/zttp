@@ -61,7 +61,7 @@ pub const entries = [_]Entry{
         .field = "routes",
         .wire = .serialized,
         .diff = .partly_diffed,
-        .diff_reason = "gap: findRoute compares pattern, route_type, status, and content_type; field (path or url) and aot are not compared",
+        .diff_reason = "gap: findRoute compares pattern, route_type, status, and content_type; field (path or url) is not compared",
     },
     .{
         .field = "modules",
@@ -95,12 +95,6 @@ pub const entries = [_]Entry{
         .wire = .serialized,
         .diff = .not_diffed,
         .diff_reason = "gap: results_safe is covered only through properties.result_safe, and only when properties is set; the other verification flags are not compared",
-    },
-    .{
-        .field = "aot",
-        .wire = .serialized,
-        .diff = .not_diffed,
-        .diff_reason = "gap: the AOT pattern count and default flag are not compared",
     },
     .{
         .field = "fault_coverage",
@@ -304,7 +298,6 @@ pub const wire_entries = [_]WireEntry{
     .{ .wire_field = "scope", .kind = .retired_refused, .reason = retired_reason },
     .{ .wire_field = "api", .kind = .carries, .targets = &.{"api"} },
     .{ .wire_field = "verification", .kind = .carries, .targets = &.{"verification"} },
-    .{ .wire_field = "aot", .kind = .carries, .targets = &.{"aot"} },
     .{ .wire_field = "faultCoverage", .kind = .carries, .targets = &.{"fault_coverage"} },
     .{ .wire_field = "rateLimiting", .kind = .carries, .targets = &.{"rate_limiting"} },
     .{ .wire_field = "properties", .kind = .carries, .targets = &.{"properties"} },
@@ -433,8 +426,8 @@ test "the census covers every HandlerContract field exactly once" {
         .serialized => serialized += 1,
         .not_serialized => not_serialized += 1,
     };
-    try std.testing.expectEqual(@as(usize, 38), entries.len);
-    try std.testing.expectEqual(@as(usize, 28), serialized);
+    try std.testing.expectEqual(@as(usize, 37), entries.len);
+    try std.testing.expectEqual(@as(usize, 27), serialized);
     try std.testing.expectEqual(@as(usize, 10), not_serialized);
 }
 
@@ -445,8 +438,8 @@ test "the wire mirror table has one entry per ContractWire field" {
         .carries => carries += 1,
         .retired_refused => retired += 1,
     };
-    try std.testing.expectEqual(@as(usize, 36), wire_entries.len);
-    try std.testing.expectEqual(@as(usize, 24), carries);
+    try std.testing.expectEqual(@as(usize, 35), wire_entries.len);
+    try std.testing.expectEqual(@as(usize, 23), carries);
     try std.testing.expectEqual(@as(usize, 12), retired);
 }
 

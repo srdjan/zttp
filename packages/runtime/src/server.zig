@@ -2689,7 +2689,6 @@ fn emptySourceContractForTest(path: []const u8) engine.HandlerContract {
             .routes_dynamic = false,
         },
         .verification = null,
-        .aot = null,
     };
 }
 

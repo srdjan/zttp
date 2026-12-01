@@ -72,7 +72,6 @@ const ApiBodyInfo = contract_types.ApiBodyInfo;
 const ApiResponseInfo = contract_types.ApiResponseInfo;
 const ApiRouteInfo = contract_types.ApiRouteInfo;
 const VerificationInfo = contract_types.VerificationInfo;
-const AotInfo = contract_types.AotInfo;
 const FaultCoverageInfo = contract_types.FaultCoverageInfo;
 const HandlerProperties = contract_types.HandlerProperties;
 const RateLimitInfo = contract_types.RateLimitInfo;
@@ -306,7 +305,6 @@ pub const ContractBuilder = struct {
         handler_fn: ?NodeIndex,
         root: NodeIndex,
         dispatch: ?*const PatternDispatchTable,
-        default_response: bool,
         verification: ?VerificationInfo,
     ) !HandlerContract {
         if (self.type_checker) |tc| try tc.ensureHealthy();
@@ -367,25 +365,14 @@ pub const ContractBuilder = struct {
         }
         if (dispatch) |d| {
             for (d.patterns) |pattern| {
-                const is_aot = switch (pattern.pattern_type) {
-                    .exact => true,
-                    .prefix => false,
-                    // exhaustive: other pattern kinds do not have an exact route.
-                    else => false,
-                };
-                if (!is_aot) continue;
+                if (pattern.pattern_type != .exact) continue;
 
                 const pattern_dupe = try self.allocator.dupe(u8, pattern.url_bytes);
                 errdefer self.allocator.free(pattern_dupe);
 
                 try routes.append(self.allocator, .{
                     .pattern = pattern_dupe,
-                    .route_type = switch (pattern.pattern_type) {
-                        .exact => "exact",
-                        .prefix => "prefix",
-                        // exhaustive: the non-exact kinds were skipped above.
-                        else => "unknown",
-                    },
+                    .route_type = "exact",
                     .field = switch (pattern.url_atom) {
                         .path => "path",
                         // exhaustive: a non-path atom uses the URL field.
@@ -393,30 +380,8 @@ pub const ContractBuilder = struct {
                     },
                     .status = pattern.status,
                     .content_type = contentTypeFor(pattern.content_type_idx),
-                    .aot = is_aot,
                 });
             }
-        }
-
-        // Compute AOT info
-        var aot_info: ?AotInfo = null;
-        if (dispatch) |d| {
-            var pattern_count: u32 = 0;
-            for (d.patterns) |pattern| {
-                switch (pattern.pattern_type) {
-                    .exact => pattern_count += 1,
-                    .prefix => {},
-                    // exhaustive: PatternType has three members and the third is
-                    // `.dynamic`, which the enum itself documents as "not
-                    // optimizable". Leaving it out of the fast-path count is the
-                    // point of the count.
-                    else => {},
-                }
-            }
-            aot_info = .{
-                .pattern_count = pattern_count,
-                .has_default = default_response,
-            };
         }
 
         // The three fallible values the contract literal needs are built
@@ -486,7 +451,6 @@ pub const ContractBuilder = struct {
                 .routes_dynamic = self.api_routes_dynamic,
             },
             .verification = verification,
-            .aot = aot_info,
             .source_identity = source_identity.forPath(handler_path),
             .rate_limiting = rate_limiting,
             .owned_rate_limit_namespace = rate_limit_namespace,
@@ -2915,7 +2879,7 @@ fn buildTestContract(source: []const u8) !HandlerContract {
     );
     defer builder.deinit();
 
-    return try builder.build("handler.ts", null, handler_fn, root, null, false, null);
+    return try builder.build("handler.ts", null, handler_fn, root, null, null);
 }
 
 fn findTestFunctionNode(view: IrView, atoms: *atom_table.AtomTable, name: []const u8) ?NodeIndex {

@@ -16,16 +16,14 @@
       "type": "prefix",
       "field": "url",
       "status": 202,
-      "content_type": "text/html; charset=utf-8",
-      "aot": true
+      "content_type": "text/html; charset=utf-8"
     },
     {
       "pattern": "/health",
       "type": "exact",
       "field": "path",
       "status": 200,
-      "content_type": "application/json",
-      "aot": true
+      "content_type": "application/json"
     }
   ],
   "modules": ["zttp:fetch", "zttp:cache"],
@@ -169,10 +167,6 @@
     "results_safe": true,
     "unreachable_code": true,
     "bytecode_verified": true
-  },
-  "aot": {
-    "pattern_count": 3,
-    "has_default": true
   },
   "fault_coverage": {
     "total_failable": 4,

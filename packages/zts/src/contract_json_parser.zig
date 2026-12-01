@@ -49,7 +49,6 @@ const RouteWire = struct {
     field: WireString = .{ .bytes = "path" },
     status: WireU16 = .{ .value = null },
     contentType: WireString = .{ .bytes = "application/json" },
-    aot: bool = false,
 };
 
 const DynamicWire = struct {
@@ -372,11 +371,6 @@ const FaultCoverageWire = struct {
     isCovered: ?bool = null,
 };
 
-const AotWire = struct {
-    patternCount: WireU32 = .{ .value = null },
-    hasDefault: bool = false,
-};
-
 const RateLimitWire = struct {
     namespace: WireString = .{ .bytes = "" },
     dynamic: bool = true,
@@ -575,7 +569,6 @@ const ContractWire = struct {
     scope: ScopeWire = .{},
     api: ApiWire = .{},
     verification: ?VerificationWire = null,
-    aot: ?AotWire = null,
     faultCoverage: ?FaultCoverageWire = null,
     rateLimiting: ?RateLimitWire = null,
     properties: ?PropertiesWire = null,
@@ -814,7 +807,6 @@ fn projectContract(
     try projectSql(allocator, &wire.sql, &contract);
     try projectApi(allocator, &wire.api, &contract);
     projectVerification(wire.verification, &contract);
-    projectAot(wire.aot, &contract);
     projectFaultCoverage(wire.faultCoverage, &contract);
     projectProperties(wire.properties, &contract);
     contract.declared_specs = try projectStringList(allocator, wire.declaredSpecs);
@@ -994,7 +986,6 @@ fn projectRoutes(
             .field = toStaticField(route.field.bytes),
             .status = route.status.value orelse 200,
             .content_type = toStaticContentType(route.contentType.bytes),
-            .aot = route.aot,
         });
     }
     return result;
@@ -1221,16 +1212,6 @@ fn projectVerification(
         .results_safe = value.resultsSafe,
         .unreachable_code = value.unreachableCode,
         .bytecode_verified = value.bytecodeVerified,
-    } else null;
-}
-
-fn projectAot(
-    wire: ?AotWire,
-    contract: *HandlerContract,
-) void {
-    contract.aot = if (wire) |value| .{
-        .pattern_count = value.patternCount.value orelse 0,
-        .has_default = value.hasDefault,
     } else null;
 }
 
@@ -1644,7 +1625,7 @@ test "parseFromJson reads version 2 snake_case fields" {
         \\  "version": 2,
         \\  "handler": { "path": "handler.ts", "line": 4, "column": 2 },
         \\  "routes": [
-        \\    { "pattern": "/orders", "type": "exact", "field": "path", "status": 202, "content_type": "application/json", "aot": true }
+        \\    { "pattern": "/orders", "type": "exact", "field": "path", "status": 202, "content_type": "application/json" }
         \\  ],
         \\  "modules": ["zttp:fetch"],
         \\  "env": { "literal": ["TOKEN"], "dynamic": false },
@@ -1666,7 +1647,7 @@ test "parseFromJson still reads a version 1 document" {
         \\  "version": 1,
         \\  "handler": { "path": "v1.ts", "line": 3, "column": 1 },
         \\  "routes": [
-        \\    { "pattern": "/v1", "type": "exact", "field": "path", "status": 200, "contentType": "text/plain; charset=utf-8", "aot": false }
+        \\    { "pattern": "/v1", "type": "exact", "field": "path", "status": 200, "contentType": "text/plain; charset=utf-8" }
         \\  ]
         \\}
     ;
@@ -1691,8 +1672,7 @@ test "parseFromJson compatibility matrix preserves unknown fields and enum fallb
         \\    "type": "future-match",
         \\    "field": "future-field",
         \\    "status": 201,
-        \\    "contentType": "application/problem+json",
-        \\    "aot": true
+        \\    "contentType": "application/problem+json"
         \\  }],
         \\  "api": {"routes": [{
         \\    "future": {"nested": [1, 2]},
@@ -1718,7 +1698,6 @@ test "parseFromJson compatibility matrix preserves unknown fields and enum fallb
     try std.testing.expectEqualStrings("unknown", contract.routes.items[0].route_type);
     try std.testing.expectEqualStrings("path", contract.routes.items[0].field);
     try std.testing.expectEqualStrings("application/json", contract.routes.items[0].content_type);
-    try std.testing.expect(contract.routes.items[0].aot);
     try std.testing.expectEqual(@as(usize, 1), contract.api.routes.items.len);
     try std.testing.expectEqualStrings("POST", contract.api.routes.items[0].method);
     try std.testing.expectEqual(@as(usize, 1), contract.api.routes.items[0].query_params.items.len);

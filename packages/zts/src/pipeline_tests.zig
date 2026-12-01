@@ -391,7 +391,7 @@ test "ModuleAnalysisSession caches unavailable path effects after one attempt" {
     failing.fail_index = std.math.maxInt(usize);
     try testing.expectError(error.ImportedEffectsFrozen, analysis.setImportedEffects(&changed));
     try testing.expectError(error.ImportedEffectsFrozen, analysis.setContractContext(.{ .imported_effects = &changed }));
-    try analysis.setContractContext(.{ .has_default_response = true });
+    try analysis.setContractContext(.{ .verification = .{ .exhaustive_returns = true, .results_safe = true, .unreachable_code = true } });
     switch (try analysis.pathEffectFacts()) {
         .unavailable => {},
         .complete => return error.UnavailableEffectFactsExpected,
@@ -445,9 +445,7 @@ test "ModuleAnalysisSession freezes imported summaries for paths and contracts" 
             try testing.expectError(error.ImportedEffectsFrozen, analysis.setImportedEffects(&changed));
             try testing.expectError(error.ImportedEffectsFrozen, analysis.setContractContext(.{
                 .imported_effects = &changed,
-                .has_default_response = true,
             }));
-            try testing.expect(!analysis.contract_context.has_default_response);
 
             // Equal values in separate storage do not change dependencies.
             // Verification and dispatch metadata may arrive after path facts.
@@ -463,7 +461,6 @@ test "ModuleAnalysisSession freezes imported summaries for paths and contracts" 
             try analysis.setContractContext(.{
                 .imported_effects = &equivalent,
                 .dispatch = &dispatch,
-                .has_default_response = true,
                 .verification = verification,
             });
             var contract = try analysis.extractContract("frozen.ts");
@@ -471,7 +468,6 @@ test "ModuleAnalysisSession freezes imported summaries for paths and contracts" 
             const properties = contract.properties orelse return error.PropertiesMissing;
             try testing.expectEqual(!writes, properties.read_only);
             try testing.expectEqual(verification, contract.verification.?);
-            try testing.expect(contract.aot.?.has_default);
             const cached = switch (try analysis.pathEffectFacts()) {
                 .complete => |effects| effects,
                 .unavailable => return error.EffectFactsExpected,
@@ -3586,8 +3582,8 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         &abi_contract,
         "isDict",
         "boolean",
-        3291,
-        "600e10b44a9a27fa988de6b0b23d1edd2628ea293066603b54e78ceb1404f0f0",
+        3276,
+        "bb3b31a03e4ea1a8cfa55864c49a1f22e0f71167961f9f3f8d55a0f407af1f17",
     );
 
     const helper_source =
@@ -3604,8 +3600,8 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         &helper_contract,
         "helper",
         "unknown",
-        3295,
-        "1a6e82ed27ae6743696a0bcaee49e392b5a0a34cf6a2cf1442fa1d10dd609b45",
+        3280,
+        "b759d15f88f5165395809230871771382cb721cbf1bab81a546b1a2c3563e4fe",
     );
 }
 
@@ -3791,7 +3787,6 @@ test "consumer entry points reject operational source failures before semantic a
         null,
         parsed_state.root,
         null,
-        false,
         null,
     ));
 
@@ -3813,7 +3808,6 @@ test "consumer entry points reject operational source failures before semantic a
         null,
         parsed_state.root,
         null,
-        false,
         null,
     ));
 
@@ -3835,7 +3829,6 @@ test "consumer entry points reject operational source failures before semantic a
         null,
         parsed_state.root,
         null,
-        false,
         null,
     ));
 }

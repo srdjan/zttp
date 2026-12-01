@@ -100,6 +100,15 @@ For releases prior to v0.16 see git tags and
   ZTS013, and `` \` `` and `\$` stay inside the part. The printer writes a
   template part with escapes.
 
+### Removed
+
+- **AOT fast path (`packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/runtime/src/self_extract.zig`):**
+  The compiler no longer writes a pattern table into each function's bytecode.
+  The contract JSON no longer has the `aot` section or the route `aot` flag. No
+  runtime code read them. The self-extract payload format is now 8, so the
+  runtime refuses an artifact built at format 7 and tells you to rebuild it. A
+  contract that still carries `aot` parses, and the parser ignores the key.
+
 ## [0.27.2] - 2026-11-26
 
 ### Highlights

@@ -14,9 +14,10 @@ const handler_policy = zts.handler_policy;
 // 24      8     magic
 
 pub const MAGIC: u64 = 0x5A54_5042_4331_0000; // "ZTPBC1\0\0"
-/// Format 7 removes payload sections 8 through 10. The reader checks exact
+/// Format 7 removes payload sections 8 through 10. Format 8 removes the pattern
+/// section of each function in the bytecode section. The reader checks exact
 /// equality. It refuses format 6 instead of interpreting retired authority.
-pub const FORMAT_VERSION: u16 = 7;
+pub const FORMAT_VERSION: u16 = 8;
 pub const TRAILER_SIZE: usize = 32;
 const base_copy_chunk_size: usize = 64 * 1024;
 
@@ -1591,7 +1592,7 @@ fn buildTrailer(payload_offset: u64, payload_size: u64, version: u16) [TRAILER_S
 }
 
 test "a trailer from the previous payload format is refused with a rebuild diagnostic" {
-    try std.testing.expectEqual(@as(u16, 7), FORMAT_VERSION);
+    try std.testing.expectEqual(@as(u16, 8), FORMAT_VERSION);
     const trailer = buildTrailer(100, 50, 2);
     try std.testing.expectError(
         error.UnsupportedArtifactFormat,

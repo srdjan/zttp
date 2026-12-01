@@ -69,7 +69,6 @@ fn populateFullContract(allocator: std.mem.Allocator, contract: *HandlerContract
         .field = "url",
         .status = 202,
         .content_type = "text/html; charset=utf-8",
-        .aot = true,
     });
     try contract.routes.append(allocator, .{
         .pattern = try dupe(allocator, "/health"),
@@ -77,7 +76,6 @@ fn populateFullContract(allocator: std.mem.Allocator, contract: *HandlerContract
         .field = "path",
         .status = 200,
         .content_type = "application/json",
-        .aot = true,
     });
 
     try appendString(allocator, &contract.modules, "zttp:fetch");
@@ -192,7 +190,6 @@ fn populateFullContract(allocator: std.mem.Allocator, contract: *HandlerContract
         .unreachable_code = true,
         .bytecode_verified = true,
     };
-    contract.aot = .{ .pattern_count = 3, .has_default = true };
     contract.fault_coverage = .{
         .total_failable = 4,
         .covered = 4,
@@ -405,6 +402,29 @@ test "the golden bytes parse and write back unchanged" {
         defer allocator.free(written);
         try std.testing.expectEqualStrings(goldenFor(json_version), written);
     }
+}
+
+const legacy_aot_v1 = @embedFile("fixtures/contract/legacy_aot_v1.json");
+const legacy_aot_v2 = @embedFile("fixtures/contract/legacy_aot_v2.json");
+
+test "old contracts that carry the retired aot key still parse" {
+    const allocator = std.testing.allocator;
+
+    var first = try handler_contract.parseFromJson(allocator, legacy_aot_v1);
+    defer first.deinit(allocator);
+    try std.testing.expectEqualStrings("handler.ts", first.handler.path);
+    try std.testing.expectEqual(@as(u32, 12), first.handler.line);
+    try std.testing.expectEqual(@as(usize, 2), first.routes.items.len);
+    try std.testing.expectEqualStrings("/orders/:id", first.routes.items[0].pattern);
+    try std.testing.expectEqualStrings("/health", first.routes.items[1].pattern);
+
+    var second = try handler_contract.parseFromJson(allocator, legacy_aot_v2);
+    defer second.deinit(allocator);
+    try std.testing.expectEqualStrings("handler.ts", second.handler.path);
+    try std.testing.expectEqual(@as(u32, 12), second.handler.line);
+    try std.testing.expectEqual(@as(usize, 2), second.routes.items.len);
+    try std.testing.expectEqualStrings("/orders/:id", second.routes.items[0].pattern);
+    try std.testing.expectEqualStrings("/health", second.routes.items[1].pattern);
 }
 
 // ---------------------------------------------------------------------------

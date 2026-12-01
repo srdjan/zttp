@@ -1,7 +1,7 @@
 //! HTTP Handler Pattern Analyzer
 //!
-//! Detects static response patterns at compile time and builds a fast dispatch table.
-//! Enables native fast path for requests that bypass the bytecode interpreter entirely.
+//! Detects static route patterns at compile time. `contract_builder.zig` reads the
+//! patterns to build `contract.routes`.
 //!
 //! Detectable patterns:
 //! - `if (url === '/api/health') return Response.json({status: 'ok'})`
@@ -90,16 +90,6 @@ pub const HandlerAnalyzer = struct {
 
         // Transfer patterns
         dispatch.patterns = try self.allocator.dupe(HandlerPattern, self.patterns.items);
-
-        // Build exact match hash map and pre-built responses for exact matches
-        for (dispatch.patterns, 0..) |*pattern, i| {
-            if (pattern.pattern_type == .exact) {
-                const hash = std.hash.Wyhash.hash(0, pattern.url_bytes);
-                try dispatch.exact_match_map.put(self.allocator, hash, @intCast(i));
-                // Build pre-serialized full HTTP response for fast path
-                try pattern.buildPrebuiltResponse(self.allocator);
-            }
-        }
 
         return dispatch;
     }
@@ -486,15 +476,6 @@ pub const HandlerAnalyzer = struct {
         }
 
         return null;
-    }
-
-    /// Analyze handler body for a direct static return (no if-chain)
-    /// Returns null if the body is not a static Response.* return.
-    pub fn analyzeDirectReturn(self: *HandlerAnalyzer, func_node: NodeIndex) !?StaticResponseInfo {
-        const func = self.ir.getFunction(func_node) orelse return null;
-        self.request_binding_slot = null;
-        self.findRequestBinding(func);
-        return try self.analyzeStaticReturn(func.body);
     }
 
     fn analyzeReturnStmt(self: *HandlerAnalyzer, return_node: NodeIndex) !?StaticResponseInfo {

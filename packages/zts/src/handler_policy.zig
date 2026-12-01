@@ -1104,7 +1104,6 @@ test "validate contract rejects disallowed literals" {
         .sql = contract_mod.emptySqlInfo(),
         .api = contract_mod.emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
     defer contract.deinit(allocator);
 
@@ -1179,7 +1178,6 @@ test "contractToRuntimePolicy restricts static sections" {
         .sql = contract_mod.emptySqlInfo(),
         .api = contract_mod.emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
     defer contract.deinit(allocator);
 
@@ -1246,7 +1244,6 @@ test "a dynamic section denies everything unless a policy names it" {
         .sql = contract_mod.emptySqlInfo(),
         .api = contract_mod.emptyApiInfo(),
         .verification = null,
-        .aot = null,
     };
     defer contract.deinit(allocator);
 

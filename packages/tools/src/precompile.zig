@@ -132,7 +132,8 @@ pub const runCheckOnlyFromSourceWithOptions = precompile_check_run_mod.runCheckO
 pub const runGenTests = precompile_gen_tests_mod.runGenTests;
 const validateVirtualModuleImports = precompile_virtual_imports_mod.validateVirtualModuleImports;
 const VirtualImportDiagnostic = precompile_virtual_imports_mod.VirtualImportDiagnostic;
-const analyzeAot = precompile_contract_mod.analyzeAot;
+const analyzeRoutes = precompile_contract_mod.analyzeRoutes;
+const destroyRoutes = precompile_contract_mod.destroyRoutes;
 const extractContractFromAnalysis = precompile_contract_mod.extractContractFromAnalysis;
 const reportCompletedFlow = precompile_contract_mod.reportCompletedFlow;
 const validateContractPolicyInputs = precompile_contract_mod.validateContractPolicyInputs;
@@ -603,13 +604,13 @@ pub fn compileHandler(
     var contract: ?HandlerContract = null;
     errdefer if (contract) |*built| built.deinit(allocator);
     {
-        var route_analysis = try analyzeAot(allocator, &js_parser, &atoms, root);
-        defer if (route_analysis) |*t| t.deinit(allocator);
+        const route_analysis = try analyzeRoutes(allocator, &js_parser, &atoms, root);
+        defer if (route_analysis) |routes| destroyRoutes(allocator, routes);
 
         contract = try extractContractFromAnalysis(
             &analysis,
             filename,
-            .{ .aot = route_analysis, .verification = verify_info },
+            .{ .routes = route_analysis, .verification = verify_info },
         );
         // `extractContract` ran the flow pass and applied it to the contract.
         if (handler_fn != null) {
@@ -3917,7 +3918,7 @@ test "compileHandler emits result_unsafe counterexample when jwtVerify result is
 test "compileHandler projects verifier properties only when verification runs" {
     const allocator = std.testing.allocator;
     // Handler that properly checks jwtVerify result and env optional before use.
-    // Uses Response.text to avoid object-literal AOT serialization (pre-existing
+    // Uses Response.text to avoid object-literal route serialization (pre-existing
     // leak in serializeObjectLiteral is unrelated to this test).
     const source =
         \\import { parseBearer } from "zttp:auth";
@@ -4108,7 +4109,7 @@ const bytecode_golden_cases = [_]struct {
         \\    return Response.text("not found", { status: 404 });
         \\}
         ,
-        .sha256 = "7a94102960a0bc9b3e145b6c267d3cfbf04342e8a96a7b26a61ba89b5d78039c",
+        .sha256 = "673b35a5bdb9970bd2e8687721c5df3b3c3b8a146ba04b60495bec2936a8b9d7",
     },
     .{
         .name = "virtual modules",
@@ -4128,7 +4129,7 @@ const bytecode_golden_cases = [_]struct {
         \\    return Response.json({ hit: false, digest: digest });
         \\}
         ,
-        .sha256 = "39dc7b1efb9b34fd70dd251504f20be618b7ee013c8f12f910c4ec5519cf6b3b",
+        .sha256 = "17fbeb8e6f64e658d2dfeab43a2e2da2bc713a49a186aafd5435a589ec0776bc",
     },
 };
 

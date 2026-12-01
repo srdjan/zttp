@@ -1020,7 +1020,6 @@ pub const ModuleScanFn = *const fn (IrView) anyerror!void;
 pub const ExtractContractOptions = struct {
     strict: bool = true,
     dispatch: ?*const PatternDispatchTable = null,
-    has_default_response: bool = false,
     verification: ?VerificationInfo = null,
     source_types: ?ModuleSourceTypeInput = null,
     manifest_registry: ?*const manifest_registry_mod.Registry = null,
@@ -1207,7 +1206,6 @@ pub const ModuleAnalysisSession = struct {
 
     pub const ContractContext = struct {
         dispatch: ?*const PatternDispatchTable = null,
-        has_default_response: bool = false,
         verification: ?VerificationInfo = null,
         /// Borrowed immutably through path fact preparation and extraction.
         imported_effects: []const ImportedEffect = &.{},
@@ -1946,7 +1944,6 @@ pub const ModuleAnalysisSession = struct {
         opts.source_types = if (self.profile == .contract_only) .omitted else self.source_types;
         opts.module_facts = self.completedContractFacts();
         opts.dispatch = self.contract_context.dispatch;
-        opts.has_default_response = self.contract_context.has_default_response;
         opts.verification = self.contract_context.verification;
         opts.imported_effects = self.contract_context.imported_effects;
         const handler_fn = handler_function_mod.findHandlerFunction(
@@ -1979,7 +1976,6 @@ pub const ModuleAnalysisSession = struct {
     fn contextFromExtractOptions(opts: ExtractContractOptions) ContractContext {
         return .{
             .dispatch = opts.dispatch,
-            .has_default_response = opts.has_default_response,
             .verification = opts.verification,
             .imported_effects = opts.imported_effects,
         };
@@ -2023,7 +2019,6 @@ fn buildContractResultOn(
         handler_fn,
         parsed.root,
         opts.dispatch,
-        opts.has_default_response,
         opts.verification,
     );
     errdefer contract.deinit(allocator);
@@ -2229,7 +2224,6 @@ fn extractMultiModuleContractWithEntry(
         module_opts.file_import_signatures = &file_imports;
         if (!is_entry) {
             module_opts.dispatch = null;
-            module_opts.has_default_response = false;
             module_opts.verification = null;
         }
 
