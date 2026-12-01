@@ -1,6 +1,6 @@
 // Focused runtime feature probes for the documented JS subset.
 
-function spreadProbe() {
+function spreadProbe(): Response {
   const base = { a: 1, b: 2 };
   const obj = { ...base, c: 3 };
   const arr = [0, ...[1, 2], 3];
@@ -10,7 +10,7 @@ function spreadProbe() {
   return Response.json({ obj: obj, arr: arr, empty: empty, emptyThenValue: emptyThenValue, valueThenEmpty: valueThenEmpty });
 }
 
-function rangeProbe() {
+function rangeProbe(): Response {
   let seen = "";
   let total = 0;
 
@@ -31,7 +31,7 @@ function rangeProbe() {
 type UserEntry = { profile: { name: string } | undefined };
 type Users = { active: UserEntry; empty: UserEntry; absent: UserEntry | undefined };
 
-function optionalProbe() {
+function optionalProbe(): Response {
   const users: Users = {
     active: { profile: { name: "Ada" } },
     empty: { profile: undefined },
@@ -45,33 +45,33 @@ function optionalProbe() {
   return Response.json({ active: active, empty: empty, absent: absent });
 }
 
-function assertProbe(req) {
+function assertProbe(req: Request): Response {
   if (req.headers.authorization === undefined) {
     return Response.json({ error: "authorization required" }, { status: 400 });
   }
   return Response.json({ authorization: req.headers.authorization });
 }
 
-function addBase(base, value) {
+function addBase(base: number, value: number): number {
   return value + base;
 }
 
-function closureProbe() {
+function closureProbe(): Response {
   return Response.json({ value: addBase(7, 5) });
 }
 
-function factorialTail(n, acc) {
+function factorialTail(n: number, acc: number): number {
   if (n === 0) {
     return acc;
   }
   return factorialTail(n - 1, acc * n);
 }
 
-function tailProbe() {
+function tailProbe(): Response {
   return Response.json({ value: factorialTail(5, 1) });
 }
 
-function helpersProbe() {
+function helpersProbe(): Response {
   const obj = { a: 1, b: 2 };
   const values = Object.values(obj);
   const entries = Object.entries(obj);
@@ -97,7 +97,7 @@ function helpersProbe() {
   });
 }
 
-function forOfClosureProbe() {
+function forOfClosureProbe(): Response {
   // Each iteration's closure must capture its own binding (per-iteration), so
   // the recorded values are [0, 1, 2], not [2, 2, 2].
   const fns = [];
@@ -107,7 +107,7 @@ function forOfClosureProbe() {
   return Response.json({ captured: [fns[0](), fns[1](), fns[2]()] });
 }
 
-function handler(req) {
+function handler(req: Request): Proof<Response, "result_safe" | "optional_safe" | "canonical"> {
   if (req.url === "/spread") {
     return spreadProbe();
   }

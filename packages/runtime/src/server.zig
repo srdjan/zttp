@@ -1868,8 +1868,9 @@ fn runShutdownGraceScenario(scenario: ShutdownGraceScenario) !void {
     try upstream.start();
 
     const handler = try allocator.print(
-        \\function handler(req) {{
-        \\  const response = fetchSync("http://127.0.0.1:{d}/hold");
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const response = fetch("http://127.0.0.1:{d}/hold");
         \\  return Response.text(response.text());
         \\}}
     , .{upstream.port});
@@ -2732,7 +2733,7 @@ test "source replacement keeps failed state and retires successful generations t
     var source_heap: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer std.debug.assert(source_heap.deinit() == 0);
     const source_allocator = source_heap.allocator();
-    const old_code = "function handler(req) { return Response.text('old'); }";
+    const old_code = "function handler(req: Request): Response { return Response.text('old'); }";
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "old.ts", .data = old_code });
@@ -2775,7 +2776,7 @@ test "source replacement keeps failed state and retires successful generations t
     var next_contract = try sourceContractForTest(allocator, "/new", "NEW_KEY");
     defer next_contract.deinit(allocator);
     {
-        var bytes: ?[]const u8 = try source_allocator.dupe(u8, "function handler(req) { return Response.text('rejected'); }");
+        var bytes: ?[]const u8 = try source_allocator.dupe(u8, "function handler(req: Request): Response { return Response.text('rejected'); }");
         defer if (bytes) |code| source_allocator.free(code);
         var candidate = try server.prepareSourceGeneration(source_allocator, &bytes, "rejected.ts", &next_contract, null);
         defer candidate.deinit();
@@ -2800,7 +2801,7 @@ test "source replacement keeps failed state and retires successful generations t
         try std.testing.expect(pool.config.handler_proof.result_safe);
     }
     {
-        var bytes: ?[]const u8 = try source_allocator.dupe(u8, "function handler(req) { return Response.text('new'); }");
+        var bytes: ?[]const u8 = try source_allocator.dupe(u8, "function handler(req: Request): Response { return Response.text('new'); }");
         defer if (bytes) |code| source_allocator.free(code);
         var candidate = try server.prepareSourceGeneration(source_allocator, &bytes, "new.ts", &next_contract, null);
         defer candidate.deinit();
@@ -2825,7 +2826,7 @@ test "source replacement keeps failed state and retires successful generations t
     // A second source transition without a contract drops the old route filter.
     // The retained runtime still owns its old executable and policy reference.
     {
-        var bytes: ?[]const u8 = try source_allocator.dupe(u8, "function handler(req) { return Response.text('latest'); }");
+        var bytes: ?[]const u8 = try source_allocator.dupe(u8, "function handler(req: Request): Response { return Response.text('latest'); }");
         defer if (bytes) |code| source_allocator.free(code);
         var candidate = try server.prepareSourceGeneration(source_allocator, &bytes, "latest.ts", null, null);
         defer candidate.deinit();
@@ -2848,9 +2849,9 @@ test "source replacement keeps failed state and retires successful generations t
 
 test "source preparation failure no-pool and guard refusal preserve ownership" {
     const allocator = std.testing.allocator;
-    var server = try Server.init(allocator, .{ .handler = .{ .inline_code = "function handler(req) { return Response.text('old'); }" }, .pool_size = 1 });
+    var server = try Server.init(allocator, .{ .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.text('old'); }" }, .pool_size = 1 });
     defer server.deinit();
-    var bytes: ?[]const u8 = try allocator.dupe(u8, "function handler(req) { return Response.text('new'); }");
+    var bytes: ?[]const u8 = try allocator.dupe(u8, "function handler(req: Request): Response { return Response.text('new'); }");
     defer if (bytes) |code| allocator.free(code);
     var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
     try std.testing.expectError(error.OutOfMemory, server.prepareSourceGeneration(failing.allocator(), &bytes, "new.ts", null, null));
@@ -2868,7 +2869,7 @@ test "source preparation failure no-pool and guard refusal preserve ownership" {
     try std.testing.expect(server.pool.?.policy_generation == previous_policy);
     try std.testing.expect(candidate.source != null);
     try std.testing.expectEqualStrings("<inline>", server.handler_filename);
-    try std.testing.expectEqualStrings("function handler(req) { return Response.text('old'); }", server.pool.?.handler_code);
+    try std.testing.expectEqualStrings("function handler(req: Request): Response { return Response.text('old'); }", server.pool.?.handler_code);
 }
 
 test "claimedFaultFacts forwards verification.exhaustiveReturns from validated contract" {

@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F1` next)
+Current wave: Foundation reset (`FR-F1` active)
 
 ## Status
 
@@ -34,8 +34,10 @@ Current wave: Foundation reset (`FR-F1` next)
 - `FR-F3` is done. The owner chose option (a) of Decisions F3-1 and F3-2 on
   2026-12-01. Its sub-units ran in the order F3a, F3b, with one commit each.
 - `F3a` is done at `4113402b`.
-- `F3b` is done. Its commit hash is recorded at the next commit.
-- `FR-F1` is next. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
+- `F3b` is done at `75f87d48`.
+- `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
+- `F1a` is done. Its commit hash is recorded at the next commit.
+- `F1b1` is next.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 

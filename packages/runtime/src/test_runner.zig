@@ -672,7 +672,7 @@ test "runOneTest: request url with query string yields path without query (CLI-1
 
     // Handler matches req.path === "/" (mirrors the default `zttp init` basic scaffold).
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  if (req.method === "GET" && req.path === "/") {
         \\    return Response.text("Hello,");
         \\  }
@@ -715,12 +715,12 @@ test "runOneTest: req.query is populated from the url query string" {
     // req.query.latitude/longitude. Without query_params plumbed into the test
     // request, req.query would be empty and this would 400.
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const lat = req.query.latitude;
         \\  if (lat === undefined) {
         \\    return Response.text("missing", { status: 400 });
         \\  }
-        \\  return Response.text(["lat=", lat].join(""));
+        \\  return Response.text(["lat=", String(lat)].join(""));
         \\}
     ;
 

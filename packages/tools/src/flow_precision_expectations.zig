@@ -26,11 +26,10 @@
 //!     response by comparing a secret, so it pins the explicit-flow policy
 //!     (plan D9 Option A).
 //!
-//! Excluded handlers, because they reach no flow verdict:
-//!   * `examples/handler/feature-probes.ts` is a probe file for unsupported
-//!     syntax. The parser refuses it, so the flow stage does not run.
-//!   * `examples/handler/utils.ts` is a helper module, not a handler. It has no
-//!     handler function to analyze.
+//! `examples/handler/utils.ts` is excluded because it reaches no flow verdict:
+//! it is a helper module, not a handler, and has no handler function to analyze.
+//! `examples/handler/feature-probes.ts` is excluded because it probes runtime
+//! forms and is not a representative handler.
 //!
 //! `examples/fetch/webhook.ts` is a listed entry with an empty expectation. It
 //! stays in the manifest so that a later proof shows in review.

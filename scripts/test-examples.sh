@@ -148,7 +148,6 @@ fi
 # argument that the loop does not pass.
 check_excluded() {
     case "$1" in
-        examples/handler/feature-probes.ts) return 0 ;;     # probes forms the profile refuses (ZTS613)
         examples/handler/utils.ts) return 0 ;;              # helper module, has no handler
         examples/handler/secret-leak.ts) return 0 ;;        # shows the ZTS400 refusal
         examples/handler/spec-fails-idempotent.ts) return 0 ;; # shows a declared proof that fails
@@ -193,8 +192,8 @@ echo "Suites: $((PASS + FAIL)) total, $PASS passed, $FAIL failed"
 # not a target: it equals the current count, so a deleted suite fails the floor.
 # Adding a suite leaves the run passing; raise the floor by hand to keep it exact.
 # The unfiltered retained example suite measured 33 passing suites in Phase 3; tests/validate added the 34th,
-# and the 27 `zttp check` suites added the rest (34 + 27 = 61).
-MIN_SUITES=61
+# and the 28 `zttp check` suites added the rest (34 + 28 = 62).
+MIN_SUITES=62
 if [ "$((PASS + FAIL))" -lt "$MIN_SUITES" ]; then
     echo "error: ran $((PASS + FAIL)) suites, fewer than the floor of $MIN_SUITES - this run checked almost nothing and would otherwise report a pass" >&2
     exit 1

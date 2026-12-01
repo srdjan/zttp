@@ -1074,7 +1074,7 @@ test "WorkerRuntimeLease deinit is a no-op after quarantine" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<runtime-pool-test>",
         1,
         0,
@@ -1105,7 +1105,7 @@ test "WorkerRuntimeLease deinit is a no-op after quarantine" {
 
 test "a policy recycle leaves a built runtime in the pool" {
     const allocator = std.testing.allocator;
-    var pool = try HandlerPool.init(allocator, .{}, "function handler(req) { return Response.text('ok'); }", "<runtime-pool-test>", 1, 0);
+    var pool = try HandlerPool.init(allocator, .{}, "function handler(req: Request): Response { return Response.text('ok'); }", "<runtime-pool-test>", 1, 0);
     defer pool.deinit();
     try testing.expectEqual(contract_runtime.PoolingPolicy.reuse_bounded_by_count, pool.getPoolingPolicy());
     pool.pooling_thresholds.max_requests = 3;
@@ -1142,11 +1142,11 @@ test "a policy recycle leaves a built runtime in the pool" {
 
 test "a failed handler build does not prebuild" {
     const allocator = std.testing.allocator;
-    var pool = try HandlerPool.init(allocator, .{}, "function handler(req) { return Response.text('ok'); }", "<runtime-pool-test>", 1, 0);
+    var pool = try HandlerPool.init(allocator, .{}, "function handler(req: Request): Response { return Response.text('ok'); }", "<runtime-pool-test>", 1, 0);
     defer pool.deinit();
     pool.setPoolingPolicy(.ephemeral);
     // HandlerPool.init prewarms, so switch to source that fails to load afterwards.
-    _ = try pool.reloadSourceGeneration("function handler(req) { return ; ", "<broken>", null, null);
+    _ = try pool.reloadSourceGeneration("function handler(req: Request): Response { return ; ", "<broken>", null, null);
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -1173,7 +1173,7 @@ test "acquireForRequest waits out contention up to the timeout, not a retry cap"
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<runtime-pool-test>",
         1, // single slot: the second acquire must wait for a release
         10_000, // 10s acquire timeout: far longer than the release delay below
@@ -1211,7 +1211,7 @@ test "acquireForRequest with timeout 0 fails fast and records exhaustion" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<runtime-pool-test>",
         1, // single slot
         0, // timeout 0: must fail immediately when at capacity, no waiting
@@ -1231,7 +1231,7 @@ test "reuse_unbounded runtime recycles once its dynamic atom count reaches the t
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<runtime-pool-test>",
         1,
         0,
@@ -1262,7 +1262,7 @@ test "reuse_unbounded recycles layout permutations without growing atoms" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<runtime-pool-test>",
         1,
         0,
@@ -1312,7 +1312,7 @@ test "reuse_unbounded runtime under the atom threshold is not recycled" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('ok'); }",
+        "function handler(req: Request): Response { return Response.text('ok'); }",
         "<runtime-pool-test>",
         1,
         0,
@@ -1399,7 +1399,7 @@ test "HandlerPool basic operations" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 2, 0);
     defer {
         pool.deinit();
@@ -1426,7 +1426,7 @@ test "owned response outlives a recycled runtime slot" {
     const allocator = std.testing.allocator;
     // Body comes from the request, so this misses the static-pattern fast path
     // and takes the extraction path that allocates owned headers and body.
-    const handler_code = "function handler(req) { return Response.text(req.url); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text(req.url); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 1, 0);
     defer pool.deinit();
     // Every release drops the slot, which destroys its lifetime arena.
@@ -1457,7 +1457,7 @@ test "owned response outlives a recycled runtime slot" {
 // by an arena.
 test "HandlerPool teardown leaves no leaks under testing.allocator" {
     const allocator = std.testing.allocator;
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 2, 0);
     defer pool.deinit();
 
@@ -1477,7 +1477,7 @@ test "HandlerPool teardown leaves no leaks under testing.allocator" {
 test "HandlerPool cached pattern dispatch transfers ownership without leaks" {
     const allocator = std.testing.allocator;
     const handler_code =
-        \\function handler(request) {
+        \\function handler(request: Request): Response {
         \\  const url = request.url;
         \\  if (url === "/api/a") { return Response.text("alpha"); }
         \\  return Response.text("fallback");
@@ -1510,7 +1510,7 @@ test "HandlerPool bytecode cache" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const handler_code = "function handler(req) { return Response.text('cached'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('cached'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 4, 0);
     defer {
         pool.deinit();
@@ -1540,7 +1540,7 @@ test "HandlerPool handler remains callable across resets" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 2, 0);
     defer pool.deinit();
 
@@ -1606,7 +1606,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "2000 objects overflow a 4 KiB request arena",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const arr = [];
         \\  for (const i of range(2000)) {
         \\    arr.push({ i: i });
@@ -1623,7 +1623,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "2000 objects fit a 4 MiB request arena",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const arr = [];
         \\  for (const i of range(2000)) {
         \\    arr.push({ i: i });
@@ -1639,7 +1639,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "join then toUpperCase in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
         \\    const k = ["k", String(i)].join("");
@@ -1660,7 +1660,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         // arena; 100 dead temporary buffers on top of them do not.
         .name = "join longer than 512 bytes in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let big = "xxxxxxxx";
         \\  for (const i of range(7)) {
         \\    big = [big, big].join("");
@@ -1681,7 +1681,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "String.prototype.concat in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
         \\    const s = "ab".concat("cd", String(i));
@@ -1698,7 +1698,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "split in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
         \\    const parts = "a,b,c,d".split(",");
@@ -1713,14 +1713,20 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .expected_body = "8000",
     },
     .{
-        .name = "JSON.stringify and JSON.parse in a loop",
+        .name = "stringifyJson and parseJson in a loop",
         .handler =
-        \\function handler(req) {
+        \\import { parseJson, stringifyJson } from "zttp:json";
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
-        \\    const text = JSON.stringify({ a: i, b: "x" });
-        \\    const back = JSON.parse(text);
-        \\    n = n + text.length;
+        \\    const encoded = stringifyJson({ a: i, b: "x" });
+        \\    if (encoded.ok) {
+        \\      const text = String(encoded.value);
+        \\      const back = parseJson(text);
+        \\      if (back.ok) {
+        \\        n = n + text.length;
+        \\      }
+        \\    }
         \\  }
         \\  return Response.text(String(n));
         \\}
@@ -1731,12 +1737,13 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .expected_body = "34890",
     },
     .{
-        .name = "JSON.parse of an escaped string in a loop",
+        .name = "parseJson of an escaped string in a loop",
         .handler =
-        \\function handler(req) {
+        \\import { parseJson } from "zttp:json";
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
-        \\    const back = JSON.parse("{\"a\":\"x\\ny\"}");
+        \\    const back = parseJson("{\"a\":\"x\\ny\"}");
         \\    n = n + 1;
         \\  }
         \\  return Response.text(String(n));
@@ -1748,13 +1755,14 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .expected_body = "2000",
     },
     .{
-        .name = "JSON.tryParse of invalid text in a loop",
+        .name = "parseJson of invalid text in a loop",
         .handler =
-        \\function handler(req) {
+        \\import { parseJson } from "zttp:json";
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
-        \\    const r = JSON.tryParse("nope");
-        \\    if (r.isOk() === true) {
+        \\    const r = parseJson("nope");
+        \\    if (r.ok) {
         \\      n = n + 1000;
         \\    }
         \\    n = n + 1;
@@ -1770,7 +1778,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "Object.keys in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const o = { a: 1, b: 2, c: 3 };
         \\  let n = 0;
         \\  for (const i of range(2000)) {
@@ -1788,7 +1796,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "map with an arrow callback in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(2000)) {
         \\    const r = [1, 2, 3].map((x) => x + 1);
@@ -1805,14 +1813,14 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "map with a callback that captures a request value in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const base = req.url;
         \\  let n = 0;
         \\  let last = "";
         \\  for (const i of range(2000)) {
         \\    const r = [1, 2].map((x) => [base, String(x)].join(""));
         \\    n = n + r.length;
-        \\    last = r[1];
+        \\    last = r[1] ?? "";
         \\  }
         \\  return Response.text([last, String(n)].join(""));
         \\}
@@ -1825,7 +1833,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "callback returns a request string to a request variable in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const base = req.url;
         \\  let last = "";
         \\  for (const i of range(2000)) {
@@ -1842,7 +1850,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "Request constructor parses a query string in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(200)) {
         \\    const r = Request("/x?a=1&b=two&c=three%20four");
@@ -1859,7 +1867,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "request header lookup by an unknown name in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let last = "";
         \\  for (const i of range(200)) {
         \\    last = String(req.headers.get("X-Trace-Id"));
@@ -1876,7 +1884,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "Response with a custom header object in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let last = Response.text("none");
         \\  for (const i of range(200)) {
         \\    last = Response("ok", { status: 200, headers: { "x-a": "b", "x-c": "d" } });
@@ -1892,7 +1900,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "Request headers append combines two values in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let last = "";
         \\  for (const i of range(200)) {
         \\    const h = Request("/", { headers: { "x-a": "1" } }).headers;
@@ -1910,7 +1918,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "Request headers delete in a loop",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let last = "";
         \\  for (const i of range(200)) {
         \\    const h = Request("/", { headers: { "x-a": "1", "x-b": "2" } }).headers;
@@ -1929,7 +1937,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:json parseJson and stringifyJson in a loop",
         .handler =
         \\import { parseJson, stringifyJson } from "zttp:json";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(200)) {
         \\    const parsed = parseJson('{"a":"b\\u0041","c":[1,2,3]}');
@@ -1948,7 +1956,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:bytes encodeBase64 and bytesFromOctets in a loop",
         .handler =
         \\import { bytesFromOctets, encodeBase64, encodeUtf8 } from "zttp:bytes";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(200)) {
         \\    const b = encodeUtf8("hello");
@@ -1967,7 +1975,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:text slugify in a loop",
         .handler =
         \\import { slugify } from "zttp:text";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let out = "";
         \\  for (const i of range(2000)) {
         \\    out = slugify("Hello, Wide World of Zig");
@@ -1984,7 +1992,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:text escapeHtml, unescapeHtml, truncate, and mask in a loop",
         .handler =
         \\import { escapeHtml, mask, truncate, unescapeHtml } from "zttp:text";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let out = "";
         \\  for (const i of range(200)) {
         \\    const e = escapeHtml("<a & b>");
@@ -2005,7 +2013,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:cache cacheSet of a joined value in a loop",
         .handler =
         \\import { cacheSet } from "zttp:cache";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(200)) {
         \\    const v = ["value-", String(i), "-", "padding-padding-padding"].join("");
@@ -2025,7 +2033,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:cache cacheSet of many keys, cacheGet, and cacheDelete in a loop",
         .handler =
         \\import { cacheDelete, cacheGet, cacheIncr, cacheSet } from "zttp:cache";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let last = "";
         \\  for (const i of range(100)) {
         \\    const key = ["key-", String(i)].join("");
@@ -2046,7 +2054,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:crypto base64Encode and base64Decode in a loop",
         .handler =
         \\import { base64Decode, base64Encode } from "zttp:crypto";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let out = "";
         \\  for (const i of range(200)) {
         \\    out = base64Decode(base64Encode("hello world"));
@@ -2063,7 +2071,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:auth jwtSign and jwtVerify in a loop",
         .handler =
         \\import { jwtSign, jwtVerify } from "zttp:auth";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let ok = "";
         \\  for (const i of range(100)) {
         \\    const token = jwtSign('{"sub":"u"}', "secret");
@@ -2082,7 +2090,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:url urlParse, urlSearchParams, urlEncode, and urlDecode in a loop",
         .handler =
         \\import { urlDecode, urlEncode, urlParse, urlSearchParams } from "zttp:url";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let out = "";
         \\  for (const i of range(200)) {
         \\    const p = urlParse("https://example.com/a?x=1&y=two#f");
@@ -2101,7 +2109,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:http setCookie in a loop",
         .handler =
         \\import { setCookie } from "zttp:http";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let out = "";
         \\  for (const i of range(200)) {
         \\    out = setCookie("sid", "abc", { path: "/", maxAge: 60 });
@@ -2118,7 +2126,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:sse sseEvents in a loop",
         .handler =
         \\import { sseEvents } from "zttp:sse";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(200)) {
         \\    const r = sseEvents("data: one\n\ndata: two\n\n", { maxBodyBytes: 1024, maxBlockBytes: 256, maxEvents: 8 });
@@ -2137,7 +2145,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .handler =
         \\import { decodeForm } from "zttp:decode";
         \\import { schemaCompile, validateJson } from "zttp:validate";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let out = "";
         \\  for (const i of range(100)) {
         \\    schemaCompile("p", '{"type":"object","required":["a"],"properties":{"a":{"type":"string"}}}');
@@ -2158,7 +2166,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
         .name = "zttp:ratelimit rateReset then rateCheck in a loop",
         .handler =
         \\import { rateCheck, rateReset } from "zttp:ratelimit";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let n = 0;
         \\  for (const i of range(100)) {
         \\    rateReset("client-key");
@@ -2178,7 +2186,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "returned Response with a custom header object",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response("ok", { status: 200, headers: { "x-a": "b", "x-c": "d" } });
         \\}
         ,
@@ -2190,7 +2198,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     .{
         .name = "object spread of a literal into a new object",
         .handler =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const base = { a: 1, b: 2 };
         \\  const merged = { ...base, c: 3 };
         \\  return Response.json({ merged: merged });
@@ -2327,20 +2335,21 @@ const FetchUpstream = struct {
     }
 };
 
-test "HandlerPool outbound fetchSync does not reach the lifetime arena" {
+test "HandlerPool outbound fetch does not reach the lifetime arena" {
     const upstream = try FetchUpstream.create(std.testing.allocator, 12);
     defer upstream.destroy();
 
     const handler = try std.fmt.allocPrint(std.testing.allocator,
-        \\function handler(req) {{
-        \\  const r = fetchSync("http://127.0.0.1:{d}/data", {{ method: "GET" }});
-        \\  return Response.text([String(r.status), r.body, String(r.headers.get("x-up"))].join(""));
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const r = fetch("http://127.0.0.1:{d}/data", {{ method: "GET" }});
+        \\  return Response.text([String(r.status), r.text(), String(r.headers.get("x-up"))].join(""));
         \\}}
     , .{upstream.port});
     defer std.testing.allocator.free(handler);
 
     try runLifetimeGuardCaseWith(.{
-        .name = "fetchSync to a loopback server",
+        .name = "fetch to a loopback server",
         .handler = handler,
         .arena_size = 4 * 1024 * 1024,
         .method = "GET",
@@ -2450,7 +2459,7 @@ const cross_reset_cases = [_]CrossResetCase{
         .name = "cacheGet then cacheSet",
         .handler =
         \\import { cacheGet, cacheSet } from "zttp:cache";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const prev = cacheGet("ns", "k");
         \\  cacheSet("ns", "k", ["fresh", "-", "value"].join(""));
         \\  return Response.text(String(prev));
@@ -2463,7 +2472,7 @@ const cross_reset_cases = [_]CrossResetCase{
         .name = "validateJson then schemaCompile",
         .handler =
         \\import { schemaCompile, validateJson } from "zttp:validate";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const prev = validateJson("p", '{"a":"x"}');
         \\  schemaCompile("p", '{"type":"object","required":["a"],"properties":{"a":{"type":"string"}}}');
         \\  return Response.text(String(prev.ok));
@@ -2476,7 +2485,7 @@ const cross_reset_cases = [_]CrossResetCase{
         .name = "rateCheck remaining counts down across a reset",
         .handler =
         \\import { rateCheck } from "zttp:ratelimit";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const r = rateCheck("client-key", 5, 60);
         \\  return Response.text(String(r.value.remaining));
         \\}
@@ -2530,7 +2539,7 @@ test "HandlerPool frees module state at teardown after cacheSet" {
     const allocator = std.testing.allocator;
     const handler =
         \\import { cacheSet } from "zttp:cache";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  cacheSet("ns", "k", ["a", "b"].join(""));
         \\  cacheSet("ns", "k", ["c", "d"].join(""));
         \\  return Response.text("done");
@@ -2565,7 +2574,7 @@ test "HandlerPool sql queries with parameters do not reach the lifetime arena" {
         .name = "sqlOne with parameters in a loop",
         .handler =
         \\import { sql, sqlOne } from "zttp:sql";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  sql("pick", "SELECT :n AS n");
         \\  let out = "";
         \\  for (const i of range(50)) {
@@ -2603,7 +2612,7 @@ const escape_cases = [_]EscapeCase{
         .name = "join result assigned to a module-level let",
         .handler =
         \\let x = "";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  x = ["a", "b"].join("");
         \\  return Response.text(x);
         \\}
@@ -2613,7 +2622,7 @@ const escape_cases = [_]EscapeCase{
         .name = "toUpperCase result assigned to a module-level let",
         .handler =
         \\let x = "";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const s = "ab";
         \\  x = s.toUpperCase();
         \\  return Response.text(x);
@@ -2624,7 +2633,7 @@ const escape_cases = [_]EscapeCase{
         .name = "concat result assigned to a module-level let",
         .handler =
         \\let x = "";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const s = "ab";
         \\  x = s.concat("cd");
         \\  return Response.text(x);
@@ -2635,7 +2644,7 @@ const escape_cases = [_]EscapeCase{
         .name = "toUpperCase result stored in a module-level object",
         .handler =
         \\const store = { v: "" };
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const s = "ab";
         \\  store.v = s.toUpperCase();
         \\  return Response.text(store.v);
@@ -2646,7 +2655,7 @@ const escape_cases = [_]EscapeCase{
         .name = "join result pushed onto a module-level array",
         .handler =
         \\const store = [];
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  store.push(["a", "b"].join(""));
         \\  return Response.text(store[0]);
         \\}
@@ -2656,7 +2665,7 @@ const escape_cases = [_]EscapeCase{
         .name = "toUpperCase result pushed onto a module-level array",
         .handler =
         \\const store = [];
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const s = "ab";
         \\  store.push(s.toUpperCase());
         \\  return Response.text(store[0]);
@@ -2687,7 +2696,7 @@ test "HandlerPool refuses a request-scoped builtin result stored in module state
 test "HandlerPool exhaustion and recovery" {
     const allocator = std.heap.c_allocator;
 
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 2, 0);
     defer pool.deinit();
     pool.acquire_timeout_ms = 0;
@@ -2721,7 +2730,7 @@ test "HandlerPool owned response survives pooled reuse" {
     const allocator = std.heap.c_allocator;
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.text(req.body ?? "");
         \\}
     ;
@@ -2757,7 +2766,7 @@ test "HandlerPool borrowed response pins runtime until release" {
     const allocator = std.heap.c_allocator;
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.text(req.body ?? "");
         \\}
     ;
@@ -2794,7 +2803,7 @@ test "HandlerPool borrowed response pins runtime until release" {
 test "HandlerPool pooled teardown survives repeated pool lifecycles" {
     const allocator = std.heap.c_allocator;
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.text(req.body ?? "ok");
         \\}
     ;
@@ -2876,7 +2885,7 @@ test "HandlerPool does not leak request data across pooled requests" {
     // If body, a header, or the url survived a runtime recycle, a request with
     // none of them set would echo a prior request's values.
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({
         \\    body: req.body ?? "NONE",
         \\    secret: req.headers.get("x-secret") ?? "NONE",
@@ -2944,7 +2953,7 @@ test "reloadSourceGeneration swaps handler code and new requests use new handler
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    const old_code = "function handler(req) { return Response.text('v1'); }";
+    const old_code = "function handler(req: Request): Response { return Response.text('v1'); }";
     var pool = try HandlerPool.init(allocator, .{}, old_code, "<handler>", 2, 0);
     defer pool.deinit();
 
@@ -2964,7 +2973,7 @@ test "reloadSourceGeneration swaps handler code and new requests use new handler
     }
 
     // Reload with new handler
-    const new_code = "function handler(req) { return Response.text('v2'); }";
+    const new_code = "function handler(req: Request): Response { return Response.text('v2'); }";
     const invalidated = try pool.reloadSourceGeneration(new_code, "<handler>", null, null);
     try std.testing.expect(invalidated > 0);
 
@@ -2980,7 +2989,7 @@ test "reloadSourceGeneration clears bytecode cache" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    const old_code = "function handler(req) { return Response.text('cached-v1'); }";
+    const old_code = "function handler(req: Request): Response { return Response.text('cached-v1'); }";
     var pool = try HandlerPool.init(allocator, .{}, old_code, "<handler>", 2, 0);
     defer pool.deinit();
 
@@ -3004,7 +3013,7 @@ test "reloadSourceGeneration clears bytecode cache" {
 
     // Reload clears cache
     _ = try pool.reloadSourceGeneration(
-        "function handler(req) { return Response.text('cached-v2'); }",
+        "function handler(req: Request): Response { return Response.text('cached-v2'); }",
         "<handler>",
         null,
         null,
@@ -3021,7 +3030,7 @@ test "reloadSourceGeneration clears bytecode cache" {
 
 test "policy swap retains the old generation for an in-flight runtime" {
     const allocator = std.testing.allocator;
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(
         allocator,
         .{ .dev_capability_policy = .{
@@ -3058,7 +3067,7 @@ test "policy swap retains the old generation for an in-flight runtime" {
 
 test "fallible policy and handler swaps leave the active generation unchanged" {
     const allocator = std.testing.allocator;
-    const old_code = "function handler(req) { return Response.text('old'); }";
+    const old_code = "function handler(req: Request): Response { return Response.text('old'); }";
     var pool = try HandlerPool.init(allocator, .{}, old_code, "<old>", 1, 0);
     defer pool.deinit();
 
@@ -3075,7 +3084,7 @@ test "fallible policy and handler swaps leave the active generation unchanged" {
 
     try std.testing.expectError(
         error.DuplicateEntry,
-        pool.reloadSourceGeneration("function handler(req) { return Response.text('new'); }", "<new>", invalid, null),
+        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('new'); }", "<new>", invalid, null),
     );
     try std.testing.expectEqualStrings(old_code, pool.handler_code);
     try std.testing.expectEqualStrings("<old>", pool.handler_filename);
@@ -3093,7 +3102,7 @@ test "a guarded pool owns one index and refuses an unchecked reload" {
             },
             .runtime_policy_index_required = true,
         },
-        "function handler(req) { return Response.text('guarded'); }",
+        "function handler(req: Request): Response { return Response.text('guarded'); }",
         "<handler>",
         1,
         0,
@@ -3104,7 +3113,7 @@ test "a guarded pool owns one index and refuses an unchecked reload" {
     try std.testing.expect(pool.policy_generation.policy.installed_index != null);
     try std.testing.expectError(
         error.GuardedGenerationSwapRefused,
-        pool.reloadSourceGeneration("function handler(req) { return Response.text('unchecked'); }", "<new>", null, null),
+        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('unchecked'); }", "<new>", null, null),
     );
 }
 // Probe HandlerPool.init under FailingAllocator at every allocation site.
@@ -3118,7 +3127,7 @@ test "a guarded pool owns one index and refuses an unchecked reload" {
 // function objects created by addMethod had no errdefer owner before property
 // installation. The allocator walk keeps those ownership edges transactional.
 test "HandlerPool init under FailingAllocator never leaks" {
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
 
     const Probe = struct {
         fn run(handler: []const u8, fail_at: usize) !bool {
@@ -3190,7 +3199,7 @@ test "HandlerPool concurrent stress" {
     const allocator = std.heap.c_allocator;
 
     // Allow disabling JIT for this test via env var during debugging.
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 8, 0);
     defer pool.deinit();
 
@@ -3253,7 +3262,7 @@ test "HandlerPool high contention stress" {
     const allocator = std.heap.c_allocator;
 
     // Allow disabling JIT for this test via env var during debugging.
-    const handler_code = "function handler(req) { return Response.text('ok'); }";
+    const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     // Use larger pool (8 slots) with reasonable timeout for contention
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 8, 0);
     defer pool.deinit();
@@ -3358,11 +3367,11 @@ test "prepared evaluation caches bytecode and reload refuses an any annotation i
         try std.testing.expectEqual(@as(u64, 1), pool.cache.hits.load(.monotonic));
         try std.testing.expect(!pool.cache_disabled.load(.monotonic));
     }
-    const refused_source = "function handler(req) { const later: any = 1; return Response.text(\"never\"); }";
+    const refused_source = "function handler(req: Request): Response { const later: any = 1; return Response.text(\"never\"); }";
     _ = try pool.reloadSourceGeneration(refused_source, "<inline>", null, null);
     try std.testing.expectEqual(@as(usize, 0), pool.cache.count());
     try std.testing.expectError(error.UnsupportedAnyType, pool.executeHandler(request.asView()));
-    _ = try pool.reloadSourceGeneration("function handler(req) { return Response.text(\"reloaded\"); }", "<inline>", null, null);
+    _ = try pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text(\"reloaded\"); }", "<inline>", null, null);
     var response = try pool.executeHandler(request.asView());
     defer response.deinit();
     try std.testing.expectEqualStrings("reloaded", response.body);
@@ -3373,7 +3382,7 @@ test "prewarm initializes distinct slots when max_size >= 2" {
     var pool = try HandlerPool.init(
         allocator,
         .{},
-        "function handler(req) { return Response.text('warm'); }",
+        "function handler(req: Request): Response { return Response.text('warm'); }",
         "<prewarm-distinct>",
         2,
         0,
@@ -3400,7 +3409,7 @@ test "bytecode cache serializes handlers larger than 64 KiB dynamically" {
     // so serialization exceeds the old 64 KiB stack buffer.
     var src: std.ArrayList(u8) = .empty;
     defer src.deinit(allocator);
-    try src.appendSlice(allocator, "function handler(req) { const parts = [");
+    try src.appendSlice(allocator, "function handler(req: Request): Response { const parts = [");
     const digits = "01234567";
     for (digits, 0..) |d, idx| {
         if (idx > 0) try src.append(allocator, ',');

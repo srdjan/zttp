@@ -410,7 +410,7 @@ test "witness round-trip: solved witness replays into an executable leak" {
 
     const handler_code =
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const secret = env("SECRET_KEY");
         \\  if (secret !== undefined) {
         \\    return Response.json({ leaked: secret });
@@ -717,7 +717,7 @@ test "a flow witness for a leak on the fetch success side still replays into the
 fn replaySha256ArgDivergences(allocator: std.mem.Allocator, comptime live_arg: []const u8) !u32 {
     const handler_code =
         "import { sha256 } from \"zttp:crypto\";\n" ++
-        "function handler(req) {\n" ++
+        "function handler(req: Request): Response {\n" ++
         "  return Response.json({ h: sha256(\"" ++ live_arg ++ "\") });\n" ++
         "}\n";
 
@@ -796,7 +796,7 @@ test "replay mismatch returns verification failure" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = replay_exit_test_trace });
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: false }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: false }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -813,7 +813,7 @@ test "replay rejects a malformed trace line" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = "not json\n" });
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: true }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: true }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -835,7 +835,7 @@ test "replay rejects an unknown trace entry type" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = fixture });
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: true }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: true }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -856,7 +856,7 @@ test "replay rejects a truncated response-less trace" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = fixture });
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: true }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: true }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -873,7 +873,7 @@ test "replay rejects a zero-trace fixture" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = "" });
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: true }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: true }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -891,7 +891,7 @@ test "replay trace errors and mismatches are verification failures" {
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
         .handler = .{ .inline_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  if (req.path === "/error") return missing();
         \\  return Response.json({ ok: false });
         \\}
@@ -911,7 +911,7 @@ test "replay hard error stays distinct from verification failure" {
 
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: true }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: true }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -928,7 +928,7 @@ test "all-identical replay returns success" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = replay_exit_test_trace });
     const trace_path = try replayExitTestPath(allocator, &tmp);
     const spec = ExecutionSpec{
-        .handler = .{ .inline_code = "function handler(req) { return Response.json({ ok: true }); }" },
+        .handler = .{ .inline_code = "function handler(req: Request): Response { return Response.json({ ok: true }); }" },
         .runtime_config = .{ .replay_file_path = trace_path },
     };
 
@@ -945,7 +945,7 @@ test "replayOne preserves an ordinary replay" {
     var result = try replayOne(
         std.testing.allocator,
         .{ .replay_file_path = "memory", .enforce_arena_escape = false },
-        "function handler(req) { return Response.text(\"ordinary\"); }",
+        "function handler(req: Request): Response { return Response.text(\"ordinary\"); }",
         "ordinary.ts",
         &group,
     );
