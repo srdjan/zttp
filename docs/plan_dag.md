@@ -37,8 +37,11 @@ Current wave: Foundation reset (`FR-F1` active)
 - `F3b` is done at `75f87d48`.
 - `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
 - `F1a` is done at `989cc43d`.
-- `F1b1` is done. Its commit hash is recorded at the next commit.
-- `F1b2` is next.
+- `F1b1` is done at `0254ea68`.
+- `F1b2` is done. Its commit hash is recorded at the next commit.
+- `F1c` is next.
+- `F1d` is a design unit by owner Decision F1-1 (b), 2026-12-01. Its design needs a Fable and
+  Codex astra review and an owner report before dispatch.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -85,7 +88,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | 0 | FR-F4 | Done: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
 | 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
-| 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | no | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
+| 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 2 | FR-T4 | T4 frontend tests assert verdicts | 80 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `tests/corpus/` |
 | 1 | FR-T3a | T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 2 | FR-T3 | T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/` |
@@ -118,7 +121,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | FR-F1 | F1b1 | F1b1 waking join and the first half of the zruntime fixtures | none | `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1b2 | F1b2 the other zruntime fixtures and the benchmark sources | F1b1 | `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/bench/compile_benchmark.zig` |
 | FR-F1 | F1c | F1c script heredocs, smoke-v1 sources, and the remaining fixtures | F1a, F1b2 | `scripts/`, `scripts/smoke-v1.sh` |
-| FR-F1 | F1d | F1d serve runs the check for every source form | F1c | `packages/runtime/src/runtime_cli.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/cli.md`, `docs/decisions.md` |
+| FR-F1 | F1d | F1d serve runs the check for every source form (design, Decision F1-1 (b)) | F1c | `packages/runtime/src/runtime_cli.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/cli.md`, `docs/decisions.md` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
 | W2-P9 | P9a | Blocked [D-W2]: P9a contextual expectedType and unfilled hole refusal | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig` |

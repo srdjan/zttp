@@ -37,7 +37,7 @@ const fixtures = [_]Fixture{
     .{
         .name = "tiny_hello",
         .source =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({ ok: true, msg: "hello" });
         \\}
         ,
@@ -45,7 +45,7 @@ const fixtures = [_]Fixture{
     .{
         .name = "small_arith",
         .source =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let sum = 0;
         \\  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) {
         \\    sum = sum + n * 2;
@@ -59,16 +59,18 @@ const fixtures = [_]Fixture{
     .{
         .name = "medium_object_ops",
         .source =
-        \\function buildUser(id, name) {
+        \\type User = { id: number; name: string; active: boolean; score: number };
+        \\
+        \\function buildUser(id: number, name: string): User {
         \\  return { id: id, name: name, active: true, score: id * 10 };
         \\}
         \\
-        \\function scoreFor(user) {
+        \\function scoreFor(user: User): number {
         \\  const bonus = user.active ? 100 : 0;
         \\  return user.score + bonus;
         \\}
         \\
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const users = [
         \\    buildUser(1, "alice"),
         \\    buildUser(2, "bob"),
@@ -83,7 +85,7 @@ const fixtures = [_]Fixture{
         \\  const summary = {
         \\    count: 4,
         \\    total: total,
-        \\    lead: first.name,
+        \\    lead: first?.name ?? "",
         \\    status: total > 100 ? "ok" : "low",
         \\  };
         \\  return Response.json(summary);
@@ -93,33 +95,34 @@ const fixtures = [_]Fixture{
     .{
         .name = "large_module",
         .source =
-        \\function greet(name) { return ["hello, ", name].join(""); }
-        \\function shout(s) { return [s, "!"].join(""); }
-        \\function wrap(s) { return ["<", s, ">"].join(""); }
-        \\function pair(a, b) { return { a: a, b: b }; }
-        \\function triple(a, b, c) { return { a: a, b: b, c: c }; }
-        \\function sumArr(xs) {
+        \\function greet(name: string): string { return ["hello, ", name].join(""); }
+        \\function shout(s: string): string { return [s, "!"].join(""); }
+        \\function wrap(s: string): string { return ["<", s, ">"].join(""); }
+        \\type Report = { sum: number; product: number; max: number; count: number };
+        \\function pair(a: Report, b: Report): { a: Report; b: Report } { return { a: a, b: b }; }
+        \\function triple(a: string, b: string, c: number): { a: string; b: string; c: number } { return { a: a, b: b, c: c }; }
+        \\function sumArr(xs: number[]): number {
         \\  let s = 0;
         \\  for (const x of xs) { s = s + x; }
         \\  return s;
         \\}
-        \\function mulArr(xs) {
+        \\function mulArr(xs: number[]): number {
         \\  let m = 1;
         \\  for (const x of xs) { m = m * x; }
         \\  return m;
         \\}
-        \\function maxArr(xs) {
-        \\  let m = xs[0];
+        \\function maxArr(xs: number[]): number {
+        \\  let m = xs[0] ?? 0;
         \\  for (const x of xs) { if (x > m) { m = x; } }
         \\  return m;
         \\}
-        \\function buildReport(xs) {
+        \\function buildReport(xs: number[]): Report {
         \\  const s = sumArr(xs);
         \\  const m = mulArr(xs);
         \\  const top = maxArr(xs);
         \\  return { sum: s, product: m, max: top, count: xs.length };
         \\}
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const xs = [2, 3, 5, 7, 11, 13];
         \\  const ys = [1, 4, 9, 16, 25];
         \\  const r1 = buildReport(xs);
@@ -143,7 +146,7 @@ const fixtures = [_]Fixture{
     .{
         .name = "explicit_text_joins",
         .source =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const name = "world";
         \\  const n = 42;
         \\  const greeting = ["hello, ", name, "!"].join("");
@@ -157,8 +160,9 @@ const fixtures = [_]Fixture{
     .{
         .name = "member_chains",
         .source =
-        \\function handler(req) {
-        \\  const cfg = { a: { b: { c: { d: { e: 7 } } } } };
+        \\type Cfg = { a: { b: { c: { d: { e: number } } } }; x?: { y?: { z?: number } } };
+        \\function handler(req: Request): Response {
+        \\  const cfg: Cfg = { a: { b: { c: { d: { e: 7 } } } } };
         \\  const deep = cfg.a.b.c.d.e;
         \\  const safe = cfg?.a?.b?.c?.d?.e ?? 0;
         \\  const miss = cfg?.x?.y?.z ?? -1;
@@ -173,15 +177,15 @@ const fixtures = [_]Fixture{
         \\import { sha256, base64Encode } from "zttp:crypto";
         \\import { logInfo } from "zttp:log";
         \\import { uuid, ulid, nanoid } from "zttp:id";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const id = uuid();
         \\  const digest = sha256(id);
-        \\  logInfo("request");
+        \\  logInfo("request", { n: 1 });
         \\  return Response.json({
         \\    id: id,
         \\    digest: base64Encode(digest),
         \\    alt: ulid(),
-        \\    short: nanoid(),
+        \\    short: nanoid(8),
         \\  });
         \\}
         ,
@@ -189,13 +193,13 @@ const fixtures = [_]Fixture{
     .{
         .name = "html_component",
         .source =
-        \\function Row(props) {
+        \\function Row(props: { name: string; score: number }): unknown {
         \\  return h("li", { className: "row", id: props.name }, props.name, ": ", props.score);
         \\}
-        \\function Header(props) {
+        \\function Header(props: { text: string }): unknown {
         \\  return h("h1", { className: "title" }, props.text);
         \\}
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const users = [
         \\    { name: "alice", score: 10 },
         \\    { name: "bob", score: 20 },

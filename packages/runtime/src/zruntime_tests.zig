@@ -2609,7 +2609,7 @@ test "a read-only handler database still serves reads in rollback mode" {
     try rt.loadCode(
         \\import { sql, sqlMany } from "zttp:sql";
         \\sql("listRows", "SELECT n FROM t");
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({ rows: sqlMany("listRows") });
         \\}
     , "<sql-read-only-file>");
@@ -2640,7 +2640,9 @@ test "fetchSync sends request data and exposes response helpers" {
     defer rt.deinit();
 
     const handler_code = try allocator.print(
-        \\function handler(req) {{
+        \\import {{ fetch }} from "zttp:fetch";
+        \\import {{ stringifyJson }} from "zttp:json";
+        \\function handler(req: Request): Response {{
         \\  const init = {{
         \\    method: "POST",
         \\    headers: {{
@@ -2649,15 +2651,18 @@ test "fetchSync sends request data and exposes response helpers" {
         \\    }},
         \\    body: "ping"
         \\  }};
-        \\  const resp = fetchSync("{s}", init);
-        \\  const rawBody = resp.text();
-        \\  const data = JSON.parse(rawBody);
+        \\  const resp = fetch("{s}", init);
+        \\  const data = resp.json();
+        \\  const encoded = stringifyJson(data);
+        \\  if (!encoded.ok) {{
+        \\    return Response.text("encode failed", {{ status: 500 }});
+        \\  }}
         \\  return Response.json({{
         \\    status: resp.status,
         \\    ok: resp.ok,
         \\    contentType: resp.headers.get("content-type"),
         \\    reply: resp.headers.get("X-Reply"),
-        \\    rawBody: rawBody,
+        \\    rawBody: encoded.value,
         \\    method: data.method,
         \\    path: data.path,
         \\    requestType: data.contentType,
@@ -2755,7 +2760,7 @@ test "zttp fetch replay consumes traced inner and outer rows and preserves heade
     const handler_code =
         \\import { fetch } from "zttp:fetch";
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const response = fetch("http://example.com/weather");
         \\  const body = response.json();
         \\  return Response.json({
@@ -2862,7 +2867,7 @@ test "a handler exercising every stateful module fills only owned slots" {
         \\import { cacheSet } from "zttp:cache";
         \\import { rateCheck } from "zttp:ratelimit";
         \\import { schemaCompile } from "zttp:validate";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  cacheSet("ns", "k", "v");
         \\  rateCheck("k", 5, 60);
         \\  schemaCompile("item", "{\"type\":\"object\"}");
@@ -2921,7 +2926,7 @@ test "zttp fetch replay preserves missing content-type header" {
 
     const handler_code =
         \\import { fetch } from "zttp:fetch";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const response = fetch("http://example.com/plain");
         \\  return Response.json({
         \\    hasContentType: response.headers.has("content-type"),
@@ -2951,12 +2956,14 @@ test "zttp fetch replay preserves missing content-type header" {
     try std.testing.expectEqual(@as(u32, 0), replay_state.divergences);
 }
 
-// Mirrors examples/fetch/weather-forecasts.ts (the demo handler). Embedded as
-// plain JS so the replay tests below exercise the real fetch -> json() -> shape
-// pipeline without the type-import surface; behavior is identical.
+// Mirrors examples/fetch/weather-forecasts.ts (the demo handler), so the replay
+// tests below exercise the real fetch -> json() -> shape pipeline. The example
+// tests `!upstream.ok`. Untyped inline source refuses that form (ZTS102), so this
+// copy tests the status range; the replayed statuses 200 and 503 give the same
+// result. F1d types inline source, and the copy can then use the example form.
 const weather_handler_src =
     \\import { fetch } from "zttp:fetch";
-    \\function handler(req) {
+    \\function handler(req: Request): Response {
     \\  if (req.method !== "GET") {
     \\    return Response.json({ error: "method_not_allowed" }, { status: 405 });
     \\  }
@@ -2967,7 +2974,7 @@ const weather_handler_src =
     \\    headers: { Accept: "application/json" },
     \\    maxResponseBytes: 65536,
     \\  });
-    \\  if (upstream.ok !== true) {
+    \\  if (upstream.status < 200 || upstream.status >= 300) {
     \\    return Response.json({ error: "weather_unavailable", upstreamStatus: upstream.status }, { status: 502 });
     \\  }
     \\  const forecast = upstream.json();
@@ -3220,8 +3227,9 @@ test "fetchSync enforces response byte limits" {
     defer rt.deinit();
 
     const handler_code = try allocator.print(
-        \\function handler(req) {{
-        \\  const resp = fetchSync("{s}", {{ max_response_bytes: 8 }});
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const resp = fetch("{s}", {{ max_response_bytes: 8 }});
         \\  const data = resp.json();
         \\  return Response.json({{
         \\    status: resp.status,
@@ -3283,8 +3291,9 @@ test "fetchSync times out instead of hanging when upstream accepts and goes sile
     defer rt.deinit();
 
     const handler_code = try allocator.print(
-        \\function handler(req) {{
-        \\  const resp = fetchSync("{s}");
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const resp = fetch("{s}");
         \\  const data = resp.json();
         \\  return Response.json({{
         \\    status: resp.status,
@@ -3348,7 +3357,7 @@ fn probeFetchWithRetry(allocator: std.mem.Allocator, init_js: []const u8) !Retry
 
     const handler_code = try allocator.print(
         \\import {{ fetchWithRetry }} from "zttp:fetch";
-        \\function handler(req) {{
+        \\function handler(req: Request): Response {{
         \\  const resp = fetchWithRetry("{s}", {s}, {{ maxRetries: 2, baseDelayMs: 0 }});
         \\  return Response.json({{
         \\    status: resp.status,
@@ -3468,8 +3477,9 @@ const CeilingFetch = struct {
         });
         defer rt.deinit();
         const handler_code = try allocator.print(
-            \\function handler(req) {{
-            \\  const resp = fetchSync("{s}");
+            \\import {{ fetch }} from "zttp:fetch";
+            \\function handler(req: Request): Response {{
+            \\  const resp = fetch("{s}");
             \\  const data = resp.json();
             \\  return Response.json({{ status: resp.status, error: data.error, details: data.details }});
             \\}}
@@ -3596,10 +3606,10 @@ test "a fetch backend refuses a connect that has no deadline" {
 
 fn writeCachedTeardownFixture(allocator: std.mem.Allocator, buffer: []u8) ![]const u8 {
     const source =
-        \\function cachedOuter() {
+        \\function cachedOuter(): number[] {
         \\  return [0].map(() => 1);
         \\}
-        \\function handler() {
+        \\function handler(): number {
         \\  return 1;
         \\}
     ;
@@ -3639,7 +3649,7 @@ test "cached and source bytecode keep independent teardown ownership" {
     try rt.loadFromCachedBytecodeNoHandler(cached);
     try rt.loadFromCachedBytecodeNoHandler(cached);
     try rt.loadCodeNoHandler(
-        "function sourceOuter() { return [0].map(() => 2); }",
+        "function sourceOuter(): number[] { return [0].map(() => 2); }",
         "<source-teardown-owner>",
     );
 }
@@ -3774,7 +3784,7 @@ test "string prototype methods are callable" {
     const split_val = proto.getProperty(pool, zq.Atom.split) orelse return error.NoHandler;
     try std.testing.expect(split_val.isCallable());
 
-    try rt.loadCode("function handler(req){ return Response.text(typeof ''.split); }", "<test>");
+    try rt.loadCode("function handler(req: Request): Response { return Response.text(typeof ''.split); }", "<test>");
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -3799,7 +3809,7 @@ test "request body split works" {
     defer rt.deinit();
 
     // First test: simple method call
-    const simple_test = "function handler(req){ return Response.text('hello'); }";
+    const simple_test = "function handler(req: Request): Response { return Response.text('hello'); }";
     try rt.loadCode(simple_test, "<test1>");
 
     var req1 = HttpRequestOwned{
@@ -3818,7 +3828,7 @@ test "request body split works" {
     const rt2 = try HandlerInstance.init(allocator, .{});
     defer rt2.deinit();
 
-    const prop_test = "function handler(req){ return Response.text(req.method); }";
+    const prop_test = "function handler(req: Request): Response { return Response.text(req.method); }";
     try rt2.loadCode(prop_test, "<test2>");
 
     var req2 = HttpRequestOwned{
@@ -3837,7 +3847,7 @@ test "request body split works" {
     const rt3 = try HandlerInstance.init(allocator, .{});
     defer rt3.deinit();
 
-    const typeof_split = "function handler(req){ return Response.text(typeof 'a&b'.split('&')); }";
+    const typeof_split = "function handler(req: Request): Response { return Response.text(typeof 'a&b'.split('&')); }";
     try rt3.loadCode(typeof_split, "<test3>");
 
     var req3 = HttpRequestOwned{
@@ -3857,7 +3867,7 @@ test "request body split works" {
     defer rt4.deinit();
 
     const handler_code =
-        "function handler(req){ let x = 'test'; return Response.text(x); }";
+        "function handler(req: Request): Response { const x = 'test'; return Response.text(x); }";
     try rt4.loadCode(handler_code, "<test>");
 
     var request = HttpRequestOwned{
@@ -3883,7 +3893,7 @@ test "for loop locals preserve numeric values" {
     defer rt.deinit();
 
     const handler_code =
-        "function handler(req){ for (let i of range(1)) { return Response.text(typeof i); } return Response.text('none'); }";
+        "function handler(req: Request): Response { for (const i of range(1)) { return Response.text(typeof i); } return Response.text('none'); }";
     try rt.loadCode(handler_code, "<test>");
 
     var request = HttpRequestOwned{
@@ -3909,7 +3919,7 @@ test "Number converts numeric cache-shaped strings" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const hits = Number("41");
         \\  return Response.json({ hits: hits });
         \\}
@@ -3940,7 +3950,7 @@ test "object property access works" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req){
+        \\function handler(req: Request): Response {
         \\  const obj = { name: 'Alice', age: 30 };
         \\  const name = obj.name;
         \\  const age = obj.age;
@@ -3976,10 +3986,10 @@ test "ENG-2: zero-arg user-named method on object literal is callable" {
     defer rt.deinit();
 
     const handler_code =
-        \\function seven(){ return 7; }
-        \\function nine(){ return 9; }
-        \\function four(){ return 4; }
-        \\function handler(req){
+        \\function seven(): number { return 7; }
+        \\function nine(): number { return 9; }
+        \\function four(): number { return 4; }
+        \\function handler(req: Request): Response {
         \\  const a = ({greet:seven}).greet();
         \\  const b = ({x:1,wave:nine}).wave();
         \\  const o = { hi: four };
@@ -4012,7 +4022,7 @@ test "array indexing works" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req){
+        \\function handler(req: Request): Response {
         \\  const arr = [1, 2, 3];
         \\  const a = arr[0];
         \\  const b = arr[1];
@@ -4045,7 +4055,7 @@ test "HTML rendering works through ordinary TypeScript calls" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req){
+        \\function handler(req: Request): Response {
         \\  const elem = h("div", null, "Hello");
         \\  return Response.html(renderToString(elem));
         \\}
@@ -4097,7 +4107,7 @@ test "constant folding matches runtime arithmetic and preserves short circuit ef
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         const allocator = arena.allocator();
-        const source = try allocator.print("function folded() {{ return {s}; }} function baseline() {{ {s} }}", .{ case.expression, case.dynamic });
+        const source = try allocator.print("function folded(): number {{ return {s}; }} function baseline(): number {{ {s} }}", .{ case.expression, case.dynamic });
         const rt = try HandlerInstance.init(allocator, .{});
         defer rt.deinit();
         try rt.loadCodeNoHandler(source, "<bench>");
@@ -4121,7 +4131,7 @@ test "constant folding matches runtime arithmetic and preserves short circuit ef
     defer rt.deinit();
     try rt.loadCodeNoHandler(
         \\function touch(box: number[]): boolean { box.push(1); return true; }
-        \\function run() {
+        \\function run(): number {
         \\  const box: number[] = [];
         \\  const a = false && touch(box);
         \\  const b = true || touch(box);
@@ -4141,7 +4151,7 @@ test "runtime strings survive the borrowed parser source" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const source = try allocator.dupe(u8,
-        \\function handler(req) { return Response.json(["plain", "escaped\nvalue", "plain"]); }
+        \\function handler(req: Request): Response { return Response.json(["plain", "escaped\nvalue", "plain"]); }
     );
     const rt = try HandlerInstance.init(allocator, .{});
     defer rt.deinit();
@@ -4156,7 +4166,7 @@ test "loadCodeNoHandler supports benchmark-style scripts" {
     const allocator = std.heap.c_allocator;
 
     const script =
-        \\function run(iterations) {
+        \\function run(iterations: number): number {
         \\  return iterations + 1;
         \\}
     ;
@@ -4191,7 +4201,7 @@ test "loadCodeNoHandler supports imported benchmark-style scripts" {
 
     const main_source =
         \\import { addOne } from "./dep.ts";
-        \\function run(iterations) {
+        \\function run(iterations: number): number {
         \\  return addOne(iterations) + 1;
         \\}
     ;
@@ -4253,14 +4263,14 @@ test "outbound adapters preserve exchange results and failure stages" {
             if (case.fail_send) rt.outbound_io_backend.?.vtable.operate = FailWrite.operate;
             const source = if (json_adapter)
                 try allocator.print(
-                    \\function handler(req) {{
+                    \\function handler(req: Request): Response {{
                     \\  const result = JSON.parse(httpRequest(JSON.stringify({{ url: "{s}", method: "POST", body: req.body, headers: {{ "X-Test": "borrowed" }} }})));
                     \\  return Response.json({{ status: result.status ?? 599, error: result.error ?? "", details: result.details ?? "", body: result.body ?? "", reason: result.reason ?? "", reply: "" }});
                     \\}}
                 , .{url})
             else
                 try allocator.print(
-                    \\function handler(req) {{
+                    \\function handler(req: Request): Response {{
                     \\  const result = fetchSync("{s}", {{ method: "POST", body: req.body, headers: {{ "X-Test": "borrowed" }} }});
                     \\  const failure = result.status === 599 ? JSON.parse(result.body) : {{ error: "", details: "" }};
                     \\  return Response.json({{ status: result.status, error: failure.error, details: failure.details, body: result.body, reason: result.statusText, reply: result.headers.get("x-reply") ?? "" }});
@@ -4316,7 +4326,7 @@ test "a POST with no body is sent with an empty body" {
     });
     defer rt.deinit();
     const source = try allocator.print(
-        \\function handler(req) {{
+        \\function handler(req: Request): Response {{
         \\  const sync = JSON.parse(fetchSync("{s}", {{ method: "POST" }}).body);
         \\  const bridge = JSON.parse(JSON.parse(httpRequest(JSON.stringify({{ url: "{s}", method: "PUT" }}))).body);
         \\  return Response.json({{ sync: sync.contentLength, bridge: bridge.contentLength }});
@@ -4346,8 +4356,8 @@ test "sseEvents returns events and a tagged framing failure through the JS API" 
     defer rt.deinit();
     try rt.loadCode(
         \\import { sseEvents } from "zttp:sse";
-        \\function handler(req) {
-        \\  const bounds = { maxBodyBytes: 128, maxBlockBytes: 128, maxEvents: 4 };
+        \\function handler(req: Request): Response {
+        \\  const bounds: { maxBodyBytes: number; maxBlockBytes: number; maxEvents: number } = { maxBodyBytes: 128, maxBlockBytes: 128, maxEvents: 4 };
         \\  const events = sseEvents("id: shared\ndata: one\n\ndata: two\n\n", bounds);
         \\  const incomplete = sseEvents("data: unfinished", bounds);
         \\  return Response.json({
@@ -4608,7 +4618,7 @@ test "sqlMany at the 65535-row array cap returns every row" {
     try rt.loadCode(
         \\import { sql, sqlMany } from "zttp:sql";
         \\sql("countTo", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 65535) SELECT n FROM c");
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({ count: sqlMany("countTo").length });
         \\}
     , "<sql-many-at-cap>");
@@ -4650,7 +4660,7 @@ test "sqlMany past the 65535-row array cap fails the handler with a SqlError tha
     try rt.loadCode(
         \\import { sql, sqlMany } from "zttp:sql";
         \\sql("countTo", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 65536) SELECT n FROM c");
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({ count: sqlMany("countTo").length });
         \\}
     , "<sql-many-over-cap>");
