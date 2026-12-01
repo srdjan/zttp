@@ -598,7 +598,7 @@ Gates: `zig build test-standin`, `zig build test-expert-app`, `zig build test-re
 
 Facts: the stack is `tooling/evidence_publish.zig` (1,023 lines), `evidence_marker.zig` (618),
 `coverage_union.zig` (829), `release_provenance.zig` (445), part of `release_check.zig`
-(1,075), and the scripts `update-coverage.sh`, `update-convergence.sh`,
+(1,074), and the scripts `update-coverage.sh`, `update-convergence.sh`,
 `check-convergence-emitter.sh`, and `test-evidence-marker.sh`. It writes
 `docs/convergence.json`, `docs/convergence.md`, `docs/coverage.json`, and `docs/coverage.md`.
 The replay compares three fields of `docs/coverage.json` (`corpusVersion`, `rulesTotal`,
@@ -619,8 +619,263 @@ the Binds lines of D-012 and D-009; and the budget. Files to account for: `build
 `agents.json`, `scripts/manual-scripts.allow`, `.gitignore`, `RELEASE_CHECKLIST.md`, and the
 residual-guard dependency on the stand-in log.
 
-Gates: `zig build test-expert-app`, `zig build release-provenance`, `zig build release-check`,
-`zig build test-release-workflow`, `zig build check-spine`, then `bash scripts/verify.sh`.
+#### F3 design (2026-12-01, revision 2 after the Fable and Codex astra reviews)
+
+Measurements at `db3c06d4`, from two runs of `zig build test-expert-app -Devidence-publish=true`
+with an empty cache:
+- Both runs exit 0, in 95 s and 44 s.
+- Every metric and every identity hash is the same in both runs. Each one also equals the value
+  in the published `docs/convergence.json` and `docs/coverage.json`.
+- Only `runId` and `resultRunHash` differ. `runId` holds the clock and the process id.
+- `zig build release-provenance` exits 1. The 46 commits after `c4a67234` change 204 files,
+  among them `AGENTS.md`, `CHANGELOG.md`, and a skill file. No published number moved.
+- `zig build release-check` exits 1, only on its `release_provenance` check.
+
+The replay already pins most numbers case by case, on the headline provider and model. Each
+case's first-draft quality must match its flow artifact (`error.CassetteRatchetMismatch`). Its
+first-attempt green must match `expect_first_attempt_green`. Its intent outcome must match
+`expect_committed_intent_pass` (`error.RuntimeIntentPinMismatch`). `validateCoverageObservation`
+requires the tripped set to contain the committed `coverageBaseline` rules.
+
+Record. The replay writes one file, `docs/evidence.json`. The renderer is `std.json.Stringify`
+with `.whitespace = .indent_2` over one struct, and the file ends with one newline. The field
+order is the struct order:
+
+| Field | Value at `db3c06d4` | Independent check besides the record compare |
+|---|---|---|
+| `corpusVersion` | `70fdb6e5…` | `coverageBaseline` pins this identity (`MissingProviderCoverageBaseline`) |
+| `provider` | `deepseek` | the new headline refusal (below) |
+| `model` | `deepseek-v4-flash` | the new headline refusal (below) |
+| `cases` | 13 | `expectEqual(record_corpus.len, passes)` |
+| `rawFirstDraftPasses` | 6 | the per-case draft ratchet |
+| `firstAttemptGreens` | 6 | the per-case `expect_first_attempt_green` pin |
+| `finalGreens` | 11 | none |
+| `medianRoundtrips` | 4 | `expertMeasurementGate` refuses 0 (new in compare mode, below) |
+| `intentPasses` | 11 | the per-case `expect_committed_intent_pass` pin; it needs the installed `zttp`, which `needs_install` builds |
+| `intentChecked` | 13 | `expertMeasurementGate` needs 13 (new in compare mode, below) |
+| `rulesTotal` | 56 | `error.RuleRegistryTooSmall` below 56 |
+| `tripped` | `ZTS400`, `ZTS500`, `ZTS502` | the `coverageBaseline` minimum set |
+| `untripped` | 53 codes | none; the registry minus `tripped` |
+| `offRegistry` | 5 codes | none |
+
+The check for every field is the same. When publication mode is off, the replay renders the
+record and compares its bytes with the committed file. A missing or unreadable file fails with
+`error.EvidenceRecordUnreadable`. Different bytes fail with `error.EvidenceRecordStale`. Both
+errors print the committed line, the rendered line, and the write command. So a changed value
+in any field fails the replay, and no field needs an allowlist row. This compare takes the
+place of `assertCoveragePageCurrent`.
+
+Two rules close the paths that skip the compare today:
+- Headline refusal. When `ZTTP_CODEGEN_REPLAY_PROVIDER` is not set, the replay fails with
+  `error.OffHeadlineCorpus` if a cassette model differs from `headline_model`. Today a corpus
+  that is off the headline as a whole skips every headline pin without a failure.
+- Measurement gate. On the headline, `expertMeasurementGate` fails the replay in both modes.
+  Today it runs only in publication mode, and its failure only clears `publishable`.
+
+The render test. One function takes the `CodegenSummary`, the provider, the model, the corpus
+identity, and the three code sets, and returns the record bytes. A test calls it with literal
+inputs in which each numeric field has a different value, and compares the result with a
+literal expected text. So a swapped field mapping fails the test, although the corpus today has
+equal pairs (6 and 6, 11 and 11, 13 and 13). The lead also swaps two fields by hand in review
+and confirms that the test fails.
+
+Write. `zig build test-expert-app -Devidence-publish=true` keeps its option. The option reaches
+the test as a compiled build option, and the `ZTTP_EVIDENCE_PUBLISH` environment variable goes.
+So an exported shell variable cannot turn off the compare. In write mode the replay skips the
+compare and writes `docs/evidence.json` through the absolute repository root, as the last
+statement of the headline test. It refuses to write off the headline, when the replay is
+filtered (`replayIsFiltered`), or when a case did not replay. Only the lead runs write mode.
+A unit record lists each diff of `docs/evidence.json`, as D-012 requires for evidence files.
+
+Cache. `build/host_tests.zig` adds `docs/evidence.json` as a file input of the
+`test-expert-app` run (`Step.Run.addFileInput` exists in Zig 0.17.1). So a change to the record
+alone reruns a cached replay. The run does not key on the cassettes, which the replay reads at
+run time. That gap is older than F3. `scripts/release.sh` removes `$work/cache` with the other
+work directories, so each release run replays from an empty cache.
+
+Dropped fields, with the reason for each:
+- `runId`, `resultRunHash`: they change on every run, so a compared file cannot hold them.
+- `sourceCommit`, `sourceDirty`, `recorded`, `commit`: the git history of the record names the
+  commit, and the compare at that commit replaces them. Decision F3-1 covers this.
+- The percent fields: each one is a ratio of two fields that stay.
+- `rulesTripped`: the length of `tripped`.
+- `emptyResponses`, `timeoutFailures`, `decodeFailures`: the replay writes a constant 0.
+- `complete`, `publishable`, `publicationMode`, `expectedCases`, `completedCases`,
+  `corpusCases`: the replay writes only a complete, unfiltered run, and `cases` remains.
+- `modelRevision`, `providerRuntime`, `requestPolicy`, `providerToolCount`,
+  `providerToolBytes`, and the 14 condition hashes (`headlineInputHash` through `policyHash`,
+  without `resultRunHash`): they identify the conditions of the run. The record's commit
+  identifies the same conditions, and the replay at that commit reproduces the numbers. This
+  removes a check: the record no longer shows when a condition changed and no number moved. A
+  reader finds the conditions from the commit. A change to model-visible text still fails the
+  cassette replay (D-012). `modelRevision` is `null` today.
+- `seedSuite`: `zig build test-standin` asserts the seed census. After F3b nothing reads
+  `[seed-coverage]`, so F3b deletes the print and keeps the census assertions.
+- `corpusUnion`: `coverage_union.zig` unions the tripped sets of every recording of one corpus
+  identity. It equals `tripped` today (3 recordings, 1 distinct set), but a re-record under the
+  same identity can make it larger. The record holds the current run only, as this plan
+  decided, so the union across recordings is no longer published.
+
+Decision F3-1 (owner). The plan text above says "The provenance checks stay, in the gate that
+checks the record." Option (a) departs from that text.
+(a) The record compare at the checked commit takes the place of the eight checks of
+`release_provenance.zig`. Recommended. `scripts/release.sh` requires a clean tree and unsets
+`DEEPSEEK_*` and `ZTTP_CODEGEN_*`. With the cache removal above, it replays from an empty cache.
+It runs `bash scripts/verify.sh --release`, which runs the replay and its compare at the
+release commit. The later `--publish` call reuses the verified manifest and runs no gate. The
+table maps each old check to its replacement.
+(b) Keep the provenance checks. The record also holds `sourceCommit` and `sourceDirty`, outside
+the compare, and an allowlist names these two fields with that reason.
+`release_provenance.zig`, `release-provenance`, its route, and the `release_check.zig` check
+stay, with `docs/evidence.json` as the one evidence path. Each release then needs a publish
+commit after its last source change, as today.
+
+| Old provenance check | Replacement under (a) |
+|---|---|
+| 1. The file is readable and parses | the compare reads the file: `EvidenceRecordUnreadable` |
+| 2. The top level is an object | the byte compare |
+| 3. `complete`, `publishable`, `publicationMode` are true | the write refuses a filtered, partial, or off-headline run; the compare runs over all 13 cases; the compiled option keeps write mode out of a release |
+| 4. `sourceDirty` is false | `release.sh` refuses a dirty tree before `verify.sh --release` |
+| 5-7. `sourceCommit` is hex, exists, and is `HEAD` or an ancestor | the compare runs at the commit itself |
+| 8. No later change outside the evidence paths | a later change that moves a number fails the compare; a change that moves none passes |
+
+Under (a), check 8 becomes narrower in one way: a commit that changes the compiler but no
+number passes. Today that commit fails `release-provenance` until a republish commit lands. The
+numbers in such a republish commit do not change, as the 204 files above show.
+
+Units. F3 runs as two Sonnet units, because F4 and F2 each ran past budget. Each unit edits
+without committing. The lead reviews the diff, reruns the gates with an empty cache, and
+commits.
+
+F3a, add the record (Sonnet, budget 70 tool calls). Files:
+- `packages/pi/src/expert_codegen_record.zig`: the render function and its literal test, the
+  compare, the write, the headline refusal, and the measurement gate in both modes.
+- `build/host_tests.zig`: the compiled `evidence-publish` option in place of the environment
+  variable, and the file input.
+- `scripts/release.sh`: add `"$work/cache"` to the `command rm -rf` line of the work
+  directories.
+- `docs/evidence.json`: written by the replay in write mode, never by hand.
+- `docs/decisions.md`: the D-012 Binds line.
+- `docs/internals/cassette-recording.md`: the record, its write command, the lead-only write
+  rule, and one statement: the record at a commit is the replay of that commit, and a release
+  tag is the published claim.
+- `docs/internals/testing.md`: the `ZTTP_EVIDENCE_PUBLISH` row becomes the build option.
+
+The old pages and markers stay until F3b. The two publish scripts already pass only
+`-Devidence-publish=true`, so they need no edit. Gates:
+`zig build test-expert-app -Devidence-publish=true`, then `zig build test-expert-app`,
+`zig build test-release-workflow`, `zig build check-spine`, and `bash scripts/verify.sh`. The
+lead probes, each followed by a restore:
+- Change `finalGreens` to 10 and require `EvidenceRecordStale`.
+- Export `ZTTP_EVIDENCE_PUBLISH=1` and require that the compare still runs.
+- Swap two field mappings and require that the render test fails.
+- Run `zig build test-expert-app` once in the arm64 Linux container with the container command
+  of `scripts/release.sh`, and require the same record bytes. Wait not measured.
+
+F3b, remove the old stack (Sonnet, budget 90 tool calls). Under (a):
+- Delete `tooling/evidence_publish.zig`, `tooling/evidence_marker.zig`,
+  `tooling/coverage_union.zig`, and `tooling/release_provenance.zig` (2,915 lines).
+- Delete `scripts/update-coverage.sh`, `scripts/update-convergence.sh`,
+  `scripts/check-convergence-emitter.sh`, and `scripts/test-evidence-marker.sh` (616 lines).
+- Delete `docs/convergence.json`, `docs/convergence.md`, `docs/coverage.json`, and
+  `docs/coverage.md`. They stay readable at `v0.27.0` and at the earlier tags that contain them.
+- `packages/pi/src/expert_codegen_record.zig`: delete `assertCoveragePageCurrent`, the
+  `[codegen-convergence]` and `[proof-coverage]` prints, `markerJson`, and each function or
+  type that loses its last caller, with its tests. Keep `headlineInputIdentity`,
+  `coverageBaseline`, `validateCoverageObservation`, `expertMeasurementGate`,
+  `replayIsFiltered`, and the write-mode reader. Keep `expert_evidence_identity.zig`, because
+  `expert_security_probes.zig` imports it. Delete its types and functions that lose their last
+  caller, such as the result-run, manifest, and source-revision identities, with their tests.
+- `build/tooling.zig`: delete the four modules, their executables and tests, the steps
+  `evidence-publish`, `test-evidence-publish`, `release-provenance`, `test-release-provenance`,
+  `coverage-union`, and `test-coverage-union`, the `evidence_stream_probe` of
+  `test-native-gates`, the `release_provenance` import into `release_check`, and the returned
+  fields.
+- `build/repo_gates.zig`: delete `test-convergence-emitter` and `test-evidence-marker`, their
+  fields, and the "release evidence" words of the file comment.
+- `build.zig`: delete the five `test_step` dependencies on those runs.
+- `build/host_tests.zig`: change the comments of the `evidence-publish` option and of the
+  coverage census to name the record. The residual-guard dependency
+  (`residual_guards_drift_step` on the `test-standin` run) is build-graph order only.
+  `scripts/check-residual-guards.sh` reads source and catalogs, not the log, so the dependency
+  stays.
+- `tooling/release_check.zig`: delete `addReleaseProvenanceCheck`, its parameter, its import,
+  its test, and `test-evidence-marker` from `build_gate_markers` and from the test fixtures.
+  Keep `release_only_verify_marker`, and change its comment to name the release-only routes.
+- `tooling/verification_routes.zig`: delete the route "release evidence provenance".
+- `build/step_coverage.zig`: no edit. It classifies steps through the routes; its gate must pass.
+- `agents.json`: delete the rows of the eight removed steps, and edit the `test-native-gates`
+  row if it names the probe.
+- `scripts/manual-scripts.allow`: delete the two `update-*.sh` rows.
+- `.gitignore`: delete the `__pycache__/` and `*.pyc` rows and their comment. Their reason was
+  the dirty-tree refusal of the publishers. `release.sh` also refuses untracked files, and the
+  repository has no Python, so no such file appears.
+- `RELEASE_CHECKLIST.md`: delete the `release-provenance` item.
+- `packages/pi/src/standin_range_tests.zig`: delete the `[seed-coverage]` print and the code
+  that only feeds it, keep the census assertions, and change the comment that names
+  `update-coverage.sh` and `extract-evidence-marker.py`.
+- `scripts/check-docs-drift.sh`: delete `convergence` from the exclusion pattern of
+  `syntax_hits`.
+- Docs: `AGENTS.md` (one table row for `docs/evidence.json` in place of two), `README.md`,
+  `STRATEGY.md`, `docs/README.md`, `docs/internals/cassette-recording.md` (the publish section),
+  `docs/internals/testing.md`, `docs/provable-reach.md`, and `docs/roadmap.md`.
+- Relative links to the removed pages become links to the `v0.27.0` tag pages in six solution
+  files: `deterministic-stand-ins-exercise-model-paths-offline.md`,
+  `a-label-union-that-never-narrows-refuses-a-clean-program.md`,
+  `a-proxy-signal-carried-a-proof-it-never-claimed.md`,
+  `two-hole-fills-in-one-turn-do-not-compose.md`,
+  `empty-label-set-claimed-a-value-was-clean.md`, and
+  `validate-json-strips-the-label-it-was-asked-to-check.md`, and in the three links of
+  `CHANGELOG.md`. Dated plans under `docs/plans/` and `advisor-plans/` stay unchanged as history.
+- `check-spine` checks each symbol anchor (a Zig path, `#`, and a declaration name) in every
+  tracked Markdown file. Two solution files anchor symbols that F3 deletes:
+  `a-guard-that-every-input-satisfied-refused-the-first-new-one.md` (`assertCoveragePageCurrent`,
+  `evidencePublicationMode`, and `compute` and `Failure` of `coverage_union.zig`) and
+  `a-stale-cassette-is-loud-and-an-unsatisfiable-seed-is-silent.md` (`intentSuiteIdentity`).
+  Each such anchor becomes a `v0.27.0` tag URL, and the body stays as history. No dated plan
+  anchors a deleted symbol (measured with `git grep` on 2026-12-01). This plan also names no
+  anchor, so F3b leaves it valid.
+- `CHANGELOG.md` `[Unreleased]`: the record, the removed pages, scripts, and build steps, and
+  the tag where the old pages stay readable.
+- `docs/plan_dag.md`: the lead edits the F3 row.
+
+Under (b), F3b keeps `release_provenance.zig`, its two steps, its route, its
+`release_check.zig` check, and the `RELEASE_CHECKLIST.md` item, and sets its evidence paths to
+`docs/evidence.json`.
+
+Binds. D-012: replace `docs/convergence.json` with `docs/evidence.json` (F3a). D-009: no edit,
+because it binds `scripts/release.sh`, `tooling/repo_gate.zig`, `tooling/release_check.zig`,
+and `build/step_coverage.zig`, and all four stay.
+
+Website: no edit. `static/index.html` links to the v0.27.0 pages, which stay true.
+
+Gates of F3b: `zig build test-expert-app`, `zig build release-check` (it must exit 0, with only
+the `public_claims` warning), `zig build test-release-workflow`, `zig build test-docs-drift`,
+`zig build check-spine`, then `bash scripts/verify.sh`. Under (b), add
+`zig build release-provenance`, which passes only after a publish commit.
+
+#### F3 review record (2026-12-01)
+
+Fable returned 8 findings and Codex astra returned 8. Revision 2 accepts 15 in full and 1 in
+part.
+
+| Finding | Resolution |
+| --- | --- |
+| Fable 1: an inherited `ZTTP_EVIDENCE_PUBLISH` turns the compare off | Accepted. A compiled build option replaces the variable. |
+| Fable 2: a swapped field mapping passes every check | Accepted in part: the render test with pairwise-distinct literals, and the lead swap probe. Rejected: a committed mutant row, because no mutant harness covers `packages/pi`, and distinct literals fail every swap. |
+| Fable 3: one command heals a stale record | Accepted. Only the lead runs write mode, and the unit record lists each diff of `docs/evidence.json` (D-012). |
+| Fable 4, Codex 1: a release rerun reuses `$work/cache` | Accepted. `release.sh` removes the cache, and the run gets the record as a file input. The cassette-input gap predates F3. |
+| Fable 5, Codex 5: the `corpusUnion` reason was wrong | Accepted. The reason and the loss are corrected, and the count is 14 condition hashes. |
+| Fable 6: Linux record bytes are not measured | Accepted. The lead runs one replay in the arm64 Linux container. |
+| Fable 7: the write point, and the record on main between releases | Accepted. The write is the last statement of the headline test through the absolute root, and `cassette-recording.md` states the meaning of the record. |
+| Fable 8: `[seed-coverage]` and the identity types lose their readers | Accepted. F3b deletes the print and the orphaned identity code. The `.gitignore` reason names the untracked-file refusal. |
+| Codex 2: the variable and an off-headline consistent corpus | Accepted. The compiled option, and `OffHeadlineCorpus`. |
+| Codex 3: the measurement gate does not run in compare mode | Accepted. The table is corrected, and the gate runs in both modes on the headline. |
+| Codex 4: write mode off the headline | Accepted. Write mode refuses an off-headline, filtered, or partial run. |
+| Codex 6: missed references | Accepted. F3b names `check-docs-drift.sh`, six solution files, three `CHANGELOG.md` links, the coverage comment, and the `plan_dag.md` row. |
+| Codex 7: historical references in plans and solutions | Accepted as history: dated plans and `advisor-plans/` stay unchanged. |
+| Codex 8: three fact corrections | Accepted. `release_check.zig` has 1,074 lines, the old pages stay at the tags that contain them, and checks 5-7 accept HEAD or an ancestor. |
+| Lead, after the reviews: `check-spine` fails on symbol anchors to deleted code | Accepted. F3b rewrites the anchors in two solution files. |
 
 ## Closing
 
@@ -716,7 +971,7 @@ Dropped from revision 1, with reasons:
 | F4b | done: the `edit-simulate` command is gone: its registry row in `zts_cli.zig`, and `runWithArgs`, `runWithArgsWriter`, `readStdinJson`, `printHelp`, and `writeProjectContextFailure` in `edit_simulate.zig`; `simulate`, `writeResultJson`, `readAllStdin`, and `max_stdin_json_bytes` stay, because the pi tools and `zts agent` call them; `writeCommandAnalyzerError` no longer starts in JSON mode for that command, and `--before` left its value-skip list, because no remaining command accepts it; the test "simulate refuses a configured policy it cannot load" also checked `simulate`, and no other test covered that refusal, so the lead restored that half; a compile-error probe showed that `test-zts-cli`, `test-canonicalize`, and `test-agent-protocol` compile it; the `canonicalize` help text and one comment in `precompile_check_run.zig` no longer name the command; seven comments that name the edit simulation stay; `docs/cli.md` and `docs/internals/zts-expert-contract.md` no longer name it; the command count fell to 31, so the floor in `check-docs-drift.sh` moved from 32 to 31; the implementer used 43 of 40 calls; `zig build`, `test-zts-cli`, `test-cli`, `test-cli-abuse`, `test-docs-drift`, `test-expert-app`, and `check-spine` exit 0; `verify.sh` exit 0 | `f7402434` |
 | F4c | done: the autoloop is gone: `packages/pi/src/autoloop.zig` (1,641 lines), `session_state.zig` (258), `witness_replay.zig` (323), and `packages/runtime/src/witness_replay_lib.zig` (82), the `--goal` flag family and `runAutoloop` in `app.zig`, the replay hook in `dev_cli.zig`, and the `goal_without_model` golden; `zttp expert --goal x` now exits 1 with "zttp expert does not accept flag '--goal'"; the journal writer no longer emits `autoloop_outcome`, so `EventRecord` became `union(enum)` and `EventKind` keeps the read-only kind for old journals (D-017); the new test "the journal reader returns the kind of an old autoloop_outcome event" reads a literal frame in the old writer field order; that test was not run before the deletion, and the reader parse arm is unchanged; `isGoalDriveable` and `supported_goal_list` left `property_goals.zig`, and `classify` still asserts the same facts; the lead deleted `pi_goal_check.evaluateSource`, which lost its last production caller, moved one test helper to `pi_goal_check.tool.execute`, and reworded stale autoloop comments in seven files; an orphan census over the external calls of the four deleted files found no other orphan; the website homepage no longer lists `--goal`; the implementer used about 45 of 40 calls; `zig build`, `zig fmt --check`, the `--goal` probe, and website `deno task verify` exit 0; `verify.sh` exit 0 (1,824 s) | `3a7795a6` |
 | F4d | done: `zttp proofs export` and `zttp proofs badge` are gone: their subcommand arms, help text, `ExportFormat`, `exportCommand`, `badgeCommand`, the markdown, HTML, and SVG renderers and their private helpers in `proofs_cli.zig` (780 lines), and `error.InvalidFormat`, which nothing else raised; `resolveRefOrExplain` and `renderHistorical` stay, because `show` and `diff` use them; 15 tests went, and each asserted only export or badge behavior; both subcommands now exit 1 with "zttp proofs: unknown subcommand"; `list`, `show`, `diff`, `watch`, `bundle`, `verify`, `gate`, and the TUI proof card stay (R1, R2); the `proof_surface` release check no longer requires "badge"; `dev_cli.zig`, `cli_help.zig`, `docs/cli.md`, and comments in `pr_gate.zig` and `upgrade_verifier.zig` no longer name them; the website names neither; the docs-drift floor stays at 31; the implementer used 48 of 40 calls and reported 17 deleted tests where the diff shows 15; `zig build`, `test-cli`, `test-cli-abuse`, `test-docs-drift`, `test-expert-app`, `test-release-check`, `zig build test`, `check-spine`, and `zig fmt --check` exit 0; `verify.sh` exit 0 (1,456 s) | `7b9480e9` |
-| F2 | done: the stand-in seed tests no longer run an HTTP playbook server; `ScriptedClient` in `standin_tests.zig` is a `loop.ModelClient` that returns the turns of the old seeded and hole arms, and sends each tool call through `propose_change_set.maybeRemap`, so the real loop, registry, tools, and veto judge the same replies; `packages/pi/src/standin/{server,request,playbook,range,prompt_grammar,source_grammar,main}.zig`, `standin_main.zig`, `packages/pi/docs/standin-range.md`, the `zttp-standin` step and executable, its `agents.json` row, and the `standin_range_doc` option are gone; `defect_seeds.zig` and `hole_seeds.zig` are unchanged; the tests of the playbook itself went, among them "a foreign source gets a miss", because the behavior that they checked left with the playbook, and so did the range tests (prompt catalog, paraphrase routing, negative corpus, call order, and the others that the brief lists); the three seeded-arm tests and both hole tests keep every literal assertion; new assertions: the retry arm asserts that the rejection that the client receives on the retry call holds the seed's code (`pinnedFirstProofCode` became `pub` for this, because one seed shows ZTS306 first), the compiler-repair arm asserts that the final transcript names the code, and the salvage arm has no observable that carries the code, so it asserts none; "every defect seed reproduces..." now asserts that its count equals the table and is at least 60; the reachability test lists 4 sources, and its floor is 9 (before: 55/55 over 12 sources); `[seed-coverage]` is unchanged: 60 seeds, 56 rules, 55 verified, ZTS508 unseeded; the gate lines show retry 50/50, compiler repair 4/4, salvage 6/6, and reachability 9/9; a new loopback test in `providers/local/client.zig` decodes one complete Chat Completions reply into a tool call; the `production_branch_metric.zig` fixture names `packages/pi/src/loop.zig` in place of `standin_main.zig`, which keeps one pi path in the list; the `packages/pi/AGENTS.md` invariant about baseline recovery left with the stand-in author, and the new invariant states that each seed arm runs the real loop and veto behind the scripted client; the lead removed the two deleted files from the `binds:` list of `docs/solutions/logic-errors/empty-baseline-made-a-file-destroying-edit-prove-clean.md`, kept the `loop.zig` binding, and kept the body as history; `defect_seeds.findById` has no caller now and stays, because the plan keeps `defect_seeds.zig` unchanged; the lead removed an unused parameter and a stale comment; the implementer used 91 of 90 calls, and twice saw "no such step: test-standin" right after an edit, which an immediate rerun did not show (cause not known); `zig build`, `test-standin`, `test-expert-app`, `test-residual-guards-drift`, `test-convergence-emitter`, `test-production-branch-metric`, `check-spine`, and `zig fmt --check` exit 0; `verify.sh` exit 0 (1,563 s) | this commit |
+| F2 | done: the stand-in seed tests no longer run an HTTP playbook server; `ScriptedClient` in `standin_tests.zig` is a `loop.ModelClient` that returns the turns of the old seeded and hole arms, and sends each tool call through `propose_change_set.maybeRemap`, so the real loop, registry, tools, and veto judge the same replies; `packages/pi/src/standin/{server,request,playbook,range,prompt_grammar,source_grammar,main}.zig`, `standin_main.zig`, `packages/pi/docs/standin-range.md`, the `zttp-standin` step and executable, its `agents.json` row, and the `standin_range_doc` option are gone; `defect_seeds.zig` and `hole_seeds.zig` are unchanged; the tests of the playbook itself went, among them "a foreign source gets a miss", because the behavior that they checked left with the playbook, and so did the range tests (prompt catalog, paraphrase routing, negative corpus, call order, and the others that the brief lists); the three seeded-arm tests and both hole tests keep every literal assertion; new assertions: the retry arm asserts that the rejection that the client receives on the retry call holds the seed's code (`pinnedFirstProofCode` became `pub` for this, because one seed shows ZTS306 first), the compiler-repair arm asserts that the final transcript names the code, and the salvage arm has no observable that carries the code, so it asserts none; "every defect seed reproduces..." now asserts that its count equals the table and is at least 60; the reachability test lists 4 sources, and its floor is 9 (before: 55/55 over 12 sources); `[seed-coverage]` is unchanged: 60 seeds, 56 rules, 55 verified, ZTS508 unseeded; the gate lines show retry 50/50, compiler repair 4/4, salvage 6/6, and reachability 9/9; a new loopback test in `providers/local/client.zig` decodes one complete Chat Completions reply into a tool call; the `production_branch_metric.zig` fixture names `packages/pi/src/loop.zig` in place of `standin_main.zig`, which keeps one pi path in the list; the `packages/pi/AGENTS.md` invariant about baseline recovery left with the stand-in author, and the new invariant states that each seed arm runs the real loop and veto behind the scripted client; the lead removed the two deleted files from the `binds:` list of `docs/solutions/logic-errors/empty-baseline-made-a-file-destroying-edit-prove-clean.md`, kept the `loop.zig` binding, and kept the body as history; `defect_seeds.findById` has no caller now and stays, because the plan keeps `defect_seeds.zig` unchanged; the lead removed an unused parameter and a stale comment; the implementer used 91 of 90 calls, and twice saw "no such step: test-standin" right after an edit, which an immediate rerun did not show (cause not known); `zig build`, `test-standin`, `test-expert-app`, `test-residual-guards-drift`, `test-convergence-emitter`, `test-production-branch-metric`, `check-spine`, and `zig fmt --check` exit 0; `verify.sh` exit 0 (1,563 s) | `db3c06d4` |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

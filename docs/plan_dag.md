@@ -30,9 +30,9 @@ Current wave: Foundation reset (`FR-F3` next)
 - `F4b` is done at `f7402434`.
 - `F4c` is done at `3a7795a6`.
 - `F4d` is done at `7b9480e9`.
-- `FR-F2` is done. Its commit hash is recorded when the next unit is committed.
-- `FR-F3` is next. It is a design unit, so it needs a written design, a Fable and Codex astra
-  review, and an owner report before dispatch.
+- `FR-F2` is done at `db3c06d4`.
+- `FR-F3` is next. Its design (revision 2) is written and reviewed by Fable and Codex astra.
+  It waits for the owner on Decision F3-1 and on dispatch of F3a.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
