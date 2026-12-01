@@ -226,8 +226,6 @@ zttp proofs list
 zttp proofs watch
 zttp proofs show HEAD
 zttp proofs diff HEAD~1 HEAD
-zttp proofs export --format md --ref HEAD
-zttp proofs badge
 zttp proofs gate --base origin/main --head HEAD
 ```
 

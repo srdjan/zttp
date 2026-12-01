@@ -116,7 +116,7 @@ const help_all_mid =
     \\  zttp compile <handler.ts> -o <bin>   Build a binary from an explicit path
     \\
     \\Proof ledger:
-    \\  zttp proofs [list|show|diff|watch|export|badge|bundle|verify|gate]
+    \\  zttp proofs [list|show|diff|watch|bundle|verify|gate]
     \\  zttp ledger [export|replay|stats]    Export, replay, or summarize expert-session verified-patch ledgers
     \\  zttp verify <url>                    Verify a deployed proof receipt
     \\
@@ -234,7 +234,6 @@ const expert_help =
     \\  zttp meta
     \\  zttp verify-paths <file>...
     \\  zttp verify-modules --builtins --strict --json
-    \\  zttp proofs export --format md --ref HEAD
     \\
 ;
 

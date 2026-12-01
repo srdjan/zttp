@@ -469,7 +469,7 @@ const commands = [_]cli_help.Command{
     .{ .name = "expert", .run = cmdExpert, .section = .core, .blurb = "Interactive compiler-in-the-loop agent", .injects_stored_providers = true },
     .{ .name = "deploy", .run = cmdDeploy, .section = .core, .blurb = "Build, prove, deploy (local default)" },
     .{ .name = "verify", .run = cmdVerify, .section = .proof_ledger, .args = "<url>", .blurb = "Verify a deployed proof receipt" },
-    .{ .name = "proofs", .run = cmdProofs, .section = .proof_ledger, .args = "[list|show|diff|watch|export|badge|bundle|verify|gate]" },
+    .{ .name = "proofs", .run = cmdProofs, .section = .proof_ledger, .args = "[list|show|diff|watch|bundle|verify|gate]" },
     .{ .name = "version", .run = cmdVersion, .section = .advanced, .alias = "--version", .blurb = "Show version" },
     .{ .name = "help", .alias = "--help", .run = cmdHelp, .section = .unlisted },
 };

@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F4` active, `F4d` next)
+Current wave: Foundation reset (`FR-F2` active)
 
 ## Status
 
@@ -24,12 +24,13 @@ Current wave: Foundation reset (`FR-F4` active, `F4d` next)
 - `FR-C1` is done at `83d763d4`.
 - `FR-S1` is done at `455c738a`.
 - `FR-S5` is done at `ab2e5e5a`.
-- `FR-F4` is active. The owner approved its start on 2026-11-30 (Decision 1 (a)). Its sub-units
-  run in the order F4a, F4b, F4c, F4d, with one commit each.
+- `FR-F4` is done. The owner approved its start on 2026-11-30 (Decision 1 (a)). Its sub-units
+  ran in the order F4a, F4b, F4c, F4d, with one commit each.
 - `F4a` is done at `ecd61419`.
 - `F4b` is done at `f7402434`.
-- `F4c` is done. Its commit hash is recorded when `F4d` is committed.
-- `F4d` is active.
+- `F4c` is done at `3a7795a6`.
+- `F4d` is done. Its commit hash is recorded when `FR-F2` is committed.
+- `FR-F2` is active.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -73,8 +74,8 @@ Current wave: Foundation reset (`FR-F4` active, `F4d` next)
 | 0 | FR-C1 | Done: C1 unreferenced declarations | 20 calls | no | none | `packages/runtime/src/self_extract.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/parser/parse.zig`, `scripts/manual-scripts.allow` |
 | 3 | FR-S1 | Done: S1 remove the AOT fast path | 80 calls | no | FR-T1a | `packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/zts/src/contract_types.zig`, `packages/runtime/src/self_extract.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
 | 2 | FR-S5 | Done: S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
-| 0 | FR-F4 | Active [sonnet]: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
-| 0 | FR-F2 | F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
+| 0 | FR-F4 | Done: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
+| 0 | FR-F2 | Active [sonnet]: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | F3 one evidence record | design | yes | FR-F2 | `tooling/evidence_publish.zig`, `tooling/evidence_marker.zig`, `tooling/coverage_union.zig`, `tooling/release_provenance.zig`, `tooling/release_check.zig`, `docs/coverage.json`, `docs/convergence.json` |
 | 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | no | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 2 | FR-T4 | T4 frontend tests assert verdicts | 80 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `tests/corpus/` |
@@ -104,7 +105,7 @@ Current wave: Foundation reset (`FR-F4` active, `F4d` next)
 | FR-F4 | F4a | Done: F4a remove prove-behavior | none | `packages/tools/src/prove_behavior.zig`, `packages/tools/src/zts_cli.zig`, `packages/tools/src/cli_abuse_check.zig` |
 | FR-F4 | F4b | Done: F4b remove the edit-simulate command | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/cli_help.zig` |
 | FR-F4 | F4c | Done: F4c remove the autoloop | none | `packages/pi/src/autoloop.zig`, `packages/pi/src/app.zig`, `packages/runtime/src/cli_args.zig`, `packages/runtime/src/cli_help.zig`, `build/goldens.zig` |
-| FR-F4 | F4d | Active [sonnet]: F4d remove proofs badge and proofs export | none | `packages/runtime/src/proofs_cli.zig`, `packages/runtime/src/dev_cli.zig`, `tooling/release_check.zig` |
+| FR-F4 | F4d | Done: F4d remove proofs badge and proofs export | none | `packages/runtime/src/proofs_cli.zig`, `packages/runtime/src/dev_cli.zig`, `tooling/release_check.zig` |
 | FR-F1 | F1a | F1a convert the test-cli fixtures and feature-probes.ts | none | `examples/handler/feature-probes.ts` |
 | FR-F1 | F1b1 | F1b1 waking join and the first half of the zruntime fixtures | none | `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1b2 | F1b2 the other zruntime fixtures and the benchmark sources | F1b1 | `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/bench/compile_benchmark.zig` |

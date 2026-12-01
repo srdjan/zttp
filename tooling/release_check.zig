@@ -517,13 +517,12 @@ fn addProofSurfaceCheck(allocator: std.mem.Allocator, passport: *ReleasePassport
         std.mem.find(u8, help_bytes, "proofs") != null and
         std.mem.find(u8, build_bytes, "--no-attest") != null;
     const proofs_ok =
-        std.mem.find(u8, proofs_cli_bytes, "badge") != null and
         std.mem.find(u8, proofs_cli_bytes, "bundle") != null and
         std.mem.find(u8, proofs_cli_bytes, "verify") != null;
     if (dev_ok and proofs_ok) {
-        try passport.add(allocator, "proof_surface", "Proof surface", .ok, "proof receipts, ledger, badge, bundle, and verify surfaces are present", "zig build test-cli");
+        try passport.add(allocator, "proof_surface", "Proof surface", .ok, "proof receipts, ledger, bundle, and verify surfaces are present", "zig build test-cli");
     } else {
-        try passport.add(allocator, "proof_surface", "Proof surface", .fail, "proof receipt, ledger, badge, bundle, or verify surface is missing", "zig build test-cli");
+        try passport.add(allocator, "proof_surface", "Proof surface", .fail, "proof receipt, ledger, bundle, or verify surface is missing", "zig build test-cli");
     }
 }
 
@@ -1047,7 +1046,7 @@ fn writeReleaseDoctorFixture(io: std.Io, tmp: *std.testing.TmpDir, opts: Release
     });
     try tmp.dir.writeFile(io, .{
         .sub_path = "packages/runtime/src/proofs_cli.zig",
-        .data = "badge\nbundle\nverify\n",
+        .data = "bundle\nverify\n",
     });
 }
 

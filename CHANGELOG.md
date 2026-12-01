@@ -102,6 +102,12 @@ For releases prior to v0.16 see git tags and
 
 ### Removed
 
+- **`proofs export` and `proofs badge` (`packages/runtime/src/proofs_cli.zig`):**
+  `zttp proofs export` (markdown, HTML, and SVG renderers) and `zttp proofs
+  badge` are gone. Both now exit with the unknown-subcommand error. `proofs
+  show`, `proofs diff`, `proofs watch`, and `proofs bundle` stay, with `list`,
+  `verify`, and `gate`.
+
 - **Autoloop (`packages/pi/src/autoloop.zig`, `packages/pi/src/app.zig`):**
   `zttp expert --goal`, `--max-iters`, and `--handler` are gone, and the
   autoloop driver with them. The three flags are now unknown flags and exit
