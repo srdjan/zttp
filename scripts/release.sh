@@ -297,7 +297,7 @@ fi
 
 step "preconditions"
 check_preconditions
-command rm -rf "$work/host" "$work/out" "$dist" "$manifest" "$notes"
+command rm -rf "$work/host" "$work/out" "$work/cache" "$dist" "$manifest" "$notes"
 mkdir -p "$work/cache" "$work/out" "$dist"
 # One Zig cache for the whole run, kept out of the clone.
 export ZIG_LOCAL_CACHE_DIR="$work/cache"

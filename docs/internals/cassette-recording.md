@@ -189,6 +189,28 @@ two publisher runs are the final commits of a release. Publishing earlier costs
 one full republish cycle per later commit, and each cycle appends another row to
 `docs/convergence.md`.
 
+## The evidence record
+
+`docs/evidence.json` holds the result of the last headline replay. It has the
+corpus version, the provider, the model, the case count, the pass counts, the
+median round-trips, the intent counts, and the rule sets that the corpus trips,
+does not trip, and reaches outside the registry.
+
+The `test-expert-app` replay renders the record again on every headline run and
+compares it with the committed file. When the bytes differ, the replay fails with
+`EvidenceRecordStale`. It prints the first differing line and the write command.
+An off-headline replay does not compare and does not write.
+
+```bash
+zig build test-expert-app -Devidence-publish=true
+```
+
+This command writes the file. Only the lead runs write mode. The lead lists each
+diff of the file in the unit record (D-012).
+
+The record at a commit is the replay of that commit. A release tag is the
+published claim.
+
 ## See also
 
 - [Convergence](../convergence.md) - the published table and what a row means.

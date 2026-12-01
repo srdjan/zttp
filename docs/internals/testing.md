@@ -411,12 +411,18 @@ binary needs none of them.
 |---|---|---|
 | `ZTTP_ZIG_EXE` | `tooling/verification_routes.zig` | Path of the Zig compiler. `build/tooling.zig` sets it to `b.graph.zig_exe` for the route tests. A test run outside the build has no value, and the test then fails with `MissingProbeCompiler`. |
 | `ZTTP_WRITE_BYTECODE_GOLDEN` | `packages/tools/src/bytecode_identity_golden.zig` | Any value rewrites `bytecode_identity_golden.txt`. See `test-bytecode-identity`. |
-| `ZTTP_EVIDENCE_PUBLISH` | `packages/pi/src/expert_codegen_record.zig` | The value `1` makes the expert replay publish evidence. `zig build test-expert-app -Devidence-publish` sets it, and marks that run step as having side effects so a warm cache cannot skip it. |
 | `ZTTP_CODEGEN_LOCAL_RUNTIME` | `packages/pi/src/expert_codegen_record.zig` | Declares the local server stack as `name@version` for a recording, for example `rapid-mlx@0.12.11`. A malformed value, or any value with the DeepSeek provider, is an error. |
 | `ZTTP_CODEGEN_MODEL_REVISION` | `packages/pi/src/expert_codegen_record.zig` | Declares the model revision of a recording. It takes precedence over the revision that the code reads from the Hugging Face cache. |
 | `ZTTP_DEBUG_PANIC_PATH` | `packages/runtime/src/runtime_pool.zig` | Request path that panics on purpose, to test panic recovery. Only debug and safe builds read it. `zttp serve --_debug-panic-path` sets the same hook, and `scripts/test-panic-isolation.sh` uses that flag. |
 | `ZTTP_PROBE_ALLOWED` | `packages/runtime/src/zruntime_tests.zig` | Set by one test, with the value `visible`, as an env key that a handler may read. Do not set it by hand. |
 | `ZTTP_PROBE_DENIED` | `packages/runtime/src/zruntime_tests.zig` | Set by the same test, with the value `secret`, as an env key that the policy denies. Do not set it by hand. |
+
+The write mode of the expert replay is not an environment variable. It is a
+compiled option of the `test-expert-app` step. `zig build test-expert-app
+-Devidence-publish=true` writes `docs/evidence.json` and marks that run step as
+having side effects, so a warm cache cannot skip it. Without the option, the
+step takes `docs/evidence.json` as a run input and compares the file with the
+replay.
 
 ## Source Coverage Is Unavailable
 

@@ -2676,9 +2676,96 @@ fn replayIsFiltered() bool {
     return false;
 }
 
+/// Write mode of the replay. `-Devidence-publish=true` compiles it into the
+/// test binary, so an inherited environment variable cannot turn it on or off.
 fn evidencePublicationMode() bool {
-    const value = envValue("ZTTP_EVIDENCE_PUBLISH") orelse return false;
-    return std.mem.eql(u8, value, "1");
+    return @import("evidence_options").publish;
+}
+
+const EvidenceInput = struct {
+    summary: codegen.CodegenSummary,
+    provider: []const u8,
+    model: []const u8,
+    corpus_version: []const u8,
+    rules_total: usize,
+    tripped: []const []const u8,
+    untripped: []const []const u8,
+    off_registry: []const []const u8,
+};
+
+/// The bytes of `docs/evidence.json`: the headline numbers and the coverage
+/// sets of one replay. The replay compares them with the committed file.
+fn renderEvidenceRecord(a: std.mem.Allocator, input: EvidenceInput) ![]u8 {
+    var out = TextBuffer.init(a);
+    defer out.deinit();
+    try std.json.Stringify.value(.{
+        .corpusVersion = input.corpus_version,
+        .provider = input.provider,
+        .model = input.model,
+        .cases = input.summary.total,
+        .rawFirstDraftPasses = input.summary.raw_first_draft_passes,
+        .firstAttemptGreens = input.summary.first_attempt_greens,
+        .finalGreens = input.summary.greens,
+        .medianRoundtrips = input.summary.median_roundtrips,
+        .intentPasses = input.summary.intent_passes,
+        .intentChecked = input.summary.intent_checked,
+        .rulesTotal = input.rules_total,
+        .tripped = input.tripped,
+        .untripped = input.untripped,
+        .offRegistry = input.off_registry,
+    }, .{ .whitespace = .indent_2 }, out.writer());
+    try out.writer().writeAll("\n");
+    return try out.toOwnedSlice();
+}
+
+test "evidence record renders each field from its own source" {
+    const rendered = try renderEvidenceRecord(testing.allocator, .{
+        .summary = .{
+            .total = 13,
+            .routed = 12,
+            .raw_first_draft_passes = 6,
+            .first_attempt_greens = 7,
+            .greens = 11,
+            .criterion_passes = 9,
+            .intent_passes = 10,
+            .intent_checked = 8,
+            .median_roundtrips = 4,
+        },
+        .provider = "deepseek",
+        .model = "model-x",
+        .corpus_version = "abc123",
+        .rules_total = 56,
+        .tripped = &.{ "ZTS400", "ZTS500" },
+        .untripped = &.{"ZTS100"},
+        .off_registry = &.{"ZTS001"},
+    });
+    defer testing.allocator.free(rendered);
+    try testing.expectEqualStrings(
+        \\{
+        \\  "corpusVersion": "abc123",
+        \\  "provider": "deepseek",
+        \\  "model": "model-x",
+        \\  "cases": 13,
+        \\  "rawFirstDraftPasses": 6,
+        \\  "firstAttemptGreens": 7,
+        \\  "finalGreens": 11,
+        \\  "medianRoundtrips": 4,
+        \\  "intentPasses": 10,
+        \\  "intentChecked": 8,
+        \\  "rulesTotal": 56,
+        \\  "tripped": [
+        \\    "ZTS400",
+        \\    "ZTS500"
+        \\  ],
+        \\  "untripped": [
+        \\    "ZTS100"
+        \\  ],
+        \\  "offRegistry": [
+        \\    "ZTS001"
+        \\  ]
+        \\}
+        \\
+    , rendered);
 }
 
 fn publishableEvidence(
@@ -3204,6 +3291,21 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         return error.CassetteModelUnreadable;
     }
     const published_model = corpus_model.?;
+    // A replay that names no provider is the headline run. A corpus recorded
+    // against another model is not the headline corpus, and it must not pass
+    // the headline checks under that name.
+    if (envValue("ZTTP_CODEGEN_REPLAY_PROVIDER") == null and
+        !std.mem.eql(u8, published_model, headline_model))
+    {
+        std.debug.print(
+            "[codegen-replay] the corpus was recorded with model {s}; the headline model is {s}." ++
+                " Set ZTTP_CODEGEN_REPLAY_PROVIDER to replay an off-headline corpus\n",
+            .{ published_model, headline_model },
+        );
+        return error.OffHeadlineCorpus;
+    }
+    const on_headline_run = replay_provider == headline_provider and
+        std.mem.eql(u8, published_model, headline_model);
 
     const summary = codegen.summarize(results.items);
     const headline_input = headlineInputIdentity();
@@ -3250,8 +3352,6 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         // what the corpus does not reach. It is also the half worth reading.
         untripped_sorted = try untrippedCodes(a, &tripped);
 
-        const on_headline = replay_provider == headline_provider and
-            std.mem.eql(u8, published_model, headline_model);
         if (baseline == null) {
             std.debug.print("[proof-coverage] measured baseline for {s}: ", .{headline_input.slice()});
             for (tripped_sorted, 0..) |code, index| {
@@ -3264,22 +3364,10 @@ test "codegen baseline replays at the committed first-attempt green rate" {
                 .{
                     replay_provider.publicName(),
                     published_model,
-                    if (on_headline) "" else " - off-headline provider or model, measured not ratcheted",
+                    if (on_headline_run) "" else " - off-headline provider or model, measured not ratcheted",
                 },
             );
-            if (on_headline) return error.MissingProviderCoverageBaseline;
-        }
-
-        // The published page must be the page this run would write. Checked here
-        // rather than in a docs-drift script because the numbers are already in
-        // hand and re-deriving them anywhere else would be a second
-        // implementation to disagree with.
-        //
-        // Off-headline runs skip it: the tripped set is a property of the model's
-        // drafts, so a smaller tier legitimately writes a different page and must
-        // not be able to overwrite the committed one by failing here.
-        if (on_headline and !evidencePublicationMode()) {
-            try assertCoveragePageCurrent(a, repo_root, version[0..], tripped.count());
+            if (on_headline_run) return error.MissingProviderCoverageBaseline;
         }
     }
 
@@ -3417,8 +3505,9 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         results.items.len,
         summary.total,
     );
-    const convergence_publishable = structurally_publishable and expertMeasurementGate(summary);
-    if (structurally_publishable and !convergence_publishable) {
+    const measurement_sound = expertMeasurementGate(summary);
+    const convergence_publishable = structurally_publishable and measurement_sound;
+    if ((structurally_publishable or on_headline_run) and !measurement_sound) {
         std.debug.print(
             "[codegen-convergence] measurement gate failed: raw={d}/{d} final={d}/{d} " ++
                 "intent={d}/{d} median-roundtrips={d}\n",
@@ -3432,6 +3521,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
                 summary.median_roundtrips,
             },
         );
+        if (on_headline_run) return error.MeasurementGateFailed;
     }
     const schema_hash = zts_cli.agent_protocol.schemaHash();
     const grammar_hash = zts.grammarHash();
@@ -3528,6 +3618,66 @@ test "codegen baseline replays at the committed first-attempt green rate" {
         .offRegistry = off_sorted,
     });
     std.debug.print("[proof-coverage] {s}\n", .{coverage_marker});
+
+    // The evidence record is the last statement of the replay, so a failed
+    // check above can never leave a record behind. The path is absolute: the
+    // replay changes its working directory for each case.
+    const record_path = try a.print("{s}/docs/evidence.json", .{repo_root});
+    const rendered = try renderEvidenceRecord(a, .{
+        .summary = summary,
+        .provider = replay_provider.publicName(),
+        .model = published_model,
+        .corpus_version = version[0..],
+        .rules_total = zts.PolicyCatalog.rules().len,
+        .tripped = tripped_sorted,
+        .untripped = untripped_sorted,
+        .off_registry = off_sorted,
+    });
+    if (publication_mode) {
+        if (!on_headline_run) {
+            std.debug.print("[evidence] refusing to write docs/evidence.json from an off-headline replay\n", .{});
+            return error.EvidenceWriteRefused;
+        }
+        if (replayIsFiltered()) {
+            std.debug.print("[evidence] refusing to write docs/evidence.json from a filtered replay\n", .{});
+            return error.EvidenceWriteRefused;
+        }
+        if (results.items.len != record_corpus.len) {
+            std.debug.print(
+                "[evidence] refusing to write docs/evidence.json: {d} of {d} cases completed\n",
+                .{ results.items.len, record_corpus.len },
+            );
+            return error.EvidenceWriteRefused;
+        }
+        try zts.file_io.writeFile(a, record_path, rendered);
+        std.debug.print("[evidence] wrote docs/evidence.json\n", .{});
+    } else if (on_headline_run) {
+        const write_command = "zig build test-expert-app -Devidence-publish=true";
+        const committed = zts.file_io.readFile(a, record_path, 1024 * 1024) catch |err| {
+            std.debug.print(
+                "[evidence] cannot read {s} ({s}); write it with `{s}`\n",
+                .{ record_path, @errorName(err), write_command },
+            );
+            return error.EvidenceRecordUnreadable;
+        };
+        if (!std.mem.eql(u8, committed, rendered)) {
+            var committed_lines = std.mem.splitScalar(u8, committed, '\n');
+            var rendered_lines = std.mem.splitScalar(u8, rendered, '\n');
+            var line_number: usize = 1;
+            while (true) : (line_number += 1) {
+                const committed_line = committed_lines.next() orelse "(end of file)";
+                const rendered_line = rendered_lines.next() orelse "(end of file)";
+                if (std.mem.eql(u8, committed_line, rendered_line)) continue;
+                std.debug.print(
+                    "[evidence] docs/evidence.json is stale at line {d}\n" ++
+                        "  committed: {s}\n  rendered:  {s}\n  write it with `{s}`\n",
+                    .{ line_number, committed_line, rendered_line, write_command },
+                );
+                break;
+            }
+            return error.EvidenceRecordStale;
+        }
+    }
 }
 
 // Every headline case must resolve to a loadable recording.

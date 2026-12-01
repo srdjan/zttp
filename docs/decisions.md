@@ -143,7 +143,7 @@ The reset removed second copies that could drift. `ModuleAnalysisSession.extract
 
 - Status: standing
 - Decided: 2026-10-25
-- Binds: packages/pi/src/prompts, packages/pi/src/simulator/testdata, policy-hash.txt, docs/convergence.json
+- Binds: packages/pi/src/prompts, packages/pi/src/simulator/testdata, policy-hash.txt, docs/evidence.json
 - Gate: zig build test-expert-app
 
 A change to a prompt, a seed, a tool output, or a wire byte moves the corpus identity and the recorded cassettes. It forces a paid DeepSeek re-record. The reset therefore stays offline: each phase proves that no golden, cassette, pin, or published evidence file moved. A change that would move one is recorded and held for one later re-record window, and no phase regenerates a golden to make a gate pass. This is Decision 2 of the reset plan, option (a), which the owner chose on 2026-10-25.

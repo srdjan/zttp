@@ -98,7 +98,9 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
         @embedFile("../scripts/unseeded-rules.allow"),
     );
 
-    const evidence_publish = b.option(bool, "evidence-publish", "Rerun the expert replay and let it publish evidence") orelse false;
+    const evidence_publish = b.option(bool, "evidence-publish", "Rerun the expert replay and write docs/evidence.json") orelse false;
+    const evidence_options = b.addOptions();
+    evidence_options.addOption(bool, "publish", evidence_publish);
 
     var host_test_runs: [host_test_roots.len]*std.Build.Step.Run = undefined;
     var aggregate_runs: std.ArrayList(*std.Build.Step.Run) = .empty;
@@ -131,12 +133,19 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
         if (root.needs_install) {
             host_test_runs[i].step.dependOn(b.getInstallStep());
         }
-        // The expert replay reads ZTTP_EVIDENCE_PUBLISH at run time, and the
-        // run cache does not key on it. A warm cache would skip the run step,
-        // and the publish scripts would fail with MissingOrDuplicateMarker.
-        if (evidence_publish and std.mem.eql(u8, root.step, "test-expert-app")) {
-            host_test_runs[i].has_side_effects = true;
-            host_test_runs[i].setEnvironmentVariable("ZTTP_EVIDENCE_PUBLISH", "1");
+        // The expert replay takes its write mode from the compiled option
+        // `evidence_options.publish`, so the mode is part of the test binary
+        // and the run cache keys on it. The replay compares docs/evidence.json,
+        // so outside write mode that file is a run input: a change to the
+        // record reruns a cached replay. Write mode has side effects, and the
+        // file does not exist before the first write, so it takes no file input.
+        if (std.mem.eql(u8, root.step, "test-expert-app")) {
+            tests.root_module.addOptions("evidence_options", evidence_options);
+            if (evidence_publish) {
+                host_test_runs[i].has_side_effects = true;
+            } else {
+                host_test_runs[i].addFileInput(b.path("docs/evidence.json"));
+            }
         }
         b.step(root.step, root.desc).dependOn(&host_test_runs[i].step);
         // The residual gate's source comparison is useful only if its
