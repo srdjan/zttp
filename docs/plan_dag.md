@@ -39,10 +39,11 @@ Current wave: Foundation reset (`FR-F1` active)
 - `F1a` is done at `989cc43d`.
 - `F1b1` is done at `0254ea68`.
 - `F1b2` is done at `88ba708d`.
-- `F1c` is done. Its commit hash is recorded at the next commit.
-- `F1d` is next.
-- `F1d` is a design unit by owner Decision F1-1 (b), 2026-12-01. Its design needs a Fable and
-  Codex astra review and an owner report before dispatch.
+- `F1c` is done at `18df6ef1`.
+- `F1d` is active. It is a design unit by owner Decision F1-1 (b), 2026-12-01.
+- The F1d design, revision 2, is in the plan after the Fable and Codex astra reviews. It waits
+  for the owner on Decisions F1d-1 to F1d-4. After approval, units F1d1 to F1d4 replace the
+  `F1d` row.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 

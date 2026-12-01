@@ -448,6 +448,237 @@ and `scripts/release.sh`. Record D-022 in `docs/decisions.md`: serve refuses wha
 refuses; it supersedes Decision 23 (a) of the 2026-11-15 ts-restrictions enforcement plan; the
 runtime `JSON` object stays until a later engine pruning.
 
+#### F1d design (lead, 2026-12-01, revision 2)
+
+Status: revision 2 resolves the Fable and Codex astra reviews. The review record is at the end.
+The owner report comes next. Where this design and the F1d paragraphs above disagree, this
+design applies.
+
+Measurements at `18df6ef1` in two private worktrees:
+- MD1, the pilot. Four test shapes moved to the bytecode route: two `server_test.zig` tests
+  through `HandlerPool.initWithEmbedded`, the `engine_adapter.zig` type-fault test through
+  `loadFromCachedBytecode`, and the `runtime_pool.zig` lifetime-guard rows through a table
+  field. The change was 5 files, 63 lines added and 17 removed. With a full-check ratchet,
+  `zig build`, `test-server`, and `test-cli` exit 0.
+- MD2, the acceptance sources today. Three sources fail `zttp check` with ZTS601, ZTS613, and
+  ZTS629 (with ZTS600). Each one serves under `zttp serve <file>`, `zttp serve -e`, and
+  `zttp-runtime serve <file>`.
+- MD3, a probe of the CLI rule. The probe ran the check of `zttp check` in
+  `validateSourceAuthority`, in the `zttp` build only. It refused the three sources, and the
+  code was on stderr. `examples/handler/handler.ts` and both documented `-e` examples, with
+  `(req: Request): Response` added, still served. `smoke-getting-started` passed. `test-cli`
+  failed 3 of 770 tests: the three retired-authority tests, because the check refuses a retired
+  module first. `smoke-v1` stopped at the shared-name case because of the probe's print
+  prefix. `zttp check` prints that line as `a.ts: ZTS063 ...`. The script stops at its first
+  failure, so its later cases did not run.
+- MD4, a refusing `zttp-runtime` stub, with the MD3 probe in `zttp`, under the aggregate
+  `zig build test`. The stub fired only in the 3 retired-authority tests of
+  `runtime_main_tests`. No script serves a source through `zttp-runtime`. A self-contained
+  output goes from `serveAppended` to `Server.init` with embedded bytecode, so it does not
+  reach the stub.
+- MD5. `zttp check` refuses all eight retired modules, directly and through a local dependency,
+  with "unknown module". A source contract gets its retired facts only from these imports.
+- MD6. `zttp check examples/handler/handler.ts` takes 0.04 to 0.07 s in a Debug build. `zttp
+  check` writes its diagnostics and warnings to stderr.
+- MD7, a check without the project context, in the MD4 run. The MD3 probe gave the check only
+  `json_mode`. It refused `examples/modules/modules.ts` with ZTS400 and ZTS500, because it did
+  not read the policy that `zttp.json` names. `zttp check` reads that policy and counts 0
+  errors. In the same run, the `sql-users` intent pin of `expert_codegen_record` failed, and a
+  `repl.zig` test that runs `zttp test` in a SQLite project crashed. The probable cause of both
+  is the missing SQLite context. A rerun with the full options can confirm it.
+- MD8, the fallout of the runtime rule. The probe made the virtual kind typed, set `.strict =
+  true`, and refused a load with a strict error. It did not add the graph strict pass, so the
+  cost of `check_strict` is not measured. `zig build test` and `test-zruntime` failed 38
+  distinct tests: the 31 class (b) tests, the 6 class (a) tests, and one more. That test is
+  "CHECK routes a TypeScript path and refuses a virtual path with ZTS052", in 6 test roots. It
+  asserts that `is_typescript` is false for a virtual path, and `is_typescript` comes from
+  `isTyped()`. The bench fixture `httpHandlerHeavy` failed `zttp-bench-fixtures
+  --check-fixtures` with SoundModeViolation. `zts check` on that fixture counts 5 errors in
+  types, sound mode, and strict. `test-examples` passed.
+
+Rule placement. The rule has two layers.
+1. The CLI layer is the check of `zttp check`, with the same options and the same output.
+   `zttp serve` runs it once, before replay, fixture execution, watching, and pool creation,
+   for a file and for `-e`. Each `--watch` reload runs it on the new source.
+2. The runtime layer is the `HandlerInstance` load. It refuses parse, type, boolean, and strict
+   errors in every source form and in every module of an import graph. It does not refuse
+   flow, verify, policy, required-property, or proof-profile errors. D-022 and
+   `docs/internals/api-reference.md` state this list.
+
+The check is in `zts_cli`. The `zttp-runtime` template and the embedding API do not link
+`zts_cli`, so the runtime layer is their only layer. Under Decision F1d-3 (a), the template
+refuses a source handler. Each refusal of the runtime layer is also a refusal of the check,
+because the check runs the same checkers with the strict profile. A source that breaks this
+relation fails closed: `zttp serve` refuses it at pool creation. `test-examples` and the
+example census load each example through both layers. Limit: the check and `Server.init` read
+a handler file separately. A change to the file between the two reads meets only the runtime
+layer. D-022 records this limit.
+
+The bypass for class (b) tests (Decision F1-1 (b)):
+- `handler_instance.zig` moves the end of `loadCodeWithCachingInternal` into `emitAndRun`:
+  code generation, bytecode verification, optional serialization, and the run. The check
+  block and the production path do not change.
+- `compileUncheckedForTest(code, out_allocator)` parses with `zq.Parser.initTyped` and
+  `parseTypedIr`, the production parser in `.compile` mode. It refuses file imports, then
+  calls `emitAndRun` with serialization. Outside a test build it is a `@compileError`.
+- A test-only file, `packages/runtime/src/unchecked_bytecode.zig`, holds
+  `uncheckedBytecodeForTest(allocator, code, expected_codes)`. It runs
+  `precompile.runCheckOnlyFromSourceWithOptions` on the source as `handler.ts` in JSON mode.
+  When the set of error codes is not equal to `expected_codes`, it returns
+  `error.UnexpectedCheckCodes`. So each test names the reason that it needs the bypass. The
+  name is a file name because F1d1 lands before the check accepts the virtual kind.
+- `packages/runtime/build.zig` gives `server_tests` the `zts_cli` import. The other test roots
+  have it. The import in an unreferenced test-only function does not break the `zttp-runtime`
+  build (MD1).
+- One test pins the ratchet: a source that `zttp check` accepts gives
+  `error.UnexpectedCheckCodes`.
+
+The open items of F1a to F1c:
+- 31 class (b) tests keep their names, sources, and expected values, and each names its codes.
+  Each loads its bytecode through the route that fits it: `rt.loadFromCachedBytecode` for a
+  `HandlerInstance` test, `HandlerPool.initWithEmbedded` for a pool test, and the
+  `.embedded_bytecode` handler source for a `Server` test. `LifetimeGuardCase` gets
+  `unchecked_codes: []const []const u8 = &.{}`. Its two table consumers obey it:
+  `runLifetimeGuardCaseWith`, which `example_census_test.zig` also calls, and
+  `runTwiceOnOneRuntime`.
+- F1d1 labels each class (b) test as one of two kinds. A guard test simulates a checker defect
+  through embedded bytecode, the production route of a self-contained binary. A feature test
+  exercises a ZTS629 member that no checked source reaches. Decision F1d-1 decides its future.
+- 6 class (a) tests pin that a refused prepared source runs. The sixth, which Codex found, is
+  `prepared evaluation keeps typed entry source through imported compilation` in
+  `zruntime_tests.zig`. Each keeps the assertions that do not need the refused source to run.
+  Its other assertions expect the exact refusal.
+
+The runtime rule:
+- `source_frontend.zig`: `.virtual_javascript` becomes `.virtual_typescript`, and `isTyped()`
+  is true for it. Its eight users keep their behaviour. A virtual path is still refused as an
+  import. `renderParseRefusal` in `runtime_cli.zig` names the kind, so it changes too.
+- `handler_instance.zig`: typed analysis for every source, and `.strict = true`. A strict error
+  refuses the load with `error.SoundModeViolation`, as a type error does, and prints as a type
+  error prints.
+- `pipeline.zig`: `GraphFrontendValidation` checks types for every source. It gets
+  `check_strict`, as it got `check_booleans` for the runtime. The runtime sets it. The graph
+  check runs strict in its own pass (`precompile_graph_check.zig`), so it leaves it false.
+- `ResolveOptions.type_env` loses its default, so each caller names it: 3 production calls and
+  16 test calls in `pipeline_tests.zig`. It stays optional, because `type_env_storage.envPtr()`
+  is null for an `.omitted` dependency module of a multi-module contract.
+  `ParsedModule.fromExisting` keeps its production callers in `precompile_contract.zig` and
+  `precompile_imports.zig`. Only the untyped runtime use goes.
+- `ResolveOptions.strict` stays. `.strict = false` is on 83 lines under `packages`. After F1d,
+  80 remain, all in tests, 70 of them in `pipeline_tests.zig`. So `kernel_identity.zig` is not
+  the last `false` caller, and the plan condition for the deletion fails.
+- The `-e` examples become typed in this unit, because the runtime rule refuses the untyped
+  ones: the release smoke in `scripts/release.sh`, `docs/cli.md`, `docs/user-guide.md`, and
+  the serve help text in `runtime_cli.zig`. `verify.sh` does not run `release.sh`, so the unit
+  serves that `-e` source by hand.
+- Acceptance, a table of literal cases in the runtime suite. Rows: `.inline_code`, and
+  `.file_path` with one import that holds the fault. Columns: ZTS601, ZTS613, ZTS629. Each cell
+  gives `error.SoundModeViolation`. Each row has a control: the same source without the fault
+  loads. Each fault source differs from its control by one edit. A unit test cannot read this
+  stderr, so the control ties the refusal to the fault.
+- `docs/internals/api-reference.md` replaces "The runtime does not type-check an inline
+  source." with the list of the error classes that the runtime layer refuses.
+
+The CLI rule:
+- One function builds the check options from the analysis context: `sql_schema_path`,
+  `policy_source`, and `required_properties`. `runCheckCommand` in `zts_cli.zig`, the serve
+  check, and `runAnalysisFromSource` in `live_reload.zig` call it. Today the reload and the
+  `zttp dev` preflight omit `required_properties`. MD7 shows the cost of a missing option.
+- The serve check replaces `validateConfiguredPolicy` at its call site in `runtime_cli.zig`. It
+  prints as `runCheckCommand` prints, through code that they share. On an error it prints the
+  proof card and returns `error.SourceRefused`. With a policy and no error, it returns the
+  checked policy, as today. A file goes to `runCheckOnlyWithOptions`, and `-e` goes to
+  `runCheckOnlyFromSourceWithOptions` with the name `<eval>`.
+- `zttp dev` runs `runDevPreflight` and then starts a `zttp serve` child, so it would check
+  twice. Delete `runDevPreflight`, and move its tests to the serve check. `zttp test` calls
+  `serveCommand` directly and has no preflight.
+- `precompile_check_run.zig` accepts the typed virtual kind for source that it is given.
+- `serve_policy_unavailable.zig`, the `zttp-runtime` build, follows Decision F1d-3.
+- Acceptance in `smoke-v1`, a table of literal cases. Rows: a file, a file whose one import
+  holds the fault, and `-e`. Columns: ZTS601, ZTS613, ZTS629. Each cell runs `zttp serve
+  <source> --test <fixture>` under a time limit. It exits 1, its stderr holds the code, and it
+  prints no `Pool ready` line. Each row has a control: the same source without the fault passes
+  `--test`. Two more cases: a project whose `requiredProperties` names a property that its
+  handler does not prove is refused by `zttp check` and by `zttp serve`, and `zttp-runtime
+  serve <file>` exits 1 (Decision F1d-3 (a)). The shared-name case expects the `a.ts: ZTS063
+  ...` line.
+- First step: serve now prints warnings and the proof card at start. The unit counts each script
+  and test that asserts the exact stderr of serve, and changes it. Stop condition: when
+  `zig build test-expert-app` fails because serve output reaches a transcript, stop and report.
+  A re-record needs the owner (D-012).
+- At review, the lead runs two mutants by hand: "serve ignores `totalErrors`" and "the runtime
+  sets `.strict = false`". The acceptance rows must kill both.
+
+Decisions for the owner:
+- F1d-1, the 13 members that ZTS629 refuses (`Error`, `Fragment`, `RangeError`,
+  `ReferenceError`, `Result`, `SyntaxError`, `TypeError`, `httpRequest`, `isFinite`, `isNaN`,
+  `performance`, `fetchSync`, `console.log`). After F1d, no checked source reaches them. (a),
+  recommended: keep their registrations in F1d, and their feature tests use the bypass. After
+  approval, the lead adds a removal unit to `docs/plan_dag.md`. That unit deletes the members
+  and their feature tests, with its own measurement, because a deletion can move model-visible
+  text (D-012). (b) Delete `fetchSync` and `httpRequest` in F1d, with their analyzer models.
+  `git grep` finds `fetchSync` on 128 lines in 30 files under `packages`, and on 96 lines in 25
+  files outside the test files. (c) Delete all 13 in F1d.
+- F1d-2, the depth of the embedding-API check. (a), recommended: the runtime layer only, with
+  the list of error classes in "Rule placement". (b) `Server.init` runs the check, so the
+  runtime facade links `zts_cli`.
+- F1d-3, `zttp-runtime serve` with a source handler. (a), recommended: refuse it, as the
+  template refuses `--watch` and a configured policy today. Users never type the template name
+  (`docs/cli.md`), and a self-contained output serves its embedded artifact. MD4: the cost is
+  the 3 retired-authority tests, which F1d-4 changes anyway. (b) Link the analyzer into the
+  template. The review removed the old option "serve with the runtime layer only", because it
+  runs source that `zttp check` refuses.
+- F1d-4, the retired-module message. (a), recommended: delete `validateSourceAuthority`,
+  `printParseRefusal`, `renderParseRefusal`, `refuseRetiredSourceImports`, and
+  `extractPreparedEvalContract` with its one test. That function has no other production
+  caller. Serve then prints the "unknown module" text of `zttp check` for a retired module
+  (MD5). The retired-authority tests become a census: each of the eight retired modules,
+  imported directly and through a local dependency, gives `error.SourceRefused` from
+  `serveCommand`. The CHANGELOG states the lost sentence. (b) Keep `validateSourceAuthority`
+  before the check, so serve keeps the sentence "Source uses retired runtime authority".
+
+Units, in order:
+- F1d1 (Sonnet, 80 tool calls): the bypass, the test-only file, its ratchet test, and the 31
+  class (b) tests with their codes and kind labels. Files: `handler_instance.zig`,
+  `unchecked_bytecode.zig`, `packages/runtime/build.zig`, `server_test.zig`,
+  `engine_adapter.zig`, `runtime_pool.zig`, `zruntime_tests.zig`. Check: `test-server`,
+  `test-cli`, `test-zruntime`, and `zig build test` exit 0.
+- F1d2 (Sonnet, 80 tool calls): the runtime rule with `check_strict`, the 6 class (a) tests,
+  the runtime-layer table, the `-e` examples, and the embedding-API docs. It also types the
+  bench fixture `httpHandlerHeavy`, and changes the `is_typescript` assertion of the ZTS052
+  routing test (MD8). The check still refuses the virtual kind until F1d3. Check: the gates
+  below, which run the fixture check, and the `release.sh` `-e` source served by hand.
+- F1d3 (Sonnet, 80 tool calls): the options function, the serve check, the reload, the deletion
+  of the `zttp dev` preflight, Decision F1d-3, the retired census, the `smoke-v1` table, and
+  the stderr count. Check: the gates below and `zig build smoke-v1`.
+- F1d4 (Sonnet, 50 tool calls): the deletions of Decision F1d-4, the `docs/cli.md` sentence,
+  D-022, and the CHANGELOG entry. Check: the gates below.
+- The lead updates `../ZTTP-WEBSITE` after F1d4, and runs `deno task verify` there.
+
+Review record (2026-12-01). Fable reviewed the reasoning, and Codex astra checked the facts.
+The lead checked each load-bearing claim against the source.
+- Fable 1, accepted: serve, the reload, and the `zttp dev` preflight omit options that `zttp
+  check` passes. MD7 confirms the effect. Fix: the options function.
+- Fable 2, accepted: the graph load had no strict pass. Fix: `check_strict`.
+- Fable 3, accepted in part. The old F1d-3 (b) is removed, and D-022 lists the error classes.
+  A containment census over the diagnostic corpus is rejected: a break of the relation fails
+  closed, and the examples load through both layers.
+- Fable 4, accepted: the smoke table reads the code, each row has a control, `--test` returns
+  when the rule regresses, and a `zttp-runtime` case exists.
+- Fable 5, accepted: the `-e` examples and `renderParseRefusal` move to F1d2.
+- Fable 6, accepted: the ratchet takes the exact code set, in a test-only file. The name stays
+  `handler.ts`, for the reason in the bypass list.
+- Fable 7, accepted: kind labels, and the removal unit after approval of F1d-1 (a).
+- Fable 8, accepted with a correction: only `zttp dev` has a preflight. The stop condition for
+  `test-expert-app` is added.
+- Fable 9, accepted: the retired census and the CHANGELOG sentence.
+- Fable 10, accepted: the CHANGELOG, the website, MD8, a fourth unit, the read-twice limit, and
+  the two mutants by hand.
+- Codex, seven corrections: `initContractOnly` makes a type environment; 80 and 70 lines of
+  `.strict = false` remain; `extractPreparedEvalContract` has one test with two calls;
+  the case table has two consumers; there are six class (a)
+  tests; the pilot is 5 files; and `smoke-v1` stops at its first failure.
+
 Gates: `bash scripts/verify.sh`, `zig build test-expert-app`. Budgets from M1: F1a 80 tool
 calls (61 failures). F1b has 119 failures, so it is two units of 80 tool calls: F1b1 is the
 `join` fix and the first half of the failing `zruntime_tests.zig` tests in file order, and F1b2
@@ -998,7 +1229,8 @@ Dropped from revision 1, with reasons:
 | F1a | done: under the M1 probe (`.strict = true` and a refusal on `strict_error_count`), `test-cli` failed 52 of 770, as in M1; most fixtures use a virtual path (`<handler>`, `<inline>`, `<eval>`), which the probe leaves untyped, so annotations alone fixed 2; the implementer extended the probe to type virtual source, as F1d will, and then 7 remained; the conversions: `(req: Request): Response` annotations in `runtime_pool.zig`, `server.zig`, `replay_runner.zig`, `test_runner.zig`, and `engine_adapter.zig`; `fetchSync` became `fetch` from `zttp:fetch` in the two shutdown-grace tests and the outbound arena test (renamed "outbound fetch ..."); three `lifetime_guard_cases` moved from the `JSON` object to `parseJson` and `stringifyJson` from `zttp:json`, so they now measure that module's natives, not the `JSON` object's; one `String(lat)` and one `?? ""`; every expected status and body is unchanged; `examples/handler/feature-probes.ts` gained annotations and a `Proof<Response, "result_safe" \| "optional_safe" \| "canonical">` capsule, and `zttp check` exits 2 (two ZTS401 warnings); its 9 tests and its census row pass unchanged; `scripts/test-examples.sh` checks it now (floor 61 to 62), its bytecode golden line moved from `refused SoundModeViolation` to a hash and no other line moved, and the flow precision manifest keeps it excluded as a probe, not a representative handler (lead wording); open for F1c and F1d: 7 `test-cli` tests still fail under the extended probe: two pin that a prepared source with a type error runs (`replay_runner`, `test_runner`), one pins the `any` refusal of a reload after such a source (`runtime_pool`), and four reach a runtime guard only through a refused form (the type-fault line in `engine_adapter`, four `Request`/`Response` constructor rows of `lifetime_guard_cases` used by two tests, and the six module-state `escape_cases`); the implementer used 81 of 80 calls; `zig build`, `test-cli` (769 passed, 1 skipped), `test-examples` (62 of 62), `test-bytecode-identity`, `test-proof-swallow`, `check-spine`, `zig build test`, and `zig fmt --check` exit 0 without the probe; `verify.sh` exit 0 (1,590 s) | `989cc43d` |
 | F1b1 | done: `TestHttpServer.join` sends the wake-up connection before it joins the server thread, and `finish` sets `stopping` and calls `join`; the new test "test server join fails when no request arrives" hung 87 s in `join` before the fix and returns `error.InvalidTestRequest` in 2 s after it; under the extended M1 probe (typed virtual source, `.strict = true`, and a refusal on `strict_error_count`) with the waking join, `test-zruntime` failed 81 of 383 (76 in `zruntime_tests`, 5 are F1a open items); F1b1 took the first 41, which end at "a handler database opens in WAL mode", and converted 23 with `(req: Request): Response` annotations; the six `fetchSync` tests now call `fetch` from `zttp:fetch`, which reaches the same `fetchAndRecord` native outside replay, so the global `fetchSync` keeps no direct test; every expected status, body, and error is unchanged; after the conversion 58 fail under the probe: 40 after the cut (35 in `zruntime_tests` and the 5 F1a open items) for F1b2, and 18 open items that reach a runtime guard only through a refused form: the proof-explained 500 of a runtime type fault, an error inside a `map`, `filter`, `reduce`, or component callback, and the soundness incident log (6, ZTS201); a request timeout inside `map` and two `httpRequest` native-binding tests (3, ZTS629); two non-Response `return 42` tests and the body-consumption reset (3, ZTS204); the `Request` and `Response` factories, the canonical status text, and the single-use body readers (3, ZTS214); the `fetch` invalid-init errors, the `Bytes` against number body, and the `cacheStats` scoping (3, ZTS203); they wait for Decision F1-1; the implementer used 74 calls by the harness count (82 by its own count) of 80; `verify.sh` exit 0 (1,839 s) | `0254ea68` |
 | F1b2 | done: under the extended M1 probe, `test-zruntime` failed 58 of 383 at `0254ea68`, as recorded; F1b2 typed 30 of the 35 failing `zruntime_tests.zig` tests from "a read-only handler database still serves reads in rollback mode" on, and 28 fail under the probe now: the 18 F1b1 and 5 F1a open items and 5 new ones; the new open items: two `fetchWithRetry` credential refusals reach their guard only through a method outside the typed union (`method: 1` and `"put"`), two outbound adapter tests call the unpublished ambient globals `httpRequest`, `JSON`, and `fetchSync`, and `httpRequest` has no module replacement, and one test pins that a prepared source with `const value: number = "ok"` loads (class a); `fetchSync` became `fetch` from `zttp:fetch` in six tests; "fetchSync sends request data and exposes response helpers" now reads `resp.json()` and re-serializes it with `stringifyJson` for `rawBody`, because the body is single-use and the typed `parseJson` form was refused under the probe, so this test no longer calls `resp.text()` (the fetch tests in `runtime_pool.zig` and `server.zig` still do); the inline weather fixture tests the status range, not `upstream.ok !== true`, because untyped inline source refuses `!upstream.ok` (ZTS102), and the replayed statuses 200 and 503 give the same result; every expected value and test name is unchanged; the 8 untyped fixtures of `compile_benchmark.zig` are typed, and the `.check` profile reports 0 diagnostics for each (before: `tiny_hello` 1, `small_arith` 1, `medium_object_ops` 12, `large_module` 28, `explicit_text_joins` 1, `member_chains` 2, `module_imports` 3, `html_component` 3), so that profile now measures accepted source; to reach 0, `logInfo` and `nanoid` gained their required arguments, `first.name` and `xs[0]` gained a default, and the components return `unknown`; the implementer's `bench-check` failed twice on `intArithmetic` only (18.65% and 13.56% below the baseline) at load averages 24.37 and 14.27, and F1b2 changes no runtime code; the lead reran `bench-check` at load average 2.98 after `verify.sh`, and it passed (9 benchmarks, geomean 1.01282, regression 0.00%); the implementer used 90 calls by the harness count, over its budget of 80; `zig build`, `test-zruntime`, `test-compile-bench`, `test-proof-swallow`, `check-spine`, `zig build test`, and `zig fmt --check` exit 0 without the probe; `verify.sh` exit 0 (1,887 s) | `88ba708d` |
-| F1c | done: the lead measured the rest of M1 at `88ba708d` under the extended probe; the `scripts/*.sh` heredocs, `smoke-v1`, `smoke-getting-started`, `test-panic-isolation`, and `test-examples` passed, so F1c had two items: 21 failing `server_test.zig` tests and the census row for `examples/handler/utils.ts`; for that measured scope the budget went from 40 to 60 calls; under the probe the unfiltered `zig build test` failed 29 distinct tests before (21 in `server_test.zig`, the census, and 7 F1a items) and 13 after (the 7 F1a items and 6 open items); F1c typed 15 tests and the shared `slow_*_handler` and `rate_handler` fixtures, and also the 4 inline handlers in the same file that already passed; three fixtures declare `Proof<Response, "result_safe">`, because the default proof profile reports ZTS500 without a capsule (the F1a precedent); `rate_handler` binds the `rateCheck` result before it reads `.ok` (ZTS303); expected values and test names are unchanged; open for F1d: 5 class (b) tests reach a runtime guard only through refused source (the closure that escapes a block, ZTS217, with no typed form; `return 42` and `return 'plain body'`, ZTS204; the call of a non-function, ZTS600; the type-fault incident line, ZTS201 and ZTS600), and 1 class (a) test pins that a prepared source with a type error runs; `utils.ts` now uses `Nominal` brands, so ZTS061 is gone, and its importer `handler-with-imports.ts` builds `nominal<GreetingName>("world")`; `zttp check` on `utils.ts` still exits 1 (ZTS611 twice and ZTS500), because it is a helper module with no handler, so the `scripts/test-examples.sh` skip row stays and the check of the importer covers it (exit 2, one ZTS305 warning, as before); the census probe now returns any error other than `NoHandler`, so a refused helper prints its error name and not "move the file to `runnable`"; the bytecode golden moved only on the lines of those two files (`utils.ts` from `refused SoundModeViolation` to `refused HandlerNotFound`); the implementer used about 52 of 60 calls; `zig build`, `test-server`, `test-cli`, `test-examples`, `test-bytecode-identity`, `test-proof-swallow`, `check-spine`, `zig build test`, and `zig fmt --check` exit 0 without the probe; `verify.sh` exit 0 (1,643 s) | this commit |
+| F1c | done: the lead measured the rest of M1 at `88ba708d` under the extended probe; the `scripts/*.sh` heredocs, `smoke-v1`, `smoke-getting-started`, `test-panic-isolation`, and `test-examples` passed, so F1c had two items: 21 failing `server_test.zig` tests and the census row for `examples/handler/utils.ts`; for that measured scope the budget went from 40 to 60 calls; under the probe the unfiltered `zig build test` failed 29 distinct tests before (21 in `server_test.zig`, the census, and 7 F1a items) and 13 after (the 7 F1a items and 6 open items); F1c typed 15 tests and the shared `slow_*_handler` and `rate_handler` fixtures, and also the 4 inline handlers in the same file that already passed; three fixtures declare `Proof<Response, "result_safe">`, because the default proof profile reports ZTS500 without a capsule (the F1a precedent); `rate_handler` binds the `rateCheck` result before it reads `.ok` (ZTS303); expected values and test names are unchanged; open for F1d: 5 class (b) tests reach a runtime guard only through refused source (the closure that escapes a block, ZTS217, with no typed form; `return 42` and `return 'plain body'`, ZTS204; the call of a non-function, ZTS600; the type-fault incident line, ZTS201 and ZTS600), and 1 class (a) test pins that a prepared source with a type error runs; `utils.ts` now uses `Nominal` brands, so ZTS061 is gone, and its importer `handler-with-imports.ts` builds `nominal<GreetingName>("world")`; `zttp check` on `utils.ts` still exits 1 (ZTS611 twice and ZTS500), because it is a helper module with no handler, so the `scripts/test-examples.sh` skip row stays and the check of the importer covers it (exit 2, one ZTS305 warning, as before); the census probe now returns any error other than `NoHandler`, so a refused helper prints its error name and not "move the file to `runnable`"; the bytecode golden moved only on the lines of those two files (`utils.ts` from `refused SoundModeViolation` to `refused HandlerNotFound`); the implementer used about 52 of 60 calls; `zig build`, `test-server`, `test-cli`, `test-examples`, `test-bytecode-identity`, `test-proof-swallow`, `check-spine`, `zig build test`, and `zig fmt --check` exit 0 without the probe; `verify.sh` exit 0 (1,643 s) | `18df6ef1` |
+| F1d design | written, revision 2 after the Fable and Codex astra reviews; MD1 to MD8 measured, MD8 at `18df6ef1` under a probe of the runtime rule (38 failing tests and one bench fixture); waits for owner Decisions F1d-1 to F1d-4 | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.
