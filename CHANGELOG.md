@@ -114,6 +114,11 @@ For releases prior to v0.16 see git tags and
   and the expert receipt keep the same behavioral diff, because they call
   `contract_diff` and `behavior_canonical`, which stay.
 
+- **`edit-simulate` command (`packages/tools/src/edit_simulate.zig`):**
+  `zts edit-simulate` and `zttp edit-simulate` are gone. The pi tools and
+  `zts agent` keep the in-memory edit simulation, because they call `simulate`,
+  which stays.
+
 ## [0.27.2] - 2026-11-26
 
 ### Highlights

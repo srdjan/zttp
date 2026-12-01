@@ -74,7 +74,6 @@ Code ranges:
 | `check <handler.ts> --json` | Analyzer result, proof envelope, diagnostics, and optional contract. |
 | `verify-paths <file>... --json` | Path and flow verification. |
 | `verify-modules --builtins --strict --json` | Built-in module governance. |
-| `edit-simulate [handler.ts] --stdin-json` | Pre-apply edit simulation. |
 
 Commands such as `prove` and `compile` are useful
 CLI tools, but their text output is not the structured v1 contract.

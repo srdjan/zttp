@@ -3392,7 +3392,7 @@ fn printHelp() !void {
         \\Usage: zts canonicalize <file> --json [--simulate]
         \\
         \\Emits rewrite intents only. --simulate applies previews in memory and
-        \\runs edit-simulate; it never writes source.
+        \\runs the edit simulation; it never writes source.
         \\
     ;
     try writeAllFd(std.c.STDOUT_FILENO, help);

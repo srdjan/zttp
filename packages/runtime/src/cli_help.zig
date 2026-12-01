@@ -273,7 +273,7 @@ test "help --all surfaces the advanced commands" {
         "zttp doctor",         "zttp proofs",        "zttp check",
         "zttp features",       "zttp modules",       "zttp restrictions",
         "zttp meta",           "zttp describe-rule", "zttp verify-paths",
-        "zttp verify-modules", "zttp edit-simulate",
+        "zttp verify-modules",
     }) |cmd| {
         try std.testing.expect(has(help_all, cmd));
     }

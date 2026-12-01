@@ -367,7 +367,6 @@ command registry:
 
 ```bash
 zttp check [handler.ts] [--json] [--contract] [--types]
-zttp edit-simulate [handler.ts] [--before old.ts]
 zttp gen-tests [handler.ts] [-o output.jsonl]
 zttp canonicalize <file> --json
 zttp normalize <file> [--write] [--check] [--json] [--sql-schema <path>]
@@ -406,7 +405,7 @@ take this flag.
 `--json` and `--markdown` are alternatives.
 
 `zttp canonicalize <file> --json --simulate` applies each rewrite preview in
-memory and runs `edit-simulate` over the result. It never writes the source
+memory and runs the edit simulation over the result. It never writes the source
 file.
 
 With a configured policy, computed env keys, egress endpoints, and cache

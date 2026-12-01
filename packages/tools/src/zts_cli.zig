@@ -53,7 +53,6 @@ pub const Command = struct {
 pub const commands = [_]Command{
     .{ .name = "check", .run = runCheckCommand, .category = .analyze, .args = "[handler.ts]", .blurb = "Run the analyzer once", .usage = "check [handler.ts] [--json] [--contract] [--types] [--sql-schema path]" },
     .{ .name = "gen-tests", .run = runGenTestsCommand, .category = .analyze, .args = "[handler.ts]", .blurb = "Generate a starter test fixture", .usage = "gen-tests [handler.ts] [-o output.jsonl]" },
-    .{ .name = "edit-simulate", .run = edit_simulate.runWithArgs, .category = .analyze, .args = "[handler.ts]", .blurb = "Simulate an edit and report violations", .usage = "edit-simulate [handler.ts] [--before old.ts] [--stdin-json]" },
     .{ .name = "canonicalize", .run = canonicalize.runWithArgs, .category = .analyze, .args = "<file> --json", .blurb = "Canonicalize a handler and report refactors", .usage = "canonicalize <file> --json [--simulate]" },
     .{ .name = "normalize", .run = canonicalize.runNormalizeWithArgs, .category = .analyze, .args = "<file>", .blurb = "Rewrite a handler into Canonical Normal Form", .usage = "normalize <file> [--write] [--check] [--json]" },
     .{ .name = "features", .run = runFeaturesCommand, .category = .machine, .args = "", .blurb = "List supported language features", .usage = "features [--json]" },
@@ -206,14 +205,14 @@ fn writeCommandAnalyzerError(allocator: std.mem.Allocator, command: []const u8, 
     var target = command;
     var found_target = false;
     var skip_value = false;
-    var json_mode = std.mem.eql(u8, command, "edit-simulate");
+    var json_mode = false;
     for (argv) |arg| {
         if (skip_value) {
             skip_value = false;
             continue;
         }
         if (std.mem.eql(u8, arg, "--json") or std.mem.eql(u8, arg, "--stdin-json")) json_mode = true;
-        if (std.mem.eql(u8, arg, "--sql-schema") or std.mem.eql(u8, arg, "--before") or
+        if (std.mem.eql(u8, arg, "--sql-schema") or
             std.mem.eql(u8, arg, "--policy") or std.mem.eql(u8, arg, "--module-manifest") or
             std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output"))
         {

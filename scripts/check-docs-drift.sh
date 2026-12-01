@@ -93,7 +93,7 @@ done < <(listed_commands)
 
 # A registry that stops parsing (renamed table, changed literal) would silently
 # pass the loop above with zero iterations.
-[[ "$command_count" -ge 32 ]] ||
+[[ "$command_count" -ge 31 ]] ||
   fail "only $command_count commands parsed from the dispatch registries; the table format changed"
 
 # ---------------------------------------------------------------------------

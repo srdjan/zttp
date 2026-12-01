@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F4` active, `F4b` next)
+Current wave: Foundation reset (`FR-F4` active, `F4c` next)
 
 ## Status
 
@@ -26,8 +26,9 @@ Current wave: Foundation reset (`FR-F4` active, `F4b` next)
 - `FR-S5` is done at `ab2e5e5a`.
 - `FR-F4` is active. The owner approved its start on 2026-11-30 (Decision 1 (a)). Its sub-units
   run in the order F4a, F4b, F4c, F4d, with one commit each.
-- `F4a` is done. Its commit hash is recorded when `F4b` is committed.
-- `F4b` is active.
+- `F4a` is done at `ecd61419`.
+- `F4b` is done. Its commit hash is recorded when `F4c` is committed.
+- `F4c` is active.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -100,8 +101,8 @@ Current wave: Foundation reset (`FR-F4` active, `F4b` next)
 | Parent | Id | Title | Needs | Files |
 |---|---|---|---|---|
 | FR-F4 | F4a | Done: F4a remove prove-behavior | none | `packages/tools/src/prove_behavior.zig`, `packages/tools/src/zts_cli.zig`, `packages/tools/src/cli_abuse_check.zig` |
-| FR-F4 | F4b | Active [sonnet]: F4b remove the edit-simulate command | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/cli_help.zig` |
-| FR-F4 | F4c | F4c remove the autoloop | none | `packages/pi/src/autoloop.zig`, `packages/pi/src/app.zig`, `packages/runtime/src/cli_args.zig`, `packages/runtime/src/cli_help.zig`, `build/goldens.zig` |
+| FR-F4 | F4b | Done: F4b remove the edit-simulate command | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/cli_help.zig` |
+| FR-F4 | F4c | Active [sonnet]: F4c remove the autoloop | none | `packages/pi/src/autoloop.zig`, `packages/pi/src/app.zig`, `packages/runtime/src/cli_args.zig`, `packages/runtime/src/cli_help.zig`, `build/goldens.zig` |
 | FR-F4 | F4d | F4d remove proofs badge and proofs export | none | `packages/runtime/src/proofs_cli.zig`, `packages/runtime/src/dev_cli.zig`, `tooling/release_check.zig` |
 | FR-F1 | F1a | F1a convert the test-cli fixtures and feature-probes.ts | none | `examples/handler/feature-probes.ts` |
 | FR-F1 | F1b1 | F1b1 waking join and the first half of the zruntime fixtures | none | `packages/runtime/src/zruntime_tests.zig` |

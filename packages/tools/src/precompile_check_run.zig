@@ -1335,7 +1335,7 @@ fn runCheckOnParsedSource(
     // coded POL diagnostic instead.
     //
     // Without this the allow-list was invisible to `zts check`, to
-    // `zts edit-simulate`, and therefore to the expert veto: a handler reading
+    // the edit simulation, and therefore to the expert veto: a handler reading
     // an env var the project forbids passed all three with exit 0, and POL001
     // through POL008 were codes nothing ever emitted.
     if (opts.policy_source) |policy_source| {
