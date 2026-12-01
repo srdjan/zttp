@@ -168,28 +168,6 @@ fn execute(
     return evaluateSourceWithTags(allocator, source, args[0], goals.items);
 }
 
-/// Evaluate candidate bytes without reading or changing the live workspace.
-/// The autoloop uses this before a transaction commit so witness deltas are
-/// proof-time evidence rather than a write-then-check authorization step.
-pub fn evaluateSource(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    path: []const u8,
-    goal_names: []const []const u8,
-) !registry_mod.ToolResult {
-    var goals: std.ArrayListUnmanaged(counterexample.PropertyTag) = .empty;
-    defer goals.deinit(allocator);
-    if (goal_names.len == 0) {
-        try goals.appendSlice(allocator, &property_goals.supported_goals);
-    } else {
-        for (goal_names) |goal_name| {
-            const tag = parseGoal(goal_name) orelse return error.UnknownPropertyGoal;
-            try goals.append(allocator, tag);
-        }
-    }
-    return evaluateSourceWithTags(allocator, source, path, goals.items);
-}
-
 fn evaluateSourceWithTags(
     allocator: std.mem.Allocator,
     source: []const u8,

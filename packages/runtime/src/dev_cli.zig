@@ -90,7 +90,6 @@ fn dispatchExpert(allocator: std.mem.Allocator, expert_args: []const []const u8)
         std.debug.print("{s}", .{pi_app.flagErrorMessage(err)});
         std.process.exit(2);
     };
-    const witness_replay_lib = @import("witness_replay_lib.zig");
     pi_app.setInvocationArgv(expert_args);
     // The interactive session runs `zttp test` before it asks for approval. A
     // lookup failure leaves the path unset, and the card then reports no tests.
@@ -99,7 +98,6 @@ fn dispatchExpert(allocator: std.mem.Allocator, expert_args: []const []const u8)
     const self_path = std.process.executablePathAlloc(io_backend.io(), allocator) catch null;
     defer if (self_path) |path| allocator.free(path);
     if (self_path) |path| pi_app.setZttpBinary(path);
-    pi_app.witness_replay.setReplayFn(witness_replay_lib.replayWitnessJsonl);
     try pi_app.run(allocator);
 }
 

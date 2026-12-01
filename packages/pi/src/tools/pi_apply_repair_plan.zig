@@ -187,8 +187,8 @@ fn sameRepairIdentity(a: RepairIdentity, b: RepairIdentity) bool {
 
 /// Internal seam for the autonomous semantic-repair lane.
 ///
-/// The model-facing tool uses the bound v2 repair protocol. The autoloop and
-/// goal-candidate reducer consume proof-diagnostic plans, which are a
+/// The model-facing tool uses the bound v2 repair protocol. The
+/// goal-candidate reducer consumes proof-diagnostic plans, which are a
 /// different ADT. Keeping that lane behind a named helper prevents it from
 /// depending on the public tool schema.
 pub fn executeSemanticPlan(

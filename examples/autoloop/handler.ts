@@ -1,26 +1,26 @@
-// Intentionally insecure handler used by the autoloop smoke test.
+// Intentionally insecure handler kept as a repair demo.
 //
 // SECRET_KEY is flagged as a secret by the env virtual module, and the
 // handler lets it flow straight into the response body. Run:
 //
-//   zts expert --handler examples/autoloop/handler.ts \
-//                --goal no_secret_leakage --max-iters 4
+//   zttp check examples/autoloop/handler.ts
 //
-// The autoloop invokes pi_goal_check, which synthesises an executable
-// counterexample request, then pi_repair_plan to propose a repair, then
-// pi_apply_repair_plan to dry-run and verify the candidate. Each
-// successful apply lands a chained VerifiedPatch event.
+// The check refuses the handler and reports the secret reaching the
+// response body.
 //
-// pi_apply_repair_plan v1 only supports deterministic line-insertion
+// The agent repair tools read this finding. pi_goal_check builds an
+// executable counterexample request. pi_repair_plan proposes a repair
+// for it. pi_apply_repair_plan dry-runs and verifies the candidate.
+//
+// pi_apply_repair_plan only supports deterministic line-insertion
 // edits (guard-before-line and trailing-return). Secret redaction is
-// a mutation rather than an insertion, so this demo stalls: the autoloop
-// honestly surfaces its iteration ceiling rather than silently pretending
-// to converge. When redact_sensitive_sink lands as an insertion-friendly
-// intent, the verdict flips to .achieved.
+// a mutation rather than an insertion, so a repair of this handler is
+// not expected to converge.
 //
-// Running mutates this file. Reset it before another run:
+// The example gate skips this file. Keep it failing, because the
+// repair demo depends on it.
 //
-//   git checkout -- examples/autoloop/handler.ts
+// Reset it after a repair run: git checkout -- examples/autoloop/handler.ts
 
 import { env } from "zttp:env";
 

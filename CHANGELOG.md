@@ -102,6 +102,12 @@ For releases prior to v0.16 see git tags and
 
 ### Removed
 
+- **Autoloop (`packages/pi/src/autoloop.zig`, `packages/pi/src/app.zig`):**
+  `zttp expert --goal`, `--max-iters`, and `--handler` are gone, and the
+  autoloop driver with them. The three flags are now unknown flags and exit
+  with an error. Session journals that hold `autoloop_outcome` events stay
+  readable: the reader keeps the event kind and no writer emits it.
+
 - **AOT fast path (`packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/runtime/src/self_extract.zig`):**
   The compiler no longer writes a pattern table into each function's bytecode.
   The contract JSON no longer has the `aot` section or the route `aot` flag. No

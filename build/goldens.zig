@@ -117,26 +117,6 @@ pub fn add(ctx: Context, bins: artifacts.Binaries) Result {
     // the contract. The `expert` command now lives only in the developer
     // `zttp` binary (cli_exe); analyzer commands stay on `zts` (zts_exe).
     addExpertExitCheck(b, expert_golden_step, cli_exe, &.{ "expert", "--help" }, 0);
-    // Compiler-only goal runs must never consult cloud credentials or local
-    // model readiness. Keep this at the executable boundary so dispatch and
-    // environment injection cannot regress independently of the pi unit tests.
-    const goal_without_model = runEmitted(b, cli_exe);
-    goal_without_model.addArgs(&.{
-        "expert",
-        "--handler",
-        fixtures_root ++ "/clean_handler.ts",
-        "--goal",
-        "no_secret_leakage",
-        "--max-iters",
-        "1",
-        "--no-session",
-    });
-    goal_without_model.removeEnvironmentVariable("HOME");
-    goal_without_model.removeEnvironmentVariable("DEEPSEEK_API_KEY");
-    goal_without_model.setEnvironmentVariable("ZTTP_MLX_BASE_URL", "http://127.0.0.1:1");
-    goal_without_model.expectExitCode(0);
-    goal_without_model.expectStdOutMatch("autoloop verdict: achieved");
-    expert_golden_step.dependOn(&goal_without_model.step);
 
     // `init --expert` performs the same readiness check before scaffolding.
     // The follow-up absence check is the execution floor for that ordering.

@@ -444,7 +444,7 @@ fn writeProofEnvelopeJson(
         }
 
         // declared_specs: surface the effective active set so tools
-        // (pi_specs_status, the agent autoloop) can read obligations
+        // (pi_specs_status) can read obligations
         // straight from the proof JSON.
         try writer.writeAll(",\"declared_specs\":[");
         for (c.declared_specs.items, 0..) |s, i| {

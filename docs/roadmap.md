@@ -287,9 +287,6 @@ Recorded so they are not proposed again:
   Replay is an acceptance check (item 2), not a reward.
 - **Auto-applying validator M5.** Contract diff is blind to changes in pure
   computation, and D3 already forbids auto-apply on that basis.
-- **Widening the autoloop past solver-backed boolean properties.** The six
-  verdicts assume a decidable check; stretching them to fuzzy goals would break
-  rollback semantics.
 
 ## The Advanced ZTS Language Program
 

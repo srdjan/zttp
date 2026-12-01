@@ -31,6 +31,7 @@ pub const EventKind = enum {
     diagnostic_box,
     verified_change_set,
     system_note,
+    /// Read only: journals from the removed autoloop carry it and no writer emits it (D-017).
     autoloop_outcome,
     turn_end,
     session_summary,
@@ -231,31 +232,6 @@ pub const SessionSummary = struct {
     }
 };
 
-pub const AutoloopVerdict = enum {
-    achieved,
-    exhausted_iters,
-    exhausted_time,
-    stalled,
-    regression_blocked,
-    /// User requested cancellation (Ctrl-C) and the autoloop returned
-    /// at the next phase boundary. Distinct from achieved and stalled
-    /// because the property may be in any state - the run was cut
-    /// short by the user, not by progress or budget.
-    cancelled,
-
-    pub fn asString(self: AutoloopVerdict) []const u8 {
-        return @tagName(self);
-    }
-};
-
-pub const AutoloopOutcome = struct {
-    verdict: AutoloopVerdict,
-    final_change_set_hash: ?[32]u8 = null,
-    goals_met: []const []const u8 = &.{},
-    goals_unmet: []const []const u8 = &.{},
-    iterations: u32 = 0,
-};
-
 pub const ToolUse = struct {
     id: []const u8,
     name: []const u8,
@@ -276,7 +252,8 @@ pub const ToolResult = struct {
     ui_payload: ?ui_payload.UiPayload = null,
 };
 
-pub const EventRecord = union(EventKind) {
+/// The events a writer can append. `EventKind` also names `autoloop_outcome`, which only old journals carry.
+pub const EventRecord = union(enum) {
     user_text: []const u8,
     model_text: []const u8,
     tool_use: ToolUse,
@@ -286,7 +263,6 @@ pub const EventRecord = union(EventKind) {
     diagnostic_box: DisplayMessage,
     verified_change_set: DisplayMessage,
     system_note: []const u8,
-    autoloop_outcome: AutoloopOutcome,
     turn_end: TurnEnd,
     session_summary: SessionSummary,
     compaction_checkpoint: CompactionCheckpoint,
@@ -1009,7 +985,9 @@ pub fn writeEventLine(writer: *std.Io.Writer, record: EventRecord) !void {
 }
 
 fn isTranscriptRecord(record: EventRecord) bool {
-    return isTranscriptKind(std.meta.activeTag(record));
+    return switch (record) {
+        inline else => |_, tag| isTranscriptKind(@field(EventKind, @tagName(tag))),
+    };
 }
 
 fn kindTag(record: EventRecord) []const u8 {
@@ -1071,7 +1049,6 @@ fn writePayload(writer: *std.Io.Writer, record: EventRecord) !void {
         .proof_card => |message| try writeDisplayPayload(writer, message),
         .diagnostic_box => |message| try writeDisplayPayload(writer, message),
         .verified_change_set => |message| try writeDisplayPayload(writer, message),
-        .autoloop_outcome => |outcome| try writeAutoloopOutcomePayload(writer, outcome),
         .turn_end => |te| {
             try writer.writeByte('{');
             try writer.writeAll("\"reason\":");
@@ -1164,35 +1141,6 @@ fn writeSessionSummaryPayload(writer: *std.Io.Writer, s: SessionSummary) !void {
             );
         }
         try writer.writeByte('}');
-    }
-    try writer.writeByte('}');
-}
-
-fn writeAutoloopOutcomePayload(
-    writer: *std.Io.Writer,
-    outcome: AutoloopOutcome,
-) !void {
-    try writer.writeByte('{');
-    try writer.writeAll("\"verdict\":");
-    try json_writer.writeString(writer, outcome.verdict.asString());
-    try writer.writeAll(",\"iterations\":");
-    try writer.print("{d}", .{outcome.iterations});
-    try writer.writeAll(",\"goals_met\":[");
-    for (outcome.goals_met, 0..) |goal, i| {
-        if (i > 0) try writer.writeByte(',');
-        try json_writer.writeString(writer, goal);
-    }
-    try writer.writeAll("],\"goals_unmet\":[");
-    for (outcome.goals_unmet, 0..) |goal, i| {
-        if (i > 0) try writer.writeByte(',');
-        try json_writer.writeString(writer, goal);
-    }
-    try writer.writeByte(']');
-    if (outcome.final_change_set_hash) |hash| {
-        try writer.writeAll(",\"final_change_set_hash\":\"");
-        const hex = std.fmt.bytesToHex(hash, .lower);
-        try writer.writeAll(&hex);
-        try writer.writeByte('"');
     }
     try writer.writeByte('}');
 }
@@ -1417,11 +1365,6 @@ fn eventContractFixture(tag: EventTag) EventRecord {
         .diagnostic_box => .{ .diagnostic_box = .{ .llm_text = "diagnostic" } },
         .verified_change_set => .{ .verified_change_set = .{ .llm_text = "change set" } },
         .system_note => .{ .system_note = "system" },
-        .autoloop_outcome => .{ .autoloop_outcome = .{
-            .verdict = .achieved,
-            .goals_met = &.{"retry_safe"},
-            .iterations = 1,
-        } },
         .turn_end => .{ .turn_end = .{ .reason = .approved } },
         .session_summary => .{ .session_summary = .{
             .turn_count = 1,
@@ -1450,7 +1393,6 @@ fn eventContractIsTranscript(tag: EventTag) bool {
         .verified_change_set,
         .system_note,
         => true,
-        .autoloop_outcome,
         .turn_end,
         .session_summary,
         .compaction_checkpoint,
@@ -1513,7 +1455,7 @@ fn countEventFrames(allocator: std.mem.Allocator, path: []const u8) !usize {
 test "every event kind has one encoded tag and identity class" {
     const allocator = testing.allocator;
     const tags = std.enums.values(EventTag);
-    try testing.expectEqual(@as(usize, 13), tags.len);
+    try testing.expectEqual(@as(usize, 12), tags.len);
 
     var tmp = try initTmp(allocator);
     defer tmp.cleanup(allocator);
@@ -1691,56 +1633,6 @@ test "current metadata requires canonical policy and protocol identities" {
         .policy_hash = &@as([64:0]u8, @splat('A')),
         .protocol_hash = &@as([64:0]u8, @splat('b')),
     }));
-}
-
-test "appendEvent serializes autoloop_outcome with goals and final hash" {
-    const allocator = testing.allocator;
-    var tmp = try initTmp(allocator);
-    defer tmp.cleanup(allocator);
-
-    const path = try tmp.childPath(allocator, "events.jsonl");
-    defer allocator.free(path);
-
-    var hash: [32]u8 = undefined;
-    for (&hash, 0..) |*b, i| b.* = @intCast(i);
-
-    try appendEvent(allocator, path, .{ .autoloop_outcome = .{
-        .verdict = .achieved,
-        .final_change_set_hash = hash,
-        .goals_met = &.{ "retry_safe", "pure" },
-        .goals_unmet = &.{},
-        .iterations = 3,
-    } });
-
-    const raw = try readWhole(allocator, path);
-    defer allocator.free(raw);
-    try testing.expect(std.mem.find(u8, raw, "\"k\":\"autoloop_outcome\"") != null);
-    try testing.expect(std.mem.find(u8, raw, "\"verdict\":\"achieved\"") != null);
-    try testing.expect(std.mem.find(u8, raw, "\"iterations\":3") != null);
-    try testing.expect(std.mem.find(u8, raw, "\"retry_safe\"") != null);
-    try testing.expect(std.mem.find(u8, raw, "\"goals_unmet\":[]") != null);
-    try testing.expect(std.mem.find(u8, raw, "\"final_change_set_hash\":\"000102") != null);
-}
-
-test "appendEvent omits final_change_set_hash when null" {
-    const allocator = testing.allocator;
-    var tmp = try initTmp(allocator);
-    defer tmp.cleanup(allocator);
-
-    const path = try tmp.childPath(allocator, "events.jsonl");
-    defer allocator.free(path);
-
-    try appendEvent(allocator, path, .{ .autoloop_outcome = .{
-        .verdict = .exhausted_iters,
-        .goals_met = &.{},
-        .goals_unmet = &.{"retry_safe"},
-        .iterations = 8,
-    } });
-
-    const raw = try readWhole(allocator, path);
-    defer allocator.free(raw);
-    try testing.expect(std.mem.find(u8, raw, "\"verdict\":\"exhausted_iters\"") != null);
-    try testing.expect(std.mem.find(u8, raw, "final_change_set_hash") == null);
 }
 
 test "readMeta rejects older metadata schema versions after the protocol cutover" {

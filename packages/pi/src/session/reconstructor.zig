@@ -310,7 +310,7 @@ fn initTmp(allocator: std.mem.Allocator) !IsolatedTmp {
     return IsolatedTmp.init(allocator, "reconstructor");
 }
 
-const JournalEventTag = std.meta.Tag(events.EventRecord);
+const JournalEventTag = events.EventKind;
 
 fn populateAllKindsJournal(allocator: std.mem.Allocator, path: []const u8) !void {
     try events.appendEntryEvent(allocator, path, 1, .{ .user_text = "user" });
@@ -337,11 +337,11 @@ fn populateAllKindsJournal(allocator: std.mem.Allocator, path: []const u8) !void
         .llm_text = "verified",
     } });
     try events.appendEntryEvent(allocator, path, 8, .{ .system_note = "system" });
-    try events.appendEvent(allocator, path, .{ .autoloop_outcome = .{
-        .verdict = .achieved,
-        .goals_met = &.{"retry_safe"},
-        .iterations = 1,
-    } });
+    try appendRawSchema4Frame(
+        allocator,
+        path,
+        "{\"v\":4,\"k\":\"autoloop_outcome\",\"d\":{\"verdict\":\"achieved\",\"iterations\":1,\"goals_met\":[\"retry_safe\"],\"goals_unmet\":[]}}",
+    );
     try events.appendEvent(allocator, path, .{ .turn_end = .{ .reason = .approved } });
     try events.appendEvent(allocator, path, .{ .session_summary = .{
         .turn_count = 1,
@@ -637,6 +637,31 @@ test "reader exposes a framed skipped identity while recovery and reconstruction
         recoverIncompleteTail(allocator, path),
     );
     try testing.expectError(error.CorruptEventsLog, reconstructTranscript(allocator, path, null));
+}
+
+test "the journal reader returns the kind of an old autoloop_outcome event" {
+    const allocator = testing.allocator;
+    var tmp = try initTmp(allocator);
+    defer tmp.cleanup(allocator);
+    const path = try tmp.childPath(allocator, "old-autoloop-outcome.events");
+    defer allocator.free(path);
+    try writeRawSchema4Frame(
+        allocator,
+        path,
+        "{\"v\":4,\"k\":\"autoloop_outcome\",\"d\":{\"verdict\":\"achieved\",\"iterations\":1,\"goals_met\":[\"no_secret_leakage\"],\"goals_unmet\":[],\"final_change_set_hash\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}}",
+    );
+
+    var reader = try events.Reader.open(allocator, path);
+    defer reader.deinit();
+    const payload = (try reader.next()) orelse return error.TestExpectedEventFrame;
+    defer allocator.free(payload);
+    var decoded = try events.decodeEnvelope(allocator, payload, .journal);
+    defer decoded.deinit();
+    try testing.expectEqual(events.EventKind.autoloop_outcome, std.meta.activeTag(decoded.record));
+    try testing.expectEqualStrings(
+        "achieved",
+        decoded.record.autoloop_outcome.object.get("verdict").?.string,
+    );
 }
 
 test "reconstruction skips opaque session payloads that recovery rejects" {

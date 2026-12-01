@@ -327,7 +327,7 @@ pub fn initFromEnvWithPreparedResume(
     }
 
     // Apply a --model launch override once, here, so every caller
-    // (interactive REPL, autoloop, --print) inherits it without each
+    // (interactive REPL, --print) inherits it without each
     // having to remember a separate apply step. Also covers no_session sessions.
     if (resolution) |resolved| {
         switch (session.backend) {

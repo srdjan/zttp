@@ -118,7 +118,7 @@ Event kinds and their `d` payloads:
 | `proof_card` | object: `{ "llm_text", "ui_payload"? }` |
 | `diagnostic_box` | object: `{ "llm_text", "ui_payload"? }` |
 | `verified_change_set` | object: `{ "llm_text", "ui_payload"? }` |
-| `autoloop_outcome` | object: `{ "verdict", "iterations", "goals_met", "goals_unmet", ... }` |
+| `autoloop_outcome` | read only: old journals carry it and no current writer emits it. Object: `{ "verdict", "iterations", "goals_met", "goals_unmet", ... }` |
 | `session_summary` | object: `{ "turn_count", "total_roundtrips", "verified_change_set_count", "workflow_hint_count", "first_draft_veto_pass_count", "veto_retry_count", "tool_call_count", ... }` |
 | `end` | none (terminal sentinel: `{ "v": 4, "k": "end" }`) |
 

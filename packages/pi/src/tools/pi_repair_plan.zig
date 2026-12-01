@@ -809,7 +809,7 @@ fn toolVerdictsUnder(policy_text: []const u8) !ToolVerdicts {
     defer std.Io.Threaded.chdir(saved_cwd) catch {};
     try std.Io.Threaded.chdir(tree.abs_path);
 
-    var goal_check = try pi_goal_check.evaluateSource(allocator, app_name_handler, "handler.ts", &.{"no_secret_leakage"});
+    var goal_check = try pi_goal_check.tool.execute(allocator, &.{ "handler.ts", "no_secret_leakage" });
     defer goal_check.deinit(allocator);
     var plan = try planFromSource(allocator, app_name_handler, "handler.ts", &.{"no_secret_leakage"});
     defer plan.deinit(allocator);

@@ -195,7 +195,6 @@ const expert_help =
     \\                [--provider local|deepseek] [--model <id>]
     \\                [--tools minimal|full] [--no-context-files]
     \\  zttp expert --print <prompt> [--mode json]
-    \\  zttp expert --handler <handler.ts> --goal <goals> [--max-iters N]
     \\
     \\Flags:
     \\  --yes                      auto-approve every verified edit
@@ -211,9 +210,6 @@ const expert_help =
     \\  --tools minimal|full       select workspace-read-only or full tool preset
     \\  --print <prompt>           run a single non-interactive turn and exit
     \\  --mode json                with --print, emit NDJSON transcript events
-    \\  --handler <path>           handler path for autoloop repair
-    \\  --goal <csv>               property goals for autoloop repair
-    \\  --max-iters <N>            autoloop iteration budget
     \\  --gate-log <path>          append one tool-contract JSON line per turn
     \\
     \\Inside the session, type /help for slash commands
@@ -223,7 +219,6 @@ const expert_help =
     \\  zttp expert --resume
     \\  zttp expert --print "add a GET /health route" --mode json
     \\  zttp expert --provider local
-    \\  zttp expert --handler handler.ts --goal no_secret_leakage
     \\
     \\Model backend:
     \\  The current default is DeepSeek. Configure its key with
@@ -234,7 +229,6 @@ const expert_help =
     \\    zttp expert --provider local
     \\  ZTTP_MLX_BASE_URL can select another credential-free HTTP loopback root.
     \\  Zttp checks readiness but never starts, stops, or replaces the server.
-    \\  --goal is compiler-only and rejects --provider and --model.
     \\
     \\For machine-facing compiler tooling, use direct commands such as:
     \\  zttp meta
@@ -302,12 +296,10 @@ test "expert help advertises documented modes" {
     inline for (.{
         "zttp expert --resume",
         "zttp expert --print <prompt> [--mode json]",
-        "zttp expert --handler <handler.ts> --goal <goals>",
         "--tools minimal|full",
         "--no-context-files",
         "--provider local|deepseek",
         "zttp expert --provider local",
-        "--goal is compiler-only",
     }) |needle| {
         try std.testing.expect(has(expert_help, needle));
     }

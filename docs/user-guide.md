@@ -625,7 +625,7 @@ against the candidate. The candidate is a temporary copy of the project with the
 proposed files and a SQLite database rebuilt from the schema without rows. A
 failing or unrunnable suite never refuses the change set and never reaches the
 model. You decide. Tests run only in the interactive session with the asking
-policy. `--yes`, `--no-edit`, `--print`, and `--goal` run no tests.
+policy. `--yes`, `--no-edit`, and `--print` run no tests.
 
 The card has two limits. Contract route lines cover routes that the handler
 registers through `zttp:router`. A route that the handler matches with
@@ -755,7 +755,6 @@ zttp expert --no-edit                            # read-only analysis, no writes
 zttp expert --resume                             # continue last session
 zttp expert --provider deepseek --model deepseek-v4-pro
 zttp expert --print "add a GET /health route"
-zttp expert --handler src/handler.ts --goal no_secret_leakage
 ```
 
 Provider resolution is explicit launch flags, then stored resume or fork
@@ -772,9 +771,7 @@ new session instead; old model reasoning is never silently restamped under the
 new protocol.
 
 `--model <id>` selects only within the active provider. It never infers or
-changes the provider. `/model` follows the same rule and persists the choice atomically. DeepSeek defaults to `deepseek-v4-flash`. The
-compiler-only `--goal` workflow rejects `--provider` and `--model` and does not
-check model readiness.
+changes the provider. `/model` follows the same rule and persists the choice atomically. DeepSeek defaults to `deepseek-v4-flash`.
 
 Pass `--yes` to apply every verified edit without a confirmation prompt; the
 approval policy is persisted through `--resume`.

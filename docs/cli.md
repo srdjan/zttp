@@ -537,7 +537,6 @@ zttp expert --no-edit
 zttp expert --provider deepseek --model deepseek-v4-pro
 zttp expert --print "add a GET /health route"
 zttp expert --print "..." --mode json
-zttp expert --handler src/handler.ts --goal no_secret_leakage
 ```
 
 | Flag | Purpose |
@@ -555,17 +554,14 @@ zttp expert --handler src/handler.ts --goal no_secret_leakage
 | `--no-context-files` | Skip the `AGENTS.md` / `CLAUDE.md` project-context walk. The persona and live snapshots still ship. |
 | `--print <text>` | Non-interactive: send one message, print the response, and exit. |
 | `--mode json` | Emit JSON-encoded turn events to stdout (pairs with `--print`). |
-| `--handler <file>` | Override the handler file (default: auto-detected from `zttp.json`). |
-| `--goal <property>` | Restrict the session to edits that achieve a named proof property. |
-| `--max-iters <n>` | Autoloop iteration budget for a `--goal` run. Defaults to 8. |
 
 In an interactive session with the asking policy, each verified change set
 shows a result card before the question to apply it. The card reports the
 verdict, failing tests, lost and gained proof properties, and contract changes.
 Before the question, the host runs `zttp test` on `tests/handler.test.jsonl`
 against a temporary copy of the project that holds the proposed files. A
-failing suite never refuses the change set. `--yes`, `--no-edit`, `--print`,
-and `--goal` run no tests. The card is described in
+failing suite never refuses the change set. `--yes`, `--no-edit`, and `--print`
+run no tests. The card is described in
 [the user guide](user-guide.md#how-a-turn-runs).
 
 Interactive context commands:
@@ -602,9 +598,7 @@ the current DeepSeek default. `/model` lists only models for the active provider
 current one, and persists a valid change.
 
 The local model has a 131,072-token context and an 8,192-token request output
-budget. DeepSeek defaults to `deepseek-v4-flash`. `--goal` is
-compiler-only: it rejects `--provider` and `--model` and bypasses model
-readiness.
+budget. DeepSeek defaults to `deepseek-v4-flash`.
 
 DeepSeek uses the same non-streaming Chat Completions shape as the local
 provider, over HTTPS at `DEEPSEEK_BASE_URL`, which defaults to

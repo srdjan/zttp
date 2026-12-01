@@ -1,30 +1,17 @@
 //! Top-level entrypoint for `zttp expert` (developer CLI).
 
 const std = @import("std");
-const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const registry_mod = @import("registry/registry.zig");
 const repl = @import("repl.zig");
 const loop = @import("loop.zig");
 const print_mode = @import("print_mode.zig");
 const ledger = @import("ledger.zig");
-const autoloop = @import("autoloop.zig");
-const transcript_mod = @import("transcript.zig");
 const agent = @import("agent.zig");
-const agent_bootstrap = @import("agent_bootstrap.zig");
-const session_state = @import("session_state.zig");
-const property_goals = @import("property_goals.zig");
 const models_registry = @import("providers/models.zig");
 const local_client = @import("providers/local/client.zig");
-const tools_common = @import("tools/common.zig");
 const tool_registry = @import("tool_registry.zig");
 const gate_record = @import("gate_record.zig");
 const fd_io = @import("fd_io.zig");
-
-/// Re-exported so the runtime-side witness replay implementation can
-/// share the canonical `Verdict` type and function pointer signature.
-/// The host binary registers its replay function via
-/// `pi_app.witness_replay.setReplayFn` at startup.
-pub const witness_replay = @import("witness_replay.zig");
 
 pub fn checkLocalReadiness(allocator: std.mem.Allocator) !void {
     const raw = if (std.c.getenv("ZTTP_MLX_BASE_URL")) |value| std.mem.sliceTo(value, 0) else null;
@@ -65,9 +52,6 @@ pub const ExpertFlagTag = enum {
     gate_log,
     print,
     mode,
-    goal,
-    max_iters,
-    handler,
     model,
     provider,
 };
@@ -95,9 +79,6 @@ pub const expert_flags = [_]ExpertFlagRow{
     .{ .name = "--gate-log", .tag = .gate_log, .takes_value = true },
     .{ .name = "--print", .tag = .print, .takes_value = true },
     .{ .name = "--mode", .tag = .mode, .takes_value = true },
-    .{ .name = "--goal", .tag = .goal, .takes_value = true },
-    .{ .name = "--max-iters", .tag = .max_iters, .takes_value = true },
-    .{ .name = "--handler", .tag = .handler, .takes_value = true },
     .{ .name = "--model", .tag = .model, .takes_value = true },
     .{ .name = "--provider", .tag = .provider, .takes_value = true },
 };
@@ -149,11 +130,6 @@ pub fn run(allocator: std.mem.Allocator) !void {
     };
     defer registry.deinit(allocator);
 
-    if (flags.goals != null) {
-        runAutoloop(allocator, &registry, flags) catch |err| return handleModeError(err);
-        return;
-    }
-
     if (flags.print != null) {
         print_mode.run(allocator, &registry, flags, flags.policy orelse .auto_reject) catch |err| return handleModeError(err);
         return;
@@ -167,132 +143,6 @@ pub const FileGateSink = gate_record.FileGateSink;
 
 pub fn runLedgerCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void {
     try ledger.runWithArgs(allocator, argv);
-}
-
-fn runAutoloop(
-    allocator: std.mem.Allocator,
-    registry: *const Registry,
-    flags: ExpertFlags,
-) !void {
-    const goals_csv = flags.goals orelse return;
-    const handler = flags.handler orelse return;
-
-    const goals = try splitCsv(allocator, goals_csv);
-    defer {
-        for (goals) |g| allocator.free(g);
-        allocator.free(goals);
-    }
-    if (goals.len == 0) exitWithMessage("error: --goal list is empty\n", 2);
-    for (goals) |goal| {
-        if (!property_goals.isGoalDriveable(goal)) {
-            var stderr: [256]u8 = undefined;
-            const line = std.fmt.bufPrint(
-                &stderr,
-                "error: unsupported autoloop goal '{s}' in --goal; try one of: {s}\n",
-                .{ goal, property_goals.supported_goal_list },
-            ) catch "error: unsupported autoloop goal in --goal\n";
-            exitWithMessage(line, 2);
-        }
-    }
-
-    const workspace_root = try tools_common.workspaceRoot(allocator);
-    defer allocator.free(workspace_root);
-
-    // Bootstrap a session unless `--no-session` is passed: lets the
-    // autoloop's verified_change_set and autoloop_outcome events persist to
-    // events.jsonl, so a follow-up `zttp expert --resume` can open
-    // the resulting witnesses tab on the same patches. Without
-    // session bootstrap the run is in-memory only (the original
-    // behaviour, kept for `--no-session`).
-    var session = try agent_bootstrap.initFromEnvWithSessionConfig(allocator, registry, .{
-        .model_free = true,
-        .no_session = flags.no_session,
-        .no_persist_tool_output = flags.no_persist_tool_output,
-        .no_context_files = true, // autoloop doesn't need project context
-        .session_id = flags.session_id,
-        .resume_latest = flags.resume_latest,
-        .provider = flags.provider,
-        .model = flags.model,
-    });
-    defer session.deinit(allocator);
-
-    var budget: autoloop.Budget = .{};
-    if (flags.max_iters) |n| budget.max_iterations = n;
-
-    const goal_slices = try allocator.alloc([]const u8, goals.len);
-    defer allocator.free(goal_slices);
-    for (goals, 0..) |g, i| goal_slices[i] = g;
-
-    const outcome = autoloop.drive(allocator, registry, &session.transcript, .{
-        .workspace_root = workspace_root,
-        .file = handler,
-        .goals = goal_slices,
-        .budget = budget,
-        .events_path = session.events_path,
-        .journal_writer = if (session.journal_writer) |*writer| writer else null,
-    }) catch |err| {
-        var stderr: [256]u8 = undefined;
-        const line = std.fmt.bufPrint(&stderr, "autoloop error: {s}\n", .{@errorName(err)}) catch "autoloop error\n";
-        exitWithMessage(line, 1);
-    };
-
-    try printAutoloopOutcome(allocator, outcome, &session.transcript, handler, goal_slices);
-    if (session.session_id) |sid| {
-        var stdout_buf: [128]u8 = undefined;
-        const line = std.fmt.bufPrint(&stdout_buf, "session: {s} (resume with `zttp expert --resume`)\n", .{sid}) catch "session persisted\n";
-        fd_io.writeAll(std.c.STDOUT_FILENO, line);
-    }
-    if (outcome.verdict != .achieved) std.process.exit(1);
-}
-
-fn printAutoloopOutcome(
-    allocator: std.mem.Allocator,
-    outcome: autoloop.Outcome,
-    transcript: *const transcript_mod.Transcript,
-    file: []const u8,
-    goals: []const []const u8,
-) !void {
-    const props = session_state.currentProperties(transcript, file);
-
-    var buf = TextBuffer.init(allocator);
-    defer buf.deinit();
-    const w = buf.writer();
-
-    try w.print("autoloop verdict: {s}\n", .{@tagName(outcome.verdict)});
-    try w.print("iterations: {d}\n", .{outcome.iterations});
-    try w.writeAll("goals:\n");
-    for (goals) |goal| {
-        // .achieved means pi_goal_check reported ok for every requested goal
-        // on this handler, even when no patch was needed and the transcript
-        // holds no verified change-set snapshot to derive properties from.
-        const met = outcome.verdict == .achieved or
-            (if (props) |p| session_state.propertyByName(p, goal) else false);
-        try w.print("  {s} {s}\n", .{ if (met) "[x]" else "[ ]", goal });
-    }
-    if (outcome.final_change_set_hash) |hash| {
-        const hex = std.fmt.bytesToHex(hash, .lower);
-        try w.writeAll("final_change_set_hash: ");
-        try w.writeAll(&hex);
-        try w.writeByte('\n');
-    }
-
-    const bytes = buf.written();
-    fd_io.writeAll(std.c.STDOUT_FILENO, bytes);
-}
-
-fn splitCsv(allocator: std.mem.Allocator, csv: []const u8) ![][]u8 {
-    var out: std.ArrayList([]u8) = .empty;
-    errdefer {
-        for (out.items) |s| allocator.free(s);
-        out.deinit(allocator);
-    }
-    var it = std.mem.splitScalar(u8, csv, ',');
-    while (it.next()) |part| {
-        const trimmed = std.mem.trim(u8, part, " \t");
-        if (trimmed.len == 0) continue;
-        try out.append(allocator, try allocator.dupe(u8, trimmed));
-    }
-    return out.toOwnedSlice(allocator);
 }
 
 pub const ToolsPreset = enum { full, minimal };
@@ -349,17 +199,10 @@ pub fn flagErrorMessage(err: anyerror) []const u8 {
         error.UnsupportedToolsPreset => "error: --tools only accepts 'full' or 'minimal'\n",
         error.MissingForkSessionId => "error: --fork requires a session id value\n",
         error.MutuallyExclusiveForkFlags => "error: --fork is mutually exclusive with --resume, --continue, and --session-id\n",
-        error.MissingGoalValue => "error: --goal requires a comma-separated list of property tags\n",
-        error.MissingMaxItersValue => "error: --max-iters requires a positive integer\n",
-        error.InvalidMaxIters => "error: --max-iters must be a positive integer\n",
-        error.MissingHandlerValue => "error: --handler requires a path value\n",
-        error.GoalRequiresHandler => "error: --goal requires --handler <path>\n",
-        error.GoalConflictsWithPrint => "error: --goal cannot be combined with --print\n",
         error.MissingModelValue => "error: --model requires a model id value\n",
         error.MissingProviderValue => "error: --provider requires local or deepseek\n",
         error.UnsupportedProvider => "error: --provider only accepts local or deepseek\n",
         error.UnknownModel => "error: --model has an unknown id; run /model in the expert REPL to list available models\n",
-        error.GoalConflictsWithProviderOrModel => "error: --goal is compiler-only and cannot be combined with --provider or --model\n",
         else => "error: unexpected flag parse failure\n",
     };
 }
@@ -370,12 +213,6 @@ pub fn flagErrorMessage(err: anyerror) []const u8 {
 fn resolveModelId(val: []const u8) ![]const u8 {
     const m = models_registry.findById(val) orelse return error.UnknownModel;
     return m.id;
-}
-
-fn parseMaxIters(val: []const u8) !u32 {
-    const n = std.fmt.parseInt(u32, val, 10) catch return error.InvalidMaxIters;
-    if (n == 0) return error.InvalidMaxIters;
-    return n;
 }
 
 fn setMode(out: *ExpertFlags, val: []const u8) !void {
@@ -403,16 +240,6 @@ pub const ExpertFlags = struct {
     print: ?[]const u8 = null,
     json_mode: bool = false,
     tools_preset: ToolsPreset = .full,
-    /// Comma-separated property tags to drive convergence against. When
-    /// non-null, `zttp expert` short-circuits the conversational run and
-    /// invokes the autoloop orchestrator end-to-end.
-    goals: ?[]const u8 = null,
-    /// Iteration budget for the autoloop. When null, the orchestrator's
-    /// default (8) applies.
-    max_iters: ?u32 = null,
-    /// Handler path the autoloop operates on. Required whenever `goals` is
-    /// set; ignored otherwise.
-    handler: ?[]const u8 = null,
     /// Launch-scoped provider override (`local` or `deepseek`).
     provider: ?models_registry.Provider = null,
     /// Launch-time model override (`--model <id>`). Parsing resolves a canonical
@@ -456,9 +283,6 @@ pub fn parseExpertFlags(argv: []const []const u8) !ExpertFlags {
             .gate_log => out.gate_log = hit.value orelse try takeArg(&i, argv, error.MissingGateLogPath),
             .print => out.print = hit.value orelse try takeArg(&i, argv, error.MissingPrintPrompt),
             .mode => try setMode(&out, hit.value orelse try takeArg(&i, argv, error.MissingModeValue)),
-            .goal => out.goals = hit.value orelse try takeArg(&i, argv, error.MissingGoalValue),
-            .max_iters => out.max_iters = try parseMaxIters(hit.value orelse try takeArg(&i, argv, error.MissingMaxItersValue)),
-            .handler => out.handler = hit.value orelse try takeArg(&i, argv, error.MissingHandlerValue),
             .model => out.model = try resolveModelId(hit.value orelse try takeArg(&i, argv, error.MissingModelValue)),
             .provider => out.provider = models_registry.Provider.parsePublic(hit.value orelse try takeArg(&i, argv, error.MissingProviderValue)) orelse return error.UnsupportedProvider,
         }
@@ -468,9 +292,6 @@ pub fn parseExpertFlags(argv: []const []const u8) !ExpertFlags {
     if (out.fork_session_id != null and out.resume_latest) return error.MutuallyExclusiveForkFlags;
     if (out.fork_session_id != null and out.session_id != null) return error.MutuallyExclusiveForkFlags;
     if (out.json_mode and out.print == null) return error.JsonModeRequiresPrint;
-    if (out.goals != null and out.handler == null) return error.GoalRequiresHandler;
-    if (out.goals != null and out.print != null) return error.GoalConflictsWithPrint;
-    if (out.goals != null and (out.provider != null or out.model != null)) return error.GoalConflictsWithProviderOrModel;
     if (saw_yes) {
         out.policy = .auto_approve;
     } else if (saw_no_edit) {
@@ -818,36 +639,6 @@ test "buildRegistry + dispatchLine end-to-end against every tool" {
     try expectOkContains(&search_outcome, testing.allocator, "\"code\":");
 }
 
-test "parseExpertFlags: --goal sets goals csv" {
-    const argv = [_][]const u8{ "zts", "expert", "--handler", "handler.ts", "--goal", "no_secret_leakage,injection_safe" };
-    const flags = try parseExpertFlags(argv[0..]);
-    try testing.expectEqualStrings("no_secret_leakage,injection_safe", flags.goals.?);
-    try testing.expectEqualStrings("handler.ts", flags.handler.?);
-}
-
-test "parseExpertFlags: --goal= and --handler= attached forms" {
-    const argv = [_][]const u8{ "zts", "expert", "--handler=h.ts", "--goal=no_secret_leakage" };
-    const flags = try parseExpertFlags(argv[0..]);
-    try testing.expectEqualStrings("no_secret_leakage", flags.goals.?);
-    try testing.expectEqualStrings("h.ts", flags.handler.?);
-}
-
-test "parseExpertFlags: --max-iters parses a positive integer" {
-    const argv = [_][]const u8{ "zts", "expert", "--handler", "h.ts", "--goal", "no_secret_leakage", "--max-iters", "12" };
-    const flags = try parseExpertFlags(argv[0..]);
-    try testing.expectEqual(@as(u32, 12), flags.max_iters.?);
-}
-
-test "parseExpertFlags: --max-iters rejects zero" {
-    const argv = [_][]const u8{ "zts", "expert", "--max-iters", "0" };
-    try testing.expectError(error.InvalidMaxIters, parseExpertFlags(argv[0..]));
-}
-
-test "parseExpertFlags: --max-iters rejects non-numeric" {
-    const argv = [_][]const u8{ "zts", "expert", "--max-iters", "abc" };
-    try testing.expectError(error.InvalidMaxIters, parseExpertFlags(argv[0..]));
-}
-
 test "parseExpertFlags: --model <id> two-argv form captures the canonical id" {
     const argv = [_][]const u8{ "zts", "expert", "--model", "deepseek-v4-pro" };
     const flags = try parseExpertFlags(argv[0..]);
@@ -883,15 +674,6 @@ test "parseExpertFlags: provider rejects missing and unsupported values" {
     try testing.expectError(error.UnsupportedProvider, parseExpertFlags(&.{ "--provider", "openai" }));
 }
 
-test "parseExpertFlags: compiler-only goal rejects provider and model flags" {
-    try testing.expectError(error.GoalConflictsWithProviderOrModel, parseExpertFlags(&.{
-        "--goal", "pure", "--handler", "handler.ts", "--provider", "local",
-    }));
-    try testing.expectError(error.GoalConflictsWithProviderOrModel, parseExpertFlags(&.{
-        "--goal", "pure", "--handler", "handler.ts", "--model", "LiquidAI/LFM2.5-2.6B-MLX-8bit",
-    }));
-}
-
 test "parseExpertFlags: --model without a value errors MissingModelValue" {
     const argv = [_][]const u8{ "zts", "expert", "--model" };
     try testing.expectError(error.MissingModelValue, parseExpertFlags(argv[0..]));
@@ -920,28 +702,6 @@ test "modeErrorMessage gives actionable project instruction size guidance" {
     try testing.expect(std.mem.find(u8, message, "AGENTS.md/CLAUDE.md") != null);
     try testing.expect(std.mem.find(u8, message, "48 KiB") != null);
     try testing.expect(std.mem.find(u8, message, "reduce") != null);
-}
-
-test "parseExpertFlags: --goal without --handler is rejected" {
-    const argv = [_][]const u8{ "zts", "expert", "--goal", "no_secret_leakage" };
-    try testing.expectError(error.GoalRequiresHandler, parseExpertFlags(argv[0..]));
-}
-
-test "parseExpertFlags: --goal conflicts with --print" {
-    const argv = [_][]const u8{ "zts", "expert", "--handler", "h.ts", "--goal", "no_secret_leakage", "--print", "hi" };
-    try testing.expectError(error.GoalConflictsWithPrint, parseExpertFlags(argv[0..]));
-}
-
-test "splitCsv trims whitespace and drops empty entries" {
-    const parts = try splitCsv(testing.allocator, " a , b,, c ");
-    defer {
-        for (parts) |p| testing.allocator.free(p);
-        testing.allocator.free(parts);
-    }
-    try testing.expectEqual(@as(usize, 3), parts.len);
-    try testing.expectEqualStrings("a", parts[0]);
-    try testing.expectEqualStrings("b", parts[1]);
-    try testing.expectEqualStrings("c", parts[2]);
 }
 
 test "expert persona documents the protocol and approval-critical tools" {
@@ -1044,9 +804,9 @@ test "FileGateSink appends one JSONL line per record" {
 }
 
 test "parseExpertFlags: a value flag takes a following --token as its value" {
-    const argv = [_][]const u8{ "--handler", "h.ts", "--goal", "--yes" };
+    const argv = [_][]const u8{ "--session-id", "--yes" };
     const flags = try parseExpertFlags(argv[0..]);
-    try testing.expectEqualStrings("--yes", flags.goals.?);
+    try testing.expectEqualStrings("--yes", flags.session_id.?);
     try testing.expectEqual(null, flags.policy);
 }
 
@@ -1057,8 +817,8 @@ test "parseExpertFlags: a bare flag with = matches no flag" {
     try testing.expectEqual(false, flags.no_session);
 }
 
-test "parseExpertFlags: --goal= takes an empty value" {
-    const argv = [_][]const u8{ "--handler", "h.ts", "--goal=" };
+test "parseExpertFlags: --session-id= takes an empty value" {
+    const argv = [_][]const u8{"--session-id="};
     const flags = try parseExpertFlags(argv[0..]);
-    try testing.expectEqualStrings("", flags.goals.?);
+    try testing.expectEqualStrings("", flags.session_id.?);
 }

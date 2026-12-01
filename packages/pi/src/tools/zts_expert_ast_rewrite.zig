@@ -729,7 +729,7 @@ test "ast rewrite: end-to-end ZTS072 → repair_intent → AST primitive → vet
     // Step 2: the agent reads the diagnostic's repair_intent
     // (`replace_arrow_with_function`) and invokes the matching AST
     // primitive. Use the diagnostic's reported line so the dispatch
-    // mirrors what the autoloop would do.
+    // mirrors the agent dispatch.
     const input = try testing.allocator.print("{{\"path\":\"{s}\",\"line\":{d},\"intent\":\"{s}\"}}", .{ path, arrow_line, RepairIntent.replace_arrow_with_function.asString() });
     defer testing.allocator.free(input);
     var result = try runExecute(testing.allocator, input);

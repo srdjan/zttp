@@ -141,8 +141,7 @@ pub const ContextPolicy = enum {
 };
 
 pub const InvocationSurface = enum {
-    /// Human-owned in-process dispatch, including slash commands and the
-    /// deterministic autoloop.
+    /// Human-owned in-process dispatch, including slash commands.
     trusted,
     /// Provider/model tool calls inside the compiler-veto turn loop.
     model,

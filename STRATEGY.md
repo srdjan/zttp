@@ -96,8 +96,7 @@ design for that persona yet.
 A strategy that sells verdicts must grade itself the same way.
 
 What holds today, by construction: the single fenced write path; the veto with
-canonicalize-and-salvage; the model-free repair lane; the autoloop with rollback on
-regression; replayable counterexamples; and registry hashes that bind every agent
+canonicalize-and-salvage; the model-free repair lane; replayable counterexamples; and registry hashes that bind every agent
 response to the exact rule, idiom, and restriction set in force. Deployed artifacts
 carry a closed certificate over the complete executable graph. A leaf checker
 reconstructs obligations, validates bounded evidence, and promotes only properties

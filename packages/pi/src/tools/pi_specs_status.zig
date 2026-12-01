@@ -1,8 +1,7 @@
 //! pi_specs_status - return the active spec set for a handler plus the
 //! current discharge state of each active spec. The agent reads this
 //! before drafting an edit so its repair plan targets the obligations the
-//! compiler is enforcing, not whatever the autoloop's CLI flag happened
-//! to be set to.
+//! compiler is enforcing.
 //!
 //! The tool runs the `zts check --json` analysis in-process to keep the implementation
 //! a single source of truth with the in-process verifier; the JSON output

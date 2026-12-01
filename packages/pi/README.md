@@ -129,7 +129,7 @@ prepared change set and rechecks the proof read set before source renames. A
 failed commit requires closing and reacquiring the owner. Recovery may retain
 durable progress before returning an error; it does not promise rollback.
 
-The loop, autoloop, and ledger replay use this owner for commits. Agent startup
+The loop and ledger replay use this owner for commits. Agent startup
 recovers before provider initialization, then separately acquires an owner to
 reconcile pending receipts. For persisted sessions, session receipt storage
 must succeed before workspace acknowledgement. A failed append leaves the
@@ -296,7 +296,6 @@ Flag interactions the parser enforces:
   edit-approval policy to `auto_approve` and `auto_reject` respectively.
 - `--mode json` requires `--print`; the JSON event stream only makes
   sense in one-shot mode.
-- `--goal` is compiler-only and rejects `--provider` and `--model`.
 
 The parser returns a distinct error variant for each collision so the
 stderr message points at the exact bad combination.

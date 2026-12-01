@@ -30,7 +30,7 @@ The `zttp.json` files in `modules/`, `routing/`, and `patterns/` name a `policy.
 `patterns/` maps TypeScript patterns to the supported language described in [the TypeScript guide](../docs/typescript.md).
 `sql/` contains a tagged SQL query handler and its schema.
 `autoloop/` contains a deliberately failing handler for agent repair.
-The autoloop example is illustrative and does not enter the example gate.
+The `autoloop/` example is illustrative and does not enter the example gate.
 
 ## Run an example
 

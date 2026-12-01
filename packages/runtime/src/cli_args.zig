@@ -184,7 +184,6 @@ test "validateExpertArgs accepts documented expert launch forms" {
     try ok(&.{"--fork=abc"});
     try ok(&.{ "--print", "add a GET /health route", "--mode", "json" });
     try ok(&.{"--mode=json"});
-    try ok(&.{ "--handler", "handler.ts", "--goal", "no_secret_leakage", "--max-iters", "4" });
     try ok(&.{ "--tools", "minimal", "--yes", "--no-context-files" });
     try ok(&.{ "--no-session", "--no-persist-tool-output", "--no-edit" });
 }
@@ -194,6 +193,10 @@ test "validateExpertArgs rejects unknown expert flags and subcommands" {
         .unknown_flag => |flag| try std.testing.expectEqualStrings("--bogus", flag),
         else => return error.ExpectedUnknownExpertFlag,
     }
+    switch (validateExpertArgs(&.{"--goal"})) {
+        .unknown_flag => |flag| try std.testing.expectEqualStrings("--goal", flag),
+        else => return error.ExpectedUnknownExpertFlag,
+    }
     switch (validateExpertArgs(&.{"diagnose"})) {
         .unexpected_arg => |arg| try std.testing.expectEqualStrings("diagnose", arg),
         else => return error.ExpectedUnexpectedExpertArg,
@@ -201,9 +204,9 @@ test "validateExpertArgs rejects unknown expert flags and subcommands" {
 }
 
 test "validateExpertArgs follows the expert flag table for each token shape" {
-    try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{ "--goal", "--yes" }));
-    try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{"--goal="}));
-    try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{"--goal"}));
+    try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{ "--session-id", "--yes" }));
+    try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{"--session-id="}));
+    try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{"--session-id"}));
     try std.testing.expectEqual(ExpertArgValidation.ok, validateExpertArgs(&.{ "--help", "-h", "help" }));
     switch (validateExpertArgs(&.{"--yes=1"})) {
         .unknown_flag => |flag| try std.testing.expectEqualStrings("--yes=1", flag),

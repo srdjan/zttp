@@ -54,10 +54,7 @@ comptime {
     _ = @import("expert_persona.zig");
     _ = @import("loop.zig");
     _ = @import("proof_enrichment.zig");
-    _ = @import("witness_replay.zig");
     _ = @import("property_goals.zig");
-    _ = @import("session_state.zig");
-    _ = @import("autoloop.zig");
     _ = @import("agent.zig");
     _ = @import("providers/json_writer.zig");
     _ = @import("providers/selection.zig");

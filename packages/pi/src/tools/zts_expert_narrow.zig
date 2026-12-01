@@ -4,7 +4,7 @@
 //! the path constraints that witness it (method comparisons, stub truthiness,
 //! result-ok narrowing). The expert uses this to suggest a discriminating
 //! guard that would close a leak on one branch without restructuring the
-//! handler; the autoloop uses it as the input to /guard-for synthesis.
+//! handler.
 //! When the check stops before the analysis, the result carries the production
 //! diagnostics in a `diagnostics` list and no witnesses, and is not ok.
 
