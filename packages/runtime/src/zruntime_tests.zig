@@ -151,28 +151,27 @@ const TestHttpServer = struct {
     }
 
     /// Stops a .sequenced_status server that may still wait to accept, then
-    /// joins it. A wake-up connection unblocks the pending accept.
+    /// joins it.
     fn finish(self: *TestHttpServer) !void {
         self.stopping.store(true, .release);
-        if (!self.closed) {
-            const io = self.io_backend.io();
-            const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", self.port);
-            if (address.connect(io, .{ .mode = .stream })) |wake| {
-                var stream = wake;
-                stream.close(io);
-            } else |_| {}
-        }
         try self.join();
     }
 
+    /// Joins the server thread. A wake-up connection first unblocks a pending
+    /// accept, so a test whose request never arrives fails and does not hang.
     fn join(self: *TestHttpServer) !void {
         if (self.closed) return;
         self.closed = true;
+        const io = self.io_backend.io();
+        const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", self.port);
+        if (address.connect(io, .{ .mode = .stream })) |wake| {
+            var stream = wake;
+            stream.close(io);
+        } else |_| {}
         if (self.thread) |thread| {
             thread.join();
             self.thread = null;
         }
-        const io = self.io_backend.io();
         self.listener.deinit(io);
         self.io_backend.deinit();
         const err_int = self.thread_error.swap(0, .acq_rel);
@@ -298,6 +297,12 @@ const TestHttpServer = struct {
         try writeTestResponse(stream, io, status, reason, &.{"Content-Type: text/plain"}, "");
     }
 };
+
+test "test server join fails when no request arrives" {
+    var server = try TestHttpServer.init(std.testing.allocator, .echo_request_json);
+    try server.start();
+    try std.testing.expectError(error.InvalidTestRequest, server.join());
+}
 
 fn captureRequest(allocator: std.mem.Allocator, stream: *std.Io.net.Stream, io: std.Io) !TestCapturedRequest {
     const raw = try readRawRequestBytes(allocator, stream, io);
@@ -709,7 +714,7 @@ test "virtual module import alias resolves to callable binding" {
 
     const handler_code =
         \\import { env as getEnv } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.text(typeof getEnv);
         \\}
     ;
@@ -737,7 +742,7 @@ test "built-in module import runs under capability wrapper context" {
 
     const handler_code =
         \\import { uuid, nanoid } from "zttp:id";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const a = uuid();
         \\  const b = nanoid(4);
         \\  return Response.json({
@@ -998,7 +1003,7 @@ test "exceeding a constant cost ceiling records a soundness incident" {
 
     try rt.loadCode(
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  env("ONE");
         \\  env("TWO");
         \\  return Response.text("ok");
@@ -1044,7 +1049,7 @@ test "requests within the ceiling record no incident" {
 
     try rt.loadCode(
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  env("ONE");
         \\  return Response.text("ok");
         \\}
@@ -1075,7 +1080,7 @@ test "cost meter resets between pooled requests" {
 
     const handler_code =
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  env("ONE");
         \\  return Response.text("ok");
         \\}
@@ -1177,7 +1182,7 @@ test "handler dispatch matches req.path without query string and records trace r
     defer allocator.free(trace_path);
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  if (req.path === "/health") {
         \\    return Response.text("healthy");
         \\  }
@@ -1211,7 +1216,7 @@ test "auth guard before static route executes and denies unauthorized requests" 
     const allocator = std.testing.allocator;
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const token = req.headers.get("authorization");
         \\  if (token !== "Bearer secret") {
         \\    return Response.text("unauthorized", { status: 401 });
@@ -1267,7 +1272,7 @@ test "constant-envelope arena overflow fuse fires on pooled runtime" {
     defer std.Io.Threaded.closeFd(fd);
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  let s = "0123456789abcdef";
         \\  for (const _ of range(10)) {
         \\    s = [s, s].join("");
@@ -1316,7 +1321,7 @@ test "httpRequest native binding reports disabled bridge by default" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const out = httpRequest(JSON.stringify({ url: "http://example.com" }));
         \\  return Response.json(JSON.parse(out));
         \\}
@@ -1357,7 +1362,7 @@ test "httpRequest native binding enforces allowlisted host before dialing" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const out = httpRequest(JSON.stringify({ url: "http://example.com" }));
         \\  return Response.json(JSON.parse(out));
         \\}
@@ -1395,7 +1400,7 @@ test "request helpers expose body parsing and case-insensitive headers" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const body = req.body ?? "";
         \\  const data = req.json();
         \\  return Response.json({
@@ -1452,7 +1457,7 @@ test "request helpers define empty and invalid body semantics" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({
         \\    body: req.body ?? "",
         \\    jsonIsUndefined: req.json() === undefined,
@@ -1508,7 +1513,7 @@ test "Request and Response factories share the HTTP model" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const request = Request("/items?id=41&name=zttp", {
         \\    method: "POST",
         \\    headers: { "Content-Type": "application/json", "X-Test": "one" },
@@ -1585,7 +1590,7 @@ test "Response factories expose canonical status text" {
     defer rt.deinit();
 
     try rt.loadCode(
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const cached = Response("created", { status: 201 });
         \\  const badGateway = Response.json({ error: true }, { status: 502 });
         \\  const networkTimeout = Response.rawJson("{}", { status: 599 });
@@ -1634,7 +1639,7 @@ test "body readers are single-use for inbound and constructed HTTP objects" {
     defer rt.deinit();
 
     try rt.loadCode(
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  req.text();
         \\  return Response.text(req.text());
         \\}
@@ -1653,7 +1658,7 @@ test "body readers are single-use for inbound and constructed HTTP objects" {
     rt.resetForNextRequest();
 
     try rt.loadCode(
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const built = Response("pong");
         \\  built.text();
         \\  return Response.text(built.text());
@@ -1671,7 +1676,7 @@ test "HTTP body consumption resets for request reuse and pool release" {
     const allocator = arena.allocator();
     const rt = try HandlerInstance.init(allocator, .{ .use_hybrid_allocation = false });
     defer rt.deinit();
-    try rt.loadCode("function handler(req) { return req.text(); }", "<body-reset>");
+    try rt.loadCode("function handler(req: Request): Response { return req.text(); }", "<body-reset>");
     const request = try rt.createRequestObject(.{ .method = "POST", .url = "/", .headers = .empty, .body = "ping" });
     // Keep the same object alive across resets so allocating a fresh object
     // cannot conceal stale body-consumption tracking.
@@ -1700,8 +1705,9 @@ test "fetchSync returns response helpers and direct response objects" {
     defer rt.deinit();
 
     const inspect_handler =
-        \\function handler(req) {
-        \\  const resp = fetchSync("http://example.com");
+        \\import { fetch } from "zttp:fetch";
+        \\function handler(req: Request): Response {
+        \\  const resp = fetch("http://example.com");
         \\  const data = resp.json();
         \\  return Response.json({
         \\    status: resp.status,
@@ -1733,7 +1739,7 @@ test "fetchSync returns response helpers and direct response objects" {
     try std.testing.expectEqualStrings("application/json", obj.get("contentType").?.string);
     try std.testing.expectEqualStrings("OutboundHttpDisabled", obj.get("error").?.string);
 
-    try rt.loadCode("function handler(req) { return fetchSync('http://example.com'); }", "<fetchsync-direct>");
+    try rt.loadCode("import { fetch } from \"zttp:fetch\"; function handler(req: Request): Response { return fetch('http://example.com'); }", "<fetchsync-direct>");
     var direct_response = try rt.executeHandler(request.asView());
     defer direct_response.deinit();
 
@@ -1754,8 +1760,9 @@ test "fetchSync returns structured errors for invalid init and allowlist failure
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
-        \\  const badHeadersResp = fetchSync("http://localhost", {
+        \\import { fetch } from "zttp:fetch";
+        \\function handler(req: Request): Response {
+        \\  const badHeadersResp = fetch("http://localhost", {
         \\    headers: { "X-Test": 42 }
         \\  });
         \\  const badHeaders = badHeadersResp.json();
@@ -1764,12 +1771,12 @@ test "fetchSync returns structured errors for invalid init and allowlist failure
         \\    badHeadersOk: badHeadersResp.ok,
         \\    badHeadersStatusText: badHeadersResp.statusText,
         \\    badHeadersError: badHeaders.error,
-        \\    badMethodError: fetchSync({ url: "http://localhost", method: "BOGUS" }).json().error,
-        \\    badBodyError: fetchSync("http://localhost", { body: 42 }).json().error,
-        \\    badCamelMaxError: fetchSync("http://localhost", { maxResponseBytes: "large" }).json().error,
-        \\    badSnakeMaxError: fetchSync("http://localhost", { max_response_bytes: "large" }).json().error,
-        \\    missingUrlError: fetchSync({ method: "GET" }).json().error,
-        \\    hostBlockedError: fetchSync("http://example.com").json().error,
+        \\    badMethodError: fetch({ url: "http://localhost", method: "BOGUS" }).json().error,
+        \\    badBodyError: fetch("http://localhost", { body: 42 }).json().error,
+        \\    badCamelMaxError: fetch("http://localhost", { maxResponseBytes: "large" }).json().error,
+        \\    badSnakeMaxError: fetch("http://localhost", { max_response_bytes: "large" }).json().error,
+        \\    missingUrlError: fetch({ method: "GET" }).json().error,
+        \\    hostBlockedError: fetch("http://example.com").json().error,
         \\  });
         \\}
     ;
@@ -1820,10 +1827,11 @@ test "a Bytes body is accepted where a number is InvalidBody" {
 
     const handler_code =
         \\import { encodeUtf8 } from "zttp:bytes";
-        \\function handler(req) {
+        \\import { fetch } from "zttp:fetch";
+        \\function handler(req: Request): Response {
         \\  return Response.json({
-        \\    bytesBodyError: fetchSync("http://localhost:9", { body: encodeUtf8("hi") }).json().error,
-        \\    numberBodyError: fetchSync("http://localhost:9", { body: 42 }).json().error,
+        \\    bytesBodyError: fetch("http://localhost:9", { body: encodeUtf8("hi") }).json().error,
+        \\    numberBodyError: fetch("http://localhost:9", { body: 42 }).json().error,
         \\  });
         \\}
     ;
@@ -1871,9 +1879,10 @@ test "fetchSync respects embedded capability policy host allowlist" {
     };
 
     const handler_code =
-        \\function handler(req) {
+        \\import { fetch } from "zttp:fetch";
+        \\function handler(req: Request): Response {
         \\  return Response.json({
-        \\    blocked: fetchSync("http://example.com").json().error,
+        \\    blocked: fetch("http://example.com").json().error,
         \\  });
         \\}
     ;
@@ -1919,8 +1928,9 @@ test "a resolved scope outside policy denies before the socket" {
     };
 
     const handler_code = try allocator.print(
-        \\function handler(req) {{
-        \\  const res = fetchSync("{s}");
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const res = fetch("{s}");
         \\  return Response.json({{ status: res.status, error: res.error }});
         \\}}
     , .{url});
@@ -1981,8 +1991,9 @@ test "a denial names the guard, not the request's own bytes" {
     };
 
     const handler_code = try allocator.print(
-        \\function handler(req) {{
-        \\  return Response.json({{ error: fetchSync("{s}").error }});
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  return Response.json({{ error: fetch("{s}").error }});
         \\}}
     , .{url});
     try rt.loadCode(handler_code, "<denial-telemetry>");
@@ -2049,8 +2060,9 @@ test "a policy that names no scope permits no connection" {
     defer rt.deinit();
 
     const handler_code = try allocator.print(
-        \\function handler(req) {{
-        \\  const res = fetchSync("{s}");
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const res = fetch("{s}");
         \\  return Response.json({{ error: res.error }});
         \\}}
     , .{url});
@@ -2091,8 +2103,9 @@ test "dev_capability_policy config enforces egress on sync fetch" {
     defer rt.deinit();
 
     const handler_code =
-        \\function handler(req) {
-        \\  return Response.json({ blocked: fetchSync("http://example.com").json().error });
+        \\import { fetch } from "zttp:fetch";
+        \\function handler(req: Request): Response {
+        \\  return Response.json({ blocked: fetch("http://example.com").json().error });
         \\}
     ;
     try rt.loadCode(handler_code, "<dev-egress-sync>");
@@ -2164,7 +2177,7 @@ test "a denied env key never reaches the handler" {
 
     const handler_code =
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({ allowed: env("ZTTP_PROBE_ALLOWED") });
         \\}
     ;
@@ -2190,7 +2203,7 @@ test "a denied env key never reaches the handler" {
     // response at all.
     const denied_code =
         \\import { env } from "zttp:env";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  return Response.json({ denied: env("ZTTP_PROBE_DENIED") });
         \\}
     ;
@@ -2227,7 +2240,7 @@ test "a denied cache namespace never creates the store" {
         defer rt.deinit();
         try rt.loadCode(
             \\import { cacheSet } from "zttp:cache";
-            \\function handler(req) {
+            \\function handler(req: Request): Response {
             \\  cacheSet("allowed", "k", "v");
             \\  return Response.json({ wrote: true });
             \\}
@@ -2252,7 +2265,7 @@ test "a denied cache namespace never creates the store" {
         defer rt.deinit();
         const code = try allocator.print(
             \\import {{ cacheGet, cacheSet, cacheDelete, cacheIncr, cacheStats }} from "zttp:cache";
-            \\function handler(req) {{
+            \\function handler(req: Request): Response {{
             \\  return Response.json({{ out: {s} }});
             \\}}
         , .{call});
@@ -2280,7 +2293,7 @@ test "cacheStats scopes 0-arg aggregate to allowed namespaces and zeroes non-str
 
     try rt.loadCode(
         \\import { cacheSet, cacheGet, cacheStats } from "zttp:cache";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  if (req.method === "POST") {
         \\    cacheSet("allowed", "k", "ab");
         \\    cacheGet("allowed", "k");
@@ -2325,7 +2338,7 @@ test "jwtSign, jwtVerify, and verifyWebhookSignature refuse an empty secret" {
     // every signature forgeable, so each export must refuse it.
     const handler_code =
         \\import { jwtSign, jwtVerify, verifyWebhookSignature } from "zttp:auth";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const signed = jwtSign("{\"sub\":\"u\"}", "");
         \\  const forged = jwtVerify("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1In0.0BKgpXNgRqIrxGLFAtUHTOgMMdipTvNKsHd5bkn-JOc", "");
         \\  const hook = verifyWebhookSignature("hello", "", "4352b26e33fe0d769a8922a6ba29004109f01688e26acc9e6cb347e5a5afc4da");
@@ -2351,7 +2364,7 @@ test "jwtSign, jwtVerify, and verifyWebhookSignature accept a non-empty secret" 
     // Signatures under the key "k" were computed offline with openssl.
     const handler_code =
         \\import { jwtSign, jwtVerify, verifyWebhookSignature } from "zttp:auth";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const signed = jwtSign("{\"sub\":\"u\"}", "k");
         \\  const verified = jwtVerify("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1In0.TI4AolyVR9MO-UaZ2NrpNzy6a0x8_ezFO_lLVawUY7Q", "k");
         \\  const hook = verifyWebhookSignature("hello", "k", "406e4b43f87095aa86ca6299d25e875921fefa180f02043bb29bec5681c0c2d0");
@@ -2379,7 +2392,7 @@ test "rateCheck answers bad arguments with an error Result, not undefined" {
     // path represented (R4 F6).
     const handler_code =
         \\import { rateCheck } from "zttp:ratelimit";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const limit = rateCheck("k", 0, 60);
         \\  const window = rateCheck("k", 5, 0);
         \\  return Response.json({ limitOk: limit.ok, limitTag: limit.error.tag, windowOk: window.ok, windowTag: window.error.tag });
@@ -2436,7 +2449,7 @@ test "a denied sql write never reaches the database" {
         defer rt.deinit();
         try rt.loadCode(
             \\import { sql, sqlExec } from "zttp:sql";
-            \\function handler(req) {
+            \\function handler(req: Request): Response {
             \\  sql("makeTable", "CREATE TABLE t (n INTEGER)");
             \\  sql("insertAllowed", "INSERT INTO t VALUES (1)");
             \\  sqlExec("makeTable");
@@ -2457,7 +2470,7 @@ test "a denied sql write never reaches the database" {
         defer rt.deinit();
         try rt.loadCode(
             \\import { sql, sqlExec } from "zttp:sql";
-            \\function handler(req) {
+            \\function handler(req: Request): Response {
             \\  sql("insertDenied", "INSERT INTO t VALUES (2)");
             \\  sqlExec("insertDenied");
             \\  return Response.json({ wrote: true });
@@ -2541,7 +2554,7 @@ test "a handler database opens in WAL mode" {
         defer rt.deinit();
         try rt.loadCode(
             \\import { sql, sqlExec } from "zttp:sql";
-            \\function handler(req) {
+            \\function handler(req: Request): Response {
             \\  sql("makeTable", "CREATE TABLE t (n INTEGER)");
             \\  sql("insertRow", "INSERT INTO t VALUES (1)");
             \\  sqlExec("makeTable");

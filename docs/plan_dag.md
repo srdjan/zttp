@@ -36,8 +36,9 @@ Current wave: Foundation reset (`FR-F1` active)
 - `F3a` is done at `4113402b`.
 - `F3b` is done at `75f87d48`.
 - `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
-- `F1a` is done. Its commit hash is recorded at the next commit.
-- `F1b1` is next.
+- `F1a` is done at `989cc43d`.
+- `F1b1` is done. Its commit hash is recorded at the next commit.
+- `F1b2` is next.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
