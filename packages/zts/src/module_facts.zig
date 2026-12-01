@@ -428,6 +428,59 @@ pub const ModuleFacts = struct {
     }
 };
 
+/// The names of the ambient globals that return a Result. `abi_types.zig`
+/// registers each of them.
+pub const result_globals = [_][]const u8{ "requestJson", "requestText" };
+
+/// What a call that returns a Result names. `func` and `module_name` are null
+/// for an ambient global; the strings are borrowed from the module binding
+/// registry or from `result_globals`.
+pub const ResultCall = struct {
+    func: ?*const module_binding.FunctionBinding,
+    module_name: ?[]const u8,
+    func_name: []const u8,
+};
+
+/// The name of the ambient Result global that an identifier names. A local,
+/// argument, upvalue, or declared global that shadows the name is not the
+/// global, so only an undeclared global qualifies.
+pub fn resultGlobal(ir_view: IrView, atoms: ?*context.AtomTable, identifier: NodeIndex) ?[]const u8 {
+    if (ir_view.getTag(identifier) != .identifier) return null;
+    const binding = ir_view.getBinding(identifier) orelse return null;
+    if (binding.kind != .undeclared_global) return null;
+    const name = resolveAtomName(ir_view, atoms, binding.name_atom) orelse return null;
+    for (result_globals) |global| {
+        if (std.mem.eql(u8, name, global)) return global;
+    }
+    return null;
+}
+
+/// The one rule that decides whether a call returns a Result. A call does
+/// exactly when its callee is an undeclared global named in `result_globals`,
+/// or resolves through a builtin import to an export with `returns == .result`.
+/// A call through a local, a parameter, or a `const` alias names no import, so
+/// it returns null here; the verifier refuses such an alias (ZTS217, ZTS303).
+/// Without `facts` only the globals qualify.
+pub fn resultCall(
+    facts: ?*const ModuleFacts,
+    ir_view: IrView,
+    atoms: ?*context.AtomTable,
+    node: NodeIndex,
+) ?ResultCall {
+    if (ir_view.getTag(node) != .call) return null;
+    const call = ir_view.getCall(node) orelse return null;
+    if (resultGlobal(ir_view, atoms, call.callee)) |name| {
+        return .{ .func = null, .module_name = null, .func_name = name };
+    }
+    const index = facts orelse return null;
+    if (ir_view.getTag(call.callee) != .identifier) return null;
+    const binding = ir_view.getBinding(call.callee) orelse return null;
+    const record = index.importForReference(binding, .module_reference, .builtin) orelse return null;
+    const found = builtin_modules.findExport(record.module_specifier, record.imported_name) orelse return null;
+    if (found.func.returns != .result) return null;
+    return .{ .func = found.func, .module_name = found.binding.specifier, .func_name = found.func.name };
+}
+
 fn referenceEligible(binding: ir.BindingRef, eligibility: ReferenceEligibility) bool {
     return switch (eligibility) {
         .module_reference => binding.kind == .global or binding.kind == .undeclared_global,
@@ -884,4 +937,137 @@ test "the index resolves import names with no atom table" {
     try testing.expectEqualStrings("zttp:env", facts.imports.items[0].module_specifier);
     try testing.expectEqualStrings("env", facts.imports.items[0].imported_name);
     try testing.expect(containsString(facts.modules.items, "zttp:env"));
+}
+
+// ---------------------------------------------------------------------------
+// The Result call classifier
+//
+// One rule decides whether a call returns a Result: the callee is an
+// undeclared global named in `result_globals`, or it resolves through a
+// builtin import to an export with `returns == .result`. `BoolChecker`,
+// `HandlerVerifier`, and the proof lowering call `resultCall`, so these tests
+// bound all three. A call through a local `const` alias is out of the rule on
+// purpose: the profile refuses the alias (ZTS217 for an import, ZTS303 for a
+// global), and the cell records that the classifier alone does not see it.
+// ---------------------------------------------------------------------------
+
+/// The call node whose callee is an identifier. Each source below holds one.
+fn identifierCall(ir_view: IrView) ?NodeIndex {
+    for (0..ir_view.nodeCount()) |index| {
+        const node: NodeIndex = @intCast(index);
+        if (ir_view.getTag(node) != .call) continue;
+        const call = ir_view.getCall(node) orelse continue;
+        if (ir_view.getTag(call.callee) == .identifier) return node;
+    }
+    return null;
+}
+
+fn classifyCall(allocator: std.mem.Allocator, source: []const u8) !?ResultCall {
+    const h = try Harness.init(allocator, source);
+    defer h.deinit(allocator);
+    var facts = try ModuleFacts.build(allocator, h.view(), &h.atoms, null);
+    defer facts.deinit();
+    const node = identifierCall(h.view()) orelse return error.TestUnexpectedResult;
+    return resultCall(&facts, h.view(), &h.atoms, node);
+}
+
+fn expectResultCall(actual: ?ResultCall, module_name: ?[]const u8, func_name: []const u8) !void {
+    const call = actual orelse return error.TestExpectedResultCall;
+    try testing.expectEqualStrings(func_name, call.func_name);
+    try testing.expectEqual(module_name == null, call.module_name == null);
+    if (module_name) |expected| try testing.expectEqualStrings(expected, call.module_name.?);
+    try testing.expectEqual(module_name == null, call.func == null);
+}
+
+const handler_head = "function handler(req: Request): Response {{\n";
+const handler_tail = "  return Response.text(\"a\");\n}}\n";
+
+test "census: a call returns a Result exactly when its callee is a builtin Result export" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var result_exports: usize = 0;
+    for (builtin_modules.all) |binding| {
+        for (binding.exports) |export_fn| {
+            const module_name = binding.specifier;
+            const name = export_fn.name;
+            // Direct import: the callee resolves to the export.
+            const direct = try std.fmt.allocPrint(
+                allocator,
+                "import {{ {1s} }} from \"{0s}\";\n" ++ handler_head ++ "  const r = {1s}();\n" ++ handler_tail,
+                .{ module_name, name },
+            );
+            // Aliased import: the local name differs and the export is the same.
+            const aliased = try std.fmt.allocPrint(
+                allocator,
+                "import {{ {1s} as zz }} from \"{0s}\";\n" ++ handler_head ++ "  const r = zz();\n" ++ handler_tail,
+                .{ module_name, name },
+            );
+            // A call through a local `const`: the callee names a local, no import.
+            const through_const = try std.fmt.allocPrint(
+                allocator,
+                "import {{ {1s} }} from \"{0s}\";\n" ++ handler_head ++ "  const f = {1s};\n  const r = f();\n" ++ handler_tail,
+                .{ module_name, name },
+            );
+            // A shadowing parameter of the same name is refused at parse (ZTS069),
+            // so no classifier ever reads that shape.
+            const shadowed = try std.fmt.allocPrint(
+                allocator,
+                "import {{ {1s} }} from \"{0s}\";\nfunction g({1s}: number): number {{\n  return {1s}();\n}}\n" ++ handler_head ++ handler_tail,
+                .{ module_name, name },
+            );
+            try testing.expect(std.meta.isError(Harness.init(allocator, shadowed)));
+
+            if (export_fn.returns == .result) {
+                result_exports += 1;
+                try expectResultCall(try classifyCall(allocator, direct), module_name, name);
+                try expectResultCall(try classifyCall(allocator, aliased), module_name, name);
+            } else {
+                try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, direct));
+                try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, aliased));
+            }
+            try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, through_const));
+        }
+    }
+    // The registry floor: change this count together with a Result export.
+    try testing.expectEqual(@as(usize, 26), result_exports);
+}
+
+test "census: a call returns a Result when its callee is an undeclared Result global" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    try testing.expectEqual(@as(usize, 2), result_globals.len);
+    for (result_globals) |name| {
+        // Direct call of the ambient global: a Result.
+        try expectResultCall(try classifyCall(allocator, try std.fmt.allocPrint(
+            allocator,
+            handler_head ++ "  const r = {0s}(req);\n" ++ handler_tail,
+            .{name},
+        )), null, name);
+        // A module-level function of the same name is a declared global: not the ambient one.
+        try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, try std.fmt.allocPrint(
+            allocator,
+            "function {0s}(a: Request): Request {{ return a; }}\n" ++ handler_head ++ "  const r = {0s}(req);\n" ++ handler_tail,
+            .{name},
+        )));
+        // A parameter of the same name shadows the global.
+        try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, try std.fmt.allocPrint(
+            allocator,
+            "function g({0s}: number): number {{\n  return {0s}();\n}}\n" ++ handler_head ++ handler_tail,
+            .{name},
+        )));
+        // A local `const` of the same name shadows the global.
+        try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, try std.fmt.allocPrint(
+            allocator,
+            handler_head ++ "  const {0s} = 1;\n  const r = {0s}(req);\n" ++ handler_tail,
+            .{name},
+        )));
+        // A call through a local `const` alias names a local (the verifier refuses the alias, ZTS303).
+        try testing.expectEqual(@as(?ResultCall, null), try classifyCall(allocator, try std.fmt.allocPrint(
+            allocator,
+            handler_head ++ "  const f = {0s};\n  const r = f(req);\n" ++ handler_tail,
+            .{name},
+        )));
+    }
 }

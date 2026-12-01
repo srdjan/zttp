@@ -145,9 +145,6 @@ pub const BoolChecker = struct {
     /// Virtual module import binding tracking: local slot -> return type.
     /// Populated by scanImports before the main walk.
     module_fn_types: std.AutoHashMapUnmanaged(u16, ExprType),
-    /// Local slots bound to Result-producing module functions (jwtVerify, etc.).
-    /// Used in walkStmt to detect `const r = jwtVerify(...)` and track result_bindings.
-    module_result_fn_slots: std.AutoHashMapUnmanaged(u16, void),
     /// Shared import index, injected by the orchestrator when one exists.
     /// Borrowed; must outlive the checker. Null means build a private one.
     facts: ?*const module_facts_mod.ModuleFacts = null,
@@ -204,7 +201,6 @@ pub const BoolChecker = struct {
             .fn_return_types = .empty,
             .narrowed_types = .empty,
             .module_fn_types = .empty,
-            .module_result_fn_slots = .empty,
             .result_bindings = .empty,
             .node_types = .empty,
             .allocation_failed = false,
@@ -224,7 +220,6 @@ pub const BoolChecker = struct {
         self.narrowed_types.deinit(self.allocator);
         if (self.owned_facts) |*owned| owned.deinit();
         self.module_fn_types.deinit(self.allocator);
-        self.module_result_fn_slots.deinit(self.allocator);
         self.result_bindings.deinit(self.allocator);
         self.node_types.deinit(self.allocator);
     }
@@ -932,16 +927,10 @@ pub const BoolChecker = struct {
         return .unknown;
     }
 
-    /// Check if a call node invokes a Result-producing function.
-    fn isResultCall(self: *const BoolChecker, node: NodeIndex) bool {
-        const call_tag = self.ir_view.getTag(node) orelse return false;
-        if (call_tag != .call) return false;
-        const call = self.ir_view.getCall(node) orelse return false;
-        const callee_tag = self.ir_view.getTag(call.callee) orelse return false;
-        if (callee_tag != .identifier) return false;
-        const binding = self.ir_view.getBinding(call.callee) orelse return false;
-        if (binding.kind != .global and binding.kind != .undeclared_global) return false;
-        return self.module_result_fn_slots.contains(binding.slot);
+    /// Check if a call node invokes a Result-producing function. The rule
+    /// lives in `module_facts.resultCall`.
+    fn isResultCall(self: *BoolChecker, node: NodeIndex) bool {
+        return module_facts_mod.resultCall(self.resolveFacts(), self.ir_view, self.atoms, node) != null;
     }
 
     // -----------------------------------------------------------------------
@@ -1757,7 +1746,6 @@ pub const BoolChecker = struct {
         module: []const u8,
         name: []const u8,
         ret: ExprType,
-        is_result: bool = false,
     };
 
     /// Look up a function's return type from the module binding registry.
@@ -1767,7 +1755,6 @@ pub const BoolChecker = struct {
             .module = entry.binding.specifier,
             .name = entry.func.name,
             .ret = returnKindToExprType(entry.func.returns),
-            .is_result = entry.func.returns == .result,
         };
     }
 
@@ -1827,9 +1814,6 @@ pub const BoolChecker = struct {
             if (rec.resolution != .builtin) continue;
             const entry = findModuleReturnEntry(rec.module_specifier, rec.imported_name) orelse continue;
             self.module_fn_types.put(self.allocator, rec.slot, entry.ret) catch self.markAllocationFailure();
-            if (entry.is_result) {
-                self.module_result_fn_slots.put(self.allocator, rec.slot, {}) catch self.markAllocationFailure();
-            }
         }
     }
 
@@ -2880,8 +2864,6 @@ test "the import scan maps builtin slots to return types in both atom modes" {
             std.debug.print("\natoms={}: expected 2 typed slots, found {d}\n", .{ use_atoms, checker.module_fn_types.count() });
             return err;
         };
-        // jwtVerify returns a Result; env returns an optional string.
-        try std.testing.expectEqual(@as(u32, 1), checker.module_result_fn_slots.count());
     }
 }
 

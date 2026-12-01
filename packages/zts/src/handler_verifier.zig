@@ -430,18 +430,6 @@ const OptionalBindingState = struct {
     }
 };
 
-/// The names of the ambient globals that return a Result. `abi_types.zig`
-/// registers each of them; `proof_ir.zig` reads this list for the lowering.
-pub const result_globals = [_][]const u8{ "requestJson", "requestText" };
-
-/// What a Result call names: the export that produces it, or null for an
-/// ambient global. Strings are borrowed from the module binding registry.
-const ResultCallee = struct {
-    func: ?*const mb.FunctionBinding,
-    module_name: ?[]const u8,
-    func_name: []const u8,
-};
-
 /// How one identifier relates to the Result bindings of the program.
 const ResultReference = union(enum) {
     /// Not a Result binding.
@@ -1421,31 +1409,10 @@ pub const HandlerVerifier = struct {
         return .{ .func = found.func, .module_name = found.binding.specifier };
     }
 
-    /// The name of the ambient Result global that an identifier names. A local,
-    /// argument, or upvalue that shadows the name is not the global.
-    fn resultGlobalName(self: *const HandlerVerifier, identifier: NodeIndex) ?[]const u8 {
-        if (self.ir_view.getTag(identifier) != .identifier) return null;
-        const binding = self.ir_view.getBinding(identifier) orelse return null;
-        if (binding.kind != .undeclared_global) return null;
-        const name = self.resolveAtomName(binding.name_atom) orelse return null;
-        for (result_globals) |global| {
-            if (std.mem.eql(u8, name, global)) return global;
-        }
-        return null;
-    }
-
     /// What a direct call that returns a Result names, or null for any other
-    /// expression.
-    fn resultCallee(self: *HandlerVerifier, node: NodeIndex) ?ResultCallee {
-        const tag = self.ir_view.getTag(node) orelse return null;
-        if (tag != .call) return null;
-        const call = self.ir_view.getCall(node) orelse return null;
-        if (self.resultGlobalName(call.callee)) |name| {
-            return .{ .func = null, .module_name = null, .func_name = name };
-        }
-        const exported = self.builtinExportOf(call.callee) orelse return null;
-        if (exported.func.returns != .result) return null;
-        return .{ .func = exported.func, .module_name = exported.module_name, .func_name = exported.func.name };
+    /// expression. The rule lives in `module_facts.resultCall`.
+    fn resultCallee(self: *HandlerVerifier, node: NodeIndex) ?module_facts_mod.ResultCall {
+        return module_facts_mod.resultCall(self.resolveFacts(), self.ir_view, self.atoms, node);
     }
 
     /// Which Result binding an identifier names. An upvalue names its binding
@@ -1755,7 +1722,7 @@ pub const HandlerVerifier = struct {
                 .none => {
                     // A Result export named outside the callee position is an
                     // alias, and a call through the alias is not classified.
-                    if (self.resultGlobalName(node) != null) self.refuseResult(node, null, .function_alias);
+                    if (module_facts_mod.resultGlobal(self.ir_view, self.atoms, node) != null) self.refuseResult(node, null, .function_alias);
                     if (self.builtinExportOf(node)) |exported| {
                         if (exported.func.returns == .result) self.refuseResult(node, null, .function_alias);
                     }
@@ -1836,15 +1803,11 @@ pub const HandlerVerifier = struct {
     fn walkResultCall(self: *HandlerVerifier, node: NodeIndex, position: ResultPosition, depth: u16) void {
         const call = self.ir_view.getCall(node) orelse return;
         const exported = self.builtinExportOf(call.callee);
-        if (self.resultGlobalName(call.callee) != null) {
-            if (position != .discard and position != .result_arg) self.refuseResult(node, null, .unbound_call);
-        } else if (exported) |found| {
+        if (self.resultCallee(node) != null) {
             // A Result nobody binds can only be discarded or passed to a
             // consumer that tests it. Anywhere else it flows on unchecked.
-            if (found.func.returns == .result and position != .discard and position != .result_arg) {
-                self.refuseResult(node, null, .unbound_call);
-            }
-        } else {
+            if (position != .discard and position != .result_arg) self.refuseResult(node, null, .unbound_call);
+        } else if (exported == null) {
             self.walkResultExpr(call.callee, .callee, depth + 1);
         }
         self.walkResultArguments(call, if (exported) |found| found.func else null, depth);

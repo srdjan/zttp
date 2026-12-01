@@ -178,10 +178,6 @@ const Tree = struct {
 
 const mb = @import("zts-engine").module_binding;
 
-/// The ambient globals that return a Result. `abi_types.zig` registers each of
-/// them with `result_record`; a test below fails when the list differs.
-const result_globals = @import("handler_verifier.zig").result_globals;
-
 const ResultBinding = struct {
     scope_id: ir.ScopeId,
     slot: u16,
@@ -396,39 +392,23 @@ const Lowerer = struct {
         return found.func;
     }
 
+    /// The atom table that names the imports of this parse, when a resolver
+    /// supplied one.
+    fn atomTable(self: *const Lowerer) ?*engine_context.AtomTable {
+        const supplied = self.resolver orelse return null;
+        return supplied.atoms;
+    }
+
     /// Whether an identifier names one of the ambient globals that return a
-    /// Result. A local, argument, or upvalue that shadows the name is not the
-    /// global, so only an undeclared global qualifies.
-    fn isResultGlobal(self: *Lowerer, identifier: NodeIndex) bool {
-        if (self.view.getTag(identifier) != .identifier) return false;
-        const binding = self.view.getBinding(identifier) orelse return false;
-        if (binding.kind != .undeclared_global) return false;
-        const name = self.atomName(binding.name_atom) orelse return false;
-        for (result_globals) |global| {
-            if (std.mem.eql(u8, name, global)) return true;
-        }
-        return false;
+    /// Result. The rule lives in `module_facts.resultGlobal`.
+    fn isResultGlobal(self: *const Lowerer, identifier: NodeIndex) bool {
+        return module_facts_mod.resultGlobal(self.view, self.atomTable(), identifier) != null;
     }
 
-    fn atomName(self: *Lowerer, atom_index: u16) ?[]const u8 {
-        const atom: engine_object.Atom = @fromBackingInt(@intCast(atom_index));
-        if (self.resolver) |supplied| {
-            if (supplied.atoms) |table| {
-                if (atom.toPredefinedName()) |name| return name;
-                return table.getName(atom);
-            }
-        }
-        if (self.view.getString(atom_index)) |name| return name;
-        return atom.toPredefinedName();
-    }
-
-    fn isResultCall(self: *Lowerer, node: NodeIndex) bool {
-        const tag = self.view.getTag(node) orelse return false;
-        if (tag != .call) return false;
-        const call = self.view.getCall(node) orelse return false;
-        if (self.isResultGlobal(call.callee)) return true;
-        const func = self.builtinExport(call.callee) orelse return false;
-        return func.returns == .result;
+    /// Whether a node is a call that returns a Result. The rule lives in
+    /// `module_facts.resultCall`.
+    fn isResultCall(self: *const Lowerer, node: NodeIndex) bool {
+        return module_facts_mod.resultCall(self.facts, self.view, self.atomTable(), node) != null;
     }
 
     /// Which Result binding an identifier names. A reference inside a nested
@@ -713,17 +693,13 @@ const Lowerer = struct {
     ) Error!void {
         const call = self.view.getCall(node) orelse return;
         const exported = self.builtinExport(call.callee);
-        if (self.isResultGlobal(call.callee)) {
+        if (self.isResultCall(node)) {
+            // A Result nobody binds can only be discarded or passed to a
+            // consumer that tests it. Anywhere else it flows on unchecked.
             if (position != .discard and position != .result_arg) {
                 try out.append(self.allocator, event(.result_escape, 0));
             }
-        } else if (exported) |func| {
-            // A Result nobody binds can only be discarded or passed to a
-            // consumer that tests it. Anywhere else it flows on unchecked.
-            if (func.returns == .result and position != .discard and position != .result_arg) {
-                try out.append(self.allocator, event(.result_escape, 0));
-            }
-        } else {
+        } else if (exported == null) {
             try self.emitExpr(out, call.callee, .other, depth + 1);
         }
         try self.emitArguments(out, call, exported, depth);
@@ -2692,7 +2668,7 @@ test "the ambient Result globals match the ones abi_types registers" {
         try testing.expect(std.mem.find(u8, line, "\"requestJson\"") != null or
             std.mem.find(u8, line, "\"requestText\"") != null);
     }
-    try testing.expectEqual(result_globals.len, registered);
+    try testing.expectEqual(module_facts_mod.result_globals.len, registered);
 }
 
 // ---------------------------------------------------------------------------

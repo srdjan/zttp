@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-S5` next, waits for owner approval)
+Current wave: Foundation reset (`FR-F4` next, waits for owner approval)
 
 ## Status
 
@@ -22,8 +22,9 @@ Current wave: Foundation reset (`FR-S5` next, waits for owner approval)
 - `FR-D1b` is done at `a4c94965`. The owner added it on 2026-11-30 (Decision 1 (a)).
 - `FR-D2` is done at `eb5883ff`.
 - `FR-C1` is done at `83d763d4`.
-- `FR-S1` is done. Its commit hash is recorded when the next unit starts.
-- `FR-S5` is next by plan order. It starts when the owner approves.
+- `FR-S1` is done at `455c738a`.
+- `FR-S5` is done. Its commit hash is recorded when the next unit starts.
+- `FR-F4` (F4a to F4d) is next by plan order. It starts when the owner approves.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -66,7 +67,7 @@ Current wave: Foundation reset (`FR-S5` next, waits for owner approval)
 | 0 | FR-D2 | Done: D2 argument collector leak | 25 calls | no | none | `packages/tools/src/zts_cli.zig`, `packages/tools/src/precompile_args.zig` |
 | 0 | FR-C1 | Done: C1 unreferenced declarations | 20 calls | no | none | `packages/runtime/src/self_extract.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/parser/parse.zig`, `scripts/manual-scripts.allow` |
 | 3 | FR-S1 | Done: S1 remove the AOT fast path | 80 calls | no | FR-T1a | `packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/zts/src/contract_types.zig`, `packages/runtime/src/self_extract.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
-| 2 | FR-S5 | S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
+| 2 | FR-S5 | Done: S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
 | 0 | FR-F4 | F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
 | 0 | FR-F2 | F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | F3 one evidence record | design | yes | FR-F2 | `tooling/evidence_publish.zig`, `tooling/evidence_marker.zig`, `tooling/coverage_union.zig`, `tooling/release_provenance.zig`, `tooling/release_check.zig`, `docs/coverage.json`, `docs/convergence.json` |
