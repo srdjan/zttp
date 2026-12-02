@@ -8,8 +8,9 @@
 // `test-expert-app` carry.
 .{
     .steps = .{ "test-cli", "test-zruntime", "test-expert-app" },
-    // The unmutated build passed 2,319 tests and skipped 4 (2026-11-30).
-    .minimum_tests = 2300,
+    // The unmutated build passed 2,258 tests and skipped 4 (2026-12-02). It passed 2,319 on
+    // 2026-11-30; units F2, F3b, F4a to F4d, and F1d1 to F1d4 deleted tests from these steps.
+    .minimum_tests = 2250,
     .rows = .{
         .{
             .id = "build-command-single-error-accepted",

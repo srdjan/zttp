@@ -343,11 +343,14 @@ Owner decisions on 2026-12-02, option (a) for each:
 - T4-0-1: the code is ZTS067, the rule "a reserved word as a value name" extended to type names.
 - T4-0-2: the rule covers `type` declaration names and generic parameter names.
 
-Open item OT1, not decided: a generic parameter named like an ambient type also replaces it.
+Item OT1: a generic parameter named like an ambient type also replaces it.
 In `function f<string>(x: string): string`, the call `f<number>(1)` returns a number. A `type`
 declaration of that name gets ZTS019. The decisions above do not cover generic parameters with
 ambient names. In a generic `type` alias, a parameter named `true` does not replace the
 literal: `type Box<true> = { v: true }` keeps the literal `true`.
+The owner chose option (a) of Decision OT1 on 2026-12-02: unit T4-0b refuses such a parameter
+with ZTS019, as for a declaration. T4-0b runs after T4-1, because both edit
+`typed_frontend_tests.zig` and `analyzer_mutants.zon`.
 
 Procedure for each sub-unit T4-1 to T4-6:
 1. For each STORE test, write the replacement that the record names. Each literal value cites
@@ -416,6 +419,20 @@ Finding OT2, not caused by T4-0. The floor of `runtime_mutants.zon` fails: 2,258
 and 4 skip of 2,262, and the floor requires 2,300. On 2026-11-30 the floor passed 2,319. Units
 F2, F3b, F4a to F4d, and F1d1 to F1d4 deleted tests from `test-cli`, `test-zruntime`, and
 `test-expert-app`. `verify.sh` does not run this gate, so no lead gate saw the drop.
+The owner chose option (a) of Decision OT2 on 2026-12-02: `minimum_tests` becomes 2,250, with a
+dated comment. The lead verifies it in the lead gate run of T4-1 and commits it separately.
+
+### T4-0b. Ambient names as type parameters (Sonnet, 30 calls)
+
+Rule: a generic parameter name that is an ambient type name gets ZTS019 at the name, with the
+message of the declaration refusal ("type name `string` is ambient and cannot be declared
+again"). The ambient list is `known_types.ambient`. The check goes in the generic-parameter
+loop that T4-0 added to `type_names.undeclared`, before the keyword check, so `null` and
+`undefined` as parameter names get ZTS019 like `type null`. The census of T4-0 changes for
+those two words. Steps: write the literal tests first (a function, an arrow, and a generic
+`type` alias) and see them fail. Then add the refusal. Amend the ZTS019 row of
+`docs/ts-restrictions.md` with a probe, add one `parse/bad` corpus case, add a T2 row, and add
+a breaking `CHANGELOG.md` entry. Gates as for T4-0.
 
 ### T3. Analyzer tests through the production analysis (Opus measure, then Sonnet per file)
 
