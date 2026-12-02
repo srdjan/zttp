@@ -103,7 +103,7 @@ pub const Module = struct {
 /// when the module is parsed for compilation.
 fn admitModule(allocator: std.mem.Allocator, source: []const u8, path: []const u8) !void {
     switch (source_frontend.classifyPath(path)) {
-        .unsupported, .virtual_javascript => return error.UnsupportedSourceExtension,
+        .unsupported, .virtual_typescript => return error.UnsupportedSourceExtension,
         .typescript => {},
     }
     var parser = try zts_parser.JsParser.initAdmission(allocator, allocator, source, .compile);
@@ -283,7 +283,7 @@ pub const ModuleGraph = struct {
         entry_source: []const u8,
         read_file: ReadFileFn,
     ) !void {
-        if (source_frontend.classifyPath(entry_path) != .virtual_javascript) return error.UnsupportedSourceExtension;
+        if (source_frontend.classifyPath(entry_path) != .virtual_typescript) return error.UnsupportedSourceExtension;
         return self.buildEntry(entry_path, entry_source, .{ .plain = read_file }, true);
     }
 

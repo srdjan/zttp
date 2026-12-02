@@ -849,7 +849,7 @@ fn runCheckOnParsedSource(
         atoms: *zts.AtomTable,
         root: ir.NodeIndex,
     } = switch (source_kind) {
-        .unsupported, .virtual_javascript => {
+        .unsupported, .virtual_typescript => {
             if (!builtin.is_test) {
                 debugPrint("{s}: ZTS052 source files must use the .ts extension. Rename the handler to .ts.\n", .{handler_path});
             }

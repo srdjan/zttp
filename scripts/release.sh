@@ -174,7 +174,7 @@ smoke_test() {
     port=$((20000 + RANDOM % 20000))
   done
 
-  "$bin" serve -e 'function handler(req) { return Response.json({ ok: true }); }' -p "$port" \
+  "$bin" serve -e 'function handler(req: Request): Response { return Response.json({ ok: true }); }' -p "$port" \
     >"$scratch/serve.log" 2>&1 </dev/null &
   SERVE_PID=$!
   body=""

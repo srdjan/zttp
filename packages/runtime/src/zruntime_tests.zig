@@ -4200,7 +4200,7 @@ test "loadCodeNoHandler supports imported benchmark-style scripts" {
     defer tmp_dir.cleanup();
 
     const dep_source =
-        \\export function addOne(value) {
+        \\export function addOne(value: number): number {
         \\  return value + 1;
         \\}
     ;
@@ -4408,18 +4408,25 @@ test "sseEvents returns events and a tagged framing failure through the JS API" 
     try std.testing.expectEqual(@as(i64, 0), output.get("errorOffset").?.integer);
 }
 
-test "prepared evaluation omits authored types while virtual source refuses any and file profile checks types" {
-    const source = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }";
+test "virtual source and prepared evaluation refuse an any annotation and a type error as a file does" {
+    const source = "function handler(req: Request): Response { const value: string = \"ok\"; return Response.text(value); }";
+    const refused_type = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }";
     const refused_source = "function handler(req) { const later: any = 1; return Response.text(\"never\"); }";
     const refused_virtual = try HandlerInstance.init(std.testing.allocator, .{});
     defer refused_virtual.deinit();
     try std.testing.expectError(error.UnsupportedAnyType, refused_virtual.loadCode(refused_source, "<eval>"));
     const virtual = try HandlerInstance.init(std.testing.allocator, .{});
     defer virtual.deinit();
+    const refused_eval = try HandlerInstance.init(std.testing.allocator, .{});
+    defer refused_eval.deinit();
+    try std.testing.expectError(error.SoundModeViolation, refused_eval.loadCode(refused_type, "<eval>"));
+    const refused_file = try HandlerInstance.init(std.testing.allocator, .{});
+    defer refused_file.deinit();
+    try std.testing.expectError(error.SoundModeViolation, refused_file.loadCode(refused_type, "handler.ts"));
+    const refused_prepared = try HandlerInstance.init(std.testing.allocator, .{});
+    defer refused_prepared.deinit();
+    try std.testing.expectError(error.SoundModeViolation, refused_prepared.loadPreparedEval(.{ .code = refused_type }, "<eval>"));
     try virtual.loadCode(source, "<eval>");
-    const file = try HandlerInstance.init(std.testing.allocator, .{});
-    defer file.deinit();
-    try std.testing.expectError(error.SoundModeViolation, file.loadCode(source, "handler.ts"));
     const prepared = try HandlerInstance.init(std.testing.allocator, .{});
     defer prepared.deinit();
     try prepared.loadPreparedEval(.{ .code = source }, "<eval>");
@@ -4439,7 +4446,7 @@ test "prepared evaluation omits authored types while virtual source refuses any 
     try std.testing.expectError(error.UnsupportedSourceExtension, prepared.loadPreparedEval(.{ .code = source }, "handler.ts"));
 }
 
-test "prepared evaluation keeps typed entry source through imported compilation" {
+test "prepared evaluation checks the entry source against its imports" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -4448,9 +4455,14 @@ test "prepared evaluation keeps typed entry source through imported compilation"
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = "export function message(value: number): string { return \"ok\"; }" });
     const source = try allocator.print("import {{ message }} from \"./.zig-cache/tmp/{s}/dep.ts\"; function handler(req: Request): Response {{ return Response.text(message(\"wrong\")); }}", .{tmp.sub_path});
     defer allocator.free(source);
+    const valid_source = try allocator.print("import {{ message }} from \"./.zig-cache/tmp/{s}/dep.ts\"; function handler(req: Request): Response {{ return Response.text(message(1)); }}", .{tmp.sub_path});
+    defer allocator.free(valid_source);
+    const refused = try HandlerInstance.init(allocator, .{});
+    defer refused.deinit();
+    try std.testing.expectError(error.TypeCheckFailed, refused.loadPreparedEval(.{ .code = source }, "<eval>"));
     const runtime = try HandlerInstance.init(allocator, .{});
     defer runtime.deinit();
-    try runtime.loadPreparedEval(.{ .code = source }, "<eval>");
+    try runtime.loadPreparedEval(.{ .code = valid_source }, "<eval>");
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
         .url = try allocator.dupe(u8, "/"),

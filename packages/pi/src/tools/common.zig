@@ -9,7 +9,7 @@ pub const default_output_limit: usize = 256 * 1024;
 /// Preserve the tool preparation boundary before runtime parsing and shared atoms.
 pub fn admitToolSource(allocator: std.mem.Allocator, source: []const u8, path: []const u8) !void {
     switch (zts.classifySourcePath(path)) {
-        .unsupported, .virtual_javascript => return error.UnsupportedSourceExtension,
+        .unsupported, .virtual_typescript => return error.UnsupportedSourceExtension,
         .typescript => {},
     }
     if (try zts.checkSourceAdmission(allocator, source)) |failure| {

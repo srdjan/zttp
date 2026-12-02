@@ -180,7 +180,7 @@ pub const HandlerPool = struct {
         max_size: usize,
         acquire_timeout_ms: u32,
     ) !Self {
-        if (zq.classifySourcePath(filename) != .virtual_javascript) return error.UnsupportedSourceExtension;
+        if (zq.classifySourcePath(filename) != .virtual_typescript) return error.UnsupportedSourceExtension;
         return initWithSource(allocator, config, source.code, filename, max_size, acquire_timeout_ms, null, null, true);
     }
 
@@ -3369,7 +3369,9 @@ test "prepared evaluation caches bytecode and reload refuses an any annotation i
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const source = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }";
+    const refused_type = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }";
+    try std.testing.expectError(error.SoundModeViolation, HandlerPool.initPreparedEval(allocator, .{}, .{ .code = refused_type }, "<inline>", 2, 0));
+    const source = "function handler(req: Request): Response { const value: string = \"ok\"; return Response.text(value); }";
     var pool = try HandlerPool.initPreparedEval(allocator, .{}, .{ .code = source }, "<inline>", 2, 0);
     defer pool.deinit();
     var request = HttpRequestOwned{

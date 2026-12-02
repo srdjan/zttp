@@ -408,7 +408,7 @@ fn renderParseRefusal(allocator: std.mem.Allocator, source: []const u8, filename
     var aw: std.Io.Writer.Allocating = .init(allocator);
     errdefer aw.deinit();
     var frontend: zts.DirectCheckSource = undefined;
-    if (zts.classifySourcePath(filename) == .virtual_javascript) {
+    if (zts.classifySourcePath(filename) == .virtual_typescript) {
         try frontend.initPreparedEvalInPlace(allocator, allocator, source, filename);
     } else {
         try frontend.initCompileInPlace(allocator, allocator, source, filename);
@@ -935,7 +935,7 @@ const runtime_help_text =
 fn printServeHelp() !void {
     const help =
         \\zttp serve [options] <handler.ts>
-        \\zttp serve -e "function handler(req) { return Response.json({ok:true}); }"
+        \\zttp serve -e "function handler(req: Request): Response { return Response.json({ok:true}); }"
         \\
         \\Options:
         \\  -p, --port <PORT>     Port to listen on

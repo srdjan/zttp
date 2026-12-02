@@ -955,7 +955,7 @@ test "replayOne preserves an ordinary replay" {
     try std.testing.expectEqual(@as(u32, 0), result.io_total);
 }
 
-test "replay retains the prepared source case" {
+test "replay runs a typed prepared source and refuses a type error in it" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -966,7 +966,11 @@ test "replay retains the prepared source case" {
     const trace_path = try replayExitTestPath(allocator, &tmp);
     defer allocator.free(trace_path);
     try run(allocator, .{
-        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
+        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: string = \"ok\"; return Response.text(value); }" } },
         .runtime_config = .{ .replay_file_path = trace_path, .enforce_arena_escape = false },
     });
+    try std.testing.expectError(error.ReplayVerificationFailed, run(allocator, .{
+        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
+        .runtime_config = .{ .replay_file_path = trace_path, .enforce_arena_escape = false },
+    }));
 }

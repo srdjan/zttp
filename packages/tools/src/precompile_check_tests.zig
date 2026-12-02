@@ -6135,7 +6135,7 @@ test "CHECK routes a TypeScript path and refuses a virtual path with ZTS052" {
         .{ .json_mode = true },
     );
     defer virtual.deinit(std.testing.allocator);
-    try std.testing.expect(!virtual.is_typescript);
+    try std.testing.expect(virtual.is_typescript);
     try std.testing.expectEqual(@as(u32, 1), virtual.parse_errors);
     try std.testing.expectEqual(@as(u32, 1), virtual.totalErrors());
     try std.testing.expectEqual(@as(usize, 1), virtual.json_diagnostics.items.len);

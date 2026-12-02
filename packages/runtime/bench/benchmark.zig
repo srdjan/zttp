@@ -341,13 +341,16 @@ const benchmarks = [_]Benchmark{
         \\    for (const i of range(iterations)) {
         \\        const encoded = stringifyJson(obj);
         \\        if (!encoded.ok) { return -1; }
-        \\        const parsed = parseJson(encoded.value);
+        \\        const text = encoded.value;
+        \\        if (typeof text !== "string") { return -1; }
+        \\        const parsed = parseJson(text);
         \\        if (!parsed.ok) { return -1; }
         \\        const document = parsed.value;
-        \\        if (isDict(document) === false) { return -1; }
+        \\        if (!isDict(document)) { return -1; }
         \\        const users = dictGet(document, "users");
-        \\        if (Array.isArray(users) === false) { return -1; }
-        \\        count = (count + users.length) % 1000000;
+        \\        if (!Array.isArray(users)) { return -1; }
+        \\        const size: number = users.length;
+        \\        count = (count + size) % 1000000;
         \\    }
         \\    return count;
         \\}
@@ -364,7 +367,8 @@ const benchmarks = [_]Benchmark{
         \\    for (const i of range(iterations)) {
         \\        const encoded = stringifyJson({ a: i % 100, b: 'str' });
         \\        if (!encoded.ok) { return -1; }
-        \\        count = (count + encoded.value.length) % 1000000;
+        \\        const size: number = encoded.value.length;
+        \\        count = (count + size) % 1000000;
         \\    }
         \\    return count;
         \\}
@@ -382,7 +386,8 @@ const benchmarks = [_]Benchmark{
         \\        const encoded = stringifyJson({ id: i % 100, name: 'User' });
         \\        if (!encoded.ok) { return -1; }
         \\        const response = { status: 200, body: encoded.value };
-        \\        responses = (responses + response.body.length) % 1000000;
+        \\        const size: number = response.body.length;
+        \\        responses = (responses + size) % 1000000;
         \\    }
         \\    return responses;
         \\}
@@ -400,15 +405,17 @@ const benchmarks = [_]Benchmark{
         \\    const baseHeaders = { 'content-type': 'application/json', 'cache-control': 'no-store' };
         \\    const payload = stringifyJson({ id: 1, name: 'User1', tags: ['alpha', 'beta', 'gamma'] });
         \\    if (!payload.ok) { return -1; }
+        \\    const payloadText = payload.value;
+        \\    if (typeof payloadText !== "string") { return -1; }
         \\    for (const i of range(iterations)) {
         \\        const reqPath = (i % 3 === 0) ? '/api/users' : '/api/users/42';
         \\        const query = (i % 2 === 0) ? '?limit=10&offset=5' : '?limit=25&offset=0';
         \\        const limit = (query.indexOf('limit=25') !== -1) ? 25 : 10;
         \\        const offset = (query.indexOf('offset=5') !== -1) ? 5 : 0;
-        \\        const parsed = parseJson(payload.value);
+        \\        const parsed = parseJson(payloadText);
         \\        if (!parsed.ok) { return -1; }
         \\        const body = parsed.value;
-        \\        if (isDict(body) === false) { return -1; }
+        \\        if (!isDict(body)) { return -1; }
         \\        const data = dictSet(dictSet(body, "limit", limit), "offset", offset);
         \\        const headers = {
         \\            'content-type': baseHeaders['content-type'],
@@ -422,7 +429,8 @@ const benchmarks = [_]Benchmark{
         \\            headers: headers,
         \\            body: encoded.value
         \\        };
-        \\        responses = (responses + response.body.length + response.status) % 1000000;
+        \\        const size: number = response.body.length;
+        \\        responses = (responses + size + response.status) % 1000000;
         \\    }
         \\    return responses;
         \\}

@@ -721,10 +721,18 @@ test "B1: panic isolation: HandlerPanicked quarantines the slot and leaves pool 
     try std.testing.expectEqualStrings("alive", resp.body);
 }
 
-test "Server.start retains prepared evaluation through its handler pool" {
+test "Server.start retains typed prepared evaluation through its handler pool and refuses a type error" {
     const allocator = std.testing.allocator;
-    var srv = try Server.init(allocator, .{
+    var refused = try Server.init(allocator, .{
         .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
+        .log_requests = false,
+        .pool_size = 1,
+        .port = 0,
+    });
+    defer refused.deinit();
+    try std.testing.expectError(error.SoundModeViolation, refused.start());
+    var srv = try Server.init(allocator, .{
+        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: string = \"ok\"; return Response.text(value); }" } },
         .log_requests = false,
         .pool_size = 1,
         .port = 0,
@@ -862,4 +870,90 @@ test "the well-known attestation document must be revalidated by a cache" {
         "HTTP/1.1 304 Not Modified\r\nETag: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
         buf[0..not_modified],
     );
+}
+
+// ===========================================================================
+// Load acceptance: the runtime refuses parse, type, boolean, and strict errors
+// ===========================================================================
+
+const AcceptanceRow = enum { inline_code, file_with_import };
+
+/// One load. A `.inline_code` row passes `source` as the handler. A `.file_with_import`
+/// row writes a handler that imports `./dep.ts` and passes `source` as that dependency.
+const AcceptanceCase = struct {
+    row: AcceptanceRow,
+    name: []const u8,
+    source: []const u8,
+};
+
+const acceptance_handler = "function handler(req: Request): Response { return Response.text(\"ok\"); }";
+const acceptance_import_handler = "import { helper } from \"./dep.ts\"; function handler(req: Request): Response { return Response.text(helper(1)); }";
+
+// Each control is the same source as the fault that follows it, with one edit.
+const acceptance_controls = [_]AcceptanceCase{
+    .{ .row = .inline_code, .name = "ZTS601 control", .source = acceptance_handler },
+    .{ .row = .inline_code, .name = "ZTS613 control", .source = "function handler(req: Request): Response { let x: number = 1; x = x + 1; return Response.text(\"ok\"); }" },
+    .{ .row = .inline_code, .name = "ZTS629 control", .source = acceptance_handler },
+    .{ .row = .file_with_import, .name = "ZTS601 control", .source = "export function helper(n: number): string { return \"ok\"; }" },
+    .{ .row = .file_with_import, .name = "ZTS613 control", .source = "export function helper(n: number): string { let x: number = n; x = x + 1; return \"ok\"; }" },
+    .{ .row = .file_with_import, .name = "ZTS629 control", .source = "export function helper(n: number): string { return \"ok\"; }" },
+};
+
+const acceptance_faults = [_]AcceptanceCase{
+    .{ .row = .inline_code, .name = "ZTS601", .source = "function handler(req): Response { return Response.text(\"ok\"); }" },
+    .{ .row = .inline_code, .name = "ZTS613", .source = "function handler(req: Request): Response { let x: number = 1; x += 1; return Response.text(\"ok\"); }" },
+    .{ .row = .inline_code, .name = "ZTS629", .source = "function handler(req: Request): Response { console.log(\"x\"); return Response.text(\"ok\"); }" },
+    .{ .row = .file_with_import, .name = "ZTS601", .source = "export function helper(n): string { return \"ok\"; }" },
+    .{ .row = .file_with_import, .name = "ZTS613", .source = "export function helper(n: number): string { let x: number = n; x += 1; return \"ok\"; }" },
+    .{ .row = .file_with_import, .name = "ZTS629", .source = "export function helper(n: number): string { console.log(\"x\"); return \"ok\"; }" },
+};
+
+fn startAcceptanceCase(allocator: std.mem.Allocator, case: AcceptanceCase) !void {
+    switch (case.row) {
+        .inline_code => {
+            var srv = try Server.init(allocator, .{
+                .handler = .{ .inline_code = case.source },
+                .log_requests = false,
+                .pool_size = 1,
+                .port = 0,
+            });
+            defer srv.deinit();
+            try srv.start();
+        },
+        .file_with_import => {
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = acceptance_import_handler });
+            try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = case.source });
+            const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+            defer allocator.free(handler_path);
+            var srv = try Server.init(allocator, .{
+                .handler = .{ .file_path = handler_path },
+                .log_requests = false,
+                .pool_size = 1,
+                .port = 0,
+            });
+            defer srv.deinit();
+            try srv.start();
+        },
+    }
+}
+
+test "the load refuses a strict error in the handler and in an import, and loads the control" {
+    const allocator = std.testing.allocator;
+    for (acceptance_controls) |case| {
+        startAcceptanceCase(allocator, case) catch |err| {
+            std.debug.print("control {s} in {s} failed with {s}\n", .{ case.name, @tagName(case.row), @errorName(err) });
+            return err;
+        };
+    }
+    for (acceptance_faults) |case| {
+        startAcceptanceCase(allocator, case) catch |err| {
+            if (err == error.SoundModeViolation) continue;
+            std.debug.print("fault {s} in {s} gave {s}\n", .{ case.name, @tagName(case.row), @errorName(err) });
+            return err;
+        };
+        std.debug.print("fault {s} in {s} loaded\n", .{ case.name, @tagName(case.row) });
+        return error.FaultLoaded;
+    }
 }

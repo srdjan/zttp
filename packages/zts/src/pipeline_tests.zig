@@ -217,7 +217,7 @@ test "pipeline.resolve does not emit a module after analysis allocation failure"
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
 
     var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
-    try testing.expectError(error.OutOfMemory, resolve(failing.allocator(), parsed, .{ .strict = false }));
+    try testing.expectError(error.OutOfMemory, resolve(failing.allocator(), parsed, .{ .type_env = null, .strict = false }));
 }
 
 test "TypeEnvStorage rejects a poisoned TypePool" {
@@ -1137,7 +1137,7 @@ test "CheckedModule does not complete a verifier pass after allocation failure" 
     defer parsed_state.js_parser.deinit();
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
-    var resolved = try resolve(allocator, parsed, .{ .strict = false });
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null, .strict = false });
     defer resolved.deinit();
     const handler_func = handler_function_mod.findHandlerFunction(view, parsed_state.root) orelse
         return error.HandlerNotFound;
@@ -1187,7 +1187,7 @@ test "CheckedModule runs verifier and flow independently or together" {
     defer parsed_state.js_parser.deinit();
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
-    var resolved = try resolve(allocator, parsed, .{ .strict = false });
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null, .strict = false });
     defer resolved.deinit();
     const handler_func = handler_function_mod.findHandlerFunction(view, parsed_state.root) orelse
         return error.HandlerNotFound;
@@ -1222,7 +1222,7 @@ test "CheckedModule rejects completed and failed pass retries" {
     defer parsed_state.js_parser.deinit();
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
-    var resolved = try resolve(allocator, parsed, .{ .strict = false });
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null, .strict = false });
     defer resolved.deinit();
     const handler_func = handler_function_mod.findHandlerFunction(view, parsed_state.root) orelse
         return error.HandlerNotFound;
@@ -1257,7 +1257,7 @@ test "missing handler leaves checked passes incomplete" {
     defer parsed_state.js_parser.deinit();
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
-    var resolved = try resolve(allocator, parsed, .{ .strict = false });
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null, .strict = false });
     defer resolved.deinit();
 
     try testing.expect(handler_function_mod.findHandlerFunction(view, parsed_state.root) == null);
@@ -1282,7 +1282,7 @@ test "flow projection requires completion and preserves leaking and safe results
     defer leaking_state.js_parser.deinit();
     const leaking_view = IrView.fromIRStore(&leaking_state.js_parser.nodes, &leaking_state.js_parser.constants);
     const leaking_parsed = ParsedModule.fromExisting(leaking_view, leaking_state.root, null);
-    var leaking_resolved = try resolve(allocator, leaking_parsed, .{ .strict = false });
+    var leaking_resolved = try resolve(allocator, leaking_parsed, .{ .type_env = null, .strict = false });
     defer leaking_resolved.deinit();
     const leaking_handler = handler_function_mod.findHandlerFunction(leaking_view, leaking_state.root) orelse
         return error.HandlerNotFound;
@@ -1298,7 +1298,7 @@ test "flow projection requires completion and preserves leaking and safe results
     defer safe_state.js_parser.deinit();
     const safe_view = IrView.fromIRStore(&safe_state.js_parser.nodes, &safe_state.js_parser.constants);
     const safe_parsed = ParsedModule.fromExisting(safe_view, safe_state.root, null);
-    var safe_resolved = try resolve(allocator, safe_parsed, .{ .strict = false });
+    var safe_resolved = try resolve(allocator, safe_parsed, .{ .type_env = null, .strict = false });
     defer safe_resolved.deinit();
     const safe_handler = handler_function_mod.findHandlerFunction(safe_view, safe_state.root) orelse
         return error.HandlerNotFound;
@@ -1315,7 +1315,7 @@ test "pipeline.resolve runs BoolChecker on clean source" {
 
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
-    var resolved = try resolve(allocator, parsed, .{});
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null });
     defer resolved.deinit();
 
     try testing.expectEqual(@as(u32, 0), resolved.bool_error_count);
@@ -1334,7 +1334,7 @@ test "pipeline.resolve flags pointless object truthy condition" {
     const ir_view = IrView.fromIRStore(&js_parser.nodes, &js_parser.constants);
 
     const parsed = ParsedModule.fromExisting(ir_view, root, null);
-    var resolved = try resolve(allocator, parsed, .{});
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null });
     defer resolved.deinit();
 
     // One object-literal condition gives one diagnostic, as the bool checker's
@@ -2090,7 +2090,7 @@ test "the three index consumers reuse an injected index" {
     // empty one and say nothing.
     try std.testing.expect(facts.imports.items.len >= 2);
 
-    var resolved = try resolve(allocator, parsed, .{ .module_facts = &facts });
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null, .module_facts = &facts });
     defer resolved.deinit();
 
     try std.testing.expectEqual(&facts, resolved.bool_checker.facts.?);
@@ -2121,7 +2121,7 @@ test "with no injected index each analyzer still builds its own" {
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
 
-    var resolved = try resolve(allocator, parsed, .{});
+    var resolved = try resolve(allocator, parsed, .{ .type_env = null });
     defer resolved.deinit();
 
     try std.testing.expect(resolved.bool_checker.facts == null);

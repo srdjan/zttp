@@ -225,7 +225,7 @@ pub fn buildModuleFacts(
 pub const ResolveOptions = struct {
     /// When non-null, runs the TypeChecker as part of resolution. The pointed-to
     /// TypeEnv must outlive the returned ResolvedModule.
-    type_env: ?*TypeEnv = null,
+    type_env: ?*TypeEnv,
     /// Canonical import index built from this parsed module. Kept separate
     /// from module_facts, whose injected contract projections may be partial.
     /// The caller keeps this storage stable for the resolved checker's lifetime.
@@ -784,6 +784,9 @@ pub const GraphFrontendValidation = struct {
     /// Runtime initialization needs boolean checks before any module executes.
     /// Build and CHECK perform these checks in their later analysis sessions.
     check_booleans: bool = false,
+    /// Runtime initialization refuses a module with a strict (ZTS6xx) error.
+    /// Build and CHECK run the strict checker in their own analysis pass.
+    check_strict: bool = false,
     exports: import_signatures_mod.ExportedSignatures,
     failure_sink: ?FailureSink = null,
 
@@ -878,6 +881,7 @@ pub const GraphFrontendValidation = struct {
         checker.scopes = &parser.scopes;
         checker.file_imports = &file_imports;
         defer checker.deinit();
+        checker.strict_checker_follows = self.check_strict;
         reportIntrinsicIssues(&checker, intrinsic_issues.items);
         const type_errors = if (intrinsic_issues.items.len == 0) try checker.check(root) else 0;
         try checker.ensureHealthy();
@@ -905,8 +909,18 @@ pub const GraphFrontendValidation = struct {
             );
             defer boolean_checker.deinit();
             boolean_checker.facts = &facts;
+            boolean_checker.refuse_untyped_operands = self.check_strict;
             boolean_checker.authoritative_type_checker = if (self.check_types) &checker else null;
             if (try boolean_checker.check(root) != 0) return error.SoundModeViolation;
+        }
+        if (self.check_strict) {
+            var strict_checker = StrictChecker.init(self.allocator, view, self.atoms, &env, &checker);
+            defer strict_checker.deinit();
+            strict_checker.facts = &facts;
+            // Only the entry module of the graph keeps ZTS061.
+            strict_checker.allow_raw_exported_boundary = graph.runtimePosition(graph_index) != graph.execution_order.len - 1;
+            if (try strict_checker.check(root) != 0) return error.SoundModeViolation;
+            try checker.ensureHealthy();
         }
         try self.recordSourceTypeExports(module.path, &parser.type_store, &env);
         try checker.recordExportedSignatures(root, module.path, &self.exports);
@@ -2074,7 +2088,7 @@ pub fn extractPreparedEvalContract(
     filename: []const u8,
     opts: ExtractContractOptions,
 ) !HandlerContract {
-    if (source_frontend_mod.classifyPath(filename) != .virtual_javascript) return error.UnsupportedSourceExtension;
+    if (source_frontend_mod.classifyPath(filename) != .virtual_typescript) return error.UnsupportedSourceExtension;
     var atoms = AtomTable.init(allocator);
     defer atoms.deinit();
     var parser = try parser_mod.JsParser.initAdmission(allocator, allocator, source, .compile);

@@ -826,7 +826,7 @@ test "an unchecked test that reaches a hole fails the run" {
     try std.testing.expectError(error.TestsFailed, run(allocator, spec));
 }
 
-test "handler tests retain the prepared source case" {
+test "handler tests run a typed prepared source and refuse a type error in it" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -838,7 +838,11 @@ test "handler tests retain the prepared source case" {
     const test_path = try allocator.print(".zig-cache/tmp/{s}/suite.jsonl", .{tmp.sub_path});
     defer allocator.free(test_path);
     try run(allocator, .{
-        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
+        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: string = \"ok\"; return Response.text(value); }" } },
         .runtime_config = .{ .test_file_path = test_path },
     });
+    try std.testing.expectError(error.TestsFailed, run(allocator, .{
+        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
+        .runtime_config = .{ .test_file_path = test_path },
+    }));
 }

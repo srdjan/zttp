@@ -44,8 +44,9 @@ Current wave: Foundation reset (`FR-F1` active)
 - The F1d design, revision 2, is committed at `20dd0124`. The owner chose option (a) of
   Decisions F1d-1 to F1d-4 on 2026-12-01. Units F1d1 to F1d4 run in that order, with one
   commit each.
-- `F1d1` is done. Its commit hash is recorded at the next commit.
-- `F1d2` is next.
+- `F1d1` is done at `802cb78f`.
+- `F1d2` is done. Its commit hash is recorded at the next commit.
+- `F1d3` is next.
 - `FR-F5` is the removal unit of Decision F1d-1 (a). The lead added it on 2026-12-01.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
@@ -130,7 +131,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | FR-F1 | F1b2 | Done: F1b2 the other zruntime fixtures and the benchmark sources | F1b1 | `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/bench/compile_benchmark.zig` |
 | FR-F1 | F1c | Done: F1c server_test fixtures and the utils.ts example | F1a, F1b2 | `packages/runtime/src/server_test.zig`, `packages/runtime/src/example_census_test.zig`, `examples/handler/utils.ts` |
 | FR-F1 | F1d1 | Done: F1d1 unchecked bytecode for the 31 class (b) tests | F1c | `packages/runtime/src/handler_instance.zig`, `packages/runtime/src/unchecked_bytecode.zig`, `packages/runtime/build.zig`, `packages/runtime/src/server_test.zig`, `packages/runtime/src/engine_adapter.zig`, `packages/runtime/src/runtime_pool.zig`, `packages/runtime/src/zruntime_tests.zig` |
-| FR-F1 | F1d2 | F1d2 the runtime rule | F1d1 | `packages/zts/src/source_frontend.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/internals/api-reference.md`, `scripts/release.sh`, `packages/runtime/bench/benchmark.zig` |
+| FR-F1 | F1d2 | Done: F1d2 the runtime rule | F1d1 | `packages/zts/src/source_frontend.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/internals/api-reference.md`, `scripts/release.sh`, `packages/runtime/bench/benchmark.zig`, `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1d3 | F1d3 the CLI rule | F1d2 | `packages/runtime/src/runtime_cli.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/live_reload.zig`, `packages/runtime/src/serve_policy_unavailable.zig`, `packages/tools/src/precompile_check_run.zig`, `scripts/smoke-v1.sh` |
 | FR-F1 | F1d4 | F1d4 the retired-module deletions and the docs | F1d3 | `packages/runtime/src/runtime_cli.zig`, `docs/cli.md`, `docs/decisions.md`, `CHANGELOG.md` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |

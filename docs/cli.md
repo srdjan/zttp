@@ -70,7 +70,7 @@ under [Analyzer Commands](#analyzer-commands).
 
 ```bash
 zttp serve src/handler.ts -p 3000
-zttp serve -e "function handler(req) { return Response.json({ ok: true }); }"
+zttp serve -e "function handler(req: Request): Response { return Response.json({ ok: true }); }"
 ```
 
 `zttp serve` stops on a parser refusal and on a sound-mode type error.

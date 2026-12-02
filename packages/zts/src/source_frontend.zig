@@ -11,11 +11,11 @@ const source_diagnostics = @import("zts-base").source_diagnostics;
 
 pub const SourceKind = enum {
     typescript,
-    virtual_javascript,
+    virtual_typescript,
     unsupported,
 
     pub fn isTyped(self: SourceKind) bool {
-        return self == .typescript;
+        return self == .typescript or self == .virtual_typescript;
     }
 
     pub fn isSupportedFile(self: SourceKind) bool {
@@ -25,7 +25,7 @@ pub const SourceKind = enum {
 
 pub fn classifyPath(path: []const u8) SourceKind {
     if (std.mem.endsWith(u8, path, ".ts")) return .typescript;
-    if (path.len >= 2 and path[0] == '<' and path[path.len - 1] == '>') return .virtual_javascript;
+    if (path.len >= 2 and path[0] == '<' and path[path.len - 1] == '>') return .virtual_typescript;
     return .unsupported;
 }
 
@@ -273,7 +273,7 @@ pub const DirectCheckSource = struct {
             type_allocator,
             source,
             path,
-            .virtual_javascript,
+            .virtual_typescript,
             .compile,
         );
     }
@@ -431,7 +431,7 @@ test "classifyPath supports TypeScript and refuses legacy source extensions" {
     try std.testing.expectEqual(SourceKind.unsupported, classifyPath("view.tsx"));
     try std.testing.expectEqual(SourceKind.unsupported, classifyPath("handler.js"));
     try std.testing.expectEqual(SourceKind.unsupported, classifyPath("view.jsx"));
-    try std.testing.expectEqual(SourceKind.virtual_javascript, classifyPath("<eval>"));
+    try std.testing.expectEqual(SourceKind.virtual_typescript, classifyPath("<eval>"));
     try std.testing.expectEqual(SourceKind.unsupported, classifyPath("handler.mts"));
 }
 
@@ -446,7 +446,7 @@ test "direct source refuses unsupported file extensions" {
     }
 }
 
-test "direct source owns authored TypeScript and classifies virtual JavaScript" {
+test "direct source owns authored TypeScript and classifies virtual TypeScript" {
     const allocator = std.testing.allocator;
     const source = "const name: string = \"Ada\";";
     var typed: DirectCheckSource = undefined;
@@ -455,7 +455,7 @@ test "direct source owns authored TypeScript and classifies virtual JavaScript" 
     try std.testing.expect(typed.acceptedCapabilities() != null);
     try std.testing.expectEqual(@as(usize, 1), typed.parser.type_store.annotations.items.len);
     try std.testing.expectEqualStrings(source, typed.sourceView().text);
-    try std.testing.expectEqual(SourceKind.virtual_javascript, classifyPath("<eval>"));
+    try std.testing.expectEqual(SourceKind.virtual_typescript, classifyPath("<eval>"));
 }
 
 test "direct source retains legacy migration spans without executable access" {

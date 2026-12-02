@@ -47,7 +47,7 @@ pub fn main() !void {
 
 `HandlerSource` is a union: `.inline_code`, `.file_path`, `.embedded_bytecode`
 (from `-Dhandler=`), and `.appended_payload` (from a self-extracting binary).
-The runtime loads `.inline_code` through admission, so a source that admission refuses fails at load. The runtime does not type-check an inline source.
+The runtime loads every source through admission, so a source that admission refuses fails at load. A source is a `.ts` file, inline code, or prepared evaluation. The load also runs the type, boolean, and strict (ZTS6xx) checks on every source and on every module of an import graph. It refuses parse, type, boolean, and strict errors. It does not refuse flow, verify, policy, required-property, or proof-profile errors. Run `zttp check` for those.
 
 ### Configuration Fields
 

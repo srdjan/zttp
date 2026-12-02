@@ -751,9 +751,10 @@ pub const HandlerInstance = struct {
             &self.ctx.atoms,
             self.strings,
         );
-        var frontend = zq.pipeline.GraphFrontendValidation.init(self.allocator, &self.ctx.atoms, !prepared_eval);
+        var frontend = zq.pipeline.GraphFrontendValidation.init(self.allocator, &self.ctx.atoms, true);
         defer frontend.deinit();
         frontend.check_booleans = true;
+        frontend.check_strict = true;
         module_compiler.frontend_validation = frontend.hook();
         var compile_result = module_compiler.compileAll(&graph) catch |err| {
             if (!builtin.is_test) std.log.err("Multi-module compilation failed: {}", .{err});
@@ -943,15 +944,14 @@ pub const HandlerInstance = struct {
         self.interpreter.resetProfilingCounters();
         const source_kind = zq.classifySourcePath(filename);
         if (source_kind == .unsupported) return error.UnsupportedSourceExtension;
-        if (prepared_eval and source_kind != .virtual_javascript) return error.UnsupportedSourceExtension;
-        // Every source passes admission. A `.ts` file also gets type checking and
-        // normalized diagnostic positions. A virtual source (inline code or prepared
-        // eval) leaves authored annotations unchecked and generates bytecode right
-        // after admission. Prepared eval implies a virtual source.
-        const typed_file = source_kind.isTyped();
+        if (prepared_eval and source_kind != .virtual_typescript) return error.UnsupportedSourceExtension;
+        // Every source passes admission, then type, boolean, and strict checking.
+        // The checks run on a `.ts` file, inline code, and prepared eval alike.
+        // Flow, verify, policy, and proof checks stay with `zttp check`.
+        // Prepared eval implies a virtual source.
         var diag_view = zq.SourceView.of(code);
         diag_view.name = filename;
-        diag_view.normalize_positions = typed_file;
+        diag_view.normalize_positions = true;
         var p = try zq.Parser.initTyped(self.allocator, self.allocator, code, self.strings, &self.ctx.atoms);
         defer p.deinit();
         switch (try p.parseTypedIr()) {
@@ -974,22 +974,18 @@ pub const HandlerInstance = struct {
         }
         {
             const ir_view = zq.IrView.fromIRStore(&p.js_parser.nodes, &p.js_parser.constants);
-            var parsed = if (typed_file)
-                zq.pipeline.ParsedModule.fromTypedExisting(ir_view, p.root_node, &self.ctx.atoms, &p.js_parser.type_store)
-            else
-                zq.pipeline.ParsedModule.fromExisting(ir_view, p.root_node, &self.ctx.atoms);
+            var parsed = zq.pipeline.ParsedModule.fromTypedExisting(ir_view, p.root_node, &self.ctx.atoms, &p.js_parser.type_store);
             parsed.scopes = &p.js_parser.scopes;
 
             var type_env_storage: zq.pipeline.TypeEnvStorage = .{};
             defer type_env_storage.deinit(self.allocator);
-            if (typed_file or p.js_parser.type_store.requires_intrinsic_validation) {
-                try type_env_storage.initWithSource(self.allocator, .{ .direct = .{
-                    .module_path = filename,
-                    .store = &p.js_parser.type_store,
-                    .ir_view = ir_view,
-                    .atoms = &self.ctx.atoms,
-                } });
-            }
+            try type_env_storage.initWithSource(self.allocator, .{ .direct = .{
+                .module_path = filename,
+                .store = &p.js_parser.type_store,
+                .ir_view = ir_view,
+                .atoms = &self.ctx.atoms,
+            } });
+
             if (p.js_parser.type_store.requires_intrinsic_validation) {
                 const env = type_env_storage.envPtr() orelse return error.TypeEnvironmentUnavailable;
                 try zq.pipeline.validateSourceIntrinsics(self.allocator, &p.js_parser, &self.ctx.atoms, env);
@@ -998,10 +994,7 @@ pub const HandlerInstance = struct {
             var resolved = try zq.pipeline.resolve(
                 self.allocator,
                 parsed,
-                // The runtime parse path only surfaces bool diagnostics; strict
-                // ZTS6xx is a build-time concern that precompile already ran.
-                // Skip it here to keep the runtime loop free of redundant work.
-                .{ .type_env = if (typed_file) type_env_storage.envPtr() else null, .strict = false },
+                .{ .type_env = type_env_storage.envPtr(), .strict = true },
             );
             defer resolved.deinit();
 
@@ -1036,6 +1029,21 @@ pub const HandlerInstance = struct {
                 }
             }
             if (resolved.typeErrorCount() > 0) {
+                return error.SoundModeViolation;
+            }
+
+            const strict_diags = resolved.strictDiagnostics();
+            if (strict_diags.len > 0) {
+                var strict_output: std.ArrayList(u8) = .empty;
+                defer strict_output.deinit(self.allocator);
+                var strict_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &strict_output);
+                resolved.formatStrictDiagnostics(diag_view, &strict_aw.writer) catch {};
+                strict_output = strict_aw.toArrayList();
+                if (strict_output.items.len > 0 and !builtin.is_test) {
+                    std.log.err("{s}", .{strict_output.items});
+                }
+            }
+            if (resolved.strict_error_count > 0) {
                 return error.SoundModeViolation;
             }
         }
