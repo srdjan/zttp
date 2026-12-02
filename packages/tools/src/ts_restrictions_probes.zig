@@ -1655,13 +1655,15 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(top("function helper(x: string): string {\n  return x;\n}\nfunction g(xs: string[]): string[] {\n  return xs.map(helper);\n}")),
     },
     .{
-        .key = "A reserved word as a value name, such as `const set = 1;`, `function from(): number`, a parameter named `of`, an arrow parameter named `get`, the pattern binding `when { from }`, and `import { dictEmpty as match }`",
+        .key = "A reserved word as a value name or a type name, such as `const set = 1;`, `function from(): number`, a parameter named `of`, an arrow parameter named `get`, the pattern binding `when { from }`, `import { dictEmpty as match }`, `type true = number;`, and the generic parameter in `function f<if>(x: number): number { return x; }`",
         .refused = &.{
             r("const set = 1;", body("  const set = 1;")),
             r("function from(): number", top("function from(): number {\n  return 1;\n}")),
             r("of", top("function g(of: number): number {\n  return of;\n}")),
             r("get", body("  const xs = [1, 2];\n  const ys = xs.map((get: number): number => get);\n  assert ys.length > 0;")),
             r("import { dictEmpty as match }", top("import { dictEmpty as match } from \"zttp:collections\";")),
+            r("type true = number;", top("type true = number;")),
+            r("function f<if>(x: number): number { return x; }", top("function f<if>(x: number): number { return x; }")),
             r("when { from }", top("type M = { kind: \"a\"; from: number } | { kind: \"b\" };\nfunction g(m: M): number {\n  return match (m) {\n    when { kind: \"a\", from }: 1\n    when { kind: \"b\" }: 0\n  };\n}")),
         },
         .clean = c(top("import { assert, match } from \"zttp:core\";\ntype M = { kind: \"a\"; from: number } | { kind: \"b\" };\nfunction g(m: M): number {\n  const x = { assert: 1, set: 2 };\n  assert(x.assert + x.set > 0);\n  return match(m).with({ kind: \"a\" }, (selected) => selected.from).with({ kind: \"b\" }, () => 0).exhaustive();\n}")),

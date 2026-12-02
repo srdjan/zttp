@@ -69,6 +69,8 @@ pub const RefusalKind = enum {
     ambient_redeclared,
     /// A declaration named like an `import type` binding (ZTS019).
     imported_redeclared,
+    /// A type declaration or a type parameter named like a lexer keyword (ZTS067).
+    reserved_word_declared,
     /// A type-position query that does not resolve to a brand (ZTS001).
     unsupported_type_query,
 };
@@ -93,6 +95,11 @@ fn containsName(names: []const []const u8, name: []const u8) bool {
         if (std.mem.eql(u8, candidate, name)) return true;
     }
     return false;
+}
+
+/// Whether `name` is a lexer keyword. A keyword cannot name a type or a type parameter.
+fn isKeyword(name: []const u8) bool {
+    return parser.keywords.has(name);
 }
 
 fn atomName(atoms: *atom_table.AtomTable, atom_value: u32) ?[]const u8 {
@@ -173,9 +180,17 @@ pub fn undeclared(
             .ambient_redeclared
         else if (containsName(type_bound.items, name))
             .imported_redeclared
+        else if (isKeyword(name))
+            .reserved_word_declared
         else
             continue;
         try refusals.append(allocator, .{ .name = name, .offset = declaration.name_span.start, .kind = kind });
+    }
+    for (store.generic_parameters.items) |parameter| {
+        const recognized = parameter.recognized orelse continue;
+        const name = recognized.name_span.text(store.source);
+        if (!isKeyword(name)) continue;
+        try refusals.append(allocator, .{ .name = name, .offset = recognized.name_span.start, .kind = .reserved_word_declared });
     }
     for (store.nodes.items, 0..) |node, node_index| {
         const span = switch (node.data) {

@@ -106,7 +106,7 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 | F3 one evidence record | Opus, then Sonnet | design |
 | F1a, F1b1, F1b2, F1c serve fixtures | Sonnet | ready |
 | F1d serve runs the check | Opus, then Sonnet | design (owner Decision F1-1 (b), 2026-12-01) |
-| T4 frontend verdicts | Sonnet | ready |
+| T4a measurement, T4-0, T4-1 to T4-6 frontend verdicts | Opus, then Sonnet | ready (owner Decisions T4-1 to T4-3, T4-0-1, and T4-0-2 (a), 2026-12-02) |
 | T3a fixture typing and count | Opus | ready |
 | T3 file units | Sonnet | design |
 | S2 one driver | Opus, then Sonnet | design |
@@ -118,7 +118,7 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 | V2 docs and decisions | Sonnet | ready |
 
 Order: A0; T2; T1a, T1b, T1c, D1, D1b, with D2 and C1 beside them; S1; S5; F4a to F4d; F2; F3;
-F1a, F1b1, F1b2, F1c, F1d; T4; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
+F1a, F1b1, F1b2, F1c, F1d; T4a, T4-0, T4-1 to T4-6; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
 
 ## Phase A: tests and defects
 
@@ -303,6 +303,119 @@ tests reach, so that no verdict loses its only test. New good corpus cases enter
 bytecode-identity inputs, and the corpus floor rises. Gates: `zig build test-zts`,
 `zig build test-diagnostic-corpus`, `zig build test-bytecode-identity`,
 `zig build test-analyzer-mutants`. Budget: 80 tool calls.
+
+#### T4 design (lead, 2026-12-02)
+
+Where this design and the T4 paragraph above disagree, this design applies. The measurement
+record is [2026-12-02-t4a-frontend-test-classification.md](2026-12-02-t4a-frontend-test-classification.md).
+
+Measurement T4a at `a987929e`. A research agent classified the 177 tests. The lead then
+checked its open questions with `zts check`.
+- 26 tests inject allocation failures: 18 run `checkAllAllocationFailures`, and 8 inject one
+  failure. The count of 23 above matches neither set. T4 keeps all 26.
+- 35 tests assert only a verdict, 59 assert a verdict and store content, and 15 assert other
+  facts. T4 keeps these 109 tests. It removes only the `len > 0` assertions in their helpers.
+- 42 tests assert only parser store content. This design calls them STORE tests. T4 replaces
+  each one.
+- The `len > 0` comparisons are 12, in 8 assertions, as counted above.
+- A T2 row can name only a Zig test, because the runner reads the failed test names of
+  `test-zts`. So each verdict that a STORE test reaches gets a Zig test that asserts a literal
+  check result. A check test goes in `pipeline_tests.zig` and reuses `withSession`,
+  `expectOneMismatch`, `expectNoTypeDiagnostic`, and `expectOneMissingField`. A front-end
+  accept or refusal reuses `expectNamesResolve` and `expectUndeclaredNameAt` in
+  `typed_frontend_tests.zig`. A corpus case adds a user-visible record or a bytecode-identity
+  input. It does not replace the Zig test.
+- The check accepts a keyword as a type alias name and as a generic parameter name. The name
+  then replaces the literal type. After `type true = number;`, the check accepts
+  `const v: true = 1`. In `function f<true>(x: true): true`, the call `f<string>("x")` returns
+  a string. `docs/ts-restrictions.md` did not cover these names.
+- The check refuses `type null` and `type undefined` with ZTS019, as `docs/ts-restrictions.md`
+  says. STORE test 5540 pins only the accept of the bare parser.
+- `zts check` refuses an `import type` from a missing file with ZTS063. The front end binds the
+  name without a read, so `expectNamesResolve` can test the binding in process.
+
+Owner decisions on 2026-12-02, option (a) for each:
+- T4-1: replace all 42 STORE tests in sub-units T4-1 to T4-6, about 60 calls each.
+- T4-2: fix unit T4-0 refuses keyword type names before T4-1 starts.
+- T4-3: for each STORE test whose data no output reads, the sub-unit runs the mutant against
+  the new tests. If no check test fails, the sub-unit deletes the STORE test and adds the row
+  with an `equivalent` text that starts with `OPEN:` and names the field.
+- T4-0-1: the code is ZTS067, the rule "a reserved word as a value name" extended to type names.
+- T4-0-2: the rule covers `type` declaration names and generic parameter names.
+
+Open item OT1, not decided: a generic parameter named like an ambient type also replaces it.
+In `function f<string>(x: string): string`, the call `f<number>(1)` returns a number. A `type`
+declaration of that name gets ZTS019. The decisions above do not cover generic parameters with
+ambient names. In a generic `type` alias, a parameter named `true` does not replace the
+literal: `type Box<true> = { v: true }` keeps the literal `true`.
+
+Procedure for each sub-unit T4-1 to T4-6:
+1. For each STORE test, write the replacement that the record names. Each literal value cites
+   its rule. When the present output disagrees with the rule, stop and report.
+2. Add the T2 rows of the sub-unit, with the new tests in `killed_by`. Apply each mutant by
+   hand and run `zig build test-zts`, to see the new tests fail. This run is development
+   only. Revert the mutant.
+3. Delete the STORE tests, the helpers that only they use, and the `len > 0` assertions that
+   only they reach. `expectDirectAccepted` changes in the last sub-unit that uses it.
+4. Add the corpus cases that the record names, and raise `minimum_cases` in
+   `packages/tools/src/diagnostic_corpus_gate.zig` to the new count.
+5. Hand back. The lead runs `zig build test-analyzer-mutants` unfiltered, then `verify.sh`.
+
+Sub-units and their STORE tests, by start line at `a987929e`. The record gives each fixture,
+writer, mutant, and replacement. R1 to R10 are the mutant rows of the record.
+
+| Sub-unit | STORE tests | Rows |
+|---|---|---|
+| T4-1 signatures and annotations | 1264, 1845, 2097, 6231, 7132, 7309, 7403, 9758 | R1, R8, one row for 6231 |
+| T4-2 predicates | 1873, 1987, 2028 | R2, R3 |
+| T4-3 explicit calls | 3726, 4409, 4565, 4651, 6416 | R5 |
+| T4-4 generic owners | 2291, 3653, 3669, 3883, 4364, 5157, 5421 | R6, one row for 3883 |
+| T4-5 declarations and brands | 508, 515, 5278, 5540, 5677, 5682, 10902, 10921 | R7, R10 |
+| T4-6 lowering, type-only modules, runtime | 1271, 1667, 3624, 3637, 5594, 5686, 5708, 5785, 6693, 6810, 10716 | R4, R9, rows for 3624, 3637, 5594, 5785, 10716 |
+
+Notes from the measurements:
+- 2097: the check refuses the fixture with ZTS630 and ZTS204. The replacement uses a fixture
+  inside a function body.
+- 2291: `identity(1, 2)` gives ZTS202 and ZTS601. The replacement types the parameter.
+- 515 and 5682 assign a raw string to a nominal type. The check gives ZTS200, so these
+  sources are not `good` cases.
+- 6416 writes `f<any>`, which gets ZTS041.
+- 5540: after T4-0, `type true` and `type function` get ZTS067, and `type null` and
+  `type undefined` keep ZTS019. These are `parse/bad` cases.
+- 1987: the check accepts parameters named `readonly` and `string`.
+- If T4-6 passes 60 calls, the lead splits it into lowering (3624, 3637, 5594, 5686, 5708,
+  5785, 6810) and modules plus runtime (1271, 1667, 6693, 10716).
+
+### T4-0. Keyword type names (Sonnet, 40 calls)
+
+Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets
+ZTS067 at the name, with the message "a reserved word cannot be a name". The keyword set is
+`keywords` in `packages/zts/src/parser/token.zig`. The ambient check runs first, so
+`type null` and `type undefined` keep ZTS019. The refusal goes beside the ZTS019 declaration
+refusal in `type_names.undeclared` and `source_frontend.refuseUndeclaredTypes`. Thus every
+front end that calls them refuses the same names.
+
+Steps: write the literal tests and the census first, and see them fail. Then add the refusal.
+Amend the ZTS067 row of `docs/ts-restrictions.md`, with a probe for each new span. Add two
+`parse/bad` corpus cases, a T2 row whose mutant removes the keyword refusal, and a breaking
+`CHANGELOG.md` entry. Gates: `zig build test-zts`, `zig build test-ts-restrictions`,
+`zig build test-diagnostic-corpus`, and `zig build test-expert-app` with `DEEPSEEK_API_KEY`
+unset. If the replay moves, stop and report (D-012).
+
+Result (lead, 2026-12-02). The new tests failed first with "expected 1, found 0". The census
+has one allow case: `function f<void>(...)` gets ZTS060 from the admission scan before the
+name check runs. The mutant row writes `return parser.keywords.has(name) and false;`, because
+`return false;` leaves `name` unused. Three pins moved. A test in
+`precompile_check_tests.zig` pinned the accept of `type true` and `type function`. The lead
+moved those cases to a new ZTS067 test. The R7c census in `packages/pi/src/tools/common.zig`
+counts 178 cases with a diagnostic and 168 help plans. `test-expert-app` passed offline, so the
+replay did not move. `verify.sh` passed in 1,386 s on an empty cache. In
+`test-analyzer-mutants`, the new row is killed. The analyzer and precompile tables pass.
+
+Finding OT2, not caused by T4-0. The floor of `runtime_mutants.zon` fails: 2,258 tests pass
+and 4 skip of 2,262, and the floor requires 2,300. On 2026-11-30 the floor passed 2,319. Units
+F2, F3b, F4a to F4d, and F1d1 to F1d4 deleted tests from `test-cli`, `test-zruntime`, and
+`test-expert-app`. `verify.sh` does not run this gate, so no lead gate saw the drop.
 
 ### T3. Analyzer tests through the production analysis (Opus measure, then Sonnet per file)
 
@@ -1249,7 +1362,7 @@ Dropped from revision 1, with reasons:
 | F1d1 | done: `HandlerInstance.compileUncheckedForTest` (a compile error outside tests) parses with the production parser, runs no checker, and returns serialized bytecode through the extracted `emitAndRun`; `unchecked_bytecode.zig` gives the bytes only when the error codes of `zttp check` equal the codes the test names, and refuses a source that the check accepts; the 31 class (b) tests load these bytes, 27 with a `guard` label and 4 with a `feature` label (`httpRequest`, `fetchSync`); under the F1d2 probe, the unfiltered `zig build test` and `test-zruntime` failed only the 6 class (a) tests, the ZTS052 routing test, and the bench fixture check, which names four fixtures (MD8 correction); five hand mutants are killed: four of the helper comparison and one wrong code list in a test; mutant M1b (the set comparison removed) survived until the lead added the wrong-code-list test; the implementer used 89 of 80 tool calls | `802cb78f` |
 | F1d2 | done: `.virtual_javascript` is now `.virtual_typescript`, and `isTyped()` is true for it; a virtual path is still refused as an import, and `zttp check` still refuses the virtual kind with ZTS052 until F1d3; the `HandlerInstance` load runs typed analysis with `.strict = true` for a `.ts` file, inline code, and prepared eval, and a strict error refuses the load with `SoundModeViolation` and prints as a type error prints; `GraphFrontendValidation` checks types for every source and has the new field `check_strict`, which the runtime sets and the graph check leaves false; with `check_strict`, the hook runs the strict checker after the type and boolean checks, sets `refuse_untyped_operands` on the boolean checker, and keeps ZTS061 for the entry module only (`allow_raw_exported_boundary` from `runtimePosition`); `ResolveOptions.type_env` has no default, so 11 test lines in `pipeline_tests.zig` name `null`; the class (a) tests: "replay runs a typed prepared source and refuses a type error in it" (`error.ReplayVerificationFailed`), "handler tests run a typed prepared source and refuse a type error in it" (`error.TestsFailed`), the `runtime_pool.zig` test (`error.SoundModeViolation`, name unchanged), "Server.start retains typed prepared evaluation through its handler pool and refuses a type error" (`error.SoundModeViolation`), "virtual source and prepared evaluation refuse an any annotation and a type error as a file does" (`error.SoundModeViolation` for `<eval>`, `handler.ts`, and prepared eval), and "prepared evaluation checks the entry source against its imports" (`error.TypeCheckFailed`); each keeps a typed control that runs; the ZTS052 routing test asserts that `is_typescript` is true for a virtual path, and the ZTS052 refusal stays; the bench fixtures `gcPressure`, `httpHandler`, `jsonOps`, and `httpHandlerHeavy` bind `const size: number`, and `jsonOps` and `httpHandlerHeavy` narrow the JSON text with `typeof` and use `!isDict` and `!Array.isArray`; the `-e` examples in `release.sh`, `docs/cli.md`, `docs/user-guide.md` (2), and the serve help text are typed; `api-reference.md` lists the error classes that the runtime refuses and does not refuse; the new acceptance table in `server_test.zig` has 2 rows (inline code, a file with one import) and 3 columns (ZTS601, ZTS613, ZTS629), each fault gives `SoundModeViolation`, and each control loads; the lead found one test outside the planned list: "loadCodeNoHandler supports imported benchmark-style scripts" failed, because its imported `dep.ts` had an unannotated function (ZTS601 in the graph hook, which the F1d1 probe did not have), and the lead typed that function; lead checks: no line with `unchecked-bytecode`, `uncheckedBytecodeForTest`, or `loadUncheckedForTest` changed; two hand mutants are killed by the acceptance table: the runtime resolve with `.strict = false` loads the inline ZTS601 fault, and `check_strict = false` loads the imported ZTS601 fault; the `release.sh` `-e` source served HTTP 200 with `{"ok":true}`, and the untyped source exited 1 with ZTS601 at `<inline>:1:17` and `error.PrewarmFailed`; `bench-check` failed at the base `802cb78f` and with F1d2 at load averages 3 to 4, each time on one benchmark (`intArithmetic` 17.23% at the base; `intArithmetic` 11.63%, then `jsonOps` 12.07%, with F1d2); an alternating A/B of 10 rounds at load averages 21 to 23 gave a `jsonOps` median of 1.99M ops/s for the old fixture on the base binary and 1.90M for the new fixture on both binaries, so the runtime change does not move it and the `typeof` check costs about 5%; open for F1d3: a type or strict error in an imported module prints only "Multi-module compilation failed" with no diagnostic text, the ZTS601 diagnostic of a refused `-e` source prints twice before `PrewarmFailed`, and the test name "flow loading of a single module borrows a virtual JavaScript parser ..." in `precompile_check_tests.zig` keeps the old kind name; the budget went from 80 to 100 calls at dispatch, and the implementer used 105; `zig build`, `test-server`, `test-cli`, `test-zruntime`, `test-examples`, `smoke-v1`, `test-expert-app`, `test-proof-swallow`, `test-module-boundary`, `zig build test`, and `zig fmt --check` exit 0; `verify.sh` exit 0 (1,597 s) | `bcfe7ee1` |
 | F1d3 | done: the new `packages/tools/src/check_context.zig` holds `CheckContext`: `load` reads the policy of the project manifest nearest to the handler, an explicit SQL schema wins over the project `sqlite`, `options` gives the `CheckOptions` of `zttp check`, and `printProofCard` prints the card; `zttp check` and the live reload use it, and the reload reads the policy again on each load; `checkServeSource` in `serve_policy_analyzer.zig` runs the full check of `zttp check` on a file, `-e`, and inline source before the pool starts, refuses any error with `SourceRefused`, skips embedded bytecode and an appended payload, and installs the policy for a file only; `zttp-runtime serve` refuses a source handler and names `zttp serve` and `zttp build` (Decision F1d-3); the `zttp dev` preflight (`runDevPreflight`, `loadConfiguredPolicy`, and their tests) is gone, because the serve child runs the check; `zttp check` checks a virtual path as typed source through the new `DirectCheckSource.initVirtualInPlace`, and only the unsupported kind gives ZTS052; the retired census in `runtime_cli.zig` iterates the 8 members of `retired_authority.retired_modules` and refuses each one directly and through a local dependency; the `smoke-v1` table has the rows file, import, and eval and the columns ZTS601, ZTS613, and ZTS629, each fault exits 1 with its code and no pool, and each control passes its fixture; `smoke-v1` also refuses `requiredProperties` that the handler does not prove under check and serve, and refuses `zttp-runtime serve` of a source file; the two F1d2 open items about output are closed: the import row prints the code of an error in an imported module, and a refused `-e` source prints ZTS601 once; the test name with "virtual JavaScript parser" is now "virtual source parser"; deviations: the `source_frontend.zig` edit was outside the brief, and the budget went from 80 to 110 calls at dispatch, and the implementer used 110; lead fixes: (1) `examples/modules-all/modules_all.ts` is refused by `zttp check` with ZTS400, ZTS501, and ZTS500, so its `test-examples` row now asserts the serve refusal with ZTS400 through the new `serve_refuses` helper, `examples/README.md` says so, and the fake `zttp` in `test-gate-floors.sh` refuses that one example; (2) `zttp dev` with no path outside a project printed "zttp serve: NoHandler" after the preflight deletion; the new `smoke-v1` step "dev outside a project prints a project diagnostic" failed on that binary, and `requireProjectWithoutPath` in `dev_command.zig` restores "No zttp.json found"; (3) the dead `ConfiguredPolicy`, `configuredPolicy`, `policyOf`, and 3 tests in `serve_policy.zig` are gone, and the nearest-manifest test moved to `check_context.zig` with a new test for the reload and the schema order; lead checks: the hand mutant "serve ignores `totalErrors`" fails `test-cli` in the retired census and the policy refusal test; no changed line touches the class (b) tests; `zttp dev` on a ZTS601 project exits 1, prints the diagnostic and the card once, and does not restart the child; `zttp test` in a new `zttp init` app exits 0 and prints one card; open: `zttp test` runs the check twice (its own check, then serve), which costs time but prints no duplicate; a project policy under `-e` is checked but not installed, as before; `zig build`, `smoke-v1`, `test-examples`, `test-zts-cli`, and `test-cli` exit 0; `verify.sh` exit 0 (1,644 s) | `87da7212` |
-| F1d4 | done: `validateSourceAuthority`, `printParseRefusal`, `renderParseRefusal`, and `refuseRetiredSourceImports` are gone from `runtime_cli.zig`, with the serve call and the `zts` import; `extractPreparedEvalContract` and its one test are gone; two helpers lost their last caller and are gone: `DirectCheckSource.initPreparedEvalInPlace` and `retired_authority.isRetiredModule` with its test; the lead also removed the `prepared_eval` parameter of `extractMultiModuleContractWithEntry` and the wrapper `extractMultiModuleContract`, because the one remaining caller passed `false`; the test "source startup reports a parse refusal ..." is now "serve refuses an -e source with a parse error" through `serveCommand`, and the test "source startup reports a sound-mode violation before a retired module" is gone, because the census and the `smoke-v1` table cover both classes; the new `smoke-v1` step "serve -e refuses a parse error and prints its code and location" expects exit 1, ZTS047, `<eval>:1:77`, and no pool; `docs/cli.md` now says that serve runs the check of `zttp check`, and `docs/user-guide.md` says that serve and dev refuse a handler that does not prove `requiredProperties`; D-022 is in `docs/decisions.md` under the new section Serve, because the spine requires ascending ids; the CHANGELOG entry states the lost sentence "Source uses retired runtime authority"; the two `validateSourceAuthority` anchors in the 2026-11-15 plan are now `v0.27.2` tag URLs; no allowlist row changed; lead probe: `zttp serve` of a handler that imports `zttp:durable` exits 1 with "import error: unknown module 'zttp:durable'"; the implementer used about 30 of 50 calls and handed back before its gates finished; `zig fmt --check`, `check-spine`, `test-proof-swallow`, `test-module-boundary`, and `test-cli` pass; `verify.sh` exit 0 (1,457 s) | this commit |
+| F1d4 | done: `validateSourceAuthority`, `printParseRefusal`, `renderParseRefusal`, and `refuseRetiredSourceImports` are gone from `runtime_cli.zig`, with the serve call and the `zts` import; `extractPreparedEvalContract` and its one test are gone; two helpers lost their last caller and are gone: `DirectCheckSource.initPreparedEvalInPlace` and `retired_authority.isRetiredModule` with its test; the lead also removed the `prepared_eval` parameter of `extractMultiModuleContractWithEntry` and the wrapper `extractMultiModuleContract`, because the one remaining caller passed `false`; the test "source startup reports a parse refusal ..." is now "serve refuses an -e source with a parse error" through `serveCommand`, and the test "source startup reports a sound-mode violation before a retired module" is gone, because the census and the `smoke-v1` table cover both classes; the new `smoke-v1` step "serve -e refuses a parse error and prints its code and location" expects exit 1, ZTS047, `<eval>:1:77`, and no pool; `docs/cli.md` now says that serve runs the check of `zttp check`, and `docs/user-guide.md` says that serve and dev refuse a handler that does not prove `requiredProperties`; D-022 is in `docs/decisions.md` under the new section Serve, because the spine requires ascending ids; the CHANGELOG entry states the lost sentence "Source uses retired runtime authority"; the two `validateSourceAuthority` anchors in the 2026-11-15 plan are now `v0.27.2` tag URLs; no allowlist row changed; lead probe: `zttp serve` of a handler that imports `zttp:durable` exits 1 with "import error: unknown module 'zttp:durable'"; the implementer used about 30 of 50 calls and handed back before its gates finished; `zig fmt --check`, `check-spine`, `test-proof-swallow`, `test-module-boundary`, and `test-cli` pass; `verify.sh` exit 0 (1,457 s) | `a987929e` |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

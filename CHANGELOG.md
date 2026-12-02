@@ -35,6 +35,13 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **A keyword cannot name a type (`packages/zts/src/type_names.zig`, `docs/ts-restrictions.md`), breaking:**
+  a `type` declaration name or a generic parameter name that is a lexer
+  keyword now gets ZTS067 at the name, as a value name already did. Before
+  this change, `type true = number;` replaced the literal type `true`, and
+  `function f<true>(x: true): true` made `true` a type parameter. A keyword
+  that names an ambient type keeps ZTS019, so `type null` and `type undefined`
+  do not change.
 - **`zttp serve` refuses what `zttp check` refuses (`packages/runtime/src/runtime_cli.zig`, `packages/tools/src/check_context.zig`, `packages/runtime/src/handler_instance.zig`), breaking:**
   `zttp serve` and `zttp dev` now run the check of `zttp check` before they run
   a file, an `-e` source, or inline source, and any error refuses the handler

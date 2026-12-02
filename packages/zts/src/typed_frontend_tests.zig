@@ -10847,6 +10847,115 @@ test "an undeclared type name is refused at the name" {
     );
 }
 
+const reserved_word_suggestion = "Write another name. A reserved word stays valid as a record key and after a dot.";
+
+fn expectNameRefusedAs(
+    source: []const u8,
+    kind: engine.parser.ErrorKind,
+    offset: u32,
+    message: []const u8,
+    suggestion: []const u8,
+) !void {
+    var frontend: engine.source_frontend.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(std.testing.allocator, std.testing.allocator, source, "names.ts");
+    defer frontend.deinit();
+    const errors = frontend.parserErrors();
+    try std.testing.expectEqual(@as(usize, 1), errors.len);
+    try std.testing.expectEqual(kind, errors[0].kind);
+    try std.testing.expectEqual(offset, errors[0].location.offset);
+    try std.testing.expectEqualStrings(message, errors[0].message);
+    try std.testing.expectEqualStrings(suggestion, errors[0].suggestion orelse return error.TestUnexpectedResult);
+    try std.testing.expect(frontend.acceptedCapabilities() == null);
+}
+
+test "a type alias named like a keyword is refused at the name" {
+    try expectNameRefusedAs(
+        "type true = number;\n",
+        .reserved_word_name,
+        5,
+        "a reserved word cannot be a name",
+        reserved_word_suggestion,
+    );
+}
+
+test "a function type parameter named like a keyword is refused at the name" {
+    try expectNameRefusedAs(
+        "function f<true>(x: true): true { return x; }\n",
+        .reserved_word_name,
+        11,
+        "a reserved word cannot be a name",
+        reserved_word_suggestion,
+    );
+}
+
+test "a type alias type parameter named like a keyword is refused at the name" {
+    try expectNameRefusedAs(
+        "type Box<true> = { v: true };\n",
+        .reserved_word_name,
+        9,
+        "a reserved word cannot be a name",
+        reserved_word_suggestion,
+    );
+}
+
+test "a type alias named null keeps the ambient refusal" {
+    try expectNameRefusedAs(
+        "type null = number;\n",
+        .duplicate_binding,
+        5,
+        "type name `null` is ambient and cannot be declared again",
+        "write a different name",
+    );
+}
+
+test "census: every keyword is refused as a type name and as a type parameter name" {
+    const allocator = std.testing.allocator;
+    for (engine.parser.keywords.keys()) |word| {
+        const alias = try std.mem.concat(allocator, u8, &.{ "type ", word, " = number;\n" });
+        defer allocator.free(alias);
+        const alias_kind: engine.parser.ErrorKind = if (std.mem.eql(u8, word, "null") or std.mem.eql(u8, word, "undefined"))
+            .duplicate_binding
+        else
+            .reserved_word_name;
+        try expectKeywordRefusal(word, alias, alias_kind, 5);
+
+        const generic = try std.mem.concat(allocator, u8, &.{ "function f<", word, ">(x: number): number { return x; }\n" });
+        defer allocator.free(generic);
+        if (std.mem.eql(u8, word, "void")) {
+            // Allow row: the admission scan refuses `void` as a type spelling (ZTS060)
+            // at the name before the type-name pass runs.
+            try expectVoidAdmissionAt(generic, 11);
+            continue;
+        }
+        try expectKeywordRefusal(word, generic, .reserved_word_name, 11);
+    }
+}
+
+fn expectVoidAdmissionAt(source: []const u8, offset: u32) !void {
+    var frontend: engine.source_frontend.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(std.testing.allocator, std.testing.allocator, source, "names.ts");
+    defer frontend.deinit();
+    const diagnostic = frontend.terminalAdmissionDiagnostic() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(engine.parser.type_syntax.AdmissionKind.void_type, diagnostic.kind);
+    try std.testing.expectEqual(offset, diagnostic.span.start);
+}
+
+fn expectKeywordRefusal(word: []const u8, source: []const u8, kind: engine.parser.ErrorKind, offset: u32) !void {
+    var frontend: engine.source_frontend.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(std.testing.allocator, std.testing.allocator, source, "names.ts");
+    defer frontend.deinit();
+    const errors = frontend.parserErrors();
+    if (errors.len != 1 or errors[0].kind != kind or errors[0].location.offset != offset) {
+        std.debug.print("keyword `{s}` in `{s}`: {d} errors, first kind {s}\n", .{
+            word,
+            source,
+            errors.len,
+            if (errors.len > 0) @tagName(errors[0].kind) else "none",
+        });
+        return error.TestUnexpectedResult;
+    }
+}
+
 test "a nominal alias resolves its local unique-symbol brand query" {
     try expectNamesResolve(
         "import type { Nominal } from \"zttp:core\";\n" ++

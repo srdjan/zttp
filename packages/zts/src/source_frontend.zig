@@ -203,6 +203,11 @@ pub fn refuseUndeclaredTypes(
                 .{refusal.name},
                 "write a different name",
             ),
+            .reserved_word_declared => p.errors.addError(
+                .reserved_word_name,
+                token.location(),
+                "a reserved word cannot be a name",
+            ),
             .unsupported_type_query => p.errors.addError(
                 .unsupported_feature,
                 token.location(),

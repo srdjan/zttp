@@ -43,6 +43,8 @@ pub const ir = @import("ir.zig");
 pub const Token = @import("token.zig").Token;
 pub const TokenType = @import("token.zig").TokenType;
 pub const SourceLocation = @import("token.zig").SourceLocation;
+/// The lexer keyword table. A keyword cannot name a value, a type, or a type parameter.
+pub const keywords = @import("token.zig").keywords;
 
 pub const Tokenizer = @import("tokenizer.zig").Tokenizer;
 pub const isNameText = @import("tokenizer.zig").isNameText;

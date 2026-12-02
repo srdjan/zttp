@@ -102,5 +102,18 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "type-names-keyword-declared",
+            .file = "packages/zts/src/type_names.zig",
+            .old = "    return parser.keywords.has(name);",
+            .new = "    return parser.keywords.has(name) and false;",
+            .killed_by = .{
+                "typed_frontend_tests.test.a type alias named like a keyword is refused at the name",
+                "typed_frontend_tests.test.a function type parameter named like a keyword is refused at the name",
+                "typed_frontend_tests.test.a type alias type parameter named like a keyword is refused at the name",
+                "typed_frontend_tests.test.census: every keyword is refused as a type name and as a type parameter name",
+            },
+            .equivalent = null,
+        },
     },
 }

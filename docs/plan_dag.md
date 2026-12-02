@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F1` active)
+Current wave: Foundation reset (`FR-T4` active)
 
 ## Status
 
@@ -35,7 +35,7 @@ Current wave: Foundation reset (`FR-F1` active)
   2026-12-01. Its sub-units ran in the order F3a, F3b, with one commit each.
 - `F3a` is done at `4113402b`.
 - `F3b` is done at `75f87d48`.
-- `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d1, F1d2,
+- `FR-F1` is done. Its sub-units ran in the order F1a, F1b1, F1b2, F1c, F1d1, F1d2,
   F1d3, F1d4.
 - `F1a` is done at `989cc43d`.
 - `F1b1` is done at `0254ea68`.
@@ -47,9 +47,16 @@ Current wave: Foundation reset (`FR-F1` active)
 - `F1d1` is done at `802cb78f`.
 - `F1d2` is done at `bcfe7ee1`.
 - `F1d3` is done at `87da7212`.
-- `F1d4` is done. Its commit hash is recorded at the next commit.
-- The lead updates `../ZTTP-WEBSITE` next. `FR-F1` is done after that update.
+- `F1d4` is done at `a987929e`. The website update is committed in `../ZTTP-WEBSITE` at
+  `05f01c1`.
 - `FR-F5` is the removal unit of Decision F1d-1 (a). The lead added it on 2026-12-01.
+- `FR-T4` is active. The owner chose option (a) of Decisions T4-1 to T4-3, T4-0-1, and T4-0-2 on
+  2026-12-02. Its sub-units run in the order T4a, T4-0, T4-1 to T4-6, with one commit each.
+- `T4a` is done. Its record is committed with `T4-0`.
+- `T4-0` is done. Its commit hash is recorded at the next commit.
+- The floor of `runtime_mutants.zon` fails: 2,258 passing tests against 2,300 (finding OT2 in
+  the plan). Earlier units deleted those tests. The owner decides the fix.
+- `T4-1` is next.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -98,9 +105,9 @@ Current wave: Foundation reset (`FR-F1` active)
 | 0 | FR-F4 | Done: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
 | 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
-| 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
+| 0 | FR-F1 | Done: F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 1 | FR-F5 | F5 remove the 13 members that ZTS629 refuses | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/runtime/src/handler_instance.zig` |
-| 2 | FR-T4 | T4 frontend tests assert verdicts | 80 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `tests/corpus/` |
+| 2 | FR-T4 | T4 frontend tests assert verdicts | 400 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | 1 | FR-T3a | T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 2 | FR-T3 | T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/` |
 | 4 | FR-S2 | S2 one driver for check and compile | design | yes | FR-T1b, FR-T1c, FR-S1, FR-F1 | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/build_command.zig` |
@@ -136,6 +143,14 @@ Current wave: Foundation reset (`FR-F1` active)
 | FR-F1 | F1d2 | Done: F1d2 the runtime rule | F1d1 | `packages/zts/src/source_frontend.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/internals/api-reference.md`, `scripts/release.sh`, `packages/runtime/bench/benchmark.zig`, `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1d3 | Done: F1d3 the CLI rule | F1d2 | `packages/runtime/src/runtime_cli.zig`, `packages/tools/src/check_context.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/live_reload.zig`, `packages/runtime/src/serve_policy_unavailable.zig`, `packages/tools/src/precompile_check_run.zig`, `scripts/smoke-v1.sh` |
 | FR-F1 | F1d4 | Done: F1d4 the retired-module deletions and the docs | F1d3 | `packages/runtime/src/runtime_cli.zig`, `packages/zts/src/pipeline.zig`, `docs/cli.md`, `docs/decisions.md`, `CHANGELOG.md` |
+| FR-T4 | T4a | Done: T4a classify the frontend tests | none | `docs/plans/2026-12-02-t4a-frontend-test-classification.md` |
+| FR-T4 | T4-0 | Done: T4-0 keyword type names | T4a | `packages/zts/src/type_names.zig`, `packages/zts/src/source_frontend.zig`, `packages/zts/src/parser/root.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/precompile_check_tests.zig`, `packages/pi/src/tools/common.zig`, `packages/tools/src/analyzer_mutants.zon`, `docs/ts-restrictions.md`, `packages/tools/src/ts_restrictions_probes.zig`, `CHANGELOG.md`, `tests/corpus/` |
+| FR-T4 | T4-1 | T4-1 signatures and annotations | T4-0 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| FR-T4 | T4-2 | T4-2 predicates | T4-1 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| FR-T4 | T4-3 | T4-3 explicit calls | T4-2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| FR-T4 | T4-4 | T4-4 generic owners | T4-3 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| FR-T4 | T4-5 | T4-5 declarations and brands | T4-4 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
+| FR-T4 | T4-6 | T4-6 lowering, type-only modules, and runtime | T4-5 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
 | W2-P9 | P9a | Blocked [D-W2]: P9a contextual expectedType and unfilled hole refusal | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig` |
