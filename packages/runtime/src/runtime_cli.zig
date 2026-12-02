@@ -11,7 +11,6 @@ const test_runner = @import("test_runner.zig");
 const feature_options = @import("runtime_feature_options");
 const project_config_mod = @import("project_config");
 const retired_authority = project_config_mod.retired_authority;
-const zts = @import("zts");
 const self_extract = @import("self_extract.zig");
 const live_reload_mod = @import("runtime_features.zig").live_reload;
 const serve_policy = @import("serve_policy.zig");
@@ -270,9 +269,6 @@ pub fn serveCommandWithEnviron(
     defer if (checked_policy) |*policy| policy.deinit(allocator);
     if (checked_policy) |*policy| applyCheckedServePolicy(&config, policy);
 
-    // Retired authority is refused here until the check names it alone (F1d4).
-    try validateSourceAuthority(allocator, config);
-
     if (config.runtime_config.replay_file_path != null) {
         replay_runner.run(allocator, config.executionSpec()) catch |err| {
             if (err != error.ReplayVerificationFailed) {
@@ -338,75 +334,6 @@ pub fn serveCommandWithEnviron(
             reportServerError(err, config.port);
             std.process.exit(1);
         };
-    }
-}
-
-fn validateSourceAuthority(allocator: std.mem.Allocator, config: ServerConfig) !void {
-    switch (config.handler) {
-        .file_path, .inline_code, .prepared_eval => {
-            const source = try @import("handler_loader.zig").load(allocator, config.handler);
-            defer allocator.free(source.code);
-            const options: zts.pipeline.ExtractContractOptions = .{
-                .strict = false,
-                .module_scan = refuseRetiredSourceImports,
-                .read_file = zts.file_io.readFileForModuleGraph,
-            };
-            var contract = (if (config.handler == .file_path)
-                zts.pipeline.extractContract(allocator, source.code, source.filename, options)
-            else
-                zts.pipeline.extractPreparedEvalContract(allocator, source.code, source.filename, options)) catch |err| {
-                if (err != error.ParseError) return err;
-                printParseRefusal(allocator, source.code, source.filename);
-                return error.SourceRefused;
-            };
-            defer contract.deinit(allocator);
-            if (retired_authority.first(retired_authority.contractFacts(&contract))) |feature| {
-                if (!builtin.is_test) {
-                    std.log.err("Source uses retired runtime authority: {s}", .{feature.sentence()});
-                }
-                return error.UnsupportedRuntimeAuthority;
-            }
-        },
-        else => {},
-    }
-}
-
-/// `extractContract` refuses a parse failure with an error and no text. Parse
-/// the source again and print each error with its code and location.
-fn printParseRefusal(allocator: std.mem.Allocator, source: []const u8, filename: []const u8) void {
-    if (renderParseRefusal(allocator, source, filename) catch null) |rendered| {
-        defer allocator.free(rendered);
-        std.debug.print("{s}", .{rendered});
-        return;
-    }
-    // A parse error in a local dependency does not recur in this file.
-    std.debug.print("zttp serve: parse error in {s} or a file it imports. Run `zttp check` for the diagnostics.\n", .{filename});
-}
-
-fn renderParseRefusal(allocator: std.mem.Allocator, source: []const u8, filename: []const u8) !?[]u8 {
-    var aw: std.Io.Writer.Allocating = .init(allocator);
-    errdefer aw.deinit();
-    var frontend: zts.DirectCheckSource = undefined;
-    if (zts.classifySourcePath(filename) == .virtual_typescript) {
-        try frontend.initPreparedEvalInPlace(allocator, allocator, source, filename);
-    } else {
-        try frontend.initCompileInPlace(allocator, allocator, source, filename);
-    }
-    defer frontend.deinit();
-    if (frontend.parse_outcome != .parser_refused) return null;
-    try zts.DiagnosticProjection.writeParseErrors(frontend.sourceView(), frontend.parserErrors(), &aw.writer);
-    return try aw.toOwnedSlice();
-}
-
-/// Contract projection omits unresolved imports. Inspect the existing parsed
-/// imports first, including each local dependency, before startup creates a pool.
-fn refuseRetiredSourceImports(view: zts.IrView) anyerror!void {
-    for (0..view.nodeCount()) |index| {
-        const node: u32 = @intCast(index);
-        if (view.getTag(node) != .import_decl) continue;
-        const declaration = view.getImportDecl(node) orelse continue;
-        const specifier = view.getString(declaration.module_idx) orelse continue;
-        if (retired_authority.isRetiredModule(specifier)) return error.UnsupportedRuntimeAuthority;
     }
 }
 
@@ -1110,43 +1037,14 @@ test "every retired module is refused at startup, directly and through a local d
         defer command_arena.deinit();
         try std.testing.expectError(error.SourceRefused, serveCommand(command_arena.allocator(), &.{ handler_path, "--pool", "3" }));
     }
-    try validateSourceAuthority(allocator, .{ .handler = .{ .inline_code = "function handler(req) { return Response.text(\"ok\"); }" } });
 }
 
-test "source startup reports a parse refusal as SourceRefused and renders its code" {
-    const allocator = std.testing.allocator;
+test "serve refuses an -e source with a parse error" {
     // No semicolon after the return: ZTS047.
-    const source = "function handler(req) { return Response.json({ ok: true }) }";
-    try std.testing.expectError(
-        error.SourceRefused,
-        validateSourceAuthority(allocator, .{ .handler = .{ .inline_code = source } }),
-    );
-    const text = (try renderParseRefusal(allocator, source, "<eval>")).?;
-    defer allocator.free(text);
-    try std.testing.expect(std.mem.find(u8, text, "ZTS047") != null);
-    try std.testing.expect(std.mem.find(u8, text, "<eval>:1:") != null);
-}
-
-test "source startup reports a sound-mode violation before a retired module" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "handler.ts",
-        .data =
-        \\import { run } from "zttp:durable";
-        \\function handler(req: Request): Response {
-        \\  const port: number = "bad";
-        \\  return Response.text(String(port));
-        \\}
-        ,
-    });
-    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
-    defer allocator.free(handler_path);
-    try std.testing.expectError(
-        error.SoundModeViolation,
-        validateSourceAuthority(allocator, .{ .handler = .{ .file_path = handler_path } }),
-    );
+    const source = "function handler(req: Request): Response { return Response.json({ ok: true }) }";
+    var command_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer command_arena.deinit();
+    try std.testing.expectError(error.SourceRefused, serveCommand(command_arena.allocator(), &.{ "--eval", source }));
 }
 
 test "serve refuses a handler that its configured policy does not allow" {

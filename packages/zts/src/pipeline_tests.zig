@@ -53,7 +53,6 @@ const importedEffectsForLoadedModule = pipeline_mod.importedEffectsForLoadedModu
 const ResolvedModule = pipeline_mod.ResolvedModule;
 const ModuleSourceTypeInput = pipeline_mod.ModuleSourceTypeInput;
 const EffectFacts = pipeline_mod.EffectFacts;
-const extractPreparedEvalContract = pipeline_mod.extractPreparedEvalContract;
 const projectFlowProperties = pipeline_mod.projectFlowProperties;
 
 // ---------------------------------------------------------------------------
@@ -4195,21 +4194,6 @@ test "serialization failure preserves a completed direct extraction" {
     }
     try testing.expectEqual(counting.alloc_index, failures);
     try testing.expectEqual(counting.alloc_index - 1, failures_after_progress);
-}
-
-test "prepared evaluation contracts omit authored signatures and capsules" {
-    const source = "function helper(value: number): string { return \"ok\"; } function handler(req: Request): Effects<Response, \"env\"> { return Response.text(helper(\"wrong\")); }";
-    var actual = try extractPreparedEvalContract(std.testing.allocator, source, "<eval>", .{ .strict = false });
-    defer actual.deinit(std.testing.allocator);
-    try std.testing.expectEqualStrings("<eval>", actual.handler.path);
-    try std.testing.expectEqual(@as(usize, 1), actual.function_capsules.items.len);
-    try std.testing.expectEqualStrings("helper", actual.function_capsules.items[0].function);
-    try std.testing.expectEqual(@as(usize, 0), actual.function_capsules.items[0].declared.items.len);
-    try std.testing.expectEqual(@as(usize, 1), actual.function_effect_capsules.items.len);
-    try std.testing.expectEqualStrings("helper", actual.function_effect_capsules.items[0].function);
-    try std.testing.expectEqual(@as(usize, 0), actual.function_effect_capsules.items[0].declared.items.len);
-    try std.testing.expect(actual.declared_specs_implicit);
-    try std.testing.expectError(error.UnsupportedSourceExtension, extractPreparedEvalContract(std.testing.allocator, source, "inline.ts", .{}));
 }
 
 test "public source contract extraction projects actual flow sinks" {

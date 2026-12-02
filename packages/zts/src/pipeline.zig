@@ -2067,50 +2067,10 @@ pub fn extractContract(
     contract_opts.source_types = opts.source_types orelse .{ .direct = filename };
     if (hasFileImports(ir_view, &frontend.parser.type_store)) {
         const read_file = opts.read_file orelse return error.FileImportReaderRequired;
-        return extractMultiModuleContract(allocator, source, filename, read_file, &frontend.atoms, contract_opts);
+        return extractMultiModuleContractWithEntry(allocator, source, filename, read_file, &frontend.atoms, contract_opts);
     }
 
     var single_module_opts = contract_opts;
-    single_module_opts.flow = true;
-    var analysis: ModuleAnalysisSession = .{};
-    try analysis.initSoundExtraction(allocator, parsed, single_module_opts);
-    defer analysis.deinit();
-    try analysis.complete();
-    var contract = try analysis.extractContract(filename);
-    errdefer contract.deinit(allocator);
-    return contract;
-}
-
-/// Extract authority from prepared evaluation while omitting authored signatures and capsules.
-pub fn extractPreparedEvalContract(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    filename: []const u8,
-    opts: ExtractContractOptions,
-) !HandlerContract {
-    if (source_frontend_mod.classifyPath(filename) != .virtual_typescript) return error.UnsupportedSourceExtension;
-    var atoms = AtomTable.init(allocator);
-    defer atoms.deinit();
-    var parser = try parser_mod.JsParser.initAdmission(allocator, allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = switch (try parser.parseAdmission()) {
-        .accepted => |root| root,
-        .parser_refused => |refusal| return refusal.first_error,
-        .terminal_admission_refused => |failure| return source_frontend_mod.prepareErrorForAdmissionFailure(failure),
-        .recovered_admission_refused => return error.AdmissionRefused,
-    };
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    try parser.type_store.validateRuntimeOwners(allocator, view);
-    var parsed = ParsedModule.fromAdmittedParser(&parser, root, &atoms, filename);
-    parsed.scopes = &parser.scopes;
-    var options = opts;
-    options.source_types = .omitted;
-    if (hasFileImports(view, &parser.type_store)) {
-        const reader = options.read_file orelse return error.FileImportReaderRequired;
-        return extractMultiModuleContractWithEntry(allocator, source, filename, reader, &atoms, options, true);
-    }
-    var single_module_opts = options;
     single_module_opts.flow = true;
     var analysis: ModuleAnalysisSession = .{};
     try analysis.initSoundExtraction(allocator, parsed, single_module_opts);
@@ -2146,17 +2106,6 @@ pub fn hasFileImports(ir_view: IrView, type_store: ?*const TypeSyntax.Store) boo
     return false;
 }
 
-fn extractMultiModuleContract(
-    allocator: std.mem.Allocator,
-    entry_source: []const u8,
-    entry_filename: []const u8,
-    read_file: modules_mod.module_graph.ReadFileFn,
-    atoms: *AtomTable,
-    opts: ExtractContractOptions,
-) !HandlerContract {
-    return extractMultiModuleContractWithEntry(allocator, entry_source, entry_filename, read_file, atoms, opts, false);
-}
-
 fn extractMultiModuleContractWithEntry(
     allocator: std.mem.Allocator,
     entry_source: []const u8,
@@ -2164,15 +2113,10 @@ fn extractMultiModuleContractWithEntry(
     read_file: modules_mod.module_graph.ReadFileFn,
     atoms: *AtomTable,
     opts: ExtractContractOptions,
-    prepared_eval: bool,
 ) !HandlerContract {
     var graph = modules_mod.ModuleGraph.init(allocator);
     defer graph.deinit();
-    if (prepared_eval) {
-        try graph.buildPreparedEval(entry_filename, entry_source, read_file);
-    } else {
-        try graph.build(entry_filename, entry_source, read_file);
-    }
+    try graph.build(entry_filename, entry_source, read_file);
     graph.checkBindings() catch |err| {
         var message_buffer: [1024]u8 = undefined;
         if (!@import("builtin").is_test) std.debug.print("{s}\n", .{graph.bindingRefusalMessage(&message_buffer)});

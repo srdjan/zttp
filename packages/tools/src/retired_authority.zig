@@ -69,10 +69,6 @@ pub const retired_modules = std.StaticStringMap(Feature).initComptime(.{
     .{ "zttp:tool", .tool_module },
 });
 
-pub fn isRetiredModule(specifier: []const u8) bool {
-    return retired_modules.has(specifier);
-}
-
 pub fn first(facts: Facts) ?Feature {
     if (facts.durable_module) return .durable_module;
     if (facts.workflow_module) return .workflow_module;
@@ -122,19 +118,4 @@ pub fn contractFacts(contract: anytype) Facts {
         };
     }
     return facts;
-}
-
-test "the retired module predicate includes every phase 3 module" {
-    const retired = [_][]const u8{
-        "zttp:ledger",
-        "zttp:tool",
-        "zttp:durable",
-        "zttp:workflow",
-        "zttp:queue",
-        "zttp:scope",
-        "zttp:io",
-        "zttp:service",
-    };
-    for (retired) |specifier| try std.testing.expect(isRetiredModule(specifier));
-    try std.testing.expect(!isRetiredModule("zttp:router"));
 }

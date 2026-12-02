@@ -46,8 +46,9 @@ Current wave: Foundation reset (`FR-F1` active)
   commit each.
 - `F1d1` is done at `802cb78f`.
 - `F1d2` is done at `bcfe7ee1`.
-- `F1d3` is done. Its commit hash is recorded at the next commit.
-- `F1d4` is next.
+- `F1d3` is done at `87da7212`.
+- `F1d4` is done. Its commit hash is recorded at the next commit.
+- The lead updates `../ZTTP-WEBSITE` next. `FR-F1` is done after that update.
 - `FR-F5` is the removal unit of Decision F1d-1 (a). The lead added it on 2026-12-01.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
@@ -134,7 +135,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | FR-F1 | F1d1 | Done: F1d1 unchecked bytecode for the 31 class (b) tests | F1c | `packages/runtime/src/handler_instance.zig`, `packages/runtime/src/unchecked_bytecode.zig`, `packages/runtime/build.zig`, `packages/runtime/src/server_test.zig`, `packages/runtime/src/engine_adapter.zig`, `packages/runtime/src/runtime_pool.zig`, `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1d2 | Done: F1d2 the runtime rule | F1d1 | `packages/zts/src/source_frontend.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/internals/api-reference.md`, `scripts/release.sh`, `packages/runtime/bench/benchmark.zig`, `packages/runtime/src/zruntime_tests.zig` |
 | FR-F1 | F1d3 | Done: F1d3 the CLI rule | F1d2 | `packages/runtime/src/runtime_cli.zig`, `packages/tools/src/check_context.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/live_reload.zig`, `packages/runtime/src/serve_policy_unavailable.zig`, `packages/tools/src/precompile_check_run.zig`, `scripts/smoke-v1.sh` |
-| FR-F1 | F1d4 | F1d4 the retired-module deletions and the docs | F1d3 | `packages/runtime/src/runtime_cli.zig`, `docs/cli.md`, `docs/decisions.md`, `CHANGELOG.md` |
+| FR-F1 | F1d4 | Done: F1d4 the retired-module deletions and the docs | F1d3 | `packages/runtime/src/runtime_cli.zig`, `packages/zts/src/pipeline.zig`, `docs/cli.md`, `docs/decisions.md`, `CHANGELOG.md` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
 | W2-P9 | P9a | Blocked [D-W2]: P9a contextual expectedType and unfilled hole refusal | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig` |

@@ -270,3 +270,20 @@ On 2026-11-29 the owner chose option (a) of Decision `D-P4` in [post-reset prior
 The shared check lives in `packages/tools/src/project_config.zig` (`requiredPropertyProblem`) and enforces the same absolute rule over `v1_spec_names`: an unknown property name is refused before missing or undischarged properties, and projects without `requiredProperties` behave identically to before.
 
 Checks remain outside `packages/zts/src/rule_registry.zig` and `diagnostic_catalog.zig`, so the policy hash, diagnostic catalog hash, and offline `D-012` replay (`zig build test-expert-app`) stay unchanged. `zttp check` reports a `ZTS000` error through `CheckOptions.required_properties`, while `zttp build` and `zttp deploy` refuse with `error.ProofAcceptanceFailed` before writing any artifact or ledger row.
+
+## Serve
+
+### D-022 zttp serve refuses what zttp check refuses
+
+- Status: standing
+- Decided: 2026-12-01
+- Binds: packages/runtime/src/runtime_cli.zig, packages/runtime/src/serve_policy_analyzer.zig, packages/runtime/src/serve_policy_unavailable.zig, packages/runtime/src/live_reload.zig, packages/runtime/src/handler_instance.zig, packages/tools/src/check_context.zig
+- Gate: zig build smoke-v1
+
+A probe on 2026-11-18 showed that `zttp serve` ran a handler that `zttp check` refused with ZTS629. Decision 23 (a) of the [ts-restrictions enforcement plan](plans/2026-11-15-ts-restrictions-enforcement-plan.md) kept that behavior. On 2026-12-01 the owner chose option (a) of Decisions F1d-1 to F1d-4 in the [foundation reset plan](plans/2026-11-28-foundation-reset-plan.md). This entry supersedes Decision 23 (a).
+
+The rule has two layers. The CLI layer is the check of `zttp check`, with the same project settings. `zttp serve` runs it before it runs a file, an `-e` source, or inline source, and each `--watch` reload runs it on the new source. `zttp dev` gets the check through its serve child. Any error refuses the handler.
+
+The runtime layer is the `HandlerInstance` load. It refuses parse, type, boolean, and strict errors in every source form and in every module of an import graph. It does not refuse flow, verify, policy, required-property, or proof-profile errors. The `zttp-runtime` template and the embedding API do not link the analyzer, so the runtime layer is their only layer. For this reason, `zttp-runtime serve` refuses a source handler and serves a self-contained build only.
+
+A retired module now gets the unknown-module diagnostic of `zttp check`, and serve no longer prints "Source uses retired runtime authority". The check and the server read a handler file separately, so a change to the file between the two reads meets only the runtime layer. The runtime `JSON` object stays until a later engine pruning. Unit F5 of the same plan removes the 13 members that ZTS629 refuses.

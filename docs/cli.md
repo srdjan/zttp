@@ -73,11 +73,11 @@ zttp serve src/handler.ts -p 3000
 zttp serve -e "function handler(req: Request): Response { return Response.json({ ok: true }); }"
 ```
 
-`zttp serve` stops on a parser refusal and on a sound-mode type error.
-It does not run the strict check of `zttp check`. A handler that
-`zttp check` refuses can still run under `zttp serve`. When the project
-configures a handler policy, `zttp serve` runs the full check first and
-refuses the handler on any error.
+`zttp serve` runs the check of `zttp check` before it runs a source handler: a
+file, an `-e` source, or inline source. The check reads the same project
+settings as `zttp check`. Any error refuses the handler, and the server does
+not start. `zttp-runtime serve` serves a self-contained build only and refuses
+a source handler.
 
 Common `dev` and `serve` flags:
 

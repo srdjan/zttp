@@ -35,6 +35,16 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **`zttp serve` refuses what `zttp check` refuses (`packages/runtime/src/runtime_cli.zig`, `packages/tools/src/check_context.zig`, `packages/runtime/src/handler_instance.zig`), breaking:**
+  `zttp serve` and `zttp dev` now run the check of `zttp check` before they run
+  a file, an `-e` source, or inline source, and any error refuses the handler
+  (`D-022`). Each `--watch` reload runs the same check. Thus an untyped `-e`
+  source gets ZTS601, and `requiredProperties` in `zttp.json` binds serve and
+  dev too. The runtime load refuses parse, type, boolean, and strict errors in
+  every source, so the embedding API refuses them as well. `zttp-runtime serve`
+  serves a self-contained build only and refuses a source handler. A retired
+  module now gets the unknown-module diagnostic of `zttp check`, and serve no
+  longer prints "Source uses retired runtime authority".
 - **Project-wide `requiredProperties` enforcement (`packages/tools/src/project_config.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig`, `packages/runtime/src/deploy_command.zig`):**
   `zttp check`, `zttp build`, and `zttp deploy` now enforce `requiredProperties`
   in `zttp.json` alongside `zttp expert` (`D-021`, superseding `D-020`).

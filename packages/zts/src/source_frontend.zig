@@ -279,24 +279,6 @@ pub const DirectCheckSource = struct {
         );
     }
 
-    /// Initialize prepared evaluation source. Only a virtual path such as `<eval>` is accepted.
-    pub fn initPreparedEvalInPlace(
-        self: *DirectCheckSource,
-        allocator: std.mem.Allocator,
-        type_allocator: std.mem.Allocator,
-        source: []const u8,
-        path: []const u8,
-    ) anyerror!void {
-        try self.initWithModeInPlace(
-            allocator,
-            type_allocator,
-            source,
-            path,
-            .virtual_typescript,
-            .compile,
-        );
-    }
-
     fn initWithModeInPlace(
         self: *DirectCheckSource,
         allocator: std.mem.Allocator,

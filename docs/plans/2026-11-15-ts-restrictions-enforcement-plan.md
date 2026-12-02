@@ -1533,7 +1533,7 @@ later.
   tests (the codegen replay already fails), one test-zruntime test, and
   smoke-v1, through `examples/handler/utils.ts`. The runtime still installs
   `JSON`, and three paths analyze source with `strict = false`, so they never
-  report ZTS629: `packages/runtime/src/runtime_cli.zig#validateSourceAuthority`,
+  report ZTS629: `validateSourceAuthority` in `https://github.com/srdjan/zttp/blob/v0.27.2/packages/runtime/src/runtime_cli.zig`,
   `packages/runtime/src/handler_instance.zig`, and the contract flow
   extraction in `packages/tools/src/precompile_contract.zig`. For this reason
   U5 removes `JSON` only from the strict `names` and keeps it in
@@ -1651,7 +1651,7 @@ later.
     packages/zts/src/flow_interp.zig#FlowInterp.initializeModule. The
     contract flow extraction in precompile_contract.zig runs only in
     tests, so the production `strict = false` paths are
-    packages/runtime/src/runtime_cli.zig#validateSourceAuthority and
+    validateSourceAuthority in https://github.com/srdjan/zttp/blob/v0.27.2/packages/runtime/src/runtime_cli.zig and
     handler_instance.zig.
   - `zts canonicalize` prints `"ok":true` for a source that ZTS073
     refuses. The cause is not diagnosed.

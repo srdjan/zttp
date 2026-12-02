@@ -591,6 +591,14 @@ out=$(cd "$SERVE_RULE_DIR" && perl -e 'alarm 60; exec @ARGV' "$ZTTP_RUNTIME" ser
 grep -qF -- "zttp-runtime serves a self-contained build only" <<<"$out" || fail "zttp-runtime did not name its refusal: $out"
 ! grep -qF -- "Pool ready" <<<"$out" || fail "zttp-runtime built a pool for a source file: $out"
 
+step "negative: serve -e refuses a parse error and prints its code and location"
+rc=0
+out=$(perl -e 'alarm 60; exec @ARGV' "$ZTTP" serve -e 'function handler(req: Request): Response { return Response.json({ ok: true }) }' -p 0 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "serve -e with a parse error exited $rc, expected 1: $out"
+grep -qF -- "ZTS047" <<<"$out" || fail "serve -e did not print ZTS047: $out"
+grep -qF -- "<eval>:1:77" <<<"$out" || fail "serve -e did not print the location <eval>:1:77: $out"
+! grep -qF -- "Pool ready" <<<"$out" || fail "serve -e built a pool for a parse error: $out"
+
 step "init --extension scaffolds a handler that compiles as its README says"
 (cd "$TMP_DIR" && "$ZTTP" init --extension demo-ext >/dev/null) || fail "init --extension"
 (cd "$TMP_DIR/demo-ext" && "$ZTS" compile --module-manifest zttp-module.json handler.ts handler.zig >/dev/null 2>&1) ||
