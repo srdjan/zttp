@@ -49,6 +49,7 @@ const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").Runtime
 // ============================================================================
 
 const handler_instance = @import("handler_instance.zig");
+const unchecked = @import("unchecked_bytecode.zig");
 const HandlerInstance = handler_instance.HandlerInstance;
 const HandlerPool = handler_instance.HandlerPool;
 const OutboundIo = @import("outbound_io.zig").OutboundIo;
@@ -793,6 +794,7 @@ test "a second handler parameter reads undefined" {
     try std.testing.expectEqualStrings("undefined", response.body);
 }
 
+// unchecked-bytecode guard: the checker refuses a call of a missing member (ZTS201, ZTS601, ZTS600); the fault still maps to HandlerTypeFault.
 test "runtime type fault is preserved as HandlerTypeFault for proof-explained 500" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -807,7 +809,7 @@ test "runtime type fault is preserved as HandlerTypeFault for proof-explained 50
     // class as error.HandlerTypeFault (not the opaque error.HandlerError) so the
     // 500 site can name the proof chip that guards it. See fault_explain.zig.
     const handler_code = "function handler(req) { const o = { a: 1 }; const f = o.missing; return f(); }";
-    try rt.loadCode(handler_code, "<type-fault>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS201", "ZTS601", "ZTS600" });
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);
@@ -817,14 +819,14 @@ test "runtime type fault is preserved as HandlerTypeFault for proof-explained 50
 
 /// Runs the handler source against a fresh runtime. The tests below use it
 /// with callbacks that fail, and expect the handler call to fail with them.
-fn runFailingCallbackHandler(handler_code: []const u8) !void {
+fn runFailingCallbackHandler(handler_code: []const u8, codes: []const []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
     const rt = try HandlerInstance.init(allocator, .{});
     defer rt.deinit();
-    try rt.loadCode(handler_code, "<callback-fault>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, codes);
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);
@@ -833,15 +835,15 @@ fn runFailingCallbackHandler(handler_code: []const u8) !void {
     response.deinit();
 }
 
+// unchecked-bytecode guard: the checker refuses a call of an undeclared function in a map callback (ZTS201, ZTS601, ZTS600); the error still fails the call.
 test "an error inside a map callback fails the call" {
     // `boom` calls an undefined member, so the callback fails. The call must
     // fail too, not hand the handler an array of undefined.
-    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler(
-        "function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
-            "function handler(req) { const r = [1, 2].map((x) => boom(0)); return Response.json(r); }",
-    ));
+    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler("function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
+        "function handler(req) { const r = [1, 2].map((x) => boom(0)); return Response.json(r); }", &.{ "ZTS201", "ZTS601", "ZTS600" }));
 }
 
+// unchecked-bytecode guard: the checker refuses an undeclared global in a map callback (ZTS601, ZTS600, ZTS629); RequestTimeout still propagates.
 test "a request timeout inside a map callback remains RequestTimeout" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -856,38 +858,33 @@ test "a request timeout inside a map callback remains RequestTimeout" {
     };
     const timeout_atom = try rt.ctx.atoms.intern("requestTimeout");
     try rt.ctx.registerGlobalFunction(timeout_atom, timeout.call, 0);
-    try rt.loadCode(
-        "function handler(req) { const r = [1].map((x) => requestTimeout()); return Response.json(r); }",
-        "<callback-timeout>",
-    );
+    try unchecked.loadUncheckedForTest(rt, "function handler(req) { const r = [1].map((x) => requestTimeout()); return Response.json(r); }", &.{ "ZTS601", "ZTS600", "ZTS629" });
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);
     try std.testing.expectError(error.RequestTimeout, rt.executeHandler(request.asView()));
 }
 
+// unchecked-bytecode guard: the checker refuses a call of an undeclared function in a filter callback (ZTS201, ZTS203, ZTS601, ZTS600); the error still fails the call.
 test "an error inside a filter callback fails the call" {
-    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler(
-        "function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
-            "function handler(req) { const r = [1, 2].filter((x) => boom(0)); return Response.json(r); }",
-    ));
+    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler("function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
+        "function handler(req) { const r = [1, 2].filter((x) => boom(0)); return Response.json(r); }", &.{ "ZTS201", "ZTS203", "ZTS601", "ZTS600" }));
 }
 
+// unchecked-bytecode guard: the checker refuses a call of an undeclared function in a reduce callback (ZTS201, ZTS601, ZTS600); the error still fails the call.
 test "an error inside a reduce callback fails the call" {
-    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler(
-        "function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
-            "function handler(req) { const r = [1, 2].reduce((a, x) => boom(0), 0); return Response.json(r); }",
-    ));
+    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler("function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
+        "function handler(req) { const r = [1, 2].reduce((a, x) => boom(0), 0); return Response.json(r); }", &.{ "ZTS201", "ZTS601", "ZTS600" }));
 }
 
+// unchecked-bytecode guard: the checker refuses a call of an undeclared function in a component (ZTS201, ZTS601, ZTS600); the error still fails the render.
 test "an error inside a component fails the render" {
-    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler(
-        "function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
-            "function Comp(props) { return boom(0); }" ++
-            "function handler(req) { return Response.html(renderToString(h(Comp, {}))); }",
-    ));
+    try std.testing.expectError(error.HandlerError, runFailingCallbackHandler("function boom(n) { const o = { a: n }; const f = o.missing; return f(); }" ++
+        "function Comp(props) { return boom(0); }" ++
+        "function handler(req) { return Response.html(renderToString(h(Comp, {}))); }", &.{ "ZTS201", "ZTS601", "ZTS600" }));
 }
 
+// unchecked-bytecode guard: the checker refuses a non-Response return (ZTS601); the 500 is still proof-explained.
 test "non-Response return 500 is proof-explained against exhaustive_returns" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -899,7 +896,7 @@ test "non-Response return 500 is proof-explained against exhaustive_returns" {
     // Returns a primitive, not a Response -> extractResponseInternal's Path B
     // builds a 500. handler_proof defaults to unproven, so the body names the
     // exhaustive_returns chip as the predicted cause.
-    try rt.loadCode("function handler(req) { return 42; }", "<non-response>");
+    try unchecked.loadUncheckedForTest(rt, "function handler(req) { return 42; }", &.{"ZTS601"});
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);
@@ -911,6 +908,7 @@ test "non-Response return 500 is proof-explained against exhaustive_returns" {
     try std.testing.expect(std.mem.find(u8, response.body, "did not claim exhaustive_returns") != null);
 }
 
+// unchecked-bytecode guard: the checker refuses a non-Response return (ZTS601); the runtime still reports and logs a soundness incident.
 test "non-Response return on path claiming exhaustive_returns reports and logs a soundness incident" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -929,7 +927,7 @@ test "non-Response return on path claiming exhaustive_returns reports and logs a
     });
     defer rt.deinit();
 
-    try rt.loadCode("function handler(req) { return 42; }", "<non-response-incident>");
+    try unchecked.loadUncheckedForTest(rt, "function handler(req) { return 42; }", &.{"ZTS601"});
 
     var request = try makeTestRequest(allocator, "GET", "/non-resp", null);
     defer request.deinit(allocator);
@@ -946,6 +944,7 @@ test "non-Response return on path claiming exhaustive_returns reports and logs a
     try std.testing.expect(std.mem.find(u8, contents, "non_response_return") != null);
 }
 
+// unchecked-bytecode guard: the checker refuses a call of a missing member (ZTS201, ZTS601, ZTS600); the incident still reaches the log.
 test "soundness incident on a proven path is written to the incident log" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -966,7 +965,7 @@ test "soundness incident on a proven path is written to the incident log" {
     });
     defer rt.deinit();
 
-    try rt.loadCode("function handler(req) { const o = { a: 1 }; const f = o.missing; return f(); }", "<incident>");
+    try unchecked.loadUncheckedForTest(rt, "function handler(req) { const o = { a: 1 }; const f = o.missing; return f(); }", &.{ "ZTS201", "ZTS601", "ZTS600" });
     var request = try makeTestRequest(allocator, "GET", "/boom", null);
     defer request.deinit(allocator);
     try std.testing.expectError(error.HandlerTypeFault, rt.executeHandler(request.asView()));
@@ -1312,6 +1311,7 @@ test "constant-envelope arena overflow fuse fires on pooled runtime" {
     try std.testing.expect(std.mem.find(u8, contents, "cost arena overflow under constant envelope") != null);
 }
 
+// unchecked-bytecode feature: httpRequest
 test "httpRequest native binding reports disabled bridge by default" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1326,7 +1326,7 @@ test "httpRequest native binding reports disabled bridge by default" {
         \\  return Response.json(JSON.parse(out));
         \\}
     ;
-    try rt.loadCode(handler_code, "<http-bridge-disabled>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS600", "ZTS629" });
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -1350,6 +1350,7 @@ test "httpRequest native binding reports disabled bridge by default" {
     try std.testing.expectEqualStrings("OutboundHttpDisabled", err_v.string);
 }
 
+// unchecked-bytecode feature: httpRequest
 test "httpRequest native binding enforces allowlisted host before dialing" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1367,7 +1368,7 @@ test "httpRequest native binding enforces allowlisted host before dialing" {
         \\  return Response.json(JSON.parse(out));
         \\}
     ;
-    try rt.loadCode(handler_code, "<http-bridge-allowlist>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS600", "ZTS629" });
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -1504,6 +1505,7 @@ test "request helpers define empty and invalid body semantics" {
     try std.testing.expectEqual(true, invalid_obj.get("missingIsUndefined").?.bool);
 }
 
+// unchecked-bytecode guard: the checker refuses Request and Response called as functions and a missing member (ZTS214, ZTS201); the HTTP model still holds.
 test "Request and Response factories share the HTTP model" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1548,7 +1550,7 @@ test "Request and Response factories share the HTTP model" {
         \\  });
         \\}
     ;
-    try rt.loadCode(handler_code, "<http-factories>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS214", "ZTS201" });
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -1581,6 +1583,7 @@ test "Request and Response factories share the HTTP model" {
     try std.testing.expectEqualStrings("done", obj.get("responseText").?.string);
 }
 
+// unchecked-bytecode guard: the checker refuses Response called as a function (ZTS214); the status text is still canonical.
 test "Response factories expose canonical status text" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1589,7 +1592,7 @@ test "Response factories expose canonical status text" {
     const rt = try HandlerInstance.init(allocator, .{});
     defer rt.deinit();
 
-    try rt.loadCode(
+    try unchecked.loadUncheckedForTest(rt,
         \\function handler(req: Request): Response {
         \\  const cached = Response("created", { status: 201 });
         \\  const badGateway = Response.json({ error: true }, { status: 502 });
@@ -1606,7 +1609,7 @@ test "Response factories expose canonical status text" {
         \\    unknown: unknown.statusText
         \\  });
         \\}
-    , "<response-status-text>");
+    , &.{"ZTS214"});
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -1630,6 +1633,7 @@ test "Response factories expose canonical status text" {
     try std.testing.expectEqualStrings("Unknown", obj.get("unknown").?.string);
 }
 
+// unchecked-bytecode guard: the checker refuses Response called as a function and a missing member (ZTS214, ZTS201); body readers are still single-use.
 test "body readers are single-use for inbound and constructed HTTP objects" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1657,26 +1661,27 @@ test "body readers are single-use for inbound and constructed HTTP objects" {
     try std.testing.expectError(error.NativeFunctionError, rt.callGlobalFunction("handler", &[_]zq.JSValue{request_val}));
     rt.resetForNextRequest();
 
-    try rt.loadCode(
+    try unchecked.loadUncheckedForTest(rt,
         \\function handler(req: Request): Response {
         \\  const built = Response("pong");
         \\  built.text();
         \\  return Response.text(built.text());
         \\}
-    , "<response-body-reuse>");
+    , &.{ "ZTS214", "ZTS201" });
 
     const request_val_two = try rt.createRequestObject(request.asView());
     try std.testing.expectError(error.NativeFunctionError, rt.callGlobalFunction("handler", &[_]zq.JSValue{request_val_two}));
     rt.resetForNextRequest();
 }
 
+// unchecked-bytecode guard: the checker refuses a string returned as a Response (ZTS204); body consumption still resets.
 test "HTTP body consumption resets for request reuse and pool release" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
     const rt = try HandlerInstance.init(allocator, .{ .use_hybrid_allocation = false });
     defer rt.deinit();
-    try rt.loadCode("function handler(req: Request): Response { return req.text(); }", "<body-reset>");
+    try unchecked.loadUncheckedForTest(rt, "function handler(req: Request): Response { return req.text(); }", &.{"ZTS204"});
     const request = try rt.createRequestObject(.{ .method = "POST", .url = "/", .headers = .empty, .body = "ping" });
     // Keep the same object alive across resets so allocating a fresh object
     // cannot conceal stale body-consumption tracking.
@@ -1747,6 +1752,7 @@ test "fetchSync returns response helpers and direct response objects" {
     try std.testing.expect(std.mem.find(u8, direct_response.body, "\"error\":\"OutboundHttpDisabled\"") != null);
 }
 
+// unchecked-bytecode guard: the checker refuses a number header value in a fetch init (ZTS203); fetchSync still returns structured errors.
 test "fetchSync returns structured errors for invalid init and allowlist failures" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1780,7 +1786,7 @@ test "fetchSync returns structured errors for invalid init and allowlist failure
         \\  });
         \\}
     ;
-    try rt.loadCode(handler_code, "<fetchsync-invalid>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{"ZTS203"});
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -1808,6 +1814,7 @@ test "fetchSync returns structured errors for invalid init and allowlist failure
     try std.testing.expectEqualStrings("HostNotAllowed", obj.get("hostBlockedError").?.string);
 }
 
+// unchecked-bytecode guard: the checker refuses a number body in a fetch init (ZTS203); the runtime still gives InvalidBody.
 test "a Bytes body is accepted where a number is InvalidBody" {
     // The replay path stubs `fetch` before the init is parsed, so a handler
     // test cannot reach this. `fetchSync` against a host with nothing
@@ -1835,7 +1842,7 @@ test "a Bytes body is accepted where a number is InvalidBody" {
         \\  });
         \\}
     ;
-    try rt.loadCode(handler_code, "<fetchsync-bytes-body>");
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{"ZTS203"});
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -2280,6 +2287,7 @@ test "a denied cache namespace never creates the store" {
     }
 }
 
+// unchecked-bytecode guard: the checker refuses a non-string cacheStats argument (ZTS203); the runtime still zeroes it.
 test "cacheStats scopes 0-arg aggregate to allowed namespaces and zeroes non-string args" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -2291,7 +2299,7 @@ test "cacheStats scopes 0-arg aggregate to allowed namespaces and zeroes non-str
     const rt = try HandlerInstance.init(allocator, .{ .dev_capability_policy = both_policy });
     defer rt.deinit();
 
-    try rt.loadCode(
+    try unchecked.loadUncheckedForTest(rt,
         \\import { cacheSet, cacheGet, cacheStats } from "zttp:cache";
         \\function handler(req: Request): Response {
         \\  if (req.method === "POST") {
@@ -2306,7 +2314,7 @@ test "cacheStats scopes 0-arg aggregate to allowed namespaces and zeroes non-str
         \\    nonString: cacheStats(123),
         \\  });
         \\}
-    , "<cache-stats-scope>");
+    , &.{"ZTS203"});
 
     var post_req = try makeTestRequest(allocator, "POST", "/", null);
     defer post_req.deinit(allocator);
@@ -3338,7 +3346,7 @@ const RetryProbe = struct {
 
 /// Runs `fetchWithRetry(url, init, { maxRetries: 2, baseDelayMs: 0 })` in a
 /// handler against a listener that answers 503 to every request it accepts.
-fn probeFetchWithRetry(allocator: std.mem.Allocator, init_js: []const u8) !RetryProbe {
+fn probeFetchWithRetry(allocator: std.mem.Allocator, init_js: []const u8, unchecked_codes: []const []const u8) !RetryProbe {
     var server = try TestHttpServer.init(allocator, .sequenced_status);
     server.status_sequence = &.{ 503, 503, 503 };
     defer server.finish() catch {};
@@ -3366,7 +3374,7 @@ fn probeFetchWithRetry(allocator: std.mem.Allocator, init_js: []const u8) !Retry
         \\}}
     , .{ url, init_js });
     defer allocator.free(handler_code);
-    try rt.loadCode(handler_code, "<fetchwithretry-credential>");
+    if (unchecked_codes.len > 0) try unchecked.loadUncheckedForTest(rt, handler_code, unchecked_codes) else try rt.loadCode(handler_code, "<fetchwithretry-credential>");
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -3393,16 +3401,17 @@ fn probeFetchWithRetry(allocator: std.mem.Allocator, init_js: []const u8) !Retry
 test "fetchWithRetry retries a GET with an authorization header" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const probe = try probeFetchWithRetry(arena.allocator(), "{ headers: { authorization: \"Bearer t\" } }");
+    const probe = try probeFetchWithRetry(arena.allocator(), "{ headers: { authorization: \"Bearer t\" } }", &.{});
     try std.testing.expectEqual(@as(i64, 503), probe.status);
     try std.testing.expectEqualStrings("none", probe.err);
     try std.testing.expectEqual(@as(u32, 3), probe.served);
 }
 
+// unchecked-bytecode guard: the checker refuses a number method in a fetchWithRetry init (ZTS203); the authorization guard still refuses it.
 test "fetchWithRetry refuses an authorization header with a method it cannot read" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const probe = try probeFetchWithRetry(arena.allocator(), "{ method: 1, headers: { authorization: \"Bearer t\" } }");
+    const probe = try probeFetchWithRetry(arena.allocator(), "{ method: 1, headers: { authorization: \"Bearer t\" } }", &.{"ZTS203"});
     try std.testing.expectEqual(@as(i64, 599), probe.status);
     try std.testing.expectEqualStrings("CredentialRefused", probe.err);
     try std.testing.expectEqual(@as(u32, 0), probe.served);
@@ -3411,19 +3420,20 @@ test "fetchWithRetry refuses an authorization header with a method it cannot rea
 test "fetchWithRetry refuses a mixed-case Authorization header" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const probe = try probeFetchWithRetry(arena.allocator(), "{ method: \"POST\", headers: { \"Content-Type\": \"text/plain\", Authorization: \"Bearer t\" }, body: \"x\" }");
+    const probe = try probeFetchWithRetry(arena.allocator(), "{ method: \"POST\", headers: { \"Content-Type\": \"text/plain\", Authorization: \"Bearer t\" }, body: \"x\" }", &.{});
     try std.testing.expectEqual(@as(i64, 599), probe.status);
     try std.testing.expectEqualStrings("CredentialRefused", probe.err);
     try std.testing.expectEqual(@as(u32, 0), probe.served);
 }
 
+// unchecked-bytecode guard: the checker refuses a lowercase method in a fetchWithRetry init (ZTS203); the proxy-authorization guard still refuses the write.
 test "fetchWithRetry refuses a write with a cookie header or a proxy-authorization header" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const cookie = try probeFetchWithRetry(arena.allocator(), "{ method: \"PATCH\", headers: { COOKIE: \"sid=1\" }, body: \"x\" }");
+    const cookie = try probeFetchWithRetry(arena.allocator(), "{ method: \"PATCH\", headers: { COOKIE: \"sid=1\" }, body: \"x\" }", &.{});
     try std.testing.expectEqualStrings("CredentialRefused", cookie.err);
     try std.testing.expectEqual(@as(u32, 0), cookie.served);
-    const proxy = try probeFetchWithRetry(arena.allocator(), "{ method: \"put\", headers: { \"Proxy-Authorization\": \"Basic x\" }, body: \"x\" }");
+    const proxy = try probeFetchWithRetry(arena.allocator(), "{ method: \"put\", headers: { \"Proxy-Authorization\": \"Basic x\" }, body: \"x\" }", &.{"ZTS203"});
     try std.testing.expectEqualStrings("CredentialRefused", proxy.err);
     try std.testing.expectEqual(@as(u32, 0), proxy.served);
 }
@@ -3431,7 +3441,7 @@ test "fetchWithRetry refuses a write with a cookie header or a proxy-authorizati
 test "fetchWithRetry without a credential header is still retried" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const probe = try probeFetchWithRetry(arena.allocator(), "{ method: \"POST\", headers: { \"X-Test\": \"alpha\" }, body: \"x\" }");
+    const probe = try probeFetchWithRetry(arena.allocator(), "{ method: \"POST\", headers: { \"X-Test\": \"alpha\" }, body: \"x\" }", &.{});
     try std.testing.expectEqual(@as(i64, 503), probe.status);
     try std.testing.expectEqualStrings("none", probe.err);
     try std.testing.expectEqual(@as(u32, 3), probe.served);
@@ -4222,6 +4232,7 @@ test "loadCodeNoHandler supports imported benchmark-style scripts" {
     try std.testing.expectEqual(@as(i32, 12), result.getInt());
 }
 
+// unchecked-bytecode feature: fetchSync
 test "outbound adapters preserve exchange results and failure stages" {
     const gzip_body = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x33\x30\x34\x32\x36\x31\x35\x33\xb7\xb0\x4c\x4c\x4a\x4e\x49\x4d\x33\x40\xe3\x03\x00\x0e\xb5\x59\x77\x20\x00\x00\x00";
     const Case = struct { response: []const u8 = "", expected_error: []const u8 = "", silent: bool = false, fail_send: bool = false };
@@ -4276,7 +4287,7 @@ test "outbound adapters preserve exchange results and failure stages" {
                     \\  return Response.json({{ status: result.status, error: failure.error, details: failure.details, body: result.body, reason: result.statusText, reply: result.headers.get("x-reply") ?? "" }});
                     \\}}
                 , .{url});
-            try rt.loadCode(source, "<outbound-adapter-parity>");
+            try unchecked.loadUncheckedForTest(rt, source, if (json_adapter) &.{ "ZTS629", "ZTS600" } else &.{ "ZTS201", "ZTS600", "ZTS629", "ZTS612" });
             var request = try makeTestRequest(allocator, "GET", "/", null);
             defer request.deinit(allocator);
             if (case.fail_send) {
@@ -4305,6 +4316,7 @@ test "outbound adapters preserve exchange results and failure stages" {
     }
 }
 
+// unchecked-bytecode feature: fetchSync
 test "a POST with no body is sent with an empty body" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -4332,7 +4344,7 @@ test "a POST with no body is sent with an empty body" {
         \\  return Response.json({{ sync: sync.contentLength, bridge: bridge.contentLength }});
         \\}}
     , .{ sync_url, bridge_url });
-    try rt.loadCode(source, "<empty-post-control>");
+    try unchecked.loadUncheckedForTest(rt, source, &.{ "ZTS629", "ZTS600" });
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);

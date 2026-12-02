@@ -6,6 +6,7 @@
 const std = @import("std");
 const zq = @import("zts");
 const handler_instance = @import("handler_instance.zig");
+const unchecked = @import("unchecked_bytecode.zig");
 const http_types = @import("http_types.zig");
 
 pub const HandlerPool = @import("runtime_pool.zig").HandlerPool;
@@ -100,6 +101,7 @@ pub fn executeHandlerBorrowedCapturingFault(
     return pool.executeHandlerBorrowedCapturingFault(request, fault_out);
 }
 
+// unchecked-bytecode guard: the checker refuses a call of undefined (ZTS600); the runtime still reports the fault line.
 test "a type fault leaves its source line on the runtime for the pool to copy out" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -113,12 +115,12 @@ test "a type fault leaves its source line on the runtime for the pool to copy ou
 
     // A handler that calls a non-function faults with HandlerTypeFault, and the
     // runtime resolves the source line from the bytecode line table.
-    try rt.loadCode(
+    try unchecked.loadUncheckedForTest(rt,
         \\function handler(req: Request): Response {
         \\  const missing = undefined;
         \\  return missing();
         \\}
-    , "<type-fault>");
+    , &.{"ZTS600"});
 
     var request = http_types.HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),

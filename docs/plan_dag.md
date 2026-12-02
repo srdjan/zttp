@@ -35,15 +35,18 @@ Current wave: Foundation reset (`FR-F1` active)
   2026-12-01. Its sub-units ran in the order F3a, F3b, with one commit each.
 - `F3a` is done at `4113402b`.
 - `F3b` is done at `75f87d48`.
-- `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d.
+- `FR-F1` is active. Its sub-units run in the order F1a, F1b1, F1b2, F1c, F1d1, F1d2,
+  F1d3, F1d4.
 - `F1a` is done at `989cc43d`.
 - `F1b1` is done at `0254ea68`.
 - `F1b2` is done at `88ba708d`.
 - `F1c` is done at `18df6ef1`.
-- `F1d` is active. It is a design unit by owner Decision F1-1 (b), 2026-12-01.
-- The F1d design, revision 2, is in the plan after the Fable and Codex astra reviews. It waits
-  for the owner on Decisions F1d-1 to F1d-4. After approval, units F1d1 to F1d4 replace the
-  `F1d` row.
+- The F1d design, revision 2, is committed at `20dd0124`. The owner chose option (a) of
+  Decisions F1d-1 to F1d-4 on 2026-12-01. Units F1d1 to F1d4 run in that order, with one
+  commit each.
+- `F1d1` is done. Its commit hash is recorded at the next commit.
+- `F1d2` is next.
+- `FR-F5` is the removal unit of Decision F1d-1 (a). The lead added it on 2026-12-01.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -63,6 +66,8 @@ Current wave: Foundation reset (`FR-F1` active)
   fixtures of M1".
 - A4 (shared files): `F4a` and `F4b` edit the `zts_cli.zig` registry. `F4b` and `F4c` edit
   `cli_help.zig`. They cannot run in parallel.
+- A5 (applied 2026-12-01 by owner approval, Decision F5-1 (a)): `FR-V1` needs `FR-F5`, because
+  V1 reviews the combined diff of the reset.
 
 ## Rings
 
@@ -91,6 +96,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
 | 0 | FR-F1 | F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
+| 1 | FR-F5 | F5 remove the 13 members that ZTS629 refuses | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/runtime/src/handler_instance.zig` |
 | 2 | FR-T4 | T4 frontend tests assert verdicts | 80 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `tests/corpus/` |
 | 1 | FR-T3a | T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 2 | FR-T3 | T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/` |
@@ -99,7 +105,7 @@ Current wave: Foundation reset (`FR-F1` active)
 | 5 | FR-S3b | S3b one specialization rule | design | yes | FR-S3a, FR-S2 | `packages/zts/src/parser/root.zig`, `packages/zts/src/modules/internal/compiler.zig`, `packages/tools/src/precompile.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
 | 6 | FR-S4 | S4 fold the boolean lattice into the type checker | design | yes | FR-T3, FR-S3b | `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/tools/src/precompile_check_run.zig`, `scripts/zts-tiers.allow` |
 | 3 | FR-S7 | S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax.zig`, `scripts/zts-tiers.allow` |
-| 7 | FR-V1 | V1 adversarial review of the combined diff | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
+| 7 | FR-V1 | V1 adversarial review of the combined diff | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
 | 9 | W2-P8 | Blocked [D-W2]: P8 Response custom headers with header taint flow | M-L | no | FR-V2 | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/pi/src/expert_codegen_record.zig` |
 | 9 | W2-P9 | Blocked [D-W2]: P9 typed-hole frames and batch fill_holes | L | no | FR-V2 | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig`, `packages/pi/src/tools/`, `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |
@@ -119,11 +125,14 @@ Current wave: Foundation reset (`FR-F1` active)
 | FR-F4 | F4b | Done: F4b remove the edit-simulate command | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/cli_help.zig` |
 | FR-F4 | F4c | Done: F4c remove the autoloop | none | `packages/pi/src/autoloop.zig`, `packages/pi/src/app.zig`, `packages/runtime/src/cli_args.zig`, `packages/runtime/src/cli_help.zig`, `build/goldens.zig` |
 | FR-F4 | F4d | Done: F4d remove proofs badge and proofs export | none | `packages/runtime/src/proofs_cli.zig`, `packages/runtime/src/dev_cli.zig`, `tooling/release_check.zig` |
-| FR-F1 | F1a | F1a convert the test-cli fixtures and feature-probes.ts | none | `examples/handler/feature-probes.ts` |
-| FR-F1 | F1b1 | F1b1 waking join and the first half of the zruntime fixtures | none | `packages/runtime/src/zruntime_tests.zig` |
-| FR-F1 | F1b2 | F1b2 the other zruntime fixtures and the benchmark sources | F1b1 | `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/bench/compile_benchmark.zig` |
-| FR-F1 | F1c | F1c server_test fixtures and the utils.ts example | F1a, F1b2 | `packages/runtime/src/server_test.zig`, `packages/runtime/src/example_census_test.zig`, `examples/handler/utils.ts` |
-| FR-F1 | F1d | F1d serve runs the check for every source form (design, Decision F1-1 (b)) | F1c | `packages/runtime/src/runtime_cli.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/cli.md`, `docs/decisions.md` |
+| FR-F1 | F1a | Done: F1a convert the test-cli fixtures and feature-probes.ts | none | `examples/handler/feature-probes.ts` |
+| FR-F1 | F1b1 | Done: F1b1 waking join and the first half of the zruntime fixtures | none | `packages/runtime/src/zruntime_tests.zig` |
+| FR-F1 | F1b2 | Done: F1b2 the other zruntime fixtures and the benchmark sources | F1b1 | `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/bench/compile_benchmark.zig` |
+| FR-F1 | F1c | Done: F1c server_test fixtures and the utils.ts example | F1a, F1b2 | `packages/runtime/src/server_test.zig`, `packages/runtime/src/example_census_test.zig`, `examples/handler/utils.ts` |
+| FR-F1 | F1d1 | Done: F1d1 unchecked bytecode for the 31 class (b) tests | F1c | `packages/runtime/src/handler_instance.zig`, `packages/runtime/src/unchecked_bytecode.zig`, `packages/runtime/build.zig`, `packages/runtime/src/server_test.zig`, `packages/runtime/src/engine_adapter.zig`, `packages/runtime/src/runtime_pool.zig`, `packages/runtime/src/zruntime_tests.zig` |
+| FR-F1 | F1d2 | F1d2 the runtime rule | F1d1 | `packages/zts/src/source_frontend.zig`, `packages/runtime/src/handler_instance.zig`, `packages/zts/src/pipeline.zig`, `docs/internals/api-reference.md`, `scripts/release.sh`, `packages/runtime/bench/benchmark.zig` |
+| FR-F1 | F1d3 | F1d3 the CLI rule | F1d2 | `packages/runtime/src/runtime_cli.zig`, `packages/tools/src/zts_cli.zig`, `packages/runtime/src/live_reload.zig`, `packages/runtime/src/serve_policy_unavailable.zig`, `packages/tools/src/precompile_check_run.zig`, `scripts/smoke-v1.sh` |
+| FR-F1 | F1d4 | F1d4 the retired-module deletions and the docs | F1d3 | `packages/runtime/src/runtime_cli.zig`, `docs/cli.md`, `docs/decisions.md`, `CHANGELOG.md` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
 | W2-P9 | P9a | Blocked [D-W2]: P9a contextual expectedType and unfilled hole refusal | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig` |

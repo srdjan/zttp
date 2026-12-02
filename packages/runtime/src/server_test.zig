@@ -30,6 +30,7 @@ const attest_header_strings = @import("attest/header_strings.zig");
 const server_response = @import("server_response.zig");
 const attest_well_known = @import("attest/well_known.zig");
 const pcc = @import("zttp_proof_checker");
+const unchecked = @import("unchecked_bytecode.zig");
 
 const Server = server.Server;
 const ServerConfig = server.ServerConfig;
@@ -353,6 +354,7 @@ test "equal local brand names execute as distinct module identities" {
     try std.testing.expectEqualStrings("local|foreign", resp.body);
 }
 
+// unchecked-bytecode guard: the checker refuses an untyped helper and handler (ZTS203, ZTS601, ZTS600); closure slot reuse still must hold.
 test "a closure that escapes a block keeps its binding, not a reused slot" {
     // A closed block gave its slots to later bindings even when a closure
     // still held an open upvalue on one, so the closure read the later value.
@@ -365,7 +367,9 @@ test "a closure that escapes a block keeps its binding, not a reused slot" {
         "function keep(f) { return f; } function handler(req) { let saved = keep(() => 'clean'); if (req.method === 'GET') { if (req.method === 'GET') { const y = 'kept'; saved = keep(() => y); } } const other = 'reused'; return Response.text([saved(), other].join('|')); }",
     };
     for (sources) |source| {
-        var pool = try HandlerPool.init(allocator, .{}, source, "<server-test>", 1, 0);
+        const bytes = try unchecked.uncheckedBytecodeForTest(allocator, source, &.{ "ZTS203", "ZTS601", "ZTS600" });
+        defer allocator.free(bytes);
+        var pool = try HandlerPool.initWithEmbedded(allocator, .{}, "", "<server-test>", 1, 0, bytes);
         defer pool.deinit();
 
         var req = try getRequest(allocator, "/");
@@ -378,16 +382,12 @@ test "a closure that escapes a block keeps its binding, not a reused slot" {
     }
 }
 
+// unchecked-bytecode guard: the checker refuses an untyped handler (ZTS601); the runtime still maps a non-Response to 500.
 test "B6: handler returning a non-Response primitive yields 500, not silent empty 200" {
     const allocator = std.heap.c_allocator;
-    var pool = try HandlerPool.init(
-        allocator,
-        .{},
-        "function handler(req) { return 42; }",
-        "<server-test>",
-        1,
-        0,
-    );
+    const bytes = try unchecked.uncheckedBytecodeForTest(allocator, "function handler(req) { return 42; }", &.{"ZTS601"});
+    defer allocator.free(bytes);
+    var pool = try HandlerPool.initWithEmbedded(allocator, .{}, "", "<server-test>", 1, 0, bytes);
     defer pool.deinit();
     var req = try getRequest(allocator, "/");
     defer req.deinit(allocator);
@@ -411,6 +411,7 @@ test "the 500 body names the compiler's claims" {
     );
 }
 
+// unchecked-bytecode guard: the checker refuses a call of a missing member (ZTS201, ZTS601, ZTS600); the runtime still logs the soundness incident.
 test "a type fault on a path the compiler claims safe writes one incident line" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -420,13 +421,15 @@ test "a type fault on a path the compiler claims safe writes one incident line" 
     const fd = try incident_log.open(allocator, log_path);
     defer std.Io.Threaded.closeFd(fd);
 
+    const bytes = try unchecked.uncheckedBytecodeForTest(allocator, "function handler(req) { const o = { a: 1 }; const f = o.missing; return f(); }", &.{ "ZTS201", "ZTS601", "ZTS600" });
+    defer allocator.free(bytes);
     var srv = try Server.init(allocator, .{
         .handler = .{ .inline_code = "function handler(req) { const o = { a: 1 }; const f = o.missing; return f(); }" },
         .pool_size = 1,
         .log_requests = false,
     });
     defer srv.deinit();
-    srv.pool = try HandlerPool.init(allocator, .{ .incident_log_fd = fd }, srv.handler_code, "<incident>", 1, 0);
+    srv.pool = try HandlerPool.initWithEmbedded(allocator, .{ .incident_log_fd = fd }, srv.handler_code, "<incident>", 1, 0, bytes);
 
     // The compiler claims both guarding chips, and no certificate accepted them.
     var analyzed: engine.HandlerContract = .{
@@ -476,18 +479,14 @@ test "a type fault on a path the compiler claims safe writes one incident line" 
     );
 }
 
+// unchecked-bytecode guard: the checker refuses an untyped handler (ZTS601); the runtime still accepts a string return.
 test "handler returning a string body yields a 200 with that body" {
     // The non-object/string branch of extractResponseInternal is a supported,
     // documented path: a bare string return becomes the response body.
     const allocator = std.heap.c_allocator;
-    var pool = try HandlerPool.init(
-        allocator,
-        .{},
-        "function handler(req) { return 'plain body'; }",
-        "<server-test>",
-        1,
-        0,
-    );
+    const bytes = try unchecked.uncheckedBytecodeForTest(allocator, "function handler(req) { return 'plain body'; }", &.{"ZTS601"});
+    defer allocator.free(bytes);
+    var pool = try HandlerPool.initWithEmbedded(allocator, .{}, "", "<server-test>", 1, 0, bytes);
     defer pool.deinit();
 
     var req = try getRequest(allocator, "/");
@@ -499,16 +498,12 @@ test "handler returning a string body yields a 200 with that body" {
     try std.testing.expectEqualStrings("plain body", resp.body);
 }
 
+// unchecked-bytecode guard: the checker refuses an untyped handler with a call of a number (ZTS601, ZTS600); the runtime still releases the slot.
 test "executeHandlerBorrowed releases the runtime even when the handler errors" {
     const allocator = std.heap.c_allocator;
-    var pool = try HandlerPool.init(
-        allocator,
-        .{},
-        "function handler(req) { if (req.path === '/boom') { const x = 1; return x(); } return Response.text('ok'); }",
-        "<server-test>",
-        1,
-        0,
-    );
+    const bytes = try unchecked.uncheckedBytecodeForTest(allocator, "function handler(req) { if (req.path === '/boom') { const x = 1; return x(); } return Response.text('ok'); }", &.{ "ZTS601", "ZTS600" });
+    defer allocator.free(bytes);
+    var pool = try HandlerPool.initWithEmbedded(allocator, .{}, "", "<server-test>", 1, 0, bytes);
     defer pool.deinit();
 
     // Error path: handler faults with HandlerTypeFault; pool slot must be released.

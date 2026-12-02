@@ -494,7 +494,10 @@ Measurements at `18df6ef1` in two private worktrees:
   asserts that `is_typescript` is false for a virtual path, and `is_typescript` comes from
   `isTyped()`. The bench fixture `httpHandlerHeavy` failed `zttp-bench-fixtures
   --check-fixtures` with SoundModeViolation. `zts check` on that fixture counts 5 errors in
-  types, sound mode, and strict. `test-examples` passed.
+  types, sound mode, and strict. `test-examples` passed. Correction (2026-12-01, F1d1 review):
+  the MD8 log shows four fixtures with SoundModeViolation, not one. The fixtures `jsonOps`,
+  `gcPressure`, and `httpHandler` each fail with one ZTS106 error: a `+` operand of unknown type.
+  The F1d1 probe run gives the same four fixtures.
 
 Rule placement. The rule has two layers.
 1. The CLI layer is the check of `zttp check`, with the same options and the same output.
@@ -637,6 +640,9 @@ Decisions for the owner:
   `serveCommand`. The CHANGELOG states the lost sentence. (b) Keep `validateSourceAuthority`
   before the check, so serve keeps the sentence "Source uses retired runtime authority".
 
+Decisions F1d-1 to F1d-4 (a), owner, 2026-12-01. Units F1d1 to F1d4 run in order, and the lead
+adds unit F5 below to `docs/plan_dag.md`.
+
 Units, in order:
 - F1d1 (Sonnet, 80 tool calls): the bypass, the test-only file, its ratchet test, and the 31
   class (b) tests with their codes and kind labels. Files: `handler_instance.zig`,
@@ -645,7 +651,8 @@ Units, in order:
   `test-cli`, `test-zruntime`, and `zig build test` exit 0.
 - F1d2 (Sonnet, 80 tool calls): the runtime rule with `check_strict`, the 6 class (a) tests,
   the runtime-layer table, the `-e` examples, and the embedding-API docs. It also types the
-  bench fixture `httpHandlerHeavy`, and changes the `is_typescript` assertion of the ZTS052
+  bench fixtures `jsonOps`, `gcPressure`, `httpHandler`, and `httpHandlerHeavy`, and changes
+  the `is_typescript` assertion of the ZTS052
   routing test (MD8). The check still refuses the virtual kind until F1d3. Check: the gates
   below, which run the fixture check, and the `release.sh` `-e` source served by hand.
 - F1d3 (Sonnet, 80 tool calls): the options function, the serve check, the reload, the deletion
@@ -654,6 +661,14 @@ Units, in order:
 - F1d4 (Sonnet, 50 tool calls): the deletions of Decision F1d-4, the `docs/cli.md` sentence,
   D-022, and the CHANGELOG entry. Check: the gates below.
 - The lead updates `../ZTTP-WEBSITE` after F1d4, and runs `deno task verify` there.
+
+Unit F5 (Decision F1d-1 (a), added by the lead on 2026-12-01). F5 deletes the 13 members that
+ZTS629 refuses, their runtime registrations, and the feature tests that F1d1 labels. It
+deletes an analyzer model of a member only where no other export needs it. First, F5 measures:
+the files and lines of each member, and an offline `zig build test-expert-app` with one member
+deleted, because a deletion can move model-visible text (D-012). The lead sets the budget from
+that measurement. Stop condition: when model-visible text moves, stop and report, because a
+re-record needs the owner. Gate: `bash scripts/verify.sh`.
 
 Review record (2026-12-01). Fable reviewed the reasoning, and Codex astra checked the facts.
 The lead checked each load-bearing claim against the source.
@@ -1231,6 +1246,7 @@ Dropped from revision 1, with reasons:
 | F1b2 | done: under the extended M1 probe, `test-zruntime` failed 58 of 383 at `0254ea68`, as recorded; F1b2 typed 30 of the 35 failing `zruntime_tests.zig` tests from "a read-only handler database still serves reads in rollback mode" on, and 28 fail under the probe now: the 18 F1b1 and 5 F1a open items and 5 new ones; the new open items: two `fetchWithRetry` credential refusals reach their guard only through a method outside the typed union (`method: 1` and `"put"`), two outbound adapter tests call the unpublished ambient globals `httpRequest`, `JSON`, and `fetchSync`, and `httpRequest` has no module replacement, and one test pins that a prepared source with `const value: number = "ok"` loads (class a); `fetchSync` became `fetch` from `zttp:fetch` in six tests; "fetchSync sends request data and exposes response helpers" now reads `resp.json()` and re-serializes it with `stringifyJson` for `rawBody`, because the body is single-use and the typed `parseJson` form was refused under the probe, so this test no longer calls `resp.text()` (the fetch tests in `runtime_pool.zig` and `server.zig` still do); the inline weather fixture tests the status range, not `upstream.ok !== true`, because untyped inline source refuses `!upstream.ok` (ZTS102), and the replayed statuses 200 and 503 give the same result; every expected value and test name is unchanged; the 8 untyped fixtures of `compile_benchmark.zig` are typed, and the `.check` profile reports 0 diagnostics for each (before: `tiny_hello` 1, `small_arith` 1, `medium_object_ops` 12, `large_module` 28, `explicit_text_joins` 1, `member_chains` 2, `module_imports` 3, `html_component` 3), so that profile now measures accepted source; to reach 0, `logInfo` and `nanoid` gained their required arguments, `first.name` and `xs[0]` gained a default, and the components return `unknown`; the implementer's `bench-check` failed twice on `intArithmetic` only (18.65% and 13.56% below the baseline) at load averages 24.37 and 14.27, and F1b2 changes no runtime code; the lead reran `bench-check` at load average 2.98 after `verify.sh`, and it passed (9 benchmarks, geomean 1.01282, regression 0.00%); the implementer used 90 calls by the harness count, over its budget of 80; `zig build`, `test-zruntime`, `test-compile-bench`, `test-proof-swallow`, `check-spine`, `zig build test`, and `zig fmt --check` exit 0 without the probe; `verify.sh` exit 0 (1,887 s) | `88ba708d` |
 | F1c | done: the lead measured the rest of M1 at `88ba708d` under the extended probe; the `scripts/*.sh` heredocs, `smoke-v1`, `smoke-getting-started`, `test-panic-isolation`, and `test-examples` passed, so F1c had two items: 21 failing `server_test.zig` tests and the census row for `examples/handler/utils.ts`; for that measured scope the budget went from 40 to 60 calls; under the probe the unfiltered `zig build test` failed 29 distinct tests before (21 in `server_test.zig`, the census, and 7 F1a items) and 13 after (the 7 F1a items and 6 open items); F1c typed 15 tests and the shared `slow_*_handler` and `rate_handler` fixtures, and also the 4 inline handlers in the same file that already passed; three fixtures declare `Proof<Response, "result_safe">`, because the default proof profile reports ZTS500 without a capsule (the F1a precedent); `rate_handler` binds the `rateCheck` result before it reads `.ok` (ZTS303); expected values and test names are unchanged; open for F1d: 5 class (b) tests reach a runtime guard only through refused source (the closure that escapes a block, ZTS217, with no typed form; `return 42` and `return 'plain body'`, ZTS204; the call of a non-function, ZTS600; the type-fault incident line, ZTS201 and ZTS600), and 1 class (a) test pins that a prepared source with a type error runs; `utils.ts` now uses `Nominal` brands, so ZTS061 is gone, and its importer `handler-with-imports.ts` builds `nominal<GreetingName>("world")`; `zttp check` on `utils.ts` still exits 1 (ZTS611 twice and ZTS500), because it is a helper module with no handler, so the `scripts/test-examples.sh` skip row stays and the check of the importer covers it (exit 2, one ZTS305 warning, as before); the census probe now returns any error other than `NoHandler`, so a refused helper prints its error name and not "move the file to `runnable`"; the bytecode golden moved only on the lines of those two files (`utils.ts` from `refused SoundModeViolation` to `refused HandlerNotFound`); the implementer used about 52 of 60 calls; `zig build`, `test-server`, `test-cli`, `test-examples`, `test-bytecode-identity`, `test-proof-swallow`, `check-spine`, `zig build test`, and `zig fmt --check` exit 0 without the probe; `verify.sh` exit 0 (1,643 s) | `18df6ef1` |
 | F1d design | written, revision 2 after the Fable and Codex astra reviews; MD1 to MD8 measured, MD8 at `18df6ef1` under a probe of the runtime rule (38 failing tests and one bench fixture); waits for owner Decisions F1d-1 to F1d-4 | this commit |
+| F1d1 | done: `HandlerInstance.compileUncheckedForTest` (a compile error outside tests) parses with the production parser, runs no checker, and returns serialized bytecode through the extracted `emitAndRun`; `unchecked_bytecode.zig` gives the bytes only when the error codes of `zttp check` equal the codes the test names, and refuses a source that the check accepts; the 31 class (b) tests load these bytes, 27 with a `guard` label and 4 with a `feature` label (`httpRequest`, `fetchSync`); under the F1d2 probe, the unfiltered `zig build test` and `test-zruntime` failed only the 6 class (a) tests, the ZTS052 routing test, and the bench fixture check, which names four fixtures (MD8 correction); five hand mutants are killed: four of the helper comparison and one wrong code list in a test; mutant M1b (the set comparison removed) survived until the lead added the wrong-code-list test; the implementer used 89 of 80 tool calls | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

@@ -911,6 +911,33 @@ pub const HandlerInstance = struct {
         return if (slice) |s| @constCast(s) else null;
     }
 
+    /// Test-only. Compile a source with the production parser and no checker, run it, and
+    /// return the serialized bytecode (the caller owns it). A test loads these bytes through
+    /// the bytecode load path to reach a runtime guard that `zttp check` refuses a source for.
+    pub fn compileUncheckedForTest(self: *Self, code: []const u8, out_allocator: std.mem.Allocator) ![]u8 {
+        if (!builtin.is_test) @compileError("compileUncheckedForTest is test-only: it runs no checker");
+        var p = try zq.Parser.initTyped(self.allocator, self.allocator, code, self.strings, &self.ctx.atoms);
+        defer p.deinit();
+        switch (try p.parseTypedIr()) {
+            .accepted => {},
+            .parser_refused => |refusal| return refusal.first_error,
+            .terminal_admission_refused => |failure| return zq.prepareErrorForAdmissionFailure(failure),
+            .recovered_admission_refused => unreachable,
+        }
+        if (try self.resolveModuleImports(&p)) return error.UncheckedBytecodeFileImports;
+        // Module init runs without the request arena, as the pool runs it.
+        const saved_hybrid = self.ctx.hybrid;
+        const saved_hybrid_mode = self.gc_state.hybrid_mode;
+        self.ctx.hybrid = null;
+        self.gc_state.hybrid_mode = false;
+        defer {
+            self.ctx.hybrid = saved_hybrid;
+            self.gc_state.hybrid_mode = saved_hybrid_mode;
+        }
+        const serialized = try self.emitAndRun(&p, .{ .alloc = out_allocator }, true);
+        return if (serialized) |s| @constCast(s) else error.UncheckedBytecodeNotSerialized;
+    }
+
     fn loadCodeWithCachingInternal(self: *Self, code: []const u8, filename: []const u8, cache_target: CacheTarget, refresh_handler: bool, prepared_eval: bool) !?[]const u8 {
         self.last_opt_stats = .{};
         self.interpreter.resetProfilingCounters();
@@ -927,7 +954,6 @@ pub const HandlerInstance = struct {
         diag_view.normalize_positions = typed_file;
         var p = try zq.Parser.initTyped(self.allocator, self.allocator, code, self.strings, &self.ctx.atoms);
         defer p.deinit();
-        var bytecode_data: []const u8 = undefined;
         switch (try p.parseTypedIr()) {
             .accepted => {},
             .parser_refused => |refusal| {
@@ -1014,7 +1040,13 @@ pub const HandlerInstance = struct {
             }
         }
 
-        bytecode_data = try p.generateParsed(self.allocator);
+        return self.emitAndRun(&p, cache_target, refresh_handler);
+    }
+
+    /// Generate bytecode from a parsed source, serialize it when the cache target asks,
+    /// run it, and refresh the handler cache. The checks run before this step.
+    fn emitAndRun(self: *Self, p: *zq.Parser, cache_target: CacheTarget, refresh_handler: bool) !?[]const u8 {
+        const bytecode_data: []const u8 = try p.generateParsed(self.allocator);
 
         // Materialize object literal shapes before execution
         const shapes = p.getShapes();
@@ -1087,7 +1119,7 @@ pub const HandlerInstance = struct {
 
         // Execute the compiled code to define functions
         _ = try self.interpreter.run(&func);
-        self.captureCompilationStats(&p);
+        self.captureCompilationStats(p);
         if (refresh_handler) {
             try self.refreshHandlerCache();
         }

@@ -22,6 +22,7 @@ const HttpResponse = http_types.HttpResponse;
 const HttpRequestOwned = http_types.HttpRequestOwned;
 
 const handler_instance = @import("handler_instance.zig");
+const unchecked = @import("unchecked_bytecode.zig");
 const HandlerInstance = handler_instance.HandlerInstance;
 const PreparedEvalSource = @import("execution_spec.zig").PreparedEvalSource;
 const panic_recovery = @import("panic_recovery.zig");
@@ -1580,6 +1581,9 @@ pub const LifetimeGuardCase = struct {
     fits_arena: bool = true,
     /// Request headers as name and value pairs.
     headers: []const [2][]const u8 = &.{},
+    /// Error codes of the check when it refuses the handler. A row with codes loads bytecode
+    /// that was compiled without the checker.
+    unchecked_codes: []const []const u8 = &.{},
 };
 
 pub fn guardRequest(allocator: std.mem.Allocator, case: LifetimeGuardCase) !HttpRequestOwned {
@@ -1849,6 +1853,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     },
     .{
         .name = "Request constructor parses a query string in a loop",
+        .unchecked_codes = &.{ "ZTS106", "ZTS214" },
         .handler =
         \\function handler(req: Request): Response {
         \\  let n = 0;
@@ -1883,6 +1888,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     },
     .{
         .name = "Response with a custom header object in a loop",
+        .unchecked_codes = &.{"ZTS214"},
         .handler =
         \\function handler(req: Request): Response {
         \\  let last = Response.text("none");
@@ -1899,6 +1905,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     },
     .{
         .name = "Request headers append combines two values in a loop",
+        .unchecked_codes = &.{"ZTS214"},
         .handler =
         \\function handler(req: Request): Response {
         \\  let last = "";
@@ -1917,6 +1924,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     },
     .{
         .name = "Request headers delete in a loop",
+        .unchecked_codes = &.{"ZTS214"},
         .handler =
         \\function handler(req: Request): Response {
         \\  let last = "";
@@ -2185,6 +2193,7 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     },
     .{
         .name = "returned Response with a custom header object",
+        .unchecked_codes = &.{"ZTS214"},
         .handler =
         \\function handler(req: Request): Response {
         \\  return Response("ok", { status: 200, headers: { "x-a": "b", "x-c": "d" } });
@@ -2223,6 +2232,12 @@ fn runLifetimeGuardCase(case: LifetimeGuardCase) !void {
     return runLifetimeGuardCaseWith(case, .{ .arena_size = case.arena_size });
 }
 
+/// Unchecked bytecode for a row that the check refuses, null for a row that it accepts.
+fn guardBytecode(allocator: std.mem.Allocator, handler: []const u8, codes: []const []const u8) !?[]u8 {
+    if (codes.len == 0) return null;
+    return try unchecked.uncheckedBytecodeForTest(allocator, handler, codes);
+}
+
 /// Fail unless `response` carries the status and body that `case` expects.
 fn expectGuardResponse(case: LifetimeGuardCase, response: *const HttpResponse) !void {
     try std.testing.expectEqual(case.expected_status, response.status);
@@ -2235,7 +2250,9 @@ fn expectGuardResponse(case: LifetimeGuardCase, response: *const HttpResponse) !
 
 pub fn runLifetimeGuardCaseWith(case: LifetimeGuardCase, config: runtime_config_mod.RuntimeConfig) !void {
     const allocator = std.testing.allocator;
-    var pool = try HandlerPool.init(allocator, config, case.handler, case.filename, 1, 0);
+    const bytes = try guardBytecode(allocator, case.handler, case.unchecked_codes);
+    defer if (bytes) |b| allocator.free(b);
+    var pool = try HandlerPool.initWithEmbedded(allocator, config, case.handler, case.filename, 1, 0, bytes);
     defer pool.deinit();
 
     var request = try guardRequest(allocator, case);
@@ -2364,6 +2381,7 @@ test "HandlerPool outbound fetch does not reach the lifetime arena" {
     });
 }
 
+// unchecked-bytecode guard: the checker refuses header-object inits (ZTS214, ZTS106); request memory still must not reach the lifetime arena.
 test "HandlerPool request memory does not reach the lifetime arena" {
     for (lifetime_guard_cases) |case| {
         try runLifetimeGuardCase(case);
@@ -2416,7 +2434,9 @@ test "large response buffers do not stay allocated in a reused runtime" {
 
 fn runTwiceOnOneRuntime(case: LifetimeGuardCase) !void {
     const allocator = std.testing.allocator;
-    var pool = try HandlerPool.init(allocator, .{ .arena_size = case.arena_size }, case.handler, "<handler>", 1, 0);
+    const bytes = try guardBytecode(allocator, case.handler, case.unchecked_codes);
+    defer if (bytes) |b| allocator.free(b);
+    var pool = try HandlerPool.initWithEmbedded(allocator, .{ .arena_size = case.arena_size }, case.handler, "<handler>", 1, 0, bytes);
     defer pool.deinit();
 
     var request = try guardRequest(allocator, case);
@@ -2434,6 +2454,7 @@ fn runTwiceOnOneRuntime(case: LifetimeGuardCase) !void {
     try std.testing.expectEqual(@as(u64, 0), lease.base_rt.getStats().overflow_count);
 }
 
+// unchecked-bytecode guard: the checker refuses header-object inits (ZTS214, ZTS106); repeated requests still must not overflow the arena.
 test "HandlerPool request results repeat on one runtime without arena overflow" {
     for (lifetime_guard_cases) |case| {
         if (!case.fits_arena) continue;
@@ -2603,6 +2624,7 @@ test "HandlerPool sql queries with parameters do not reach the lifetime arena" {
 const EscapeCase = struct {
     name: []const u8,
     handler: []const u8,
+    unchecked_codes: []const []const u8 = &.{},
 };
 
 /// A request that stores a request-scoped string in module state must fail the
@@ -2653,6 +2675,7 @@ const escape_cases = [_]EscapeCase{
     },
     .{
         .name = "join result pushed onto a module-level array",
+        .unchecked_codes = &.{"ZTS203"},
         .handler =
         \\const store = [];
         \\function handler(req: Request): Response {
@@ -2663,6 +2686,7 @@ const escape_cases = [_]EscapeCase{
     },
     .{
         .name = "toUpperCase result pushed onto a module-level array",
+        .unchecked_codes = &.{"ZTS203"},
         .handler =
         \\const store = [];
         \\function handler(req: Request): Response {
@@ -2674,10 +2698,13 @@ const escape_cases = [_]EscapeCase{
     },
 };
 
+// unchecked-bytecode guard: the checker refuses an array push of a string (ZTS203); the runtime guard still refuses the escape.
 test "HandlerPool refuses a request-scoped builtin result stored in module state" {
     const allocator = std.testing.allocator;
     for (escape_cases) |case| {
-        var pool = try HandlerPool.init(allocator, .{}, case.handler, "<handler>", 1, 0);
+        const bytes = try guardBytecode(allocator, case.handler, case.unchecked_codes);
+        defer if (bytes) |b| allocator.free(b);
+        var pool = try HandlerPool.initWithEmbedded(allocator, .{}, case.handler, "<handler>", 1, 0, bytes);
         defer pool.deinit();
         var request = HttpRequestOwned{
             .method = try allocator.dupe(u8, "GET"),

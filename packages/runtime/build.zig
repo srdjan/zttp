@@ -126,6 +126,7 @@ pub fn build(b: *std.Build) void {
     });
     server_tests.addImport("zts", zts_mod);
     server_tests.addImport("zttp_proof_checker", proof_checker_mod);
+    server_tests.addImport("zts_cli", zts_cli_mod);
     server_tests.addImport("project_config", project_config_mod);
     server_tests.addOptions("runtime_feature_options", runtime_features);
 
