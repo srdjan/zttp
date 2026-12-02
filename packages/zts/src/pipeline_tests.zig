@@ -8101,3 +8101,85 @@ test "parameter owners: the second parameter keeps its own annotation" {
         \\const r: number = helper(1, 2);
     , .arg_type_mismatch, "argument type does not match parameter type: expected string, got 2", 2, 29);
 }
+
+// Rule: docs/typescript.md narrowing and tests/corpus/check/bad/number_assigned_to_string (ZTS200); a predicate whose words are tab-separated still narrows.
+test "predicate with tab separators narrows the guarded value" {
+    try expectOneTypeDiagnosticAt(
+        "function isStr(value: unknown): value\tis\tstring { return typeof value === \"string\"; }\n" ++
+            "function f(v: unknown): number { if (isStr(v)) { const n: number = v; return n; } return 0; }",
+        .type_mismatch,
+        "type 'string' is not assignable to type 'number'",
+        2,
+        50,
+    );
+}
+
+// Rule: docs/typescript.md narrowing and tests/corpus/check/bad/number_assigned_to_string (ZTS200); a keyword-spelled target parses only the narrowing.
+test "predicate with a keyword-spelled target narrows to the named type" {
+    try expectOneTypeDiagnosticAt(
+        "function byReadonly(readonly: unknown): readonly is string { return typeof readonly === \"string\"; }\n" ++
+            "function f(v: unknown): number { if (byReadonly(v)) { const n: number = v; return n; } return 0; }",
+        .type_mismatch,
+        "type 'string' is not assignable to type 'number'",
+        2,
+        55,
+    );
+}
+
+// Rule: docs/typescript.md narrowing and tests/corpus/check/bad/number_assigned_to_string (ZTS200); a target named like a primitive is a name, not the type.
+test "predicate with a primitive-named target narrows to the named type" {
+    try expectOneTypeDiagnosticAt(
+        "function byPrimitive(string: unknown): string is number { return typeof string === \"number\"; }\n" ++
+            "function f(v: unknown): number { if (byPrimitive(v)) { const s: string = v; return 0; } return 0; }",
+        .type_mismatch,
+        "type 'number' is not assignable to type 'string'",
+        2,
+        56,
+    );
+}
+
+// Rule: docs/typescript.md narrowing and tests/corpus/check/bad/number_assigned_to_string (ZTS200); whitespace before the body does not change the narrowed type.
+test "predicate with trailing spaces before the body narrows to the named type" {
+    try expectOneTypeDiagnosticAt(
+        "function isStr(value: unknown): value is string   { return typeof value === \"string\"; }\n" ++
+            "function f(v: unknown): number { if (isStr(v)) { const n: number = v; return n; } return 0; }",
+        .type_mismatch,
+        "type 'string' is not assignable to type 'number'",
+        2,
+        50,
+    );
+}
+
+// Rule: docs/ts-restrictions.md ZTS211 rows; a predicate target that names no annotated parameter is refused.
+test "predicate target that names no parameter is ZTS211 at the function" {
+    try expectOneTypeDiagnosticAt(
+        "function guard(value: unknown): missing is string { return true; }",
+        .invalid_type_predicate,
+        "type predicate on 'guard' does not name an annotated parameter of 'guard'",
+        1,
+        1,
+    );
+}
+
+// Rule: docs/ts-restrictions.md ZTS211 rows; a type predicate on an arrow function is refused.
+test "arrow predicate is ZTS211 at the arrow" {
+    try expectOneTypeDiagnosticAt(
+        "function f(xs: unknown[]): string { const r = xs.map((value: unknown): value is string => typeof value === \"string\"); return \"\"; }",
+        .invalid_type_predicate,
+        "type predicate '<anonymous>' must be a named module-level function declaration",
+        1,
+        54,
+    );
+}
+
+// Rule: docs/typescript.md narrowing; a quoted return text is a string literal type, not a predicate.
+test "quoted predicate text is a string literal return type" {
+    try expectOneTypeDiagnosticAt(
+        "function guard(value: unknown): \"x is y\" { return \"x is y\"; }\n" ++
+            "const n: number = guard(1);",
+        .type_mismatch,
+        "type '\"x is y\"' is not assignable to type 'number'",
+        2,
+        1,
+    );
+}

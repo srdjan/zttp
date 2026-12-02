@@ -389,6 +389,17 @@ Notes from the measurements:
 - If T4-6 passes 60 calls, the lead splits it into lowering (3624, 3637, 5594, 5686, 5708,
   5785, 6810) and modules plus runtime (1271, 1667, 6693, 10716).
 
+T4-2 result (lead, 2026-12-02). Seven tests in `pipeline_tests.zig` replace the STORE tests
+1873, 1987, and 2028. Each new test asserts one diagnostic kind, message, line, and column. One
+`check/good` corpus case shows a predicate narrowing. The corpus floor is now 222, and the
+bytecode identity golden has one more line. Row R2 is killed by five check tests. In
+`test-analyzer-mutants`, all three tables pass, and `verify.sh` passed on an empty cache.
+
+Row R3 keeps the whitespace tail in the narrowed span. Only three kept store tests kill R3, and
+no check test kills it. No diagnostic or other output reads that tail. Decision T4-3 (a) does
+not fit R3, because the runner fails an `equivalent` row that a test kills. The row therefore
+names the store tests. The tail data is a candidate for deletion, and the owner decides it.
+
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
 Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets

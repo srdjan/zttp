@@ -163,5 +163,31 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "predicate-header-target-span",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = ".target_span = .{ .start = @intCast(target_start), .end = @intCast(target_end) },",
+            .new = ".target_span = .{ .start = @intCast(target_start), .end = if (true) @intCast(target_start) else @intCast(target_end) },",
+            .killed_by = .{
+                "pipeline_tests.test.annotation owners: each syntax kind reports its own mismatch",
+                "pipeline_tests.test.predicate with tab separators narrows the guarded value",
+                "pipeline_tests.test.predicate with a keyword-spelled target narrows to the named type",
+                "pipeline_tests.test.predicate with a primitive-named target narrows to the named type",
+                "pipeline_tests.test.predicate with trailing spaces before the body narrows to the named type",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "predicate-header-narrowed-tail",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "const narrowed_end = trimWhitespaceEnd(source, @intCast(pos), raw_span.end);",
+            .new = "const narrowed_end = raw_span.end;",
+            .killed_by = .{
+                "parser.type_syntax_parser.test.admitted return preserves spelling and the predicate narrowing root",
+                "typed_frontend_tests.test.typed predicate arrow owns its exact header syntax",
+                "typed_frontend_tests.test.direct predicates preserve construction and checker behavior",
+            },
+            .equivalent = null,
+        },
     },
 }
