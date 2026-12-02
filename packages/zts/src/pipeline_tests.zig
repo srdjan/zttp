@@ -7991,3 +7991,113 @@ test "module initializer callback: an imported function passed to map is refused
         \\const r = ["{}"].map(parseJson);
     , Probe.run);
 }
+
+/// The one type diagnostic that `source` must report, of `kind`, with its exact
+/// message, at `line:column`. The strict checker must report none.
+fn expectOneTypeDiagnosticAt(
+    source: []const u8,
+    comptime kind: type_checker_mod.DiagnosticKind,
+    comptime message: []const u8,
+    comptime line: u32,
+    comptime column: u32,
+) !void {
+    const Probe = struct {
+        fn run(session: Session) anyerror!void {
+            const diagnostics = session.resolved.typeDiagnostics();
+            try testing.expectEqual(@as(usize, 1), diagnostics.len);
+            try testing.expectEqual(kind, diagnostics[0].kind);
+            try testing.expectEqualStrings(message, diagnostics[0].message);
+            const location = session.parsed.ir_view.getLoc(diagnostics[0].node) orelse return error.TestUnexpectedResult;
+            try testing.expectEqual(line, location.line);
+            try testing.expectEqual(column, location.column);
+            try testing.expectEqual(@as(usize, 0), session.resolved.strictDiagnostics().len);
+        }
+    };
+    try withSession(testing.allocator, source, Probe.run);
+}
+
+// Rule: tests/corpus/check/bad/call_with_wrong_argument_type (ZTS203, an argument that does not match the parameter type).
+test "signature owner: a number argument for a string parameter is ZTS203 at the argument" {
+    try expectOneTypeDiagnosticAt(
+        \\const seed: number = 1;
+        \\function identity(value: string): string { return value; }
+        \\const r: string = identity(1);
+    , .arg_type_mismatch, "argument type does not match parameter type: expected string, got 1", 3, 28);
+}
+
+// Rule: docs/ts-restrictions.md, a direct arrow callback is checked against its typed callback position (ZTS203).
+test "arrow owner: an annotated callback parameter that refuses the element is ZTS203 at the arrow" {
+    try expectOneTypeDiagnosticAt(
+        \\function f(): number { [1].map((value: string): string => value); return 0; }
+    , .arg_type_mismatch, "callback parameter 'value' is 'string', but map passes '1'", 1, 32);
+}
+
+// Rule: tests/corpus/check/bad/wrong_return_type and docs/ts-restrictions.md (ZTS204, a returned value the declared return type does not admit).
+test "nested return function type: the outer arrow owns the function return type" {
+    try expectOneTypeDiagnosticAt(
+        \\function f(): number { [0].map((): (value: string) => string => [""].map((value: string): string => value)); return 0; }
+    , .return_type_mismatch, "return type does not match declared return type", 1, 32);
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200) and docs/typescript.md, a const keeps its literal type under a base annotation.
+test "grouped annotation: a grouped string annotation binds to its declaration" {
+    try expectOneTypeDiagnosticAt(
+        \\const input: number = 1; const text: (((string))) = input;
+    , .type_mismatch, "type '1' is not assignable to type 'string'", 1, 26);
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200, reported at the declaration).
+test "nested typed initializer: the inner annotation reports at the inner declaration" {
+    try expectOneTypeDiagnosticAt(
+        \\function f(): number { const outer: number[] = [0].map(() => { const inner: string = 1; return 1; }); return 0; }
+    , .type_mismatch, "type '1' is not assignable to type 'string'", 1, 64);
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200) and call_with_wrong_argument_type (ZTS203), one case per annotation owner kind.
+test "annotation owners: each syntax kind reports its own mismatch" {
+    try expectOneTypeDiagnosticAt(
+        \\type Id = string;
+        \\const bad: Id = 1;
+    , .type_mismatch, "type '1' is not assignable to type 'string'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T> = { value: T };
+        \\const bad: Box<string> = { value: 1 };
+    , .type_mismatch, "type '{ value: 1 }' is not assignable to type '{ value: string }'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\function g(): number { let label: string = 1; label = "y"; return 0; }
+    , .type_mismatch, "type '1' is not assignable to type 'string'", 1, 24);
+    try expectOneTypeDiagnosticAt(
+        \\function id<U>(value: U): U { return value; }
+        \\const r: string = id<number>(1);
+    , .type_mismatch, "type 'number' is not assignable to type 'string'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\function isString(candidate: unknown): candidate is string { return typeof candidate === "string"; }
+        \\const b: string = isString(1);
+    , .type_mismatch, "type 'boolean' is not assignable to type 'string'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\function id<U>(value: U): U { return value; }
+        \\function g(seed: number): number { const r = id<string>(seed); return 0; }
+    , .arg_type_mismatch, "argument type does not match parameter type: expected string, got number", 2, 57);
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); a sibling block binding of the same name is its own declaration.
+test "sibling bindings: a mismatch in one sibling does not reach the other or the closure" {
+    try expectOneTypeDiagnosticAt(
+        \\function outer(value: string): string {
+        \\  if (value === "") { const shared: number = "x"; }
+        \\  if (value !== "") {
+        \\    const shared: string = value;
+        \\    return [1].map((item: number): string => { return shared; })[0] ?? shared;
+        \\  }
+        \\  return value;
+        \\}
+    , .type_mismatch, "type '\"x\"' is not assignable to type 'number'", 2, 23);
+}
+
+// Rule: tests/corpus/check/bad/call_with_wrong_argument_type (ZTS203); the second parameter owns its own annotation.
+test "parameter owners: the second parameter keeps its own annotation" {
+    try expectOneTypeDiagnosticAt(
+        \\function helper(skip: number, value: string): number { return 1; }
+        \\const r: number = helper(1, 2);
+    , .arg_type_mismatch, "argument type does not match parameter type: expected string, got 2", 2, 29);
+}

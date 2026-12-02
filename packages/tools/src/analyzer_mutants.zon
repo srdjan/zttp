@@ -115,5 +115,40 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "store-function-signature-count",
+            .file = "packages/zts/src/parser/type_syntax_store.zig",
+            .old = ".count = param_count_u32,",
+            .new = ".count = if (true) 0 else param_count_u32,",
+            .killed_by = .{
+                "pipeline_tests.test.signature owner: a number argument for a string parameter is ZTS203 at the argument",
+                "pipeline_tests.test.arrow owner: an annotated callback parameter that refuses the element is ZTS203 at the arrow",
+                "pipeline_tests.test.nested return function type: the outer arrow owns the function return type",
+                "pipeline_tests.test.parameter owners: the second parameter keeps its own annotation",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "store-annotation-runtime-owner",
+            .file = "packages/zts/src/parser/type_syntax_store.zig",
+            .old = "self.annotations.items[annotation_index].runtime_owner = owner;",
+            .new = "self.annotations.items[annotation_index].runtime_owner = if (true) null else owner;",
+            .killed_by = .{
+                "pipeline_tests.test.nested typed initializer: the inner annotation reports at the inner declaration",
+                "pipeline_tests.test.annotation owners: each syntax kind reports its own mismatch",
+                "pipeline_tests.test.sibling bindings: a mismatch in one sibling does not reach the other or the closure",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "parse-annotation-binding",
+            .file = "packages/zts/src/parser/parse.zig",
+            .old = "type_syntax.parseAdmittedAnnotationAndStore(\n            &self.type_store,\n            binding,\n",
+            .new = "type_syntax.parseAdmittedAnnotationAndStore(\n            &self.type_store,\n            if (true) BindingRef.global(0) else binding,\n",
+            .killed_by = .{
+                "pipeline_tests.test.grouped annotation: a grouped string annotation binds to its declaration",
+            },
+            .equivalent = null,
+        },
     },
 }

@@ -951,19 +951,6 @@ fn runExcludedModuleTypeAllocationSweep(
     return error.TestUnexpectedResult;
 }
 
-fn expectFirstFunctionSliceEquivalent(source: []const u8) !void {
-    var direct_atoms = AtomTable.init(std.testing.allocator);
-    defer direct_atoms.deinit();
-    var direct = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer direct.deinit();
-    direct.setAtomTable(&direct_atoms);
-
-    const direct_root = try direct.parse();
-    try expectParsedStoreValid(source, &direct, direct_root);
-    try expectFirstFunctionSliceRecords(&direct, source);
-    try expectFirstFunctionSliceLowering(&direct);
-}
-
 fn expectFirstPredicateArrowLowering(parser: *const JsParser) !void {
     const store = &parser.type_store;
     var pool = TypePool.init(std.testing.allocator);
@@ -1259,13 +1246,6 @@ fn countRuntimeTag(parser: *const JsParser, tag: engine.parser.NodeTag) usize {
         if (actual == tag) count += 1;
     }
     return count;
-}
-
-test "first function signature slice preserves runtime and ordered type lowering" {
-    const source =
-        "const seed: number = 1;\n" ++
-        "function identity(value: string): string { return value; }\n";
-    try expectFirstFunctionSliceEquivalent(source);
 }
 
 test "first type-only module slice preserves runtime and direct syntax" {
@@ -1842,34 +1822,6 @@ test "typed predicate arrow owns its exact header syntax" {
     try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
 }
 
-test "ordinary typed arrow owns parameter and return roots" {
-    const source = "const echo = [\"\"].map((value: string): string => value);";
-    var atoms = AtomTable.init(std.testing.allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-    try expectParsedStoreValid(source, &parser, root);
-
-    const view = parserIrView(&parser);
-    try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.function_signatures.items.len);
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.parameter_annotations.items.len);
-    const signature = parser.type_store.function_signatures.items[0];
-    try std.testing.expectEqual(engine.parser.NodeTag.arrow_function, view.getTag(signature.owner).?);
-    const return_syntax = signature.return_syntax orelse return error.TestUnexpectedResult;
-    const return_value = switch (return_syntax.structure) {
-        .value => |value| value,
-        .predicate => return error.TestUnexpectedResult,
-    };
-    const values = [_]TypeSyntax.TypeValue{
-        parser.type_store.parameter_annotations.items[0].value,
-        return_value,
-    };
-    try expectOrderedTypeValueTags(&parser, &values, &.{ .t_string, .t_string });
-}
-
 test "named and arrow returns retain predicate facets" {
     const Shape = enum { mixed, unresolved, quoted, tab };
     const Case = struct {
@@ -2092,37 +2044,6 @@ test "empty predicate narrowing is a parse error at the token after is" {
         try std.testing.expectEqual(@as(u32, 0), @as(u32, @intCast(parser.type_store.function_signatures.items.len)));
     }
     try std.testing.expectEqual(@as(usize, 5), cases.len);
-}
-
-test "nested return function type selects the outer arrow" {
-    const source = "const make = [0].map((): (value: string) => string => [\"\"].map((value: string): string => value));";
-    var atoms = AtomTable.init(std.testing.allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-    try expectParsedStoreValid(source, &parser, root);
-
-    const view = parserIrView(&parser);
-    try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 2), parser.type_store.function_signatures.items.len);
-    const outer = parser.type_store.function_signatures.items[0];
-    const inner = parser.type_store.function_signatures.items[1];
-    try std.testing.expect(outer.source_span.start < inner.source_span.start);
-    try std.testing.expectEqual(engine.parser.NodeTag.arrow_function, view.getTag(outer.owner).?);
-    try std.testing.expectEqual(engine.parser.NodeTag.arrow_function, view.getTag(inner.owner).?);
-    const outer_return = outer.return_syntax orelse return error.TestUnexpectedResult;
-    const outer_value = switch (outer_return.structure) {
-        .value => |value| value,
-        .predicate => return error.TestUnexpectedResult,
-    };
-    const outer_root = parser.type_store.node(try syntaxChildIndex(outer_value.root)) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(TypeSyntax.NodeTag.function, outer_root.tag);
-    try std.testing.expectEqual(@as(u32, 0), outer.parameters.count);
-    try std.testing.expectEqual(@as(u32, 1), inner.parameters.count);
-    try std.testing.expect(inner.return_syntax != null);
 }
 
 test "arrow lookahead keeps grouped controls outside signatures" {
@@ -6228,22 +6149,6 @@ test "bare groups keep consumed spans and lower as absent children" {
     try std.testing.expectEqual(null_type_idx, lowered_info.params[0].type_idx);
 }
 
-test "direct primitive slice binds a grouped annotation" {
-    const source = "const text: (((string))) = input;";
-    try expectDirectAccepted(source);
-
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    var atoms = AtomTable.init(std.testing.allocator);
-    defer atoms.deinit();
-    parser.setAtomTable(&atoms);
-    _ = try parser.parse();
-
-    const annotation = parser.type_store.annotations.items[0];
-    try std.testing.expectEqual(@as(u16, @intCast(@backingInt(try atoms.intern("text")))), annotation.binding.name_atom);
-    try std.testing.expectEqual(@as(u16, 0), annotation.binding.scope_id);
-}
-
 test "direct parser reports a missing type at the colon and parses the initializer" {
     var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, "const value: = 1;", .compile);
     defer parser.deinit();
@@ -7129,37 +7034,6 @@ fn runtimeNodeAt(
     return result orelse error.TestUnexpectedResult;
 }
 
-test "outer annotation keeps its index across a nested typed initializer" {
-    const source =
-        "const outer: number[] = [0].map(() => { const inner: string = \"x\"; return 1; });";
-    var runtime_count = CountingAllocator.init(std.testing.allocator);
-    const runtime_allocator = runtime_count.allocator();
-    var atoms = AtomTable.init(runtime_allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(runtime_allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-    try expectParsedStoreValidWithAllocations(source, &parser, root, runtime_count);
-
-    const inner_start: u32 = @intCast(std.mem.find(u8, source, "const inner") orelse
-        return error.TestUnexpectedResult);
-    const outer_node = try runtimeNodeAt(&parser, .var_decl, 0);
-    const inner_node = try runtimeNodeAt(&parser, .var_decl, inner_start);
-    const view = parserIrView(&parser);
-    try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 2), parser.type_store.annotations.items.len);
-    const outer_owner = parser.type_store.annotations.items[0].runtime_owner orelse
-        return error.TestUnexpectedResult;
-    const inner_owner = parser.type_store.annotations.items[1].runtime_owner orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(outer_node, outer_owner.declaration);
-    try std.testing.expectEqual(@as(u32, 0), outer_owner.declaration_start);
-    try std.testing.expectEqual(inner_node, inner_owner.declaration);
-    try std.testing.expectEqual(inner_start, inner_owner.declaration_start);
-    try std.testing.expect(inner_node < outer_node);
-}
-
 test "annotation runtime owners reject missing forged and exchanged declarations" {
     const source = "const value: number = 1;\nconst other: string = \"x\";";
     var runtime_count = CountingAllocator.init(std.testing.allocator);
@@ -7304,175 +7178,6 @@ test "variable and export allocation failures remove unfinished annotation owner
     export_wrapper.target_tag = .export_decl;
     export_wrapper.target_offset = @intCast(std.mem.find(u8, export_source, "export").?);
     try expectFinalNodeAllocationRollback(export_wrapper);
-}
-
-test "annotation owner census covers current syntax kinds" {
-    const source =
-        "type Box<T> = { value: T };\n" ++
-        "type Id = string;\n" ++
-        "const seed: number = 1; let label: string = \"x\";\n" ++
-        "function id<U>(value: U): U { return value; } " ++
-        "function isString(candidate: unknown): candidate is string { return typeof candidate === \"string\"; }\n" ++
-        "const result = id<number>(seed);";
-    var runtime_count = CountingAllocator.init(std.testing.allocator);
-    const runtime_allocator = runtime_count.allocator();
-    var atoms = AtomTable.init(runtime_allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(runtime_allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-    try expectParsedStoreValidWithAllocations(source, &parser, root, runtime_count);
-
-    const store = &parser.type_store;
-    const view = parserIrView(&parser);
-    try store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 2), store.declarations.items.len);
-    try std.testing.expectEqual(TypeSyntax.DeclarationKind.structural, store.declarations.items[0].kind);
-    try std.testing.expectEqual(TypeSyntax.DeclarationKind.structural, store.declarations.items[1].kind);
-    try std.testing.expectEqual(@as(usize, 2), store.annotations.items.len);
-    try std.testing.expectEqual(@as(usize, 2), store.parameter_annotations.items.len);
-    try std.testing.expectEqual(@as(usize, 2), store.function_signatures.items.len);
-    try std.testing.expectEqual(@as(usize, 2), store.generic_owners.items.len);
-    try std.testing.expectEqual(@as(usize, 1), store.explicit_call_arguments.items.len);
-    try std.testing.expectEqual(@as(usize, 0), store.type_only_modules.items.len);
-    try std.testing.expectEqual(@as(u32, 0), switch (store.generic_owners.items[0].identity) {
-        .structural_declaration => |index| index,
-        else => return error.TestUnexpectedResult,
-    });
-    try std.testing.expectEqual(store.function_signatures.items[0].owner, switch (store.generic_owners.items[1].identity) {
-        .function => |index| index,
-        else => return error.TestUnexpectedResult,
-    });
-    var variable_count: usize = 0;
-    var function_count: usize = 0;
-    var call_count: usize = 0;
-    for (parser.nodes.tags.items, 0..) |tag, index| switch (tag) {
-        .var_decl => {
-            const declaration = view.getVarDecl(@intCast(index)) orelse return error.TestUnexpectedResult;
-            const name = atoms.getName(@fromBackingInt(@intCast(declaration.binding.name_atom))) orelse return error.TestUnexpectedResult;
-            if (std.mem.eql(u8, name, "seed") or std.mem.eql(u8, name, "label")) {
-                const annotation = store.annotations.items[variable_count];
-                try std.testing.expect(std.meta.eql(declaration.binding, annotation.binding));
-                try std.testing.expectEqualStrings(if (variable_count == 0) "number" else "string", annotation.raw_span.text(source));
-                variable_count += 1;
-            } else {
-                try std.testing.expectEqualStrings("result", name);
-                try std.testing.expectEqual(store.explicit_call_arguments.items[0].owner, declaration.init);
-                call_count += 1;
-            }
-        },
-        .function_decl => {
-            const declaration = view.getVarDecl(@intCast(index)) orelse return error.TestUnexpectedResult;
-            const signature = store.function_signatures.items[function_count];
-            try std.testing.expectEqual(signature.owner, declaration.init);
-            try std.testing.expectEqual(engine.parser.NodeTag.function_expr, view.getTag(signature.owner).?);
-            const function = view.getFunction(signature.owner) orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 1), function.params_count);
-            const parameter = store.parameter_annotations.items[function_count];
-            try std.testing.expectEqual(parameter.owner.pattern, view.getListIndex(function.params_start, 0));
-            try std.testing.expect(std.meta.eql(parameter.owner.binding, view.paramBinding(parameter.owner.pattern).?));
-            const return_syntax = signature.return_syntax orelse return error.TestUnexpectedResult;
-            if (function_count == 0) {
-                try std.testing.expectEqualStrings("U ", return_syntax.raw_span.text(source));
-                switch (return_syntax.structure) {
-                    .value => {},
-                    .predicate => return error.TestUnexpectedResult,
-                }
-            } else {
-                const predicate = switch (return_syntax.structure) {
-                    .predicate => |value| value,
-                    .value => return error.TestUnexpectedResult,
-                };
-                try std.testing.expectEqualStrings("candidate", predicate.target_span.text(source));
-                const target = switch (predicate.target) {
-                    .resolved => |value| value,
-                    .unresolved => return error.TestUnexpectedResult,
-                };
-                try std.testing.expect(std.meta.eql(parameter.owner, target));
-            }
-            function_count += 1;
-        },
-        else => {},
-    };
-    try std.testing.expectEqual(@as(usize, 2), variable_count);
-    try std.testing.expectEqual(@as(usize, 2), function_count);
-    try std.testing.expectEqual(@as(usize, 1), call_count);
-}
-
-test "sibling bindings and closure parameters retain their actual owners" {
-    const source =
-        "function outer(value: string): string {\n" ++
-        "  if (value === \"\") { const shared: number = 1; }\n" ++
-        "  if (value !== \"\") {\n" ++
-        "    const shared: string = value;\n" ++
-        "    return [1].map((item: number): string => { return shared; })[0] ?? shared;\n" ++
-        "  }\n" ++
-        "  return value;\n" ++
-        "}";
-    var runtime_count = CountingAllocator.init(std.testing.allocator);
-    const runtime_allocator = runtime_count.allocator();
-    var atoms = AtomTable.init(runtime_allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(runtime_allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-    try expectParsedStoreValidWithAllocations(source, &parser, root, runtime_count);
-    const store = &parser.type_store;
-    const view = parserIrView(&parser);
-    try store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 2), store.annotations.items.len);
-    try std.testing.expectEqual(@as(usize, 2), store.parameter_annotations.items.len);
-    try std.testing.expectEqual(@as(usize, 2), store.function_signatures.items.len);
-    try std.testing.expect(!std.meta.eql(store.annotations.items[0].binding, store.annotations.items[1].binding));
-    try std.testing.expect(!std.meta.eql(store.parameter_annotations.items[0].owner.binding, store.parameter_annotations.items[1].owner.binding));
-    var variables: usize = 0;
-    for (parser.nodes.tags.items, 0..) |tag, index| {
-        if (tag != .var_decl) continue;
-        const declaration = view.getVarDecl(@intCast(index)) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqualStrings("shared", atoms.getName(@fromBackingInt(@intCast(declaration.binding.name_atom))).?);
-        const annotation = store.annotations.items[variables];
-        try std.testing.expect(std.meta.eql(declaration.binding, annotation.binding));
-        try std.testing.expectEqualStrings(if (variables == 0) "number" else "string", annotation.raw_span.text(source));
-        variables += 1;
-    }
-    try std.testing.expectEqual(@as(usize, 2), variables);
-    for (store.function_signatures.items, 0..) |signature, index| {
-        try std.testing.expectEqual(if (index == 0) engine.parser.NodeTag.function_expr else engine.parser.NodeTag.arrow_function, view.getTag(signature.owner).?);
-        const function = view.getFunction(signature.owner) orelse return error.TestUnexpectedResult;
-        if (index == 0) try std.testing.expectEqualStrings("outer", atoms.getName(@fromBackingInt(@intCast(function.name_atom))).?);
-        try std.testing.expectEqual(@as(u8, 1), function.params_count);
-        const parameter = store.parameter_annotations.items[index];
-        try std.testing.expectEqual(parameter.owner.pattern, view.getListIndex(function.params_start, 0));
-        try std.testing.expect(std.meta.eql(parameter.owner.binding, view.paramBinding(parameter.owner.pattern).?));
-        try std.testing.expectEqualStrings(if (index == 0) "value" else "item", atoms.getName(@fromBackingInt(@intCast(parameter.owner.binding.name_atom))).?);
-        try std.testing.expectEqualStrings(if (index == 0) "string" else "number", parameter.value.raw_span.text(source));
-    }
-    const inner = view.getFunction(store.function_signatures.items[1].owner) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(engine.parser.NodeTag.block, view.getTag(inner.body).?);
-    const inner_body = view.getBlock(inner.body) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u16, 1), inner_body.stmts_count);
-    const inner_return = view.getListIndex(inner_body.stmts_start, 0);
-    try std.testing.expectEqual(engine.parser.NodeTag.return_stmt, view.getTag(inner_return).?);
-    const captured_value = view.getOptValue(inner_return) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(engine.parser.NodeTag.identifier, view.getTag(captured_value).?);
-    const captured_binding = view.getBinding(captured_value) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(engine.parser.BindingRef.BindingKind.upvalue, captured_binding.kind);
-    try std.testing.expectEqual(inner.scope_id, captured_binding.scope_id);
-    const local_binding = store.annotations.items[1].binding;
-    try std.testing.expectEqual(local_binding.name_atom, captured_binding.name_atom);
-    const captures = parser.scopes.scopes.items[inner.scope_id].upvalues.items;
-    try std.testing.expectEqual(@as(usize, 1), captures.len);
-    try std.testing.expectEqual(@as(u16, captures[0].slot), captured_binding.slot);
-    try std.testing.expectEqual(local_binding.scope_id, captures[0].source_scope_id);
-    try std.testing.expectEqual(local_binding.slot, @as(u16, captures[0].source_slot));
-    try std.testing.expectEqualStrings("shared", captures[0].name);
-    switch (captures[0].capture) {
-        .local => |slot| try std.testing.expectEqual(local_binding.slot, @as(u16, slot)),
-        .upvalue => return error.TestUnexpectedResult,
-    }
 }
 
 const DirectGenericConsumerCase = enum {
@@ -9753,48 +9458,6 @@ test "direct generic declaration allocation failures restore scope after seed" {
     try std.testing.expect(observations.selected_failures > 0);
     try std.testing.expect(observations.post_seed_failures > 0);
     try std.testing.expect(observations.generic_construction_failures > 0);
-}
-
-test "direct source pilot compacts annotated parameters by final owner" {
-    const source = "function helper(skip, value: string): number { return 1; }";
-    var direct_count = CountingAllocator.init(std.testing.allocator);
-    var type_count = CountingAllocator.init(std.testing.allocator);
-    var direct_atoms = AtomTable.init(direct_count.allocator());
-    defer direct_atoms.deinit();
-    var direct = try JsParser.initAdmission(direct_count.allocator(), type_count.allocator(), source, .compile);
-    defer direct.deinit();
-    direct.setAtomTable(&direct_atoms);
-    const direct_root = try direct.parse();
-    const direct_view = parserIrView(&direct);
-    try expectParsedStoreValidWithAllocations(source, &direct, direct_root, direct_count);
-
-    var direct_pool = TypePool.init(std.testing.allocator);
-    defer direct_pool.deinit(std.testing.allocator);
-    var direct_env = TypeEnv.init(std.testing.allocator, &direct_pool);
-    defer direct_env.deinit();
-    try direct_env.populateSourceTypes(.{ .direct = .{
-        .store = &direct.type_store,
-        .ir_view = direct_view,
-        .atoms = &direct_atoms,
-        .module_path = "test://direct",
-    } });
-    const signature_record = direct.type_store.function_signatures.items[0];
-    const reference = direct_env.functionTypeRef(direct_view, signature_record.owner) orelse
-        return error.TestUnexpectedResult;
-    const signature = direct_env.getFunctionSignature(reference) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u8, 1), signature.param_count);
-    try std.testing.expectEqual(direct_pool.idx_string, signature.param_types[0]);
-    try std.testing.expectEqualStrings(
-        "string",
-        direct_env.getFunctionParameterSpelling(reference, 0).?,
-    );
-    try std.testing.expect(direct_env.getFunctionParameterSpelling(reference, 1) == null);
-    try std.testing.expectEqualStrings(
-        "number ",
-        direct_env.getFunctionReturnSpelling(reference).?,
-    );
-    try std.testing.expectEqual(@as(usize, 2), direct_env.direct_accumulator_events);
 }
 
 const ExpectedConsumerTypeDiagnostic = struct {
