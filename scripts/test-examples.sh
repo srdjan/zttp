@@ -72,6 +72,32 @@ run_tests_with_args() {
     fi
 }
 
+# Assert that `zttp serve` refuses a handler that `zttp check` refuses: exit 1,
+# the code on the output, and no pool. `--test` keeps a regression from serving.
+serve_refuses() {
+    local handler=$1
+    local tests=$2
+    local code=$3
+    local name
+    name=$(echo "$handler" | sed 's|examples/||')
+
+    local output
+    local command_status
+    if output=$("$ZTTP" serve "$handler" --test "$tests" 2>&1); then
+        command_status=0
+    else
+        command_status=$?
+    fi
+
+    if [ "$command_status" -eq 1 ] && echo "$output" | grep -q "$code" && ! echo "$output" | grep -q "Pool ready"; then
+        echo "  PASS  $name (serve refuses $code)"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL  $name (serve exit $command_status, expected 1 with $code)"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # Assert a handler type-checks clean (exit 0, no errors/warnings) under the
 # analyzer. Used for examples whose value is the static proof, not runtime I/O.
 check_types() {
@@ -100,7 +126,7 @@ run_tests_with_args "examples/handler/feature-probes.ts" "examples/handler/featu
 
 # modules/
 run_tests_with_args "examples/modules/modules.ts"      "examples/modules/modules.test.jsonl"
-run_tests_with_args "examples/modules-all/modules_all.ts"  "examples/modules-all/modules_all.test.jsonl"
+serve_refuses "examples/modules-all/modules_all.ts" "examples/modules-all/modules_all.test.jsonl" "ZTS400"
 
 # fetch/
 run_tests_with_args "examples/fetch/weather-forecasts.ts" "examples/fetch/weather-forecasts.test.jsonl"
@@ -141,9 +167,9 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# Every example handler must pass `zttp check`: the rule that `zttp test` and
-# `zttp deploy` apply. `serve --test` above never runs it, so an example could
-# drift from the acceptance rule. Exit 0 is clean and exit 2 is warnings only.
+# Every example handler must pass `zttp check`: the rule that `zttp serve`,
+# `zttp test`, and `zttp deploy` apply. The loop also reaches handlers that no
+# serve row above runs. Exit 0 is clean and exit 2 is warnings only.
 # The files below are not handlers, or exist to show a refusal, or need an
 # argument that the loop does not pass.
 check_excluded() {
@@ -152,7 +178,7 @@ check_excluded() {
         examples/handler/secret-leak.ts) return 0 ;;        # shows the ZTS400 refusal
         examples/handler/spec-fails-idempotent.ts) return 0 ;; # shows a declared proof that fails
         examples/autoloop/handler.ts) return 0 ;;           # insecure on purpose, for the repair demo
-        examples/modules-all/modules_all.ts) return 0 ;;        # returns a jwtSign token that flow labels secret (ZTS400)
+        examples/modules-all/modules_all.ts) return 0 ;;    # shows the ZTS400 refusal, asserted under serve above
         examples/sql/sql-crud.ts) return 0 ;;               # needs --sql-schema, checked above
     esac
     return 1

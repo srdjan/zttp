@@ -58,7 +58,7 @@ pub const Facts = struct {
     system_config: bool = false,
 };
 
-const retired_modules = std.StaticStringMap(Feature).initComptime(.{
+pub const retired_modules = std.StaticStringMap(Feature).initComptime(.{
     .{ "zttp:durable", .durable_module },
     .{ "zttp:workflow", .workflow_module },
     .{ "zttp:queue", .queue_module },

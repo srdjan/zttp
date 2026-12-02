@@ -4847,7 +4847,7 @@ const TracingImportReader = struct {
     }
 };
 
-test "flow loading of a single module borrows a virtual JavaScript parser and stays incomplete for a bare specifier" {
+test "flow loading of a single module borrows a virtual source parser and stays incomplete for a bare specifier" {
     const allocator = std.testing.allocator;
     const source = "import { greet } from \"lodash\"; function handler(req) { return greet(); }";
     var atoms = zts.AtomTable.init(allocator);
@@ -6105,7 +6105,7 @@ test "CHECK preserves preparation diagnostics and recovery boundaries" {
     try std.testing.expectEqual(compatibility_cases.len, compatibility_observed);
 }
 
-test "CHECK routes a TypeScript path and refuses a virtual path with ZTS052" {
+test "CHECK routes a TypeScript path and checks a virtual path as typed source" {
     const source =
         \\function handler(req) {
         \\  return Response.json({ ok: true });
@@ -6136,12 +6136,23 @@ test "CHECK routes a TypeScript path and refuses a virtual path with ZTS052" {
     );
     defer virtual.deinit(std.testing.allocator);
     try std.testing.expect(virtual.is_typescript);
-    try std.testing.expectEqual(@as(u32, 1), virtual.parse_errors);
+    try std.testing.expectEqual(@as(u32, 0), virtual.parse_errors);
+    try std.testing.expectEqual(@as(u32, 1), virtual.strict_errors);
     try std.testing.expectEqual(@as(u32, 1), virtual.totalErrors());
     try std.testing.expectEqual(@as(usize, 1), virtual.json_diagnostics.items.len);
-    try std.testing.expectEqualStrings("ZTS052", virtual.json_diagnostics.items[0].code);
+    try std.testing.expectEqualStrings("ZTS601", virtual.json_diagnostics.items[0].code);
     try std.testing.expectEqualStrings("<routing>", virtual.json_diagnostics.items[0].file);
     try std.testing.expect(virtual.contract == null);
+
+    var unsupported = try runCheckOnlyFromSourceWithOptions(
+        std.testing.allocator,
+        source,
+        "routing.js",
+        .{ .json_mode = true },
+    );
+    defer unsupported.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u32, 1), unsupported.parse_errors);
+    try std.testing.expectEqualStrings("ZTS052", unsupported.json_diagnostics.items[0].code);
 }
 
 test "CHECK preserves source preparation allocation failure projection" {

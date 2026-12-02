@@ -260,6 +260,25 @@ pub const DirectCheckSource = struct {
         );
     }
 
+    /// Initialize virtual source for a check. Only a virtual path such as `<eval>` is accepted,
+    /// and the parser collects each error instead of stopping at the first.
+    pub fn initVirtualInPlace(
+        self: *DirectCheckSource,
+        allocator: std.mem.Allocator,
+        type_allocator: std.mem.Allocator,
+        source: []const u8,
+        path: []const u8,
+    ) anyerror!void {
+        try self.initWithModeInPlace(
+            allocator,
+            type_allocator,
+            source,
+            path,
+            .virtual_typescript,
+            .collect,
+        );
+    }
+
     /// Initialize prepared evaluation source. Only a virtual path such as `<eval>` is accepted.
     pub fn initPreparedEvalInPlace(
         self: *DirectCheckSource,

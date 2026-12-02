@@ -176,12 +176,17 @@ esac
 # scripts/test-examples.sh: a suite that reports zero passed tests must fail
 # even with zero failures. A fake zttp stands in for the real binary, so the
 # probe takes no build and no example input. The control proves the fake is
-# accepted when it reports a passing test.
+# accepted when it reports a passing test. The fake refuses the one example
+# whose serve row expects a refusal.
 mkdir "$work/examples"
 fake="$work/examples/zttp"
 cat > "$fake" <<'STUB'
 #!/bin/sh
 if [ "$1" = "serve" ]; then
+  if [ "$2" = "examples/modules-all/modules_all.ts" ]; then
+    echo "error[ZTS400]: secret data flows into response body"
+    exit 1
+  fi
   echo "Results: $FAKE_PASSED passed, 0 failed, $FAKE_PASSED total"
 fi
 exit 0

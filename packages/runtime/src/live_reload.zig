@@ -19,6 +19,7 @@ const zts = @import("zts");
 const compat = zts.compat;
 const zts_cli = @import("zts_cli");
 const precompile = zts_cli.precompile;
+const check_context = zts_cli.check_context;
 const contract_diff = zts.contract_diff;
 const upgrade_verifier = zts_cli.upgrade_verifier;
 const HandlerContract = zts.HandlerContract;
@@ -63,18 +64,7 @@ pub const LiveReloadConfig = struct {
     poll_interval_ms: i64 = 250,
     /// SQL schema path for contract extraction
     sql_schema_path: ?[]const u8 = null,
-    /// Capability policy resolved from the nearest zttp.json. Each candidate
-    /// reload reads this path again so a policy edit takes effect immediately.
-    policy_path: ?[]const u8 = null,
 };
-
-fn readConfiguredPolicySource(
-    allocator: std.mem.Allocator,
-    policy_path: ?[]const u8,
-) !?[]u8 {
-    const path = policy_path orelse return null;
-    return try zts.file_io.readFile(allocator, path, 1024 * 1024);
-}
 
 pub const LiveReloadState = struct {
     allocator: std.mem.Allocator,
@@ -154,22 +144,20 @@ pub const LiveReloadState = struct {
     /// `json_mode = true` so structured diagnostics carry their fields; the
     /// terminal HUD reformats them itself via `printDiagnosticLines`.
     fn runAnalysisFromSource(self: *LiveReloadState, source: []const u8) ?AnalysisResult {
-        const policy_source = readConfiguredPolicySource(self.allocator, self.config.policy_path) catch |err| {
+        // Each candidate reload reads the project again, so a policy edit takes
+        // effect immediately.
+        var context = check_context.CheckContext.load(self.allocator, self.handler_path, self.config.sql_schema_path) catch |err| {
             printReload("Failed to read configured capability policy: {}. Keeping previous handler.\n", .{err});
             return null;
         };
-        defer if (policy_source) |bytes| self.allocator.free(bytes);
+        defer context.deinit(self.allocator);
+        const policy_source = context.policy_source;
 
         var result = precompile.runCheckOnlyFromSourceWithOptions(
             self.allocator,
             source,
             self.handler_path,
-            .{
-                .sql_schema_path = self.config.sql_schema_path,
-                .json_mode = true,
-                .skip_contract = false,
-                .policy_source = policy_source,
-            },
+            context.options(true),
         ) catch return null;
 
         const errors = result.totalErrors();
@@ -933,7 +921,6 @@ test "LiveReloadConfig defaults" {
     try std.testing.expect(!config.prove);
     try std.testing.expect(!config.force_swap);
     try std.testing.expectEqual(@as(i64, 250), config.poll_interval_ms);
-    try std.testing.expect(config.policy_path == null);
 }
 
 test "retired contract obligations cannot reach the live reload pool" {
@@ -971,34 +958,6 @@ test "ownDiagnostics unwinds partial per-field allocations on OOM" {
         var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_at });
         try std.testing.expectError(error.OutOfMemory, ownDiagnostics(failing.allocator(), &sample));
     }
-}
-
-test "live reload reads the configured policy for every analysis" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "policy.json",
-        .data = "{\"env\":{\"allow\":[\"FIRST\"]}}",
-    });
-    const path = try tmp.dir.realPathFileAlloc(std.testing.io, "policy.json", allocator);
-    defer allocator.free(path);
-
-    const first = (try readConfiguredPolicySource(allocator, path)) orelse
-        return error.TestExpectedPolicy;
-    defer allocator.free(first);
-    try std.testing.expect(std.mem.find(u8, first, "FIRST") != null);
-
-    try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "policy.json",
-        .data = "{\"env\":{\"allow\":[\"SECOND\"]}}",
-    });
-    const second = (try readConfiguredPolicySource(allocator, path)) orelse
-        return error.TestExpectedPolicy;
-    defer allocator.free(second);
-    try std.testing.expect(std.mem.find(u8, second, "SECOND") != null);
-    try std.testing.expect(std.mem.find(u8, second, "FIRST") == null);
 }
 
 test "writeDiagnosticLines: ZTS001 renders framed restriction rationale" {

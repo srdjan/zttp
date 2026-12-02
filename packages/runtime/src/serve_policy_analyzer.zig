@@ -1,40 +1,61 @@
 const std = @import("std");
 const zts_cli = @import("zts_cli");
 const zts = @import("zts");
+const builtin = @import("builtin");
 const CheckedPolicy = @import("serve_policy_types.zig").CheckedPolicy;
+const execution_spec = @import("execution_spec.zig");
+const handler_loader = @import("handler_loader.zig");
 
 const precompile = zts_cli.precompile;
+const check_context = zts_cli.check_context;
 
-pub fn validateConfiguredPolicy(
+/// Run the check of `zttp check` on a source handler, with the project context
+/// that `zttp check` reads, and print what it prints in text mode. A check that
+/// counts any error prints the proof card and returns `error.SourceRefused`.
+/// A handler that is not source needs no check. A project policy that the
+/// check accepted comes back with the contract that the check built.
+pub fn checkServeSource(
     allocator: std.mem.Allocator,
-    handler_path: []const u8,
+    handler: execution_spec.HandlerSource,
     sql_schema_path: ?[]const u8,
-    policy_source: []const u8,
-) !CheckedPolicy {
-    var result = try precompile.runCheckOnlyWithOptions(allocator, handler_path, .{
-        .sql_schema_path = sql_schema_path,
-        .json_mode = true,
-        .policy_source = policy_source,
-    });
-    defer result.deinit(allocator);
-    if (result.totalErrors() == 0) {
-        var policy = try zts.handler_policy.parsePolicyJson(allocator, policy_source);
-        errdefer policy.deinit(allocator);
-        const contract = result.contract orelse return error.PolicyContextFailed;
-        result.contract = null;
-        return .{ .contract = contract, .policy = policy };
+) !?CheckedPolicy {
+    switch (handler) {
+        .file_path, .inline_code, .prepared_eval => {},
+        .embedded_bytecode, .appended_payload => return null,
     }
+    const project_start: ?[]const u8 = switch (handler) {
+        .file_path => |path| path,
+        else => null,
+    };
+    var context = try check_context.CheckContext.load(allocator, project_start, sql_schema_path);
+    defer context.deinit(allocator);
 
-    var card_buf: std.ArrayList(u8) = .empty;
-    defer card_buf.deinit(allocator);
-    var card_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &card_buf);
-    precompile.formatProofCard(&card_writer.writer, &result, handler_path);
-    card_buf = card_writer.toArrayList();
-    if (card_buf.items.len > 0) {
-        _ = std.c.write(std.c.STDERR_FILENO, card_buf.items.ptr, card_buf.items.len);
-    }
-    return if (result.policy_errors > 0)
-        error.PolicyViolation
+    // A file is read by the check, which prints a read failure. Source from `-e` is read here.
+    const loaded = switch (handler) {
+        .file_path => null,
+        else => try handler_loader.load(allocator, handler),
+    };
+    defer if (loaded) |source| allocator.free(source.code);
+    const target = if (loaded) |source| source.filename else handler.file_path;
+
+    var result = (if (loaded) |source|
+        precompile.runCheckOnlyFromSourceWithOptions(allocator, source.code, source.filename, context.options(false))
     else
-        error.PolicyContextFailed;
+        precompile.runCheckOnlyWithOptions(allocator, target, context.options(false))) catch |err| switch (err) {
+        // The check printed the missing-schema line.
+        error.MissingSqlSchema => return error.SourceRefused,
+        else => return err,
+    };
+    defer result.deinit(allocator);
+
+    if (!builtin.is_test) check_context.printProofCard(allocator, &result, target);
+    if (result.totalErrors() > 0) return error.SourceRefused;
+
+    const policy_source = context.policy_source orelse return null;
+    if (handler != .file_path) return null;
+    var policy = try zts.handler_policy.parsePolicyJson(allocator, policy_source);
+    errdefer policy.deinit(allocator);
+    const contract = result.contract orelse return error.PolicyContextFailed;
+    result.contract = null;
+    return .{ .contract = contract, .policy = policy };
 }

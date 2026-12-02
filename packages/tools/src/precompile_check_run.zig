@@ -849,7 +849,7 @@ fn runCheckOnParsedSource(
         atoms: *zts.AtomTable,
         root: ir.NodeIndex,
     } = switch (source_kind) {
-        .unsupported, .virtual_typescript => {
+        .unsupported => {
             if (!builtin.is_test) {
                 debugPrint("{s}: ZTS052 source files must use the .ts extension. Rename the handler to .ts.\n", .{handler_path});
             }
@@ -860,8 +860,11 @@ fn runCheckOnParsedSource(
             result.parse_errors = 1;
             return result;
         },
-        .typescript => typed: {
-            try source_owner.initInPlace(allocator, allocator, source, handler_path);
+        .typescript, .virtual_typescript => typed: {
+            if (source_kind == .virtual_typescript)
+                try source_owner.initVirtualInPlace(allocator, allocator, source, handler_path)
+            else
+                try source_owner.initInPlace(allocator, allocator, source, handler_path);
             source_owner_initialized = true;
             if (try appendSourceRefusals(allocator, &result, &source_owner, source, handler_path, json_mode)) return result;
             const capabilities = source_owner.acceptedCapabilities() orelse return error.DirectTypeSyntaxUnavailable;

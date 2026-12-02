@@ -100,9 +100,15 @@ if missing_out=$(cd "$TMP_DIR/no-project" && "$ZTTP" build 2>&1); then
 fi
 printf '%s' "$missing_out" | grep -q "No zttp.json found" || fail "missing-project diagnostic did not mention zttp.json: $missing_out"
 
-step "negative: dev rejects a bad serve flag by its own name before analysis"
-# The handler path does not exist: if analysis ran first, the output would be
-# the preflight "handler not found" text instead of the flag message.
+step "negative: dev outside a project prints a project diagnostic"
+dev_missing_status=0
+dev_missing_out=$(cd "$TMP_DIR/no-project" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" dev -p 0 2>&1 </dev/null) || dev_missing_status=$?
+[ "$dev_missing_status" -eq 1 ] || fail "dev outside a project exited $dev_missing_status, expected 1: $dev_missing_out"
+printf '%s' "$dev_missing_out" | grep -q "No zttp.json found" || fail "dev outside a project did not mention zttp.json: $dev_missing_out"
+
+step "negative: dev rejects a bad serve flag by its own name before it starts serve"
+# The handler path does not exist: if the serve child started first, the output
+# would be its file error instead of the flag message.
 dev_flag_status=0
 dev_flag_out=$(cd "$TMP_DIR/no-project" && "$ZTTP" dev -p abc missing-handler.ts 2>&1 </dev/null) || dev_flag_status=$?
 [ "$dev_flag_status" -eq 1 ] || fail "dev -p abc exited $dev_flag_status, expected 1: $dev_flag_out"
@@ -276,7 +282,8 @@ grep -qxF -- "$shared_want" <<<"$shared_compile_out" || fail "compile did not na
 shared_serve_status=0
 shared_serve_out=$(cd "$TMP_DIR/shared-name-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" serve h.ts -p 0 2>&1 </dev/null) || shared_serve_status=$?
 [ "$shared_serve_status" -eq 1 ] || fail "serve with a shared top-level name exited $shared_serve_status, expected 1: $shared_serve_out"
-grep -qxF -- "$shared_want" <<<"$shared_serve_out" || fail "serve did not name the shared top-level name: $shared_serve_out"
+shared_serve_want="a.ts: ZTS063 $shared_want"
+grep -qxF -- "$shared_serve_want" <<<"$shared_serve_out" || fail "serve did not print the line that check prints for the shared top-level name: $shared_serve_out"
 
 step "negative: a defect in a dependency is refused by compile for each check"
 mkdir -p "$TMP_DIR/dep-check-app"
@@ -497,6 +504,92 @@ leak_status=0
 leak_out=$(cd "$BROKEN_APP_DIR" && "$ZTTP" test 2>&1 </dev/null) || leak_status=$?
 [ "$leak_status" -ne 0 ] || fail "test succeeded for a handler that leaks a secret"
 printf '%s' "$leak_out" | grep -q "ZTS400" || fail "test counted a flow error and did not print it: $leak_out"
+
+step "negative: serve refuses each source that check refuses, and serves the source without the fault"
+SERVE_RULE_DIR="$TMP_DIR/serve-rule-app"
+mkdir -p "$SERVE_RULE_DIR"
+cat > "$SERVE_RULE_DIR/fixture.jsonl" <<'JSONL'
+{"type":"test","name":"serves"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"expect","status":200}
+JSONL
+# serve_rule_case ROW CODE FAULT CONTROL: ROW is file, import, or eval. FAULT and CONTROL
+# are the text of one function `pick` and differ by one edit. The fault must exit 1 with
+# CODE on stderr and no `Pool ready` line. The control must pass its fixture.
+serve_rule_case() {
+  local row="$1" code="$2" fault="$3" control="$4" variant helper out rc args
+  for variant in fault control; do
+    if [ "$variant" = fault ]; then helper="$fault"; else helper="$control"; fi
+    rm -f "$SERVE_RULE_DIR/h.ts" "$SERVE_RULE_DIR/dep.ts"
+    case "$row" in
+      file)
+        printf '%s\nexport function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(String(pick(1))); }\n' "$helper" > "$SERVE_RULE_DIR/h.ts"
+        args=(h.ts) ;;
+      import)
+        printf 'import { pick } from "./dep.ts";\nexport function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(String(pick(1))); }\n' > "$SERVE_RULE_DIR/h.ts"
+        printf 'export %s\n' "$helper" > "$SERVE_RULE_DIR/dep.ts"
+        args=(h.ts) ;;
+      eval)
+        args=(-e "$helper function handler(req: Request): Proof<Response, \"state_isolated\"> { return Response.text(String(pick(1))); }") ;;
+    esac
+    rc=0
+    out=$(cd "$SERVE_RULE_DIR" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" serve "${args[@]}" --test fixture.jsonl 2>&1 </dev/null) || rc=$?
+    if [ "$variant" = fault ]; then
+      [ "$rc" -eq 1 ] || fail "serve $row $code exited $rc, expected 1: $out"
+      grep -qF -- "$code" <<<"$out" || fail "serve $row did not print $code: $out"
+      ! grep -qF -- "Pool ready" <<<"$out" || fail "serve $row $code built a pool: $out"
+    else
+      [ "$rc" -eq 0 ] || fail "serve $row control for $code exited $rc, expected 0: $out"
+      grep -qF -- "Results: 1 passed, 0 failed" <<<"$out" || fail "serve $row control for $code did not pass its fixture: $out"
+    fi
+  done
+}
+for serve_rule_row in file import eval; do
+  serve_rule_case "$serve_rule_row" ZTS601 \
+    'function pick(n) { return n; }' \
+    'function pick(n: number): number { return n; }'
+  serve_rule_case "$serve_rule_row" ZTS613 \
+    'function pick(n: number): number { let x: number = n; x += 1; return x; }' \
+    'function pick(n: number): number { let x: number = n; x = x + 1; return x; }'
+  serve_rule_case "$serve_rule_row" ZTS629 \
+    'function pick(n: number): number { console.log("a"); return n; }' \
+    'function pick(n: number): number { String("a"); return n; }'
+done
+
+step "negative: requiredProperties that the handler does not prove refuse check and serve"
+mkdir -p "$TMP_DIR/required-props-app/src"
+cat > "$TMP_DIR/required-props-app/src/handler.ts" <<'TS'
+import { uuid } from "zttp:id";
+export function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(uuid()); }
+TS
+cat > "$TMP_DIR/required-props-app/fixture.jsonl" <<'JSONL'
+{"type":"test","name":"serves"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"expect","status":200}
+JSONL
+printf '{"entry":"src/handler.ts"}\n' > "$TMP_DIR/required-props-app/zttp.json"
+rc=0
+out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" serve --test fixture.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 0 ] || fail "serve without requiredProperties exited $rc, expected 0: $out"
+printf '{"entry":"src/handler.ts","requiredProperties":["deterministic"]}\n' > "$TMP_DIR/required-props-app/zttp.json"
+rc=0
+out=$(cd "$TMP_DIR/required-props-app" && "$ZTTP" check 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "check with an unproven required property exited $rc, expected 1: $out"
+grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "check did not name the unproven property: $out"
+rc=0
+out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" serve --test fixture.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "serve with an unproven required property exited $rc, expected 1: $out"
+grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "serve did not name the unproven property: $out"
+! grep -qF -- "Pool ready" <<<"$out" || fail "serve with an unproven required property built a pool: $out"
+
+step "negative: zttp-runtime refuses a source handler"
+ZTTP_RUNTIME="${ZTTP_RUNTIME:-$REPO_ROOT/zig-out/bin/zttp-runtime}"
+printf 'export function handler(req: Request): Response { return Response.text("ok"); }\n' > "$SERVE_RULE_DIR/runtime.ts"
+rc=0
+out=$(cd "$SERVE_RULE_DIR" && perl -e 'alarm 60; exec @ARGV' "$ZTTP_RUNTIME" serve runtime.ts 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "zttp-runtime serve of a source file exited $rc, expected 1: $out"
+grep -qF -- "zttp-runtime serves a self-contained build only" <<<"$out" || fail "zttp-runtime did not name its refusal: $out"
+! grep -qF -- "Pool ready" <<<"$out" || fail "zttp-runtime built a pool for a source file: $out"
 
 step "init --extension scaffolds a handler that compiles as its README says"
 (cd "$TMP_DIR" && "$ZTTP" init --extension demo-ext >/dev/null) || fail "init --extension"

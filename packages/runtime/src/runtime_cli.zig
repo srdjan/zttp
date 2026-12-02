@@ -264,33 +264,13 @@ pub fn serveCommandWithEnviron(
     applyDebugPanicPathDefault(&config, debug_panic_path);
     warnDangerousServeFlags(feature_flags.force_swap, config.skip_env_check);
 
-    var configured_policy = switch (config.handler) {
-        .file_path => |path| try serve_policy.configuredPolicy(
-            allocator,
-            path,
-            if (request.project) |*project| project else null,
-        ),
-        else => null,
-    };
-    defer if (configured_policy) |*policy| policy.deinit(allocator);
-    var checked_policy: ?serve_policy.CheckedPolicy = null;
+    // The check of `zttp check` runs before replay, fixture execution,
+    // watching, or pool initialization can run the source.
+    var checked_policy = try serve_policy.checkServeSource(allocator, config.handler, config.runtime_config.sqlite_path);
     defer if (checked_policy) |*policy| policy.deinit(allocator);
-    if (configured_policy) |*policy| {
-        const handler_path = switch (config.handler) {
-            .file_path => |path| path,
-            else => unreachable,
-        };
-        checked_policy = try serve_policy.validateConfiguredPolicy(
-            allocator,
-            handler_path,
-            config.runtime_config.sqlite_path,
-            policy.source,
-        );
-        applyCheckedServePolicy(&config, &checked_policy.?);
-    }
+    if (checked_policy) |*policy| applyCheckedServePolicy(&config, policy);
 
-    // Source analysis must run before replay, fixture execution,
-    // watching, or pool initialization can exercise recorded authority.
+    // Retired authority is refused here until the check names it alone (F1d4).
     try validateSourceAuthority(allocator, config);
 
     if (config.runtime_config.replay_file_path != null) {
@@ -345,7 +325,6 @@ pub fn serveCommandWithEnviron(
                 .prove = feature_flags.prove_enabled,
                 .force_swap = feature_flags.force_swap,
                 .sql_schema_path = config.runtime_config.sqlite_path,
-                .policy_path = if (configured_policy) |*policy| policy.path else null,
             },
         );
         defer live_reload.deinit();
@@ -1101,42 +1080,37 @@ test "parseServeArgs reads the developer flags from flag positions only" {
     try std.testing.expectError(error.InvalidPoolSize, parseServeArgs(arena.allocator(), &.{ "handler.ts", "--pool", "--watch" }));
 }
 
-test "every retired module refuses supported startup modes" {
+test "every retired module is refused at startup, directly and through a local dependency" {
     const allocator = std.testing.allocator;
-    const cases = [_]struct { specifier: []const u8, symbol: []const u8 }{
-        .{ .specifier = "zttp:durable", .symbol = "run" },
-        .{ .specifier = "zttp:workflow", .symbol = "call" },
-        .{ .specifier = "zttp:queue", .symbol = "send" },
-        .{ .specifier = "zttp:scope", .symbol = "scope" },
-        .{ .specifier = "zttp:io", .symbol = "parallel" },
-        .{ .specifier = "zttp:service", .symbol = "serviceCall" },
-        .{ .specifier = "zttp:ledger", .symbol = "balance" },
-        .{ .specifier = "zttp:tool", .symbol = "toolInput" },
-    };
-    for (cases) |case| {
-        const source = try allocator.print("import {{ {s} }} from \"{s}\";\n" ++
-            "function handler(req) {{ return Response.text(\"ok\"); }}\n", .{ case.symbol, case.specifier });
-        defer allocator.free(source);
-        const modes = [_][]const []const u8{
-            &.{ "--pool", "3" },
-            &.{ "--replay", "missing-retired-replay.jsonl" },
-            &.{ "--test", "missing-retired-test.jsonl" },
-            &.{ "--watch", "--pool", "3" },
-        };
-        for (modes) |mode| {
-            // The internal runtime rejects watch mode before source processing.
-            if (std.mem.eql(u8, mode[0], "--watch") and !feature_options.enable_live_reload) continue;
+    const specifiers = retired_authority.retired_modules.keys();
+    try std.testing.expectEqual(@as(usize, 8), specifiers.len);
+    for (specifiers) |specifier| {
+        const direct = try allocator.print("import {{ use }} from \"{s}\";\n" ++
+            "function handler(req: Request): Response {{ return Response.text(\"ok\"); }}\n", .{specifier});
+        defer allocator.free(direct);
+        {
             // The command retains parsed configuration for its process lifetime.
             var command_arena = std.heap.ArenaAllocator.init(allocator);
             defer command_arena.deinit();
-            var args: std.ArrayList([]const u8) = .empty;
-            defer args.deinit(allocator);
-            try args.appendSlice(allocator, &.{ "--eval", source });
-            try args.appendSlice(allocator, mode);
-            try std.testing.expectError(error.UnsupportedRuntimeAuthority, serveCommand(command_arena.allocator(), args.items));
+            try std.testing.expectError(error.SourceRefused, serveCommand(command_arena.allocator(), &.{ "--eval", direct }));
         }
+
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const helper = try allocator.print("import {{ use }} from \"{s}\";\nexport function retired(): number {{ return 1; }}\n", .{specifier});
+        defer allocator.free(helper);
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = helper });
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data =
+            \\import { retired } from "./dep.ts";
+            \\function handler(req: Request): Response { retired(); return Response.text("ok"); }
+        });
+        const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+        defer allocator.free(handler_path);
+        var command_arena = std.heap.ArenaAllocator.init(allocator);
+        defer command_arena.deinit();
+        try std.testing.expectError(error.SourceRefused, serveCommand(command_arena.allocator(), &.{ handler_path, "--pool", "3" }));
     }
-    try validateSourceAuthority(std.testing.allocator, .{ .handler = .{ .inline_code = "function handler(req) { return Response.text(\"ok\"); }" } });
+    try validateSourceAuthority(allocator, .{ .handler = .{ .inline_code = "function handler(req) { return Response.text(\"ok\"); }" } });
 }
 
 test "source startup reports a parse refusal as SourceRefused and renders its code" {
@@ -1151,39 +1125,6 @@ test "source startup reports a parse refusal as SourceRefused and renders its co
     defer allocator.free(text);
     try std.testing.expect(std.mem.find(u8, text, "ZTS047") != null);
     try std.testing.expect(std.mem.find(u8, text, "<eval>:1:") != null);
-}
-
-test "source startup refuses retired authority in a local dependency" {
-    const allocator = std.testing.allocator;
-    const cases = [_]struct { specifier: []const u8, symbol: []const u8 }{
-        .{ .specifier = "zttp:durable", .symbol = "run" },
-        .{ .specifier = "zttp:workflow", .symbol = "call" },
-        .{ .specifier = "zttp:queue", .symbol = "send" },
-        .{ .specifier = "zttp:scope", .symbol = "scope" },
-        .{ .specifier = "zttp:io", .symbol = "parallel" },
-        .{ .specifier = "zttp:service", .symbol = "serviceCall" },
-        .{ .specifier = "zttp:ledger", .symbol = "balance" },
-        .{ .specifier = "zttp:tool", .symbol = "toolInput" },
-    };
-    for (cases) |case| {
-        var tmp = std.testing.tmpDir(.{});
-        defer tmp.cleanup();
-        const helper = try allocator.print("import {{ {s} }} from \"{s}\";\nexport function retired() {{ return 1; }}\n", .{ case.symbol, case.specifier });
-        defer allocator.free(helper);
-        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = helper });
-        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data =
-            \\import { retired } from "./dep.ts";
-            \\function handler(req) { retired(); return Response.text("ok"); }
-        });
-        const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
-        defer allocator.free(handler_path);
-        var command_arena = std.heap.ArenaAllocator.init(allocator);
-        defer command_arena.deinit();
-        try std.testing.expectError(
-            error.UnsupportedRuntimeAuthority,
-            serveCommand(command_arena.allocator(), &.{ handler_path, "--pool", "3" }),
-        );
-    }
 }
 
 test "source startup reports a sound-mode violation before a retired module" {
@@ -1208,12 +1149,21 @@ test "source startup reports a sound-mode violation before a retired module" {
     );
 }
 
-test "serve policy validation never bypasses a configured policy" {
+test "serve refuses a handler that its configured policy does not allow" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "src");
     try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "handler.ts",
+        .sub_path = "zttp.json",
+        .data = "{\"entry\":\"src/handler.ts\",\"policy\":\"policy.json\"}",
+    });
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "policy.json",
+        .data = "{\"env\":{\"allow\":[\"APP_NAME\"]}}",
+    });
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "src/handler.ts",
         .data =
         \\import { env } from "zttp:env";
         \\
@@ -1223,26 +1173,39 @@ test "serve policy validation never bypasses a configured policy" {
         \\}
         ,
     });
-    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", allocator);
     defer allocator.free(handler_path);
-    const config = ServerConfig{
-        .handler = .{ .file_path = handler_path },
-        .runtime_config = .{},
-    };
-
-    const expected_error = if (feature_options.enable_live_reload)
-        error.PolicyViolation
-    else
-        error.PolicyValidationUnavailable;
     try std.testing.expectError(
-        expected_error,
-        serve_policy.validateConfiguredPolicy(
-            allocator,
-            handler_path,
-            config.runtime_config.sqlite_path,
-            "{\"env\":{\"allow\":[\"APP_NAME\"]}}",
-        ),
+        error.SourceRefused,
+        serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, null),
     );
+}
+
+test "serve refuses a project handler that the check refuses before it runs the source" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try @import("proof_ledger.zig").chdirTmpForTest(&tmp);
+    defer allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try tmp.dir.createDirPath(std.testing.io, "src");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "zttp.json",
+        .data = "{\"entry\":\"src/handler.ts\"}",
+    });
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "src/handler.ts",
+        .data =
+        \\function handler(req) {
+        \\    return Response.text("ok");
+        \\}
+        ,
+    });
+
+    var command_arena = std.heap.ArenaAllocator.init(allocator);
+    defer command_arena.deinit();
+    try std.testing.expectError(error.SourceRefused, serveCommand(command_arena.allocator(), &.{}));
 }
 
 test "serve installs the checked configured policy for a computed env key" {
@@ -1273,15 +1236,8 @@ test "serve installs the checked configured policy for a computed env key" {
 
     const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", allocator);
     defer allocator.free(handler_path);
-    var discovered = (try serve_policy.configuredPolicy(allocator, handler_path, null)) orelse
+    var checked = (try serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, null)) orelse
         return error.TestExpectedPolicy;
-    defer discovered.deinit(allocator);
-    var checked = try serve_policy.validateConfiguredPolicy(
-        allocator,
-        handler_path,
-        null,
-        discovered.source,
-    );
     defer checked.deinit(allocator);
 
     var config = ServerConfig{

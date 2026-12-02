@@ -1,26 +1,21 @@
 //! `zttp dev` - the local edit loop. `dev` is the magnet surface (implies
-//! --watch --prove) and runs the analyzer gate (runDevPreflight) before
-//! serving. Dispatch and error-to-exit-code translation stay in dev_cli.main.
+//! --watch --prove). The serve child runs the check before it serves.
+//! Dispatch and error-to-exit-code translation stay in dev_cli.main.
 
 const std = @import("std");
 const writeAllFd = @import("posix_util.zig").writeAllFd;
 const builtin = @import("builtin");
 
-const zts_cli = @import("zts_cli");
-const precompile = zts_cli.precompile;
 const shared = @import("cli_shared.zig");
 const project_config_mod = @import("project_config");
 const runtime_cli = @import("runtime_cli.zig");
 const cli_paths = @import("cli_paths.zig");
 const resolveDeveloperServeBinary = cli_paths.resolveDeveloperServeBinary;
-const cli_doctor = @import("cli_doctor.zig");
-const doctorPathExists = cli_doctor.doctorPathExists;
-const printCheckStageFailures = cli_doctor.printCheckStageFailures;
 
 /// Check the serve flags that `dev` forwards to its serve child. `dev` owns
 /// `--no-prove`, so the serve parser never sees it. A bad flag prints the same
 /// plain message as `zttp serve`, under the `dev` name, and returns
-/// `error.InvalidServeFlags`. This runs before the analyzer preflight.
+/// `error.InvalidServeFlags`.
 fn validateForwardedServeFlags(allocator: std.mem.Allocator, argv: []const []const u8) !void {
     var forwarded = std.ArrayList([]const u8).empty;
     defer forwarded.deinit(allocator);
@@ -37,9 +32,20 @@ fn validateForwardedServeFlags(allocator: std.mem.Allocator, argv: []const []con
     };
 }
 
+/// `dev` without a handler path serves the project entry, so it needs a
+/// project. The dispatcher prints the project diagnostic under the `dev` name.
+fn requireProjectWithoutPath(allocator: std.mem.Allocator, argv: []const []const u8) !void {
+    if (shared.findPositionalPath(argv) != null) return;
+    var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
+    defer io_backend.deinit();
+    var project = (try project_config_mod.discover(allocator, io_backend.io(), null)) orelse
+        return error.NoProjectConfig;
+    project.deinit(allocator);
+}
+
 pub fn devCommand(allocator: std.mem.Allocator, program_path: []const u8, argv: []const []const u8) !void {
     try validateForwardedServeFlags(allocator, argv);
-    try runDevPreflight(allocator, argv, "dev");
+    try requireProjectWithoutPath(allocator, argv);
 
     const serve_binary = try resolveDeveloperServeBinary(allocator, program_path);
     defer allocator.free(serve_binary);
@@ -99,114 +105,6 @@ fn childExitCode(term: std.process.Child.Term) ?u8 {
     };
 }
 
-/// The project's configured capability policy, for a boundary that is about to
-/// publish a verdict. A configured policy that cannot be read is a refusal, not
-/// an absent policy, so both callers stop rather than analyze without it.
-/// Caller frees.
-fn loadConfiguredPolicy(
-    allocator: std.mem.Allocator,
-    project: ?*const project_config_mod.ProjectConfig,
-    context: []const u8,
-) !?[]u8 {
-    const cfg = project orelse return null;
-    return cfg.readPolicySource(allocator) catch |err| {
-        if (!builtin.is_test) {
-            std.debug.print(
-                "{s} could not load configured capability policy '{s}': {s}\n",
-                .{ context, cfg.policy orelse "", @errorName(err) },
-            );
-            std.debug.print("Next: repair the policy entry in zttp.json or restore the policy file.\n", .{});
-        }
-        return error.CheckFailed;
-    };
-}
-
-fn runDevPreflight(allocator: std.mem.Allocator, argv: []const []const u8, command: []const u8) !void {
-    var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
-    defer io_backend.deinit();
-    const io = io_backend.io();
-
-    const explicit_path = shared.findPositionalPath(argv);
-    var project = try project_config_mod.discover(allocator, io, explicit_path);
-    defer if (project) |*p| p.deinit(allocator);
-
-    const target = if (explicit_path) |path|
-        path
-    else if (project) |*cfg|
-        try cfg.resolvedEntry(allocator)
-    else
-        return error.NoProjectConfig;
-    defer if (explicit_path == null) allocator.free(target);
-
-    if (!doctorPathExists(io, target)) {
-        if (!builtin.is_test) {
-            std.debug.print("zttp {s} preflight failed: handler not found: {s}\n", .{ command, target });
-            std.debug.print("Next: update `entry` in zttp.json or pass an explicit handler path.\n", .{});
-        }
-        return error.FileNotFound;
-    }
-
-    const explicit_sqlite = optionValue(argv, "--sqlite");
-
-    const discovered_sqlite = if (explicit_sqlite == null and project != null)
-        try project.?.resolvedSqlitePath(allocator)
-    else
-        null;
-    defer if (discovered_sqlite) |path| allocator.free(path);
-
-    const sqlite_path = explicit_sqlite orelse discovered_sqlite;
-
-    var preflight_label: [64]u8 = undefined;
-    const policy_source = try loadConfiguredPolicy(
-        allocator,
-        if (project) |*cfg| cfg else null,
-        std.fmt.bufPrint(&preflight_label, "zttp {s} preflight", .{command}) catch "zttp preflight",
-    );
-    defer if (policy_source) |source| allocator.free(source);
-
-    var check = precompile.runCheckOnlyWithOptions(allocator, target, .{
-        .sql_schema_path = sqlite_path,
-        .policy_source = policy_source,
-    }) catch |err| {
-        if (!builtin.is_test) {
-            std.debug.print("zttp {s} preflight could not run for {s}: {}\n", .{ command, target, err });
-            std.debug.print("Next: run `zttp check {s}` for full diagnostics.\n", .{target});
-        }
-        return error.CheckFailed;
-    };
-    defer check.deinit(allocator);
-
-    if (check.totalErrors() > 0) {
-        if (!builtin.is_test) {
-            std.debug.print("zttp {s} preflight failed for {s}: {d} error(s)\n", .{ command, target, check.totalErrors() });
-            printCheckStageFailures(&check, "  ");
-            cli_doctor.printCheckFailureSections(allocator, &check, target);
-            std.debug.print("Next: fix the errors above, then rerun `zttp {s}`.\n", .{command});
-        }
-        return error.CheckFailed;
-    }
-
-    if (!builtin.is_test) {
-        var card_buf: std.ArrayList(u8) = .empty;
-        defer card_buf.deinit(allocator);
-        var card_aw: std.Io.Writer.Allocating = .fromArrayList(allocator, &card_buf);
-        precompile.formatProofCard(&card_aw.writer, &check, target);
-        card_buf = card_aw.toArrayList();
-        if (card_buf.items.len > 0) {
-            _ = std.c.write(std.c.STDERR_FILENO, card_buf.items.ptr, card_buf.items.len);
-        }
-    }
-}
-
-fn optionValue(argv: []const []const u8, name: []const u8) ?[]const u8 {
-    var i: usize = 0;
-    while (i < argv.len) : (i += 1) {
-        if (!std.mem.eql(u8, argv[i], name)) continue;
-        return if (i + 1 < argv.len) argv[i + 1] else null;
-    }
-    return null;
-}
-
 pub fn printDevHelp() !void {
     const help =
         \\zttp dev [options] [handler.ts]
@@ -243,86 +141,12 @@ test "childExitCode propagates a failed serve child but not a clean stop" {
     try std.testing.expectEqual(@as(?u8, 137), childExitCode(.{ .signal = .KILL }));
 }
 
-test "devCommand refuses a bad serve flag before the analyzer preflight" {
+test "devCommand refuses a bad serve flag before it starts the serve child" {
     const testing = std.testing;
-    // The handler path does not exist. Preflight would return FileNotFound, so
-    // InvalidServeFlags proves the flag check ran first.
+    // The handler path does not exist. InvalidServeFlags proves the flag check ran first.
     const missing = "no-such-dev-handler.ts";
     try testing.expectError(error.InvalidServeFlags, devCommand(testing.allocator, "zttp", &.{ "-p", "abc", missing }));
     try testing.expectError(error.InvalidServeFlags, devCommand(testing.allocator, "zttp", &.{ "-p", "99999", missing }));
     try testing.expectError(error.InvalidServeFlags, devCommand(testing.allocator, "zttp", &.{ missing, "--port" }));
     try testing.expectError(error.InvalidServeFlags, devCommand(testing.allocator, "zttp", &.{ "--bogus", missing }));
-    // A flag `dev` owns passes the check and reaches preflight.
-    try testing.expectError(error.FileNotFound, devCommand(testing.allocator, "zttp", &.{ "--no-prove", "-p", "3000", missing }));
-}
-
-test "runDevPreflight reports analyzer failure before starting dev loop" {
-    const testing = std.testing;
-
-    var io_backend = std.Io.Threaded.init(testing.allocator, .{ .environ = .empty });
-    defer io_backend.deinit();
-    const io = io_backend.io();
-
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const old_cwd = try @import("proof_ledger.zig").chdirTmpForTest(&tmp);
-    defer testing.allocator.free(old_cwd);
-    defer std.Io.Threaded.chdir(old_cwd) catch {};
-
-    try tmp.dir.createDirPath(io, "src");
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "zttp.json",
-        .data =
-        \\{
-        \\  "entry": "src/handler.ts"
-        \\}
-        ,
-    });
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "src/handler.ts",
-        .data =
-        \\function handler(req) {
-        \\    return Response.text("ok");
-        \\}
-        ,
-    });
-
-    try testing.expectError(error.CheckFailed, runDevPreflight(testing.allocator, &.{}, "dev"));
-}
-
-test "runDevPreflight rejects a handler outside the project capability policy" {
-    const testing = std.testing;
-
-    var io_backend = std.Io.Threaded.init(testing.allocator, .{ .environ = .empty });
-    defer io_backend.deinit();
-    const io = io_backend.io();
-
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const old_cwd = try @import("proof_ledger.zig").chdirTmpForTest(&tmp);
-    defer testing.allocator.free(old_cwd);
-    defer std.Io.Threaded.chdir(old_cwd) catch {};
-
-    try tmp.dir.createDirPath(io, "src");
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "zttp.json",
-        .data = "{\"entry\":\"src/handler.ts\",\"policy\":\"policy.json\"}",
-    });
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "policy.json",
-        .data = "{\"env\":{\"allow\":[\"APP_NAME\"]}}",
-    });
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "src/handler.ts",
-        .data =
-        \\import { env } from "zttp:env";
-        \\
-        \\function handler(req: Request): Proof<Response, "deterministic"> {
-        \\  const value = env("OTHER_NAME") ?? "fallback";
-        \\  return Response.json({ value: value });
-        \\}
-        ,
-    });
-
-    try testing.expectError(error.CheckFailed, runDevPreflight(testing.allocator, &.{}, "dev"));
 }

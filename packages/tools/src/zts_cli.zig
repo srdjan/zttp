@@ -16,6 +16,7 @@ pub const canonicalize = @import("canonicalize.zig");
 pub const precompile_sql = @import("precompile_sql.zig");
 pub const module_audit = @import("module_audit.zig");
 pub const json_diagnostics = @import("json_diagnostics.zig");
+pub const check_context = @import("check_context.zig");
 const json_diag = precompile.json_diag;
 const writeAllFd = @import("precompile_util.zig").writeAllFd;
 const precompile_args = @import("precompile_args.zig");
@@ -291,36 +292,20 @@ fn runCheckCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void
         try defaultProjectEntry(allocator);
     defer if (handler_path == null) allocator.free(target);
 
-    var analysis_ctx = project_config_mod.discoverAnalysisContext(
-        allocator,
-        if (handler_path) |path| path else null,
-        null,
-    ) catch {
-        if (json_mode) {
-            try writePolicyLoadFailureJson(allocator, target);
-        } else {
-            try writePolicyLoadFailureText(allocator, target);
-        }
-        std.process.exit(1);
+    var check_ctx = check_context.CheckContext.load(allocator, handler_path, sql_schema_path) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.PolicyContextFailed => {
+            if (json_mode) {
+                try writePolicyLoadFailureJson(allocator, target);
+            } else {
+                try writePolicyLoadFailureText(allocator, target);
+            }
+            std.process.exit(1);
+        },
     };
-    defer analysis_ctx.deinit(allocator);
+    defer check_ctx.deinit(allocator);
 
-    const policy_source = analysis_ctx.readPolicySource(allocator) catch {
-        if (json_mode) {
-            try writePolicyLoadFailureJson(allocator, target);
-        } else {
-            try writePolicyLoadFailureText(allocator, target);
-        }
-        std.process.exit(1);
-    };
-    defer if (policy_source) |src| allocator.free(src);
-
-    var result = precompile.runCheckOnlyWithOptions(allocator, target, .{
-        .sql_schema_path = sql_schema_path orelse analysis_ctx.sqlite,
-        .json_mode = json_mode,
-        .policy_source = policy_source,
-        .required_properties = analysis_ctx.required_properties,
-    }) catch |err| switch (err) {
+    var result = precompile.runCheckOnlyWithOptions(allocator, target, check_ctx.options(json_mode)) catch |err| switch (err) {
         error.MissingSqlSchema => {
             if (json_mode) try writeMissingSqlSchemaJson(allocator, target);
             std.process.exit(1);
@@ -367,16 +352,7 @@ fn runCheckCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void
         return;
     }
 
-    {
-        var card_buf: std.ArrayList(u8) = .empty;
-        defer card_buf.deinit(allocator);
-        var card_aw: std.Io.Writer.Allocating = .fromArrayList(allocator, &card_buf);
-        precompile.formatProofCard(&card_aw.writer, &result, target);
-        card_buf = card_aw.toArrayList();
-        if (card_buf.items.len > 0) {
-            writeAllFd(std.c.STDERR_FILENO, card_buf.items) catch {};
-        }
-    }
+    check_context.printProofCard(allocator, &result, target);
 
     if (require_export_capsules) {
         for (result.json_diagnostics.items) |d| {
@@ -969,6 +945,7 @@ test {
     // `@import` (above) does not pull a file's `test {}` blocks into the test
     // binary; this explicit reference does. Mirrors dev_cli.zig's anchor block
     // (see MEMORY.md "CLI test-collection closure").
+    _ = check_context;
     _ = describe_rule;
     _ = search_rules;
     _ = semantics_cli;
