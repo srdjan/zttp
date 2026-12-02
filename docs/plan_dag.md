@@ -57,8 +57,9 @@ Current wave: Foundation reset (`FR-T4` active)
 - The owner chose option (a) of Decisions OT1 and OT2 on 2026-12-02. The floor of
   `runtime_mutants.zon` becomes 2,250 in its own commit, verified with `T4-1`. Unit `T4-0b`
   refuses ambient names as type parameters after `T4-1`.
-- `T4-1` is done. Its commit hash is recorded at the next commit. The floor commit is `fbf8c961`.
-- `T4-0b` is next.
+- `T4-1` is done at `4e1ee2ab`. The floor commit is `fbf8c961`.
+- `T4-0b` is done. Its commit hash is recorded at the next commit.
+- `T4-2` is next.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -148,7 +149,7 @@ Current wave: Foundation reset (`FR-T4` active)
 | FR-T4 | T4a | Done: T4a classify the frontend tests | none | `docs/plans/2026-12-02-t4a-frontend-test-classification.md` |
 | FR-T4 | T4-0 | Done: T4-0 keyword type names | T4a | `packages/zts/src/type_names.zig`, `packages/zts/src/source_frontend.zig`, `packages/zts/src/parser/root.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/precompile_check_tests.zig`, `packages/pi/src/tools/common.zig`, `packages/tools/src/analyzer_mutants.zon`, `docs/ts-restrictions.md`, `packages/tools/src/ts_restrictions_probes.zig`, `CHANGELOG.md`, `tests/corpus/` |
 | FR-T4 | T4-1 | Done: T4-1 signatures and annotations | T4-0 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
-| FR-T4 | T4-0b | T4-0b ambient names as type parameters | T4-1 | `packages/zts/src/type_names.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `docs/ts-restrictions.md`, `packages/tools/src/ts_restrictions_probes.zig`, `CHANGELOG.md`, `tests/corpus/` |
+| FR-T4 | T4-0b | Done: T4-0b ambient names as type parameters | T4-1 | `packages/zts/src/type_names.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `docs/ts-restrictions.md`, `packages/tools/src/ts_restrictions_probes.zig`, `CHANGELOG.md`, `tests/corpus/` |
 | FR-T4 | T4-2 | T4-2 predicates | T4-0b | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | FR-T4 | T4-3 | T4-3 explicit calls | T4-2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | FR-T4 | T4-4 | T4-4 generic owners | T4-3 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |

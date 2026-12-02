@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS019","severity":"error","message":"type name `string` is ambient and cannot be declared again","file":"parse/bad/generic_parameter_named_string.ts","line":2,"column":15,"suggestion":"write a different name","repair_intent":null}

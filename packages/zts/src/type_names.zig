@@ -189,8 +189,13 @@ pub fn undeclared(
     for (store.generic_parameters.items) |parameter| {
         const recognized = parameter.recognized orelse continue;
         const name = recognized.name_span.text(store.source);
-        if (!isKeyword(name)) continue;
-        try refusals.append(allocator, .{ .name = name, .offset = recognized.name_span.start, .kind = .reserved_word_declared });
+        const kind: RefusalKind = if (containsName(&known_types.ambient, name))
+            .ambient_redeclared
+        else if (isKeyword(name))
+            .reserved_word_declared
+        else
+            continue;
+        try refusals.append(allocator, .{ .name = name, .offset = recognized.name_span.start, .kind = kind });
     }
     for (store.nodes.items, 0..) |node, node_index| {
         const span = switch (node.data) {

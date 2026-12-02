@@ -116,6 +116,19 @@
             .equivalent = null,
         },
         .{
+            .id = "type-names-generic-parameter-ambient",
+            .file = "packages/zts/src/type_names.zig",
+            .old = "        const kind: RefusalKind = if (containsName(&known_types.ambient, name))\n            .ambient_redeclared\n        else if (isKeyword(name))\n            .reserved_word_declared\n        else\n            continue;\n        try refusals.append(allocator, .{ .name = name, .offset = recognized.name_span.start, .kind = kind });",
+            .new = "        const kind: RefusalKind = if (containsName(&known_types.ambient, name) and false)\n            .ambient_redeclared\n        else if (isKeyword(name))\n            .reserved_word_declared\n        else\n            continue;\n        try refusals.append(allocator, .{ .name = name, .offset = recognized.name_span.start, .kind = kind });",
+            .killed_by = .{
+                "typed_frontend_tests.test.a function type parameter named string is refused as an ambient redeclaration",
+                "typed_frontend_tests.test.a function type parameter named Request is refused as an ambient redeclaration",
+                "typed_frontend_tests.test.a type alias type parameter named number is refused as an ambient redeclaration",
+                "typed_frontend_tests.test.census: every keyword is refused as a type name and as a type parameter name",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "store-function-signature-count",
             .file = "packages/zts/src/parser/type_syntax_store.zig",
             .old = ".count = param_count_u32,",

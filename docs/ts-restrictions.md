@@ -338,7 +338,7 @@ whose value differs from `undefined`.
 | `FetchOptions` with no import | ZTS065 | Write `import type { FetchOptions } from "zttp:fetch";` |
 | `FetchError` and `Result` with no import | ZTS065 | Write `import type { FetchError } from "zttp:fetch";` and `import type { Result } from "zttp:result";` |
 | A `type` declaration of `Result` beside an `import type` of it | ZTS019 | A different name, such as `type Outcome<T, E> = { value: T };` |
-| A `type` declaration of an ambient type name or of a name that an `import type` binds, such as `type Request = number;`, `type string = number;`, `type Proof<T, P> = string;`, and `type FetchOptions = number;` beside an import of it | ZTS019 | A different name, such as `type MyRequest = { id: string };` |
+| A `type` declaration of an ambient type name or of a name that an `import type` binds, such as `type Request = number;`, `type string = number;`, `type Proof<T, P> = string;`, and `type FetchOptions = number;` beside an import of it, or a generic parameter named like an ambient type, such as `function f<string>(x: number): number { return x; }` | ZTS019 | A different name, such as `type MyRequest = { id: string };` |
 
 The ZTS065 check counts a function type parameter as declared in the whole
 file, so a stray `T` outside its function passes it. The type checker then

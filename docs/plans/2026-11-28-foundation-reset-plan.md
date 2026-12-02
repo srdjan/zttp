@@ -434,6 +434,18 @@ those two words. Steps: write the literal tests first (a function, an arrow, and
 `docs/ts-restrictions.md` with a probe, add one `parse/bad` corpus case, add a T2 row, and add
 a breaking `CHANGELOG.md` entry. Gates as for T4-0.
 
+Correction (lead, 2026-12-02). An arrow cannot carry type parameters: the parser refuses
+`<T>(x: T) => x` with ZTS001. The owners of generic parameters are functions and `type`
+declarations. The dispatch replaced the arrow case with a function parameter named `Request`.
+
+Result (lead, 2026-12-02). The three new tests failed first with "expected 1, found 0". The
+census now expects ZTS019 for `null` and `undefined` as parameter names. The new corpus case
+moved the R7c census to 179 cases with a diagnostic and 169 help plans. After the lead set
+those pins, `test-expert-app` passed offline in the runtime floor build of the mutant gate, so
+the replay did not move. In
+`test-analyzer-mutants`, the new row is killed and all three tables pass. `verify.sh` passed on
+an empty cache. The implementer used about 60 calls against a budget of 30.
+
 ### T3. Analyzer tests through the production analysis (Opus measure, then Sonnet per file)
 
 The in-file tests of the analyzers run a standalone mode with no type checker. M2 showed the

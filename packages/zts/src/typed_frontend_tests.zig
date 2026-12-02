@@ -10571,6 +10571,36 @@ test "a type alias named null keeps the ambient refusal" {
     );
 }
 
+test "a function type parameter named string is refused as an ambient redeclaration" {
+    try expectNameRefusedAs(
+        "function f<string>(x: number): number { return x; }\n",
+        .duplicate_binding,
+        11,
+        "type name `string` is ambient and cannot be declared again",
+        "write a different name",
+    );
+}
+
+test "a function type parameter named Request is refused as an ambient redeclaration" {
+    try expectNameRefusedAs(
+        "function f<Request>(x: number): number { return x; }\n",
+        .duplicate_binding,
+        11,
+        "type name `Request` is ambient and cannot be declared again",
+        "write a different name",
+    );
+}
+
+test "a type alias type parameter named number is refused as an ambient redeclaration" {
+    try expectNameRefusedAs(
+        "type Box<number> = { value: number };\n",
+        .duplicate_binding,
+        9,
+        "type name `number` is ambient and cannot be declared again",
+        "write a different name",
+    );
+}
+
 test "census: every keyword is refused as a type name and as a type parameter name" {
     const allocator = std.testing.allocator;
     for (engine.parser.keywords.keys()) |word| {
@@ -10590,7 +10620,7 @@ test "census: every keyword is refused as a type name and as a type parameter na
             try expectVoidAdmissionAt(generic, 11);
             continue;
         }
-        try expectKeywordRefusal(word, generic, .reserved_word_name, 11);
+        try expectKeywordRefusal(word, generic, alias_kind, 11);
     }
 }
 

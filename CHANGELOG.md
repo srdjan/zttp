@@ -42,6 +42,13 @@ For releases prior to v0.16 see git tags and
   `function f<true>(x: true): true` made `true` a type parameter. A keyword
   that names an ambient type keeps ZTS019, so `type null` and `type undefined`
   do not change.
+- **A generic parameter cannot be named like an ambient type (`packages/zts/src/type_names.zig`, `docs/ts-restrictions.md`), breaking:**
+  a generic parameter of a function or of a `type` alias whose name is an
+  ambient type name, such as `string`, `number`, `Request`, or `null`, now gets
+  ZTS019 at the name, as a `type` declaration of that name already did. Before
+  this change, `type Box<number> = { value: number };` and
+  `function f<string>(x: string): string` were accepted, and the body read the
+  ambient type, not the parameter. Write a different name, such as `T`.
 - **`zttp serve` refuses what `zttp check` refuses (`packages/runtime/src/runtime_cli.zig`, `packages/tools/src/check_context.zig`, `packages/runtime/src/handler_instance.zig`), breaking:**
   `zttp serve` and `zttp dev` now run the check of `zttp check` before they run
   a file, an `-e` source, or inline source, and any error refuses the handler

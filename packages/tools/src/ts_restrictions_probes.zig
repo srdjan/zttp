@@ -1478,7 +1478,7 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(top("import type { Result } from \"zttp:result\";\ntype Outcome<T, E> = { value: T };\nfunction g(r: Result<number, string>): number {\n  return 1;\n}")),
     },
     .{
-        .key = "A `type` declaration of an ambient type name or of a name that an `import type` binds, such as `type Request = number;`, `type string = number;`, `type Proof<T, P> = string;`, and `type FetchOptions = number;` beside an import of it",
+        .key = "A `type` declaration of an ambient type name or of a name that an `import type` binds, such as `type Request = number;`, `type string = number;`, `type Proof<T, P> = string;`, and `type FetchOptions = number;` beside an import of it, or a generic parameter named like an ambient type, such as `function f<string>(x: number): number { return x; }`",
         .refused = &.{
             r("type", top("type Request = number;")),
             r("import type", top("import type { FetchOptions } from \"zttp:fetch\";\ntype FetchOptions = number;")),
@@ -1486,6 +1486,7 @@ const refusal_rows_b = [_]RefusalRow{
             r("type string = number;", top("type string = number;")),
             r("type Proof<T, P> = string;", top("type Proof<T, P> = string;")),
             r("type FetchOptions = number;", top("import type { FetchOptions } from \"zttp:fetch\";\ntype FetchOptions = number;")),
+            r("function f<string>(x: number): number { return x; }", top("function f<string>(x: number): number { return x; }")),
         },
         .clean = c(top("type MyRequest = { id: string };\nfunction g(r: MyRequest): number {\n  return 1;\n}")),
     },
