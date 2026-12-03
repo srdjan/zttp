@@ -234,5 +234,61 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "type-parameter-not-a-name",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "            } else if (notANameOffset(self.source, span, raw_span.end)) |offset| {",
+            .new = "            } else if (@as(?u32, null)) |offset| {",
+            .killed_by = .{
+                "pipeline_tests.test.type parameter: a number is not a name",
+                "pipeline_tests.test.type parameter: a second word after the name is refused",
+                "pipeline_tests.test.type parameter: extends with no constraint is refused",
+                "pipeline_tests.test.type parameter: a combined << opener is refused",
+                "pipeline_tests.test.type parameter: a type declaration is checked",
+                "pipeline_tests.test.type parameter: a combined << opener on a type declaration is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "explicit-call-angle-type-argument",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "    const body = trimSpan(store.source, projected_span);",
+            .new = "    const body = projectedListBody(store.source, projected_span);",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: a type argument that opens with < is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "token-at-offset-containing-token",
+            .file = "packages/zts/src/parser/type_syntax_scan.zig",
+            .old = "cursor.current.start + cursor.current.len <= offset) cursor.advance();",
+            .new = "cursor.current.start < offset) cursor.advance();",
+            .killed_by = .{
+                "pipeline_tests.test.type parameter: a combined << opener is refused",
+                "pipeline_tests.test.type parameter: a combined << opener on a type declaration is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-parameter-leading-comment",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "    const name_start = skipWhitespaceWithin(source, raw_span.start, raw_span.end);",
+            .new = "    const name_start = raw_span.start;",
+            .killed_by = .{
+                "typed_frontend_tests.test.a type parameter after a leading comment resolves",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-parameter-duplicate-after-comment",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "    if (end == start or !isIdentifierStart(source[start])) return \"\";",
+            .new = "    if (end == start or start != span.start or !isIdentifierStart(source[start])) return \"\";",
+            .killed_by = .{
+                "pipeline_tests.test.type parameter: a repeated name after a comment is a duplicate",
+            },
+            .equivalent = null,
+        },
     },
 }

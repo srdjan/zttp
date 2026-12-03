@@ -2383,7 +2383,6 @@ const generic_alias_fixtures = [_]GenericAliasFixture{
 const GenericProjectionCase = enum {
     quoted_comma,
     comment_comma,
-    malformed_tail,
     quoted_equals_metadata,
     arrow_constraint_metadata,
     commented_equals_metadata,
@@ -2397,7 +2396,6 @@ const GenericProjectionFixture = struct {
 const generic_projection_fixtures = [_]GenericProjectionFixture{
     .{ .case = .quoted_comma, .source = "type Box<T extends \"a,b\"> = T;" },
     .{ .case = .comment_comma, .source = "type Box<T /*,*/> = T;" },
-    .{ .case = .malformed_tail, .source = "type Box<T nonsense> = T;" },
     .{ .case = .quoted_equals_metadata, .source = "type Box<T extends \"a=b\"> = number;\nconst value: Box<string> = undefined;" },
     .{ .case = .arrow_constraint_metadata, .source = "type Box<T extends (x:string)=>number> = number;\nconst value: Box<string> = undefined;" },
     .{ .case = .commented_equals_metadata, .source = "type Box<T extends Wrap<string /* = */>> = number;\nconst value: Box<string> = undefined;" },
@@ -2958,11 +2956,6 @@ fn assertGenericProjectionProperty(case: GenericProjectionCase, source: []const 
         .comment_comma => {
             try std.testing.expectEqual(@as(usize, 1), authored.len);
             try std.testing.expectEqual(@as(usize, 1), projected.len);
-        },
-        .malformed_tail => {
-            try std.testing.expectEqual(@as(usize, 1), authored.len);
-            try std.testing.expect(authored[0].recognized == null);
-            try std.testing.expectEqualStrings("T", projected[0].name_span.text(source));
         },
         .quoted_equals_metadata => {
             try std.testing.expectEqual(@as(usize, 1), authored.len);
@@ -4575,7 +4568,7 @@ test "generic function publication rejects a swallowed diagnostic allocation fai
 test "generic parameter projection retains u32 depth arithmetic" {
     var source: std.ArrayListUnmanaged(u8) = .empty;
     defer source.deinit(std.testing.allocator);
-    try source.appendSlice(std.testing.allocator, "type Box<\"");
+    try source.appendSlice(std.testing.allocator, "type Box<T extends \"");
     try source.appendNTimes(std.testing.allocator, '<', 65_536);
     try source.appendNTimes(std.testing.allocator, '>', 65_535);
     try source.appendSlice(
@@ -9934,6 +9927,10 @@ test "a type name that a later declaration binds resolves" {
 
 test "a type parameter of a generic function resolves" {
     try expectNamesResolve("function g<T>(a: T): T { return a; }\n");
+}
+
+test "a type parameter after a leading comment resolves" {
+    try expectNamesResolve("function g</* c */ T>(a: T): T { return a; }\n");
 }
 
 test "a readonly array type resolves" {

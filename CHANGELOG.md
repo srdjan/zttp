@@ -35,6 +35,17 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **A type parameter must be a name with an optional `extends` constraint (`packages/zts/src/parser/type_syntax_parser.zig`, `docs/ts-restrictions.md`):**
+  A declaration type parameter list took any text. A parameter such as
+  `function g<1>`, `<"a">`, `<(T)>`, `<T U>`, `<T extends>`, or `<<T>>`, and a
+  call type argument that opens with `<`, such as `id< <string>>("a")`, passed
+  with no diagnostic. Each now gets ZTS001 at its first bad token. The same
+  change fixes a leading comment before the name: `function f</* c */ T>` gave
+  two false ZTS065 errors, because the name readers started at the comment.
+  The tests `type parameter: a number is not a name`,
+  `type parameter: comments and constraints stay admitted`, and
+  `explicit call: a type argument that opens with < is refused`, and the corpus
+  case `parse/bad/type_parameter_not_a_name`, pin it.
 - **A combined `<<` opener is the bitwise operator in an explicit call (`packages/zts/src/parser/type_syntax_scan.zig`, `docs/ts-restrictions.md`):**
   The call scanner accepted any `<` as the opener of a type argument list, so it
   also accepted the combined token `<<`. The source `id<<string>>(1)` was read as

@@ -8281,6 +8281,131 @@ test "explicit call: a combined << opener is the bitwise operator ZTS001" {
     try testing.expectEqual(@as(u32, 13), errors[0].location.column);
 }
 
+fn expectOneUnsupportedAt(source: []const u8, message: []const u8, line: u32, column: u32) !void {
+    var parser = try JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
+    defer parser.deinit();
+    try testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try testing.expectEqual(@as(usize, 1), errors.len);
+    try testing.expectEqualStrings("unsupported_feature", @tagName(errors[0].kind));
+    try testing.expectEqualStrings(message, errors[0].message);
+    try testing.expectEqual(line, errors[0].location.line);
+    try testing.expectEqual(column, errors[0].location.column);
+}
+
+const type_parameter_not_a_name_message =
+    "a type parameter is a name with an optional `extends` constraint; write a name such as `T`";
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: a number is not a name" {
+    try expectOneUnsupportedAt(
+        "function g<1>(value: number): number { return value; }",
+        type_parameter_not_a_name_message,
+        1,
+        12,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: a second word after the name is refused" {
+    try expectOneUnsupportedAt(
+        "function g<T U>(value: T): T { return value; }",
+        type_parameter_not_a_name_message,
+        1,
+        14,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: extends with no constraint is refused" {
+    try expectOneUnsupportedAt(
+        "function g<T extends>(value: T): T { return value; }",
+        type_parameter_not_a_name_message,
+        1,
+        21,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: a combined << opener is refused" {
+    try expectOneUnsupportedAt(
+        "function g<<T>>(value: T): T { return value; }",
+        type_parameter_not_a_name_message,
+        1,
+        11,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: a type declaration is checked" {
+    try expectOneUnsupportedAt(
+        "type Box<1> = { v: number };",
+        type_parameter_not_a_name_message,
+        1,
+        10,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: a combined << opener on a type declaration is refused" {
+    try expectOneUnsupportedAt(
+        "type Box<<T>> = { v: T };",
+        type_parameter_not_a_name_message,
+        1,
+        9,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "explicit call: a type argument that opens with < is refused" {
+    try expectOneUnsupportedAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r = id< <string>>("a");
+    ,
+        "this type syntax is not supported; write an admitted type from section 5.7 of the specification",
+        2,
+        15,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: comments and constraints stay admitted" {
+    var parser = try JsParser.initAdmission(
+        testing.allocator,
+        testing.allocator,
+        \\function fa</* c */ T>(value: T): T { return value; }
+        \\function fb<T /* c */ extends string>(value: T): T { return value; }
+        \\function fc<A, B extends { a: number; b: string }>(a: A, b: B): A { return a; }
+        \\function fd<
+        \\  A,
+        \\  B extends string
+        \\>(a: A, b: B): A { return a; }
+    ,
+        .compile,
+    );
+    defer parser.deinit();
+    _ = try parser.parse();
+    try testing.expectEqual(@as(usize, 0), parser.getErrors().len);
+}
+
+// Rule: docs/ts-restrictions.md, a duplicate type parameter (ZTS018).
+test "type parameter: a repeated name after a comment is a duplicate" {
+    var parser = try JsParser.initAdmission(
+        testing.allocator,
+        testing.allocator,
+        "function f<T, /* c */ T>(value: T): T { return value; }",
+        .compile,
+    );
+    defer parser.deinit();
+    try testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try testing.expectEqual(@as(usize, 1), errors.len);
+    try testing.expectEqualStrings("duplicate_parameter", @tagName(errors[0].kind));
+    try testing.expectEqualStrings("this type parameter name is already declared", errors[0].message);
+    try testing.expectEqual(@as(u32, 1), errors[0].location.line);
+    try testing.expectEqual(@as(u32, 23), errors[0].location.column);
+}
+
 // Rule: docs/ts-restrictions.md, `any` in any position (ZTS041).
 test "explicit call: any as a type argument is ZTS041 at the any" {
     const source =

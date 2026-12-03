@@ -1933,7 +1933,7 @@ fn operatorSuffixToken(token: Token, source: []const u8, offset: u32) ?Token {
 
 pub fn tokenAtOffset(source: []const u8, offset: u32) Token {
     var cursor = Cursor.init(source);
-    while (cursor.current.type != .eof and cursor.current.start < offset) cursor.advance();
+    while (cursor.current.type != .eof and cursor.current.start + cursor.current.len <= offset) cursor.advance();
     return cursor.current;
 }
 

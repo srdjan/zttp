@@ -480,12 +480,62 @@ call type argument. The probable cause is `projectedListBody` in
 parameter projection splits the rest on commas with no check of each name. A probe of each
 form after a fix confirms or refutes this.
 
-Decision T4-3d-1 is open. Option (a), the lead's recommendation: unit T4-3e runs before T4-4.
-It parses each declaration type parameter as a name with an optional `extends` type, and
-refuses other text with ZTS001 at the first bad token. It also refuses `id< <string>>("a")`.
-It adds the declaration forms as examples to the row "An unrecognized type". Option (b): fix
-only the call form now and queue the declaration grammar after FR-T4. Option (c): record the
-gap and continue to T4-4.
+The owner chose option (a) of Decision T4-3d-1 on 2026-12-03: unit T4-3e runs before T4-4.
+Options (b), fix only the call form, and (c), record the gap, were declined. The lead added
+the forms to the row "An unrecognized type" of `docs/ts-restrictions.md`, with ZTS001 and
+the replacement "a type parameter name with an optional `extends` constraint".
+
+T4-3e (Sonnet, 80 calls). Each declaration type parameter is a name, with an optional
+`in`, `out`, or `const` modifier, an optional `extends` and a constraint type, and an
+optional default. The modifier and the default keep their own refusals. Any other text gets
+ZTS001 at its first bad token, with the message "a type parameter is a name with an optional
+`extends` constraint; write a name such as `T`". The check is a new kind of
+`GenericListRefusalKind` in `eachGenericListRefusal`
+(`packages/zts/src/parser/type_syntax_parser.zig`), so the three declaration sites that call
+`refuseGenericListForms` in `packages/zts/src/parser/parse.zig` all get it. Comments between
+the parts stay admitted. The call `f< <number>>(1)` gets the same ZTS001 as
+`f<number number>(1)`, at the inner `<`. The unit measures where the call path drops the
+inner angle pair before it changes code. The probe key in
+`packages/tools/src/ts_restrictions_probes.zig` follows the new row text, with one probe for
+each new example. Gates as for T4-3b.
+
+T4-3e result (lead, 2026-12-03). The new kind `.not_a_name` of `GenericListRefusalKind`
+checks each declaration type parameter: a name, then the end, a default, or `extends` with a
+non-empty constraint. `function g<1>`, `<T U>`, `<T extends>`, `<<T>>`, and `type Box<1>`
+each get one ZTS001 at the first bad token. `type Box<<T>>` gets ZTS001 and no ZTS065. Each
+new pipeline test failed first. The implementer stopped on its stop conditions once, and the
+lead decided five changes. D1: `selectArrowGeneric` in `packages/zts/src/parser/parse.zig`
+calls `refuseGenericListForms` only after it accepts the list, so `<div />` keeps one
+diagnostic. A list followed by `extends` now gets ZTS002 there in place of ZTS001; the source
+is still refused. D2: the census case `malformed_tail` in
+`packages/zts/src/typed_frontend_tests.zig` pinned the old accept and is deleted, and the u32
+depth test has a new carrier. D3: `appendProjectedCallFragments` trims the call list in place
+of removing one more angle pair, so `f< <number>>(1)` gets the ZTS001 of
+`f<number number>(1)`. D4: `tokenAtOffset` in `packages/zts/src/parser/type_syntax_scan.zig`
+returns the token that contains the offset, so `<<T>>` points at the inner `<`. D5: the name
+readers skip leading comments, so `</* c */ T>` stays admitted. The lead added a test that a
+repeated name after a comment gets ZTS018, with mutant row
+`type-parameter-duplicate-after-comment`. Five mutant rows are new, and each is killed. One
+`parse/bad` case moved the corpus floor to 225 and the R7c census to 182 and 172.
+
+The lead probes after T4-3e found that an empty generic list `<>` is not refused.
+`function g<>(...)`, `type B<> = number`, `const x: B<> = 1`, and the call `id<>(1)` give no
+diagnostic. `const value: Box<> = ...` with a one-parameter `Box` gets ZTS200, not ZTS210. No
+row of `docs/ts-restrictions.md` names an empty list.
+
+The owner chose option (a) of Decision T4-3e-1 on 2026-12-03: unit T4-3f runs before T4-4.
+Options (b), the same fix after FR-T4, and (c), record the gap, were declined.
+
+T4-3f (Sonnet, 110 calls). An empty type parameter list and an empty type argument list get
+ZTS001 at the closing `>`, by the row "An unrecognized type" of `docs/ts-restrictions.md`. A
+declaration list gets the message of `.not_a_name`. A type reference such as `B<>` and a call
+such as `id<>(1)` get the message of `f<number number>(1)`. A list that holds only a comment
+is empty. Fourteen test sites in `packages/zts/src/typed_frontend_tests.zig`,
+`packages/zts/src/pipeline_tests.zig`, and `packages/tools/src/precompile_check_tests.zig`
+admit `<>`. A site whose subject is the empty list becomes a refusal test or is deleted. A
+site that uses `<>` only as a carrier gets a carrier that keeps its subject. The unit first
+measures the failing tests of each step, and it lists the store and type environment code
+that only an empty list reaches. The lead decides that code. Gates as for T4-3b.
 
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 

@@ -1181,6 +1181,7 @@ pub const Parser = struct {
             .too_many => self.errors.addErrorAt(.too_many_parameters, token, "a generic declaration has at most eight type parameters; remove a type parameter"),
             .empty => self.errors.addErrorAt(.unsupported_feature, token, "an empty type parameter is not supported; remove the extra comma"),
             .duplicate => self.errors.addErrorAt(.duplicate_parameter, token, "this type parameter name is already declared"),
+            .not_a_name => self.errors.addErrorAt(.unsupported_feature, token, "a type parameter is a name with an optional `extends` constraint; write a name such as `T`"),
         }
     }
 
@@ -2968,7 +2969,6 @@ pub const Parser = struct {
             };
         };
         try self.classifyAdmissionGenericList(scanned.span);
-        self.refuseGenericListForms(scanned.span);
 
         const cursor = self.cursorAfterAdmittedGeneric(scanned.span.end, runtime_previous);
         const previous = runtime_previous;
@@ -3012,6 +3012,7 @@ pub const Parser = struct {
         self.admission_presentation = try self.admission_presentation.trackedWhitespaceAt(scanned.span.end);
         try self.recordRecoveryErasure(erased_span);
         try self.recordPrintableRegion(.{ .recorded_generic = recorded_span });
+        self.refuseGenericListForms(scanned.span);
         accepted = true;
         return .{ .selected = .{ .list_span = scanned.span, .cursor = cursor, .previous = previous } };
     }

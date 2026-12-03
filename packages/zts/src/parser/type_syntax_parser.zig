@@ -534,14 +534,16 @@ pub fn appendAuthoredGenericParameters(store: *Store, list_span: Span) !void {
     try eachGenericPiece(store.source, list_span, store, appendAuthoredGenericParameter);
 }
 
-pub const GenericListRefusalKind = enum { default, modifier, too_many, empty, duplicate };
+pub const GenericListRefusalKind = enum { default, modifier, too_many, empty, duplicate, not_a_name };
 
 /// Calls `report(context, kind, offset)` for each generic default, each
 /// `in`, `out`, or `const` modifier, the ninth parameter, each empty
-/// parameter between commas, and each second use of a parameter name, that
+/// parameter between commas, each second use of a parameter name, and each
+/// parameter that is not a name with an optional `extends` constraint, that
 /// the source profile refuses. `offset` is the `=` of a default, the first
 /// byte of the modifier word, the first byte of the ninth parameter, the `,`
-/// or `<` before an empty parameter, or the first byte of the repeated name.
+/// or `<` before an empty parameter, the first byte of the repeated name, or
+/// the first byte that is not part of a name and an optional constraint.
 /// An empty list `<>` emits no piece, so this walk does not refuse it.
 pub fn eachGenericListRefusal(
     source: []const u8,
@@ -568,7 +570,11 @@ pub fn eachGenericListRefusal(
             }
             if (self.count < max_type_parameters) self.names[self.count] = name;
             self.count += 1;
-            if (genericModifierOffset(self.source, span)) |offset| report(self.context, .modifier, offset);
+            if (genericModifierOffset(self.source, span)) |offset| {
+                report(self.context, .modifier, offset);
+            } else if (notANameOffset(self.source, span, raw_span.end)) |offset| {
+                report(self.context, .not_a_name, offset);
+            }
             if (findTopLevelEquals(self.source, span.start, span.end)) |offset| report(self.context, .default, offset);
         }
     };
@@ -578,10 +584,29 @@ pub fn eachGenericListRefusal(
 
 /// The name at the start of a trimmed type parameter, or an empty slice.
 fn leadingName(source: []const u8, span: Span) []const u8 {
-    var end = span.start;
+    const start = skipWhitespaceWithin(source, span.start, span.end);
+    var end = start;
     while (end < span.end and isIdentifierContinue(source[end])) end += 1;
-    if (end == span.start or !isIdentifierStart(source[span.start])) return "";
-    return source[span.start..end];
+    if (end == start or !isIdentifierStart(source[start])) return "";
+    return source[start..end];
+}
+
+/// The first byte of a trimmed type parameter that is not a name followed by
+/// an optional `extends` and a non-empty constraint, or null. A default `=`
+/// ends the check, and the default refusal reports it. `raw_end` is the `,` or
+/// `>` that closes the parameter, where an empty constraint is reported.
+fn notANameOffset(source: []const u8, span: Span, raw_end: u32) ?u32 {
+    const start = skipWhitespaceWithin(source, span.start, span.end);
+    if (start >= span.end) return null;
+    if (!isIdentifierStart(source[start])) return start;
+    var pos = start;
+    while (pos < span.end and isIdentifierContinue(source[pos])) pos += 1;
+    pos = skipWhitespaceWithin(source, pos, span.end);
+    if (pos >= span.end or source[pos] == '=') return null;
+    if (!leadingWord(source, pos, span.end, "extends")) return pos;
+    pos = skipWhitespaceWithin(source, pos + @as(u32, "extends".len), span.end);
+    if (pos < span.end) return null;
+    return raw_end;
 }
 
 fn genericModifierOffset(source: []const u8, span: Span) ?u32 {
@@ -783,7 +808,7 @@ fn skipLiteralOrComment(source: []const u8, pos: usize, end: u32) ?usize {
 }
 
 pub fn appendProjectedCallFragments(store: *Store, projected_span: Span) !void {
-    const body = projectedListBody(store.source, projected_span);
+    const body = trimSpan(store.source, projected_span);
     if (body.start == body.end) return;
     var angle_depth: u32 = 0;
     var bracket_depth: u32 = 0;
@@ -934,7 +959,8 @@ fn recognizeAuthoredGenericParameter(
 
 fn projectGenericParameter(source: []const u8, raw_span: Span) ProjectedGenericParameter {
     var name_end = raw_span.end;
-    var pos: usize = raw_span.start;
+    const name_start = skipWhitespaceWithin(source, raw_span.start, raw_span.end);
+    var pos: usize = name_start;
     while (pos < raw_span.end) : (pos += 1) switch (source[pos]) {
         ' ', '\t', '\n', '\r', '=' => {
             name_end = @intCast(pos);
@@ -942,7 +968,7 @@ fn projectGenericParameter(source: []const u8, raw_span: Span) ProjectedGenericP
         },
         else => {},
     };
-    const name_span: Span = .{ .start = raw_span.start, .end = name_end };
+    const name_span: Span = .{ .start = name_start, .end = name_end };
     const rest_start = skipWhitespaceWithin(source, name_end, raw_span.end);
     var bound_span: ?Span = null;
     if (wordAt(source, rest_start, raw_span.end, "extends")) {
@@ -2676,7 +2702,7 @@ test "admitted annotation failure preserves a published seed" {
 }
 
 test "projected generic lists ignore arrow '>' inside nested function types" {
-    const call_source = "<Box<(x: number) => void, string>, boolean>";
+    const call_source = "Box<(x: number) => void, string>, boolean";
     var call_store = Store.init(std.testing.allocator, call_source);
     defer call_store.deinit();
     try appendProjectedCallFragments(&call_store, .{ .start = 0, .end = @intCast(call_source.len) });
