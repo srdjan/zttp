@@ -1,0 +1,2 @@
+stages: strip
+{"code":"ZTS041","severity":"error","message":"'any' type is not supported","file":"parse/bad/explicit_call_any_type_argument.ts","line":4,"column":22,"suggestion":"use specific types (string, number, a record type) or union types instead","repair_intent":null}

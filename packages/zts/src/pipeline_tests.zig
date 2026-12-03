@@ -8242,3 +8242,37 @@ test "comparison: a less-than that is not an explicit call is a boolean comparis
         \\const r: string = id<x(id);
     , .type_mismatch, "type 'boolean' is not assignable to type 'string'", 3, 1);
 }
+
+// Rule: docs/ts-restrictions.md, `any` in any position (ZTS041).
+test "explicit call: any as a type argument is ZTS041 at the any" {
+    const source =
+        \\function id<T>(value: T): T { return value; }
+        \\const seed: number = 1;
+        \\const r: number = id<any>(seed);
+    ;
+    const failure = (try source_frontend_mod.checkSourceAdmission(std.testing.allocator, source)) orelse
+        return error.TestUnexpectedResult;
+    const diagnostic = switch (failure) {
+        .diagnostic => |value| value,
+        .unterminated_comment => return error.TestUnexpectedResult,
+    };
+    const mapped = source_frontend_mod.sourceDiagnosticFromAdmission(source, diagnostic);
+    try std.testing.expectEqual(@as(@TypeOf(mapped.kind), .any_type), mapped.kind);
+    try std.testing.expectEqual(@as(u32, 3), mapped.line);
+    try std.testing.expectEqual(@as(u32, 22), mapped.column);
+}
+
+// Rule: docs/ts-restrictions.md, `any` in any position (ZTS041).
+test "generic constraint: any as a constraint is ZTS041 at the any" {
+    const source = "function f<T extends any>(x: T): T { return x; }";
+    const failure = (try source_frontend_mod.checkSourceAdmission(std.testing.allocator, source)) orelse
+        return error.TestUnexpectedResult;
+    const diagnostic = switch (failure) {
+        .diagnostic => |value| value,
+        .unterminated_comment => return error.TestUnexpectedResult,
+    };
+    const mapped = source_frontend_mod.sourceDiagnosticFromAdmission(source, diagnostic);
+    try std.testing.expectEqual(@as(@TypeOf(mapped.kind), .any_type), mapped.kind);
+    try std.testing.expectEqual(@as(u32, 1), mapped.line);
+    try std.testing.expectEqual(@as(u32, 22), mapped.column);
+}

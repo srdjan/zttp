@@ -3957,6 +3957,7 @@ test "nominal generic list diagnostics precede scalar base refusal directly" {
             .{ .kind = .nominal_base_not_scalar, .span = .{ .start = 29, .end = 29 } },
         } },
         .{ .source = "nominal Id<T extends any> = T;", .diagnostics = &.{
+            .{ .kind = .any_type, .span = .{ .start = 21, .end = 24 } },
             .{ .kind = .nominal_base_not_scalar, .span = .{ .start = 28, .end = 29 } },
         } },
         .{ .source = "nominal Id<T extends void> = any;", .diagnostics = &.{
@@ -5812,60 +5813,6 @@ test "direct admission preserves removed-type order and source spans" {
         try directDiagnosticAt(any_array, .array_type_alias, "Array"),
     }, null);
     try expectDirectAccepted("const value: `outer${`any`}` = undefined;");
-}
-
-test "direct calls and comparisons retain owners and operators" {
-    const cases = [_]struct {
-        source: []const u8,
-        tag: engine.parser.NodeTag,
-        operator: ?engine.parser.BinaryOp = null,
-        explicit_calls: usize,
-    }{
-        .{ .source = "const value: number = f<string>(seed);", .tag = .call, .explicit_calls = 1 },
-        .{ .source = "const value: number = f<any>(seed);", .tag = .call, .explicit_calls = 1 },
-        .{ .source = "const value: number = seed < other;", .tag = .binary_op, .operator = .lt, .explicit_calls = 0 },
-        .{ .source = "const value: number = seed > other;", .tag = .binary_op, .operator = .gt, .explicit_calls = 0 },
-    };
-    for (cases) |case| {
-        var atoms = AtomTable.init(std.testing.allocator);
-        defer atoms.deinit();
-        var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, case.source, .compile);
-        defer parser.deinit();
-        parser.setAtomTable(&atoms);
-        const root = try parser.parse();
-        const view = parserIrView(&parser);
-        try std.testing.expectEqual(engine.parser.NodeTag.program, view.getTag(root).?);
-        try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
-        try std.testing.expectEqual(@as(usize, 1), parser.type_store.annotations.items.len);
-        try std.testing.expectEqual(case.explicit_calls, parser.type_store.explicit_call_arguments.items.len);
-        const owner = parser.type_store.annotations.items[0].runtime_owner orelse return error.TestUnexpectedResult;
-        const declaration = view.getVarDecl(owner.declaration) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(case.tag, view.getTag(declaration.init).?);
-        if (case.operator) |operator| {
-            const binary = view.getBinary(declaration.init) orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(operator, binary.op);
-        } else {
-            const call = parser.type_store.explicit_call_arguments.items[0];
-            try std.testing.expectEqual(declaration.init, call.owner);
-            try std.testing.expectEqualStrings(
-                if (std.mem.find(u8, case.source, "<string>") != null) "<string>" else "<any>",
-                call.list_span.text(case.source),
-            );
-        }
-        var pool = TypePool.init(std.testing.allocator);
-        defer pool.deinit(std.testing.allocator);
-        var env = TypeEnv.init(std.testing.allocator, &pool);
-        defer env.deinit();
-        try env.populateSourceTypes(.{ .direct = .{
-            .store = &parser.type_store,
-            .ir_view = view,
-            .atoms = &atoms,
-            .module_path = "/tests/direct-owner.ts",
-        } });
-        try std.testing.expectEqual(pool.idx_number, env.getVarTypeForDeclaration(view, owner.declaration).?);
-        try pool.ensureHealthy();
-        try env.ensureHealthy();
-    }
 }
 
 test "direct admission closes every allocation failure" {

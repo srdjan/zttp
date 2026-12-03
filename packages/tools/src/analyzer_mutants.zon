@@ -201,5 +201,17 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "explicit-call-any-admission",
+            .file = "packages/zts/src/parser/parse.zig",
+            .old = "        }, .general_type);",
+            .new = "        }, .removed_only);",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: any as a type argument is ZTS041 at the any",
+                "pipeline_tests.test.generic constraint: any as a constraint is ZTS041 at the any",
+                "typed_frontend_tests.test.nominal generic list diagnostics precede scalar base refusal directly",
+            },
+            .equivalent = null,
+        },
     },
 }

@@ -424,6 +424,20 @@ three cases with no replacement. The probes found these items:
 - `1 < "a"` gives no diagnostic. No rule covers the operand types of `<`. TypeScript refuses it
   with TS2365 (the knowledge of the lead, not measured here). Decision T4-3-2 is open.
 
+T4-3b result (lead, 2026-12-02). `classifyAdmissionGenericList` in
+`packages/zts/src/parser/parse.zig` admitted every generic list with the policy
+`.removed_only`, which does not scan for `any`. The policy is now `.general_type`. The change
+covers every generic list, so `<T extends any>` now gets ZTS041 too; it got ZTS065 before. The
+new call test failed first: no admission diagnostic existed. Four existing tests pinned
+ZTS065 or no `any` diagnostic, and now expect ZTS041. STORE test 6416 is deleted. One
+`parse/bad` case moved the R7c census to 180 and 170. All three mutant tables pass, and
+`verify.sh` passed on an empty cache.
+
+The lead found a probable second effect of the projection cap while T4-3b ran. The arity check
+in `instantiateSignature` compares the projected count, which stops at 8. A call with nine
+type arguments to a function with eight type parameters then probably passes with no
+diagnostic. Unit T4-3c probes that case first, then compares and reports the authored count.
+
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
 Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets

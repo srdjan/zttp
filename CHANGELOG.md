@@ -35,6 +35,10 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **`any` in a generic list is ZTS041 (`packages/zts/src/parser/parse.zig`, `docs/ts-restrictions.md`):**
+  `any` as an explicit call type argument, as in `id<any>(seed)`, and as a
+  generic constraint, as in `function f<T extends any>`, now gets ZTS041 at the
+  `any`. Before this change, both got ZTS065 (`type name any is not declared`).
 - **A keyword cannot name a type (`packages/zts/src/type_names.zig`, `docs/ts-restrictions.md`), breaking:**
   a `type` declaration name or a generic parameter name that is a lexer
   keyword now gets ZTS067 at the name, as a value name already did. Before

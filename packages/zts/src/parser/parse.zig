@@ -1225,7 +1225,7 @@ pub const Parser = struct {
         try self.classifyAdmissionSpan(.{
             .start = span.start + 1,
             .end = span.end - 1,
-        }, .removed_only);
+        }, .general_type);
     }
 
     fn commitAdmissionCaught(
