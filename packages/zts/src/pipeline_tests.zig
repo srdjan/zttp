@@ -8183,3 +8183,62 @@ test "quoted predicate text is a string literal return type" {
         1,
     );
 }
+
+// Rule: tests/corpus/check/bad/call_with_wrong_argument_type (ZTS203); an explicit type argument fixes the parameter type.
+test "explicit call: a number argument for an explicit string type argument is ZTS203 at the argument" {
+    try expectOneTypeDiagnosticAt(
+        \\function identity<T>(value: T): T { return value; }
+        \\const result: string = identity<string>(1);
+    , .arg_type_mismatch, "argument type does not match parameter type: expected string, got 1", 2, 41);
+}
+
+// Rule: docs/ts-restrictions.md, a generic declaration with eight type parameters passes `zts check`; eight explicit type arguments are accepted.
+test "explicit call: eight type arguments are accepted" {
+    try expectNoTypeDiagnostic(
+        \\function id<A, B, C, D, E, F, G, H>(value: A): A { return value; }
+        \\const result: number = id<number,string,boolean,null,undefined,unknown,number,string>(1);
+    );
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); the explicit type argument `Box<number>` instantiates the alias.
+test "explicit call: an applied generic alias argument instantiates the alias" {
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T> = { value: T };
+        \\function id<U>(value: U): U { return value; }
+        \\const r: Box<string> = id<Box<number>>({ value: 1 });
+    , .type_mismatch, "type '{ value: number }' is not assignable to type '{ value: string }'", 3, 1);
+    try expectOneTypeDiagnosticAt(
+        \\type Outer<T> = { v: T };
+        \\type Inner<T> = { w: T };
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id<Outer<Inner<string>>>({ v: { w: "x" } });
+    , .type_mismatch, "type '{ v: { w: string } }' is not assignable to type 'string'", 4, 1);
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); an empty type argument list leaves the type parameter to inference.
+test "explicit call: an empty type argument list infers the type parameter" {
+    try expectOneTypeDiagnosticAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id<>(1);
+    , .type_mismatch, "type 'number' is not assignable to type 'string'", 2, 1);
+}
+
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); a `<` that does not open an adjacent type argument list is a comparison of type boolean.
+test "comparison: a less-than that is not an explicit call is a boolean comparison" {
+    try expectOneTypeDiagnosticAt(
+        \\const id: number = 1;
+        \\const x: number = 2;
+        \\const r: string = id<x> (id);
+    , .type_mismatch, "type 'boolean' is not assignable to type 'string'", 3, 1);
+    try expectOneTypeDiagnosticAt(
+        \\const seed: number = 1;
+        \\const value: number = 2;
+        \\const other: number = 3;
+        \\const r: string = seed < value && other > (seed);
+    , .type_mismatch, "type 'boolean' is not assignable to type 'string'", 4, 1);
+    try expectOneTypeDiagnosticAt(
+        \\const id: number = 1;
+        \\function x(value: number): number { return value; }
+        \\const r: string = id<x(id);
+    , .type_mismatch, "type 'boolean' is not assignable to type 'string'", 3, 1);
+}

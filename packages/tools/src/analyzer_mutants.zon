@@ -189,5 +189,17 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "explicit-call-projected-fragments",
+            .file = "packages/zts/src/parser/type_syntax_store.zig",
+            .old = "try appendProjectedCallFragments(self, options.capture_spans.recorded_span);",
+            .new = "",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: a number argument for an explicit string type argument is ZTS203 at the argument",
+                "pipeline_tests.test.explicit call: eight type arguments are accepted",
+                "pipeline_tests.test.explicit call: an applied generic alias argument instantiates the alias",
+            },
+            .equivalent = null,
+        },
     },
 }

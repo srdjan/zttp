@@ -106,7 +106,7 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 | F3 one evidence record | Opus, then Sonnet | design |
 | F1a, F1b1, F1b2, F1c serve fixtures | Sonnet | ready |
 | F1d serve runs the check | Opus, then Sonnet | design (owner Decision F1-1 (b), 2026-12-01) |
-| T4a measurement, T4-0, T4-1 to T4-6 frontend verdicts | Opus, then Sonnet | ready (owner Decisions T4-1 to T4-3, T4-0-1, and T4-0-2 (a), 2026-12-02) |
+| T4a measurement, T4-0, T4-1 to T4-7 frontend verdicts | Opus, then Sonnet | ready (owner Decisions T4-1 to T4-3, T4-0-1, and T4-0-2 (a), 2026-12-02) |
 | T3a fixture typing and count | Opus | ready |
 | T3 file units | Sonnet | design |
 | S2 one driver | Opus, then Sonnet | design |
@@ -118,7 +118,7 @@ The M1 and M2 logs are local files under `/tmp` on the lead's machine. They are 
 | V2 docs and decisions | Sonnet | ready |
 
 Order: A0; T2; T1a, T1b, T1c, D1, D1b, with D2 and C1 beside them; S1; S5; F4a to F4d; F2; F3;
-F1a, F1b1, F1b2, F1c, F1d; T4a, T4-0, T4-1 to T4-6; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
+F1a, F1b1, F1b2, F1c, F1d; T4a, T4-0, T4-1 to T4-7; T3a and the T3 file units; S2; S3a; S3b; S4; S7; V1; V2.
 
 ## Phase A: tests and defects
 
@@ -399,6 +399,30 @@ Row R3 keeps the whitespace tail in the narrowed span. Only three kept store tes
 no check test kills it. No diagnostic or other output reads that tail. Decision T4-3 (a) does
 not fit R3, because the runner fails an `equivalent` row that a test kills. The row therefore
 names the store tests. The tail data is a candidate for deletion, and the owner decides it.
+
+The owner chose option (a) of Decision T4-2-1 on 2026-12-02. Unit T4-7 runs after T4-6. It
+deletes the `trimWhitespaceEnd` call in `predicateHeader` of
+`packages/zts/src/parser/type_syntax_parser.zig`, and the function if no other caller remains.
+It updates the three store tests that kill R3, and it deletes row R3, because its `old` text is
+gone. If a diagnostic, a corpus golden, or the bytecode identity golden moves, the unit stops
+and reports: then an output reads the tail. Gates as for T4-1.
+
+T4-3 result (lead, 2026-12-02). Five tests in `pipeline_tests.zig` replace STORE tests 3726,
+4409, 4565, and 4651, and the census fixtures that only 4409 used. Row R5 is killed by three
+of them. In `test-analyzer-mutants`, all three tables pass, and `verify.sh` passed on an empty
+cache. STORE test 6416 stays, because its output disagrees with a rule. The census of 4409 had
+three cases with no replacement. The probes found these items:
+- `id<any>(seed)` gives ZTS065, and `docs/ts-restrictions.md` gives ZTS041 for `any` in any
+  position. The admission scan finds `any` in annotations but not in explicit type arguments.
+  The standing rule is to fix the compiler. Unit T4-3b does it, then replaces and deletes 6416.
+- A call with nine explicit type arguments to a one-parameter function reports "expected 1,
+  got 8". The checker reports the projected count, which stops at 8. Unit T4-3c makes the
+  message give the authored count, 9.
+- `id<<string>>(1)` is accepted as `id<string>(1)`. `<string>` is not a TypeScript type, and
+  row 202 refuses `<<` with ZTS001. The lead removed the test case that pinned the accept.
+  Decision T4-3-1 is open.
+- `1 < "a"` gives no diagnostic. No rule covers the operand types of `<`. TypeScript refuses it
+  with TS2365 (the knowledge of the lead, not measured here). Decision T4-3-2 is open.
 
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
