@@ -560,6 +560,28 @@ which the lead decides after FR-T4. It is the `fragments.len == 0` branch of
 the `body.start == body.end` check of `appendAuthoredCallArguments`, both in
 `type_syntax_parser.zig`.
 
+T4-4 result (lead, 2026-12-03). The implementer used 67 tool calls of its 80-call budget.
+Eleven tests in `pipeline_tests.zig` replace the seven STORE tests of T4-4 and the fixtures
+and helpers that only they used. One `parse/good` case moved the corpus floor to 227. Row R6,
+`generic-owner-authored-count`, is killed by three new tests. The new row
+`generic-owner-ignored-compatibility` is killed by the new ZTS601 test. Before that test, no
+check test killed it. The u32 depth test has no replacement that keeps its subject, because
+its 65,536-byte string literal constraint gets ZTS000 (the third item). `verify.sh` passed on
+an empty cache. In `test-analyzer-mutants`, both rows are killed, and the three tables pass.
+The probes found these items:
+- A reference to a declared generic alias gets no type argument count check. These sources
+  give no diagnostic: `function f(b: Box<number, string>): number`, `type Two =
+  Box<number, string>;`, and the bare `function f(b: Box): number`. When a value flows
+  through the reference, the source gets ZTS200 or ZTS203, not ZTS210. The checker emits
+  ZTS210 only for calls and intrinsic types. Decision T4-4-1 is open.
+- A call with the wrong count to an untyped generic function, `identity<number, string>(1)`
+  after `function identity<T>(value)`, gets ZTS601 at the declaration and ZTS600 at the call,
+  and no ZTS210. The source is refused. Decision T4-4-2 is open.
+- A string literal type longer than 255 bytes stops the analyzer with ZTS000
+  `error.TypePoolCapacityExceeded` at 1:1. A type of 255 bytes passes. The type pool stores
+  the literal as a name with a u8 length (`packages/zts/src/type_pool.zig`). No row of
+  `docs/ts-restrictions.md` names the limit. Decision T4-4-3 is open.
+
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
 Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets

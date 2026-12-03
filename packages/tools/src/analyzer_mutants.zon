@@ -353,5 +353,27 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "generic-owner-authored-count",
+            .file = "packages/zts/src/parser/type_syntax_store.zig",
+            .old = "                .count = @intCast(self.generic_parameters.items.len - authored_start),",
+            .new = "                .count = 0,",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: two type arguments for one type parameter are refused",
+                "pipeline_tests.test.explicit call: a comma inside a string literal in a generic constraint does not declare a parameter",
+                "pipeline_tests.test.generic alias: an arrow type constraint stays whole",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "generic-owner-ignored-compatibility",
+            .file = "packages/zts/src/parser/type_syntax_store.zig",
+            .old = "            .ignored => .ignored_declaration_parameters,",
+            .new = "            .ignored => .declaration_parameters,",
+            .killed_by = .{
+                "pipeline_tests.test.generic function: a comment around the name or the type parameter list leaves one ZTS601 at the parameter list",
+            },
+            .equivalent = null,
+        },
     },
 }

@@ -8251,6 +8251,168 @@ test "explicit call: nine type arguments for eight type parameters are refused" 
     , .type_argument_count_mismatch, "wrong number of type arguments: expected 8, got 9", 2, 81);
 }
 
+// Rule: tests/corpus/check/bad/call_with_too_many_arguments (ZTS202); a generic function with a typed parameter declares one value parameter.
+test "explicit call: a typed generic function refuses a second value argument with ZTS202" {
+    try expectOneTypeDiagnosticAt(
+        \\function identity<T>(value: T): T { return value; }
+        \\const a: number = identity(1);
+        \\const b: number = identity(1, 2);
+    , .arg_count_mismatch, "wrong number of arguments: expected 1, got 2", 3, 27);
+}
+
+/// The one strict diagnostic that `source` must report, of `kind`, with its exact
+/// message, at `line:column`. The type checker must report none.
+fn expectOneStrictDiagnosticAt(
+    source: []const u8,
+    comptime kind: strict_checker_mod.DiagnosticKind,
+    comptime message: []const u8,
+    comptime line: u32,
+    comptime column: u32,
+) !void {
+    const Probe = struct {
+        fn run(session: Session) anyerror!void {
+            const diagnostics = session.resolved.strictDiagnostics();
+            try testing.expectEqual(@as(usize, 1), diagnostics.len);
+            try testing.expectEqual(kind, diagnostics[0].kind);
+            try testing.expectEqualStrings(message, diagnostics[0].message);
+            const location = session.parsed.ir_view.getLoc(diagnostics[0].node) orelse return error.TestUnexpectedResult;
+            try testing.expectEqual(line, location.line);
+            try testing.expectEqual(column, location.column);
+            try testing.expectEqual(@as(usize, 0), session.resolved.typeDiagnostics().len);
+        }
+    };
+    try withSession(testing.allocator, source, Probe.run);
+}
+
+// Rule: docs/ts-restrictions.md, a named function without parameter or return annotations (ZTS601); a comment around the name or the type parameter list does not move the diagnostic off the parameter list.
+test "generic function: a comment around the name or the type parameter list leaves one ZTS601 at the parameter list" {
+    const message = "strict ZigTS requires explicit function parameter and return types";
+    try expectOneStrictDiagnosticAt(
+        "function /* arbitrary // <text> */ identity<T>(value) { return value; }",
+        .missing_public_annotation,
+        message,
+        1,
+        47,
+    );
+    try expectOneStrictDiagnosticAt(
+        "function // arbitrary /* text */\nidentity<T>(value) { return value; }",
+        .missing_public_annotation,
+        message,
+        2,
+        12,
+    );
+    try expectOneStrictDiagnosticAt(
+        "function identity<T>/* arbitrary // <text> */(value) { return value; }",
+        .missing_public_annotation,
+        message,
+        1,
+        46,
+    );
+    try expectOneStrictDiagnosticAt(
+        "function identity<T>// arbitrary /* text */\n(value) { return value; }",
+        .missing_public_annotation,
+        message,
+        2,
+        1,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "explicit call: two type arguments for one type parameter are refused" {
+    try expectOneTypeDiagnosticAt(
+        \\function identity<T>(value: T): T { return value; }
+        \\const r = identity<number, string>(1);
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 1, got 2", 2, 35);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210); two generic functions in one source each declare their own list.
+test "explicit call: the first of two generic functions counts only its own type parameter" {
+    try expectOneTypeDiagnosticAt(
+        \\function outer<T>(value: T): T { return value; }
+        \\function inner<U>(item: U): U { return item; }
+        \\const r = outer<number, string>(1);
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 1, got 2", 3, 32);
+    try expectNoTypeDiagnostic(
+        \\function outer<T>(value: T): T { return value; }
+        \\function inner<U>(item: U): U { return item; }
+        \\const a: number = outer<number>(1);
+        \\const b: string = inner<string>("x");
+    );
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210); a comma inside a string literal constraint does not declare a parameter.
+test "explicit call: a comma inside a string literal in a generic constraint does not declare a parameter" {
+    try expectNoTypeDiagnostic(
+        \\function f<T extends "a,b">(a: T): T { return a; }
+        \\const r: "a,b" = f<"a,b">("a,b");
+    );
+    try expectOneTypeDiagnosticAt(
+        \\function f<T extends "a,b">(a: T): T { return a; }
+        \\const r = f<"a,b", string>("a,b");
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 1, got 2", 2, 27);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210); angle brackets inside a string literal constraint are not nesting.
+test "explicit call: angle brackets inside a string literal constraint are not nesting" {
+    try expectNoTypeDiagnostic(
+        \\function f<T extends "<<<<<<<<<<<<<<<<">(a: T): T { return a; }
+        \\const r: "<<<<<<<<<<<<<<<<" = f<"<<<<<<<<<<<<<<<<">("<<<<<<<<<<<<<<<<");
+    );
+    try expectOneTypeDiagnosticAt(
+        \\function f<T extends "<<<<<<<<<<<<<<<<">(a: T): T { return a; }
+        \\const r = f<"<<<<<<<<<<<<<<<<", string>("<<<<<<<<<<<<<<<<");
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 1, got 2", 2, 40);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210); a comma inside a comment does not declare a parameter.
+test "explicit call: a comma inside a comment in a generic parameter list does not declare a parameter" {
+    try expectNoTypeDiagnostic(
+        \\function f<T /*,*/>(a: T): T { return a; }
+        \\const r: number = f<number>(1);
+    );
+    try expectOneTypeDiagnosticAt(
+        \\function f<T /*,*/>(a: T): T { return a; }
+        \\const r = f<number, string>(1);
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 1, got 2", 2, 28);
+}
+
+// Rule: docs/ts-restrictions.md, a violated constraint (ZTS209); an `=` inside a string literal constraint does not end the constraint.
+test "generic alias: an equals sign inside a string literal constraint stays in the constraint" {
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T extends "a=b"> = number;
+        \\const value: Box<string> = undefined;
+    , .type_constraint_violation, "type argument string for 'T' does not satisfy constraint \"a=b\"", 2, 1);
+}
+
+// Rule: docs/ts-restrictions.md, a violated constraint (ZTS209); the `=>` of an arrow constraint is not a default.
+test "generic alias: an arrow type constraint stays whole" {
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T extends (x:string)=>number> = number;
+        \\const value: Box<string> = undefined;
+    , .type_constraint_violation, "type argument string for 'T' does not satisfy constraint (x: string) => number", 2, 1);
+}
+
+// Rule: docs/ts-restrictions.md, a violated constraint (ZTS209); an `=` inside a comment in a constraint does not end the constraint.
+test "generic alias: an equals sign inside a comment in a constraint stays in the constraint" {
+    try expectOneTypeDiagnosticAt(
+        \\type Wrap<A> = { v: A };
+        \\type Box<T extends Wrap<string /* = */>> = number;
+        \\const value: Box<string> = undefined;
+    , .type_constraint_violation, "type argument string for 'T' does not satisfy constraint { v: string }", 3, 1);
+}
+
+// Rule: docs/ts-restrictions.md, a violated constraint (ZTS209); a comma inside a string literal or a comment does not declare a parameter, so one type argument is the right count.
+test "generic alias: a comma inside a constraint string or a parameter comment does not declare a parameter" {
+    try expectNoTypeDiagnostic(
+        \\type Box<T extends "a,b"> = T;
+        \\const v: Box<"a,b"> = "a,b";
+    );
+    try expectNoTypeDiagnostic(
+        \\type Box<T /*,*/> = T;
+        \\const v: Box<number> = 1;
+    );
+}
+
 // Rule: docs/ts-restrictions.md, bitwise operators (ZTS001).
 test "explicit call: a combined << opener is the bitwise operator ZTS001" {
     var parser = try JsParser.initAdmission(

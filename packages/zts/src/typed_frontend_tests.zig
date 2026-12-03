@@ -2016,17 +2016,6 @@ test "recovered predicate blocks retain surrounding annotations" {
     try std.testing.expectEqual(@as(usize, 2), cases.len);
 }
 
-test "generic-only function creates no function signature" {
-    const source = "function identity<T>(value) { return value; }\n";
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.generic_owners.items.len);
-    try std.testing.expectEqual(@as(usize, 0), parser.type_store.parameter_annotations.items.len);
-    try std.testing.expectEqual(@as(usize, 0), parser.type_store.function_signatures.items.len);
-}
-
 test "recovered typed function body retains only prior syntax" {
     const source =
         "const seed: number = 1;\n" ++
@@ -2376,27 +2365,6 @@ const generic_alias_fixtures = [_]GenericAliasFixture{
     .{ .case = .quoted_equals, .source = "type Box<T extends \"a=b\"> = number;\nconst value: Box<\"a=b\"> = undefined;" },
     .{ .case = .adjacent_alias_equals, .source = "type Box<T>=T;\nconst value: Box<number> = undefined;" },
     .{ .case = .adjacent_annotation_equals, .source = "type Box<T> = T;\nconst value:Box<number>=undefined;" },
-};
-
-const GenericProjectionCase = enum {
-    quoted_comma,
-    comment_comma,
-    quoted_equals_metadata,
-    arrow_constraint_metadata,
-    commented_equals_metadata,
-};
-
-const GenericProjectionFixture = struct {
-    case: GenericProjectionCase,
-    source: []const u8,
-};
-
-const generic_projection_fixtures = [_]GenericProjectionFixture{
-    .{ .case = .quoted_comma, .source = "type Box<T extends \"a,b\"> = T;" },
-    .{ .case = .comment_comma, .source = "type Box<T /*,*/> = T;" },
-    .{ .case = .quoted_equals_metadata, .source = "type Box<T extends \"a=b\"> = number;\nconst value: Box<string> = undefined;" },
-    .{ .case = .arrow_constraint_metadata, .source = "type Box<T extends (x:string)=>number> = number;\nconst value: Box<string> = undefined;" },
-    .{ .case = .commented_equals_metadata, .source = "type Box<T extends Wrap<string /* = */>> = number;\nconst value: Box<string> = undefined;" },
 };
 
 const GenericFragmentCase = enum {
@@ -2928,50 +2896,6 @@ fn assertGenericAliasSemanticProperty(case: GenericAliasCase, source: []const u8
     }
 }
 
-fn assertGenericProjectionProperty(case: GenericProjectionCase, source: []const u8) !void {
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-    const owner = parser.type_store.generic_owners.items[0];
-    const authored = parser.type_store.genericParameterSlice(owner.authored_parameters) orelse
-        return error.TestUnexpectedResult;
-    const projected = parser.type_store.projectedGenericParameterSlice(owner.projected_parameters) orelse
-        return error.TestUnexpectedResult;
-    switch (case) {
-        .quoted_comma => {
-            try std.testing.expectEqual(@as(usize, 1), authored.len);
-            try std.testing.expectEqual(@as(usize, 1), projected.len);
-        },
-        .comment_comma => {
-            try std.testing.expectEqual(@as(usize, 1), authored.len);
-            try std.testing.expectEqual(@as(usize, 1), projected.len);
-        },
-        .quoted_equals_metadata => {
-            try std.testing.expectEqual(@as(usize, 1), authored.len);
-            const recognized = authored[0].recognized orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqualStrings(
-                "\"a=b\"",
-                (recognized.constraint_span orelse return error.TestUnexpectedResult).text(source),
-            );
-        },
-        .arrow_constraint_metadata => {
-            const recognized = authored[0].recognized orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqualStrings(
-                "(x:string)=>number",
-                (recognized.constraint_span orelse return error.TestUnexpectedResult).text(source),
-            );
-        },
-        .commented_equals_metadata => {
-            const recognized = authored[0].recognized orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqualStrings(
-                "Wrap<string /* = */>",
-                (recognized.constraint_span orelse return error.TestUnexpectedResult).text(source),
-            );
-        },
-    }
-}
-
 fn assertGenericFragmentProperty(case: GenericFragmentCase, source: []const u8) !void {
     const owned_source = try std.testing.allocator.print("<{s}>(", .{source});
     defer std.testing.allocator.free(owned_source);
@@ -3359,168 +3283,6 @@ test "structural generic alias census observes every case" {
         seen.insert(fixture.case);
     }
     try std.testing.expectEqual(@typeInfo(GenericAliasCase).@"enum".field_names.len, seen.count());
-}
-
-test "generic parameter projection census observes every case" {
-    try std.testing.expectEqual(@typeInfo(GenericProjectionCase).@"enum".field_names.len, generic_projection_fixtures.len);
-    var seen = std.EnumSet(GenericProjectionCase).empty;
-    for (generic_projection_fixtures) |fixture| {
-        errdefer std.debug.print(
-            "generic parameter projection case failed: {s}\n{s}\n",
-            .{ @tagName(fixture.case), fixture.source },
-        );
-        try std.testing.expect(!seen.contains(fixture.case));
-        try assertGenericProjectionProperty(fixture.case, fixture.source);
-        try expectDirectAccepted(fixture.source);
-        seen.insert(fixture.case);
-    }
-    try std.testing.expectEqual(@typeInfo(GenericProjectionCase).@"enum".field_names.len, seen.count());
-}
-
-test "untyped generic function declaration retains its owner before runtime equivalence" {
-    const source = "const seed: number = 1; function identity<T>(value) { return value; }";
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.annotations.items.len);
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.generic_owners.items.len);
-    try std.testing.expectEqual(@as(usize, 0), parser.type_store.semantic_fragments.items.len);
-    const owner = parser.type_store.generic_owners.items[0];
-    const view = parserIrView(&parser);
-    const expected_paren = std.mem.find(u8, source, "(value)") orelse
-        return error.TestUnexpectedResult;
-    switch (owner.identity) {
-        .function => |node| {
-            try std.testing.expectEqual(engine.parser.NodeTag.function_expr, view.getTag(node).?);
-            try std.testing.expectEqual(@as(u32, @intCast(expected_paren)), view.getLoc(node).?.offset);
-        },
-        else => return error.TestUnexpectedResult,
-    }
-    try std.testing.expectEqualStrings("<T>", owner.list_span.text(source));
-    const authored = parser.type_store.genericParameterSlice(owner.authored_parameters) orelse
-        return error.TestUnexpectedResult;
-    const projected = parser.type_store.projectedGenericParameterSlice(owner.projected_parameters) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(usize, 1), authored.len);
-    try std.testing.expectEqual(@as(usize, 1), projected.len);
-    try std.testing.expectEqualStrings("T", authored[0].trimmed_span.text(source));
-    try std.testing.expectEqualStrings("T", projected[0].name_span.text(source));
-    try std.testing.expect(projected[0].bound_fragment == null);
-
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    const prior_nodes = pool.nodes.items.len;
-    const prior_signatures = env.direct_fn_signatures.count();
-    try lowerSyntaxStore(std.testing.allocator, &parser.type_store, &pool, &env, parserIrView(&parser));
-    try std.testing.expectEqual(prior_nodes + 1, pool.nodes.items.len);
-    try std.testing.expectEqual(TypeTag.t_generic_param, pool.getTag(@intCast(prior_nodes)).?);
-    try std.testing.expectEqualStrings("T", pool.getRefName(@intCast(prior_nodes)));
-    try std.testing.expectEqual(@as(usize, 0), env.generic_scopes.items.len);
-    try std.testing.expectEqual(prior_signatures, env.direct_fn_signatures.count());
-    const annotation = parser.type_store.annotations.items[0];
-    try std.testing.expectEqual(
-        pool.idx_number,
-        env.getVarTypeForDeclaration(
-            view,
-            (annotation.runtime_owner orelse return error.TestUnexpectedResult).declaration,
-        ) orelse
-            return error.TestUnexpectedResult,
-    );
-
-    try expectDirectAccepted(source);
-}
-
-const NamedFunctionCommentCase = enum {
-    before_block,
-    before_line,
-    after_block,
-    after_line,
-};
-
-fn namedFunctionCommentSource(case: NamedFunctionCommentCase) []const u8 {
-    return switch (case) {
-        .before_block => "function /* arbitrary // <text> */ identity<T>(value) { return value; }",
-        .before_line => "function // arbitrary /* text */\nidentity<T>(value) { return value; }",
-        .after_block => "function identity<T>/* arbitrary // <text> */(value) { return value; }",
-        .after_line => "function identity<T>// arbitrary /* text */\n(value) { return value; }",
-    };
-}
-
-fn expectNamedFunctionCommentCompatibility(case: NamedFunctionCommentCase) !void {
-    const source = namedFunctionCommentSource(case);
-    var runtime_count = CountingAllocator.init(std.testing.allocator);
-    var type_count = CountingAllocator.init(std.testing.allocator);
-    const runtime_allocator = runtime_count.allocator();
-    var atoms = AtomTable.init(runtime_allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(runtime_allocator, type_count.allocator(), source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-
-    try expectParsedStoreValidWithAllocations(source, &parser, root, runtime_count);
-
-    const store = &parser.type_store;
-    const view = parserIrView(&parser);
-    try store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 1), store.generic_owners.items.len);
-    try std.testing.expectEqual(@as(usize, 1), store.generic_parameters.items.len);
-    try std.testing.expectEqual(@as(usize, 1), store.projected_generic_parameters.items.len);
-    try std.testing.expectEqual(@as(usize, 0), store.function_signatures.items.len);
-    const owner = store.generic_owners.items[0];
-    try std.testing.expectEqualStrings("<T>", owner.list_span.text(source));
-    try std.testing.expectEqualStrings("<T>", owner.capture_spans.actual_erased_span.text(source));
-    const projected = store.projectedGenericParameterSlice(owner.projected_parameters) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(usize, 1), projected.len);
-    try std.testing.expectEqualStrings("T", projected[0].name_span.text(source));
-
-    const function_owner = switch (owner.identity) {
-        .function => |node| node,
-        else => return error.TestUnexpectedResult,
-    };
-    const opener: u32 = @intCast(std.mem.find(u8, source, "(value)") orelse
-        return error.TestUnexpectedResult);
-    try std.testing.expectEqual(engine.parser.NodeTag.function_expr, view.getTag(function_owner).?);
-    try std.testing.expectEqual(opener, view.getLoc(function_owner).?.offset);
-    var wrapper: ?NodeIndex = null;
-    for (parser.nodes.tags.items, 0..) |tag, index| {
-        if (tag != .function_decl) continue;
-        if (wrapper != null) return error.TestUnexpectedResult;
-        wrapper = @intCast(index);
-    }
-    const declaration = wrapper orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(
-        function_owner,
-        (view.getVarDecl(declaration) orelse return error.TestUnexpectedResult).init,
-    );
-    try store.validateFunctionDeclarationWrapper(function_owner, declaration, view);
-
-    try std.testing.expectEqualStrings(
-        "T",
-        owner.capture_spans.recorded_span.text(source),
-    );
-    switch (owner.compatibility) {
-        .ignored_declaration_parameters => {},
-        else => return error.TestUnexpectedResult,
-    }
-    try std.testing.expectEqual(@as(usize, 0), store.authored_call_arguments.items.len);
-    try std.testing.expectEqual(@as(usize, 0), store.semantic_fragments.items.len);
-}
-
-test "untyped named function comment gaps retain final compatibility owners" {
-    const cases = [_]NamedFunctionCommentCase{
-        .before_block,
-        .before_line,
-        .after_block,
-        .after_line,
-    };
-    for (cases) |case| try expectNamedFunctionCommentCompatibility(case);
-    try std.testing.expectEqual(@as(usize, 4), cases.len);
 }
 
 fn expectNamedFunctionRawRefusal(
@@ -3992,26 +3754,6 @@ test "first generic function slice accepts only its bounded source shape" {
         try std.testing.expectEqual(@as(usize, 0), parser.type_store.generic_parameters.items.len);
         try std.testing.expectEqual(@as(usize, 0), parser.type_store.projected_generic_parameters.items.len);
     }
-}
-
-test "iterative generic function preflight accepts a nonempty nested body" {
-    const source =
-        "const seed: number = 1; function outer<T>(value) { return value; } " ++
-        "function inner<U>(item) { return item; }";
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-    try std.testing.expectEqual(@as(usize, 2), parser.type_store.generic_owners.items.len);
-    try std.testing.expectEqualStrings(
-        "<T>",
-        parser.type_store.generic_owners.items[0].list_span.text(source),
-    );
-    try std.testing.expectEqualStrings(
-        "<U>",
-        parser.type_store.generic_owners.items[1].list_span.text(source),
-    );
-    try expectDirectAccepted(source);
 }
 
 test "nested explicit calls reserve outer records before value arguments" {
@@ -4555,27 +4297,6 @@ test "generic function publication rejects a swallowed diagnostic allocation fai
     try parser.type_store.validate();
 }
 
-test "generic parameter projection retains u32 depth arithmetic" {
-    var source: std.ArrayListUnmanaged(u8) = .empty;
-    defer source.deinit(std.testing.allocator);
-    try source.appendSlice(std.testing.allocator, "type Box<T extends \"");
-    try source.appendNTimes(std.testing.allocator, '<', 65_536);
-    try source.appendNTimes(std.testing.allocator, '>', 65_535);
-    try source.appendSlice(
-        std.testing.allocator,
-        "\"> = number;\nconst value: Box<number> = undefined;",
-    );
-
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source.items, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-    const owner = parser.type_store.generic_owners.items[0];
-    try std.testing.expectEqual(@as(u32, 1), owner.authored_parameters.count);
-    try std.testing.expectEqual(@as(u32, 1), owner.projected_parameters.count);
-    try expectDirectAccepted(source.items);
-}
-
 test "generic semantic fragment census observes every case" {
     try std.testing.expectEqual(@typeInfo(GenericFragmentCase).@"enum".field_names.len, generic_fragment_fixtures.len);
     var seen = std.EnumSet(GenericFragmentCase).empty;
@@ -4817,16 +4538,6 @@ test "an empty parenthesized type with no arrow is refused at the opening parent
     try expectRefusedAt("type Empty = ();\nfunction g(a: Empty): number {\n  return a;\n}\n", 13, message);
     try expectRefusedAt("function g(a: ()): number { return 1; }\n", 14, message);
     try expectRefusedAt("const v: () = 1;\n", 9, message);
-}
-
-test "a comma inside a string literal in a generic constraint does not declare a parameter" {
-    const source = "function f<T extends \"a,b\">(a: T): T { return a; }\n";
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    const owner = parser.type_store.generic_owners.items[0];
-    try std.testing.expectEqual(@as(u32, 1), owner.authored_parameters.count);
-    try std.testing.expectEqual(@as(u32, 1), owner.projected_parameters.count);
 }
 
 test "array brackets admit trivia between them" {
