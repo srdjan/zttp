@@ -3012,7 +3012,8 @@ pub const Parser = struct {
         self.admission_presentation = try self.admission_presentation.trackedWhitespaceAt(scanned.span.end);
         try self.recordRecoveryErasure(erased_span);
         try self.recordPrintableRegion(.{ .recorded_generic = recorded_span });
-        self.refuseGenericListForms(scanned.span);
+        // The caller refuses an arrow list as a whole, so an empty list keeps one diagnostic.
+        if (!type_syntax.genericListIsEmpty(self.source, scanned.span)) self.refuseGenericListForms(scanned.span);
         accepted = true;
         return .{ .selected = .{ .list_span = scanned.span, .cursor = cursor, .previous = previous } };
     }

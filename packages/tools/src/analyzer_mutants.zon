@@ -250,6 +250,69 @@
             .equivalent = null,
         },
         .{
+            .id = "empty-type-parameter-list",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "    if (genericListIsEmpty(source, list_span)) return report(context, .not_a_name, list_span.end - 1);",
+            .new = "    if (false) return report(context, .not_a_name, list_span.end - 1);",
+            .killed_by = .{
+                "pipeline_tests.test.type parameter: an empty list is refused",
+                "pipeline_tests.test.type parameter: an empty type declaration list is refused",
+                "pipeline_tests.test.type parameter: a list with only a comment is empty",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "empty-type-argument-reference",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "                    if (frame.arguments.items.len == 0) self.flag(.unsupported, self.pos - 1);",
+            .new = "                    if (false) self.flag(.unsupported, self.pos - 1);",
+            .killed_by = .{
+                "pipeline_tests.test.type reference: an empty type argument list is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "empty-type-argument-call",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "            return store.noteRefusal(.{ .kind = .unsupported, .offset = offset });",
+            .new = "            _ = offset;\n            return store.noteRefusal(null);",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: an empty type argument list is refused",
+                "pipeline_tests.test.explicit call: a type argument with only a comma or a comment is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "empty-generic-piece-comment",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "            if (skipWhitespaceWithin(self.source, span.start, span.end) == span.end) {",
+            .new = "            if (span.start == span.end) {",
+            .killed_by = .{
+                "pipeline_tests.test.type parameter: a piece with only a comment is empty",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "empty-type-argument-trailing-comma",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "                    if (self.pos < self.end and self.source[self.pos] == '>') self.flag(.unsupported, self.pos);",
+            .new = "                    if (false) self.flag(.unsupported, self.pos);",
+            .killed_by = .{
+                "pipeline_tests.test.type reference: a trailing comma before the closing angle is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "empty-type-parameter-list-arrow",
+            .file = "packages/zts/src/parser/parse.zig",
+            .old = "        if (!type_syntax.genericListIsEmpty(self.source, scanned.span)) self.refuseGenericListForms(scanned.span);",
+            .new = "        self.refuseGenericListForms(scanned.span);",
+            .killed_by = .{
+                "pipeline_tests.test.type parameter: an empty arrow list reports the arrow once",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "explicit-call-angle-type-argument",
             .file = "packages/zts/src/parser/type_syntax_parser.zig",
             .old = "    const body = trimSpan(store.source, projected_span);",

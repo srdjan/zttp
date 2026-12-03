@@ -114,6 +114,7 @@ pub const parseAdmittedFunctionReturnAndStore = type_syntax_parser_mod.parseAdmi
 pub const parseAndStore = type_syntax_parser_mod.parseAndStore;
 pub const eachGenericListRefusal = type_syntax_parser_mod.eachGenericListRefusal;
 pub const GenericListRefusalKind = type_syntax_parser_mod.GenericListRefusalKind;
+pub const genericListIsEmpty = type_syntax_parser_mod.genericListIsEmpty;
 pub const assertsReturnOffset = type_syntax_parser_mod.assertsReturnOffset;
 pub const tokenAtOffset = type_syntax_scan_mod.tokenAtOffset;
 pub const parseAdmittedAnnotationAndStore = type_syntax_parser_mod.parseAdmittedAnnotationAndStore;

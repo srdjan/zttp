@@ -8215,14 +8215,6 @@ test "explicit call: an applied generic alias argument instantiates the alias" {
     , .type_mismatch, "type '{ v: { w: string } }' is not assignable to type 'string'", 4, 1);
 }
 
-// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); an empty type argument list leaves the type parameter to inference.
-test "explicit call: an empty type argument list infers the type parameter" {
-    try expectOneTypeDiagnosticAt(
-        \\function id<T>(value: T): T { return value; }
-        \\const r: string = id<>(1);
-    , .type_mismatch, "type 'number' is not assignable to type 'string'", 2, 1);
-}
-
 // Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); a `<` that does not open an adjacent type argument list is a comparison of type boolean.
 test "comparison: a less-than that is not an explicit call is a boolean comparison" {
     try expectOneTypeDiagnosticAt(
@@ -8404,6 +8396,145 @@ test "type parameter: a repeated name after a comment is a duplicate" {
     try testing.expectEqualStrings("this type parameter name is already declared", errors[0].message);
     try testing.expectEqual(@as(u32, 1), errors[0].location.line);
     try testing.expectEqual(@as(u32, 23), errors[0].location.column);
+}
+
+const type_syntax_not_supported_message =
+    "this type syntax is not supported; write an admitted type from section 5.7 of the specification";
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: an empty list is refused" {
+    try expectOneUnsupportedAt(
+        "function g<>(value: number): number { return value; }",
+        type_parameter_not_a_name_message,
+        1,
+        12,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: an empty type declaration list is refused" {
+    try expectOneUnsupportedAt(
+        "type B<> = number;",
+        type_parameter_not_a_name_message,
+        1,
+        8,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type parameter: a list with only a comment is empty" {
+    try expectOneUnsupportedAt(
+        "function g</* c */>(value: number): number { return value; }",
+        type_parameter_not_a_name_message,
+        1,
+        19,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "type reference: an empty type argument list is refused" {
+    try expectOneUnsupportedAt(
+        \\type Box<T> = { v: T };
+        \\const value: Box<> = { v: 1 };
+    ,
+        type_syntax_not_supported_message,
+        2,
+        18,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, type parameters on an arrow (ZTS001).
+test "type parameter: an empty arrow list reports the arrow once" {
+    try expectOneUnsupportedAt(
+        "const f = <>(x: number): number => x;",
+        "type parameters on an arrow are not supported; write the arrow without them, or a module-level generic function",
+        1,
+        11,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an unrecognized type (ZTS001).
+test "explicit call: an empty type argument list is refused" {
+    try expectOneUnsupportedAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id<>(1);
+    ,
+        type_syntax_not_supported_message,
+        2,
+        22,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an empty type parameter or type argument (ZTS001).
+test "type parameter: a piece with only a comment is empty" {
+    try expectOneUnsupportedAt(
+        "function g<T, /* c */>(value: T): T { return value; }",
+        "an empty type parameter is not supported; remove the extra comma",
+        1,
+        13,
+    );
+    try expectOneUnsupportedAt(
+        "function g</* a */, T>(value: T): T { return value; }",
+        "an empty type parameter is not supported; remove the extra comma",
+        1,
+        11,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an empty type parameter or type argument (ZTS001).
+test "explicit call: a type argument with only a comma or a comment is refused" {
+    try expectOneUnsupportedAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id</* c */>(1);
+    ,
+        type_syntax_not_supported_message,
+        2,
+        29,
+    );
+    try expectOneUnsupportedAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id<,number>(1);
+    ,
+        type_syntax_not_supported_message,
+        2,
+        22,
+    );
+    try expectOneUnsupportedAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id<number,>(1);
+    ,
+        type_syntax_not_supported_message,
+        2,
+        29,
+    );
+    try expectOneUnsupportedAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r: string = id<,>(1);
+    ,
+        type_syntax_not_supported_message,
+        2,
+        22,
+    );
+}
+
+// Rule: docs/ts-restrictions.md, an empty type parameter or type argument (ZTS001).
+test "type reference: a trailing comma before the closing angle is refused" {
+    try expectOneUnsupportedAt(
+        \\type B<T> = { v: T };
+        \\const x: B<number,> = { v: 1 };
+    ,
+        type_syntax_not_supported_message,
+        2,
+        19,
+    );
+    try expectOneUnsupportedAt(
+        \\type B<T> = { v: T };
+        \\const x: B<number, /* c */> = { v: 1 };
+    ,
+        type_syntax_not_supported_message,
+        2,
+        27,
+    );
 }
 
 // Rule: docs/ts-restrictions.md, `any` in any position (ZTS041).

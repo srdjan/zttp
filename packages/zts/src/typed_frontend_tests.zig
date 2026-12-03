@@ -2339,7 +2339,6 @@ const application_fixtures = [_]ApplicationFixture{
 
 const GenericAliasCase = enum {
     spaced_list,
-    empty_list,
     enforced_constraint,
     eight_item_projection,
     generic_then_plain,
@@ -2363,7 +2362,6 @@ const GenericAliasFixture = struct {
 
 const generic_alias_fixtures = [_]GenericAliasFixture{
     .{ .case = .spaced_list, .source = "type Box <T> = { value: T };\nconst value: Box<number> = undefined;" },
-    .{ .case = .empty_list, .source = "type Box<> = number;\nconst value: Box<> = undefined;" },
     .{ .case = .enforced_constraint, .source = "type Box<T extends string> = { value: T };\nconst value: Box<number> = undefined;" },
     .{ .case = .eight_item_projection, .source = "type Wide<A,B,C,D,E,F,G,H> = H;\nconst value: Wide<string,string,string,string,string,string,string,number> = undefined;" },
     .{ .case = .generic_then_plain, .source = "type Both<T> = T;\ntype Both = number;" },
@@ -2373,8 +2371,8 @@ const generic_alias_fixtures = [_]GenericAliasFixture{
     .{ .case = .nested_substitution, .source = "type Box<T> = { values: T[] };\nconst value: Box<number> = undefined;" },
     .{ .case = .nested_application_projection, .source = "type Inner<T> = { value: T };\ntype Outer<U> = Inner<U>;\nconst value: Outer<number> = undefined;" },
     .{ .case = .constraint_closer, .source = "type Box<T extends Dict<string, number>> = number;\nconst value: Box<Dict<string, number>> = undefined;" },
-    .{ .case = .constraint_less_than, .source = "type Box<T extends { value: Missing < }> = number;\nconst value: Box<> = undefined;" },
-    .{ .case = .wrapped_constraint_less_than, .source = "type Box<T extends Wrap<{ value: Missing < }, string>> = number;\nconst value: Box<> = undefined;" },
+    .{ .case = .constraint_less_than, .source = "type Box<T extends { value: Missing < }> = number;\nconst value: number = undefined;" },
+    .{ .case = .wrapped_constraint_less_than, .source = "type Box<T extends Wrap<{ value: Missing < }, string>> = number;\nconst value: number = undefined;" },
     .{ .case = .quoted_equals, .source = "type Box<T extends \"a=b\"> = number;\nconst value: Box<\"a=b\"> = undefined;" },
     .{ .case = .adjacent_alias_equals, .source = "type Box<T>=T;\nconst value: Box<number> = undefined;" },
     .{ .case = .adjacent_annotation_equals, .source = "type Box<T> = T;\nconst value:Box<number>=undefined;" },
@@ -2845,14 +2843,6 @@ fn assertGenericAliasSemanticProperty(case: GenericAliasCase, source: []const u8
                 type_pool_mod.TypeTag.t_generic_app,
                 pool.getTag(value_type orelse return error.TestUnexpectedResult).?,
             );
-        },
-        .empty_list => {
-            const owner = parser.type_store.generic_owners.items[0];
-            try std.testing.expectEqual(@as(u32, 0), owner.authored_parameters.count);
-            try std.testing.expectEqual(@as(u32, 0), owner.projected_parameters.count);
-            const alias = env.generic_aliases.get("Box") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 0), alias.param_count);
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
         },
         .eight_item_projection => {
             const alias = env.generic_aliases.get("Wide") orelse return error.TestUnexpectedResult;
@@ -4573,7 +4563,7 @@ test "generic parameter projection retains u32 depth arithmetic" {
     try source.appendNTimes(std.testing.allocator, '>', 65_535);
     try source.appendSlice(
         std.testing.allocator,
-        "\"> = number;\nconst value: Box<> = undefined;",
+        "\"> = number;\nconst value: Box<number> = undefined;",
     );
 
     var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source.items, .compile);
@@ -6617,7 +6607,6 @@ test "variable and export allocation failures remove unfinished annotation owner
 }
 
 const DirectGenericConsumerCase = enum {
-    empty_callable,
     generic_only,
     ignored_callable,
 };
@@ -6659,31 +6648,6 @@ fn expectDirectGenericConsumer(
     try std.testing.expectEqual(@as(usize, 0), direct_env.generic_scopes.items.len);
 
     switch (case) {
-        .empty_callable => {
-            try std.testing.expectEqual(prior_nodes, direct_pool.nodes.items.len);
-            try std.testing.expectEqual(@as(usize, 1), direct.type_store.generic_owners.items.len);
-            const generic_owner = direct.type_store.generic_owners.items[0];
-            try std.testing.expectEqual(
-                @as(u32, 0),
-                generic_owner.projected_parameters.count,
-            );
-            try std.testing.expect(
-                std.meta.activeTag(generic_owner.compatibility) == .declaration_parameters,
-            );
-            const owner = switch (generic_owner.identity) {
-                .function => |node| node,
-                else => return error.TestUnexpectedResult,
-            };
-            const reference = direct_env.functionTypeRef(direct_view, owner) orelse
-                return error.TestUnexpectedResult;
-            const signature = direct_env.getFunctionSignature(reference) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 0), signature.type_param_count);
-            try std.testing.expectEqual(@as(u8, 1), signature.param_count);
-            try std.testing.expectEqual(direct_pool.idx_string, signature.param_types[0]);
-            try std.testing.expectEqual(direct_pool.idx_string, signature.return_type);
-            try std.testing.expectEqual(@as(usize, 1), direct_env.direct_fn_signatures.count());
-        },
         .generic_only => {
             try std.testing.expectEqual(prior_nodes + 1, direct_pool.nodes.items.len);
             try std.testing.expectEqual(TypeTag.t_generic_param, direct_pool.getTag(@intCast(prior_nodes)).?);
@@ -6756,10 +6720,7 @@ fn expectDirectGenericConsumer(
     const strict_ok = try direct_strict.check(direct_root);
     try std.testing.expectEqual(@as(u32, 0), type_ok);
     try std.testing.expectEqual(@as(usize, 0), direct_checker.getDiagnostics().len);
-    const expected_strict: []const strict_checker_mod.DiagnosticKind = switch (case) {
-        .generic_only, .ignored_callable => &.{.missing_public_annotation},
-        else => &.{},
-    };
+    const expected_strict: []const strict_checker_mod.DiagnosticKind = &.{.missing_public_annotation};
     try std.testing.expectEqual(@as(u32, @intCast(expected_strict.len)), strict_ok);
     try std.testing.expectEqual(expected_strict.len, direct_strict.getDiagnostics().len);
     for (direct_strict.getDiagnostics(), expected_strict) |diagnostic, kind| {
@@ -6772,10 +6733,6 @@ test "direct phase two consumer matrix preserves generics and headers" {
         source: []const u8,
         case: DirectGenericConsumerCase,
     }{
-        .{
-            .source = "function identity<>(value: string): string { return value; }",
-            .case = .empty_callable,
-        },
         .{
             .source = "function identity<T>(value) { return value; }",
             .case = .generic_only,
@@ -6837,16 +6794,13 @@ fn expectDirectCallConsumer(source: []const u8, case: DirectCallConsumerCase) !v
 
     switch (case) {
         .interleaved => {
-            try std.testing.expectEqual(@as(usize, 3), direct.type_store.explicit_call_arguments.items.len);
-            try std.testing.expectEqual(@as(usize, 2), direct.type_store.generic_owners.items.len);
+            try std.testing.expectEqual(@as(usize, 2), direct.type_store.explicit_call_arguments.items.len);
+            try std.testing.expectEqual(@as(usize, 1), direct.type_store.generic_owners.items.len);
             try std.testing.expectEqual(@as(usize, 2), direct_env.direct_call_type_args.count());
             const before = direct.type_store.explicit_call_arguments.items[0];
-            const empty = direct.type_store.explicit_call_arguments.items[1];
-            const after = direct.type_store.explicit_call_arguments.items[2];
+            const after = direct.type_store.explicit_call_arguments.items[1];
             try std.testing.expectEqualStrings("<string>", before.list_span.text(source));
-            try std.testing.expectEqualStrings("<>", empty.list_span.text(source));
             try std.testing.expectEqualStrings("<string,number>", after.list_span.text(source));
-            try std.testing.expect(direct_env.getCallTypeArgsForCall(direct_view, empty.owner) == null);
             const after_arguments = direct_env.getCallTypeArgsForCall(
                 direct_view,
                 after.owner,
@@ -6947,8 +6901,6 @@ fn expectDirectCallConsumer(source: []const u8, case: DirectCallConsumerCase) !v
             .implicit_unknown,
             .missing_public_annotation,
             .implicit_unknown,
-            .missing_public_annotation,
-            .implicit_unknown,
             .effectful_module_initializer,
         },
         .generic_scope_contrast, .generic_application_argument => &.{
@@ -6971,8 +6923,6 @@ test "direct phase three preserves actual call construction" {
         .{
             .source = "const before = identity<string>(\"a\");\n" ++
                 "function /* gap */ identity<T>(value) { return value; }\n" ++
-                "const empty = identity<>(\"e\");\n" ++
-                "function /* gap */ empty_owner<>(value) { return value; }\n" ++
                 "const after = identity<string,number>(\"b\");",
             .case = .interleaved,
         },
@@ -8466,7 +8416,6 @@ test "direct declarations preserve namespace contractivity and diagnostics" {
 const GenericDeclarationFactCase = enum {
     combined,
     collision,
-    empty_parameters,
 };
 
 fn expectDirectGenericDeclarationFacts(
@@ -8517,12 +8466,6 @@ fn expectDirectGenericDeclarationFacts(
             try std.testing.expectEqualStrings("T", box.param_names[0]);
             try std.testing.expectEqual(TypeTag.t_record, pool.getTag(box.body).?);
         },
-        .empty_parameters => {
-            const unit = env.generic_aliases.get("Unit") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 0), unit.param_count);
-            try std.testing.expectEqual(pool.idx_number, unit.body);
-            try std.testing.expect(env.getTypeAlias("Unit") == null);
-        },
     }
 }
 
@@ -8547,11 +8490,6 @@ test "direct generic declarations preserve aliases and empty distinctions" {
                 "const plain: Box = 1;\n" ++
                 "const generic: Box<string> = { value: \"ok\" };",
             .case = .collision,
-        },
-        .{
-            .source = "type Unit<> = number;\n" ++
-                "const value: Unit<> = 1;",
-            .case = .empty_parameters,
         },
     };
     var seen = std.EnumSet(GenericDeclarationFactCase).empty;
@@ -8616,7 +8554,7 @@ test "parsed declaration helper retains operational failure" {
 }
 
 test "parsed generic declaration helper restores scope and retains failure" {
-    const source = "type Unit<> = number;";
+    const source = "type Unit<T> = number;";
     var atoms = AtomTable.init(std.testing.allocator);
     defer atoms.deinit();
     var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);

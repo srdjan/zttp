@@ -536,6 +536,11 @@ pub fn appendAuthoredGenericParameters(store: *Store, list_span: Span) !void {
 
 pub const GenericListRefusalKind = enum { default, modifier, too_many, empty, duplicate, not_a_name };
 
+/// True when the list holds only whitespace and comments between `<` and `>`.
+pub fn genericListIsEmpty(source: []const u8, list_span: Span) bool {
+    return skipWhitespaceWithin(source, list_span.start + 1, list_span.end - 1) >= list_span.end - 1;
+}
+
 /// Calls `report(context, kind, offset)` for each generic default, each
 /// `in`, `out`, or `const` modifier, the ninth parameter, each empty
 /// parameter between commas, each second use of a parameter name, and each
@@ -544,13 +549,16 @@ pub const GenericListRefusalKind = enum { default, modifier, too_many, empty, du
 /// byte of the modifier word, the first byte of the ninth parameter, the `,`
 /// or `<` before an empty parameter, the first byte of the repeated name, or
 /// the first byte that is not part of a name and an optional constraint.
-/// An empty list `<>` emits no piece, so this walk does not refuse it.
+/// An empty list, `<>` or a list that holds only whitespace and comments,
+/// gets `.not_a_name` at its closing `>`. A piece that holds only whitespace
+/// and comments is an empty parameter.
 pub fn eachGenericListRefusal(
     source: []const u8,
     list_span: Span,
     context: anytype,
     comptime report: anytype,
 ) void {
+    if (genericListIsEmpty(source, list_span)) return report(context, .not_a_name, list_span.end - 1);
     const Context = @TypeOf(context);
     const Piece = struct {
         source: []const u8,
@@ -559,7 +567,7 @@ pub fn eachGenericListRefusal(
         names: [max_type_parameters][]const u8 = undefined,
         fn visit(self: *@This(), raw_span: Span) error{}!void {
             const span = trimSpan(self.source, raw_span);
-            if (span.start == span.end) {
+            if (skipWhitespaceWithin(self.source, span.start, span.end) == span.end) {
                 report(self.context, .empty, raw_span.start - 1);
                 return;
             }
@@ -809,7 +817,6 @@ fn skipLiteralOrComment(source: []const u8, pos: usize, end: u32) ?usize {
 
 pub fn appendProjectedCallFragments(store: *Store, projected_span: Span) !void {
     const body = trimSpan(store.source, projected_span);
-    if (body.start == body.end) return;
     var angle_depth: u32 = 0;
     var bracket_depth: u32 = 0;
     var piece_start = body.start;
@@ -836,7 +843,11 @@ pub fn appendProjectedCallFragments(store: *Store, projected_span: Span) !void {
         if (byte != ',' or angle_depth != 0 or bracket_depth != 0) continue;
         const raw_span = trimSpan(store.source, .{ .start = piece_start, .end = @intCast(pos) });
         piece_start = @intCast(pos + 1);
-        if (raw_span.start == raw_span.end) continue;
+        // An empty type argument is refused at the `,` or `>` that ends it.
+        if (skipWhitespaceWithin(store.source, raw_span.start, raw_span.end) == raw_span.end) {
+            const offset: u32 = if (at_end) projected_span.end else @intCast(pos);
+            return store.noteRefusal(.{ .kind = .unsupported, .offset = offset });
+        }
         if (count == 8) break;
         _ = try parseSemanticFragmentAndStore(store, raw_span);
         count += 1;
@@ -1915,7 +1926,10 @@ const SyntaxParser = struct {
         switch (frame.state) {
             .loop => {
                 self.skipWhitespace();
-                if (self.matchByte('>')) return self.finishApplication(self.pos);
+                if (self.matchByte('>')) {
+                    if (frame.arguments.items.len == 0) self.flag(.unsupported, self.pos - 1);
+                    return self.finishApplication(self.pos);
+                }
                 if (self.pos >= self.end) {
                     self.flag(.unsupported, frame.start);
                     return self.finishApplication(self.pos);
@@ -1942,7 +1956,11 @@ const SyntaxParser = struct {
                     .present => try frame.arguments.append(self.allocator, parsed.child),
                 }
                 self.skipWhitespace();
-                if (!self.matchByte(',') and self.pos < self.end and self.source[self.pos] != '>') self.flagNext(frame.start);
+                if (self.matchByte(',')) {
+                    // A trailing comma leaves an empty type argument before the `>`.
+                    self.skipWhitespace();
+                    if (self.pos < self.end and self.source[self.pos] == '>') self.flag(.unsupported, self.pos);
+                } else if (self.pos < self.end and self.source[self.pos] != '>') self.flagNext(frame.start);
                 frame.state = .loop;
             },
         }

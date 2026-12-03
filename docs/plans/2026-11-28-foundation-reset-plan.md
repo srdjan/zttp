@@ -537,6 +537,29 @@ site that uses `<>` only as a carrier gets a carrier that keeps its subject. The
 measures the failing tests of each step, and it lists the store and type environment code
 that only an empty list reaches. The lead decides that code. Gates as for T4-3b.
 
+Result (lead, 2026-12-03). The implementer used 129 tool calls of its 110-call budget. Each
+empty list gets one ZTS001 at its closing `>`. An empty arrow list `<>(x) => x` keeps one
+diagnostic, the arrow ZTS001. The census cases `.empty_list`, `.empty_callable`, and
+`.empty_parameters`, the precompile row `empty_alias_parameters`, the empty call and owner of
+`.interleaved`, and the pipeline test that inferred the type of `id<>(1)` pinned the old
+accept and are deleted. The other sites got one-argument carriers. The lead review found that
+a piece with only a comment or nothing was still admitted in all three list forms:
+`id</* c */>(1)`, `B<number,>`, and `function g<T, /* c */>`. `id<number,>(1)` and
+`id<,number>(1)` got ZTS210.
+
+The owner chose option (a) of Decision T4-3f-1 on 2026-12-03: T4-3f refuses every empty
+piece, and the row "An empty type parameter" of `docs/ts-restrictions.md` names type
+arguments too. The lead made three changes in `type_syntax_parser.zig`. The declaration walk
+treats a piece with only whitespace and comments as empty. The call projection refuses an
+empty piece at the `,` or `>` that ends it. The type reference parser flags a comma that a
+`>` follows. Three new pipeline tests failed first with "expected error.ParseError". Six
+mutant rows are new. One `parse/bad` case moved the corpus floor to 226 and the R7c census to
+183 and 173. Open: the store and type environment code that only an empty list reached,
+which the lead decides after FR-T4. It is the `fragments.len == 0` branch of
+`populateDirectCallArguments` in `type_env.zig`, the early return of `eachGenericPiece`, and
+the `body.start == body.end` check of `appendAuthoredCallArguments`, both in
+`type_syntax_parser.zig`.
+
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
 Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets

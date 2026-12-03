@@ -445,10 +445,12 @@ const refusal_rows_a = [_]RefusalRow{
         .clean = c(top("function g(): number[] {\n  return [1].map((x: number) => x);\n}")),
     },
     .{
-        .key = "An empty type parameter, such as `<A, ,B>` and `<A,>`",
+        .key = "An empty type parameter or type argument, such as `<A, ,B>`, `<A,>`, `B<number,>`, and `f<,number>(1)`",
         .refused = &.{
             r("<A, ,B>", top("function f<A, ,B>(a: A): A {\n  return a;\n}")),
             r("<A,>", top("function f<A,>(a: A): A {\n  return a;\n}")),
+            r("B<number,>", top("type B<T> = { v: T };\nfunction g(a: B<number,>): number {\n  return 1;\n}")),
+            r("f<,number>(1)", top("function f<T>(a: T): T {\n  return a;\n}\nfunction g(): number {\n  return f<,number>(1);\n}")),
         },
         .clean = c(top("function f<A, B>(a: A): A {\n  return a;\n}")),
     },
@@ -1581,7 +1583,7 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(top("function g(a: [string]): number {\n  return 1;\n}")),
     },
     .{
-        .key = "An unrecognized type, such as `number number`, an empty type, such as `type L = ;`, a field with no type, such as `{ x: }`, a missing separator, such as `{ x: number y: string }`, `(x: number y: string) => number`, `B<string number>`, and `[number string]`, a function type with no return type, such as `(x: number) =>`, an unclosed bracket, such as `number [`, an explicit call type argument, such as `f<number number>(1)` and `f< <number>>(1)`, a generic constraint, such as `T extends number string`, and a type parameter that is not a name with an optional constraint, such as `<1>`, `<T U>`, `<T extends>`, and `<<T>>`",
+        .key = "An unrecognized type, such as `number number`, an empty type, such as `type L = ;`, a field with no type, such as `{ x: }`, a missing separator, such as `{ x: number y: string }`, `(x: number y: string) => number`, `B<string number>`, and `[number string]`, a function type with no return type, such as `(x: number) =>`, an unclosed bracket, such as `number [`, an explicit call type argument, such as `f<number number>(1)` and `f< <number>>(1)`, a generic constraint, such as `T extends number string`, and a type parameter that is not a name with an optional constraint, such as `<1>`, `<T U>`, `<T extends>`, and `<<T>>`, and an empty type parameter or type argument list, such as `function g<>`, `B<>`, and `f<>(1)`",
         .refused = &.{
             r("number number", top("type L = number number;")),
             r("type L = ;", top("type L = ;")),
@@ -1599,6 +1601,9 @@ const refusal_rows_b = [_]RefusalRow{
             r("<T U>", top("function f<T U>(a: T): T {\n  return a;\n}")),
             r("<T extends>", top("function f<T extends>(a: T): T {\n  return a;\n}")),
             r("<<T>>", top("function f<<T>>(a: T): T {\n  return a;\n}")),
+            r("function g<>", top("function g<>(a: number): number {\n  return a;\n}")),
+            r("B<>", top("type B<T> = { v: T };\nfunction g(a: B<>): number {\n  return 1;\n}")),
+            r("f<>(1)", top("function f<T>(a: T): T {\n  return a;\n}\nfunction g(): number {\n  return f<>(1);\n}")),
         },
         .clean = c(top("type L = { x: number; y: string };\ntype B<T> = { v: T };\nfunction f<T extends string>(a: T): T {\n  return a;\n}\nfunction g(a: B<string>, h: (x: number, y: string) => number, t: [number, string], xs: number[]): number {\n  return f<string>(\"a\") === \"a\" ? 1 : 2;\n}\nfunction k(n: 400, m: -1, s: \"a\" | 0x10): string {\n  return f<\"a,b\">(\"a,b\");\n}\nfunction w(): string {\n  return f</* x, y */ string>(\"s\");\n}")),
     },

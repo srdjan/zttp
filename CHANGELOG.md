@@ -35,6 +35,21 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **An empty type parameter or type argument list is refused (`packages/zts/src/parser/type_syntax_parser.zig`, `docs/ts-restrictions.md`):**
+  An empty list `<>` was accepted with no diagnostic in `function g<>`,
+  `type B<> = number;`, `const x: B<> = 1;`, and `id<>(1)`. It could also change
+  how the compiler read the source: `id<>(1)` took its type from inference. Each
+  empty list now gets ZTS001 at its closing `>`, and a list that holds only a
+  comment is empty. A declaration list gets the message of `<1>`, and a type
+  reference or call gets the message of `f<number number>(1)`. The tests
+  `type parameter: an empty list is refused`,
+  `type reference: an empty type argument list is refused`, and
+  `explicit call: an empty type argument list is refused`, and the corpus case
+  `parse/bad/empty_type_parameter_list`, pin it. An empty piece of a list is also
+  refused: a trailing comma such as `B<number,>` and `id<number,>(1)`, a leading
+  comma such as `id<,number>(1)`, and a piece that holds only a comment such as
+  `function g<T, /* c */>`. Each gets ZTS001. An explicit call of this form got
+  ZTS210 before.
 - **A type parameter must be a name with an optional `extends` constraint (`packages/zts/src/parser/type_syntax_parser.zig`, `docs/ts-restrictions.md`):**
   A declaration type parameter list took any text. A parameter such as
   `function g<1>`, `<"a">`, `<(T)>`, `<T U>`, `<T extends>`, or `<<T>>`, and a

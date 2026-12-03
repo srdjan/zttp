@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS001","severity":"error","message":"a type parameter is a name with an optional `extends` constraint","file":"parse/bad/empty_type_parameter_list.ts","line":2,"column":12,"suggestion":"write a name such as `T`","repair_intent":null}
