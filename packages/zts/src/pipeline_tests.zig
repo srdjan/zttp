@@ -8259,6 +8259,28 @@ test "explicit call: nine type arguments for eight type parameters are refused" 
     , .type_argument_count_mismatch, "wrong number of type arguments: expected 8, got 9", 2, 81);
 }
 
+// Rule: docs/ts-restrictions.md, bitwise operators (ZTS001).
+test "explicit call: a combined << opener is the bitwise operator ZTS001" {
+    var parser = try JsParser.initAdmission(
+        testing.allocator,
+        testing.allocator,
+        \\function id<T>(value: T): T { return value; }
+        \\const r = id<<string>>("a");
+    ,
+        .compile,
+    );
+    defer parser.deinit();
+    try testing.expectError(error.ParseError, parser.parse());
+    const errors = parser.getErrors();
+    try testing.expectEqual(@as(usize, 1), errors.len);
+    try testing.expectEqualStrings(
+        "bitwise operators are not supported; use arithmetic or a comparison",
+        errors[0].message,
+    );
+    try testing.expectEqual(@as(u32, 2), errors[0].location.line);
+    try testing.expectEqual(@as(u32, 13), errors[0].location.column);
+}
+
 // Rule: docs/ts-restrictions.md, `any` in any position (ZTS041).
 test "explicit call: any as a type argument is ZTS041 at the any" {
     const source =

@@ -67,8 +67,10 @@ Current wave: Foundation reset (`FR-T4` active)
   on 2026-12-02. Unit `T4-3d` refuses the combined opener `<<` of an explicit call. After
   `FR-T4`, the lead proposes a restriction for the operand types of comparisons.
 - `T4-3b` is done at `9f0af092`.
-- `T4-3c` is done. Its commit hash is recorded at the next commit.
-- `T4-3d` is next.
+- `T4-3c` is done at `01ae395f`.
+- `T4-3d` is done. Its commit hash is recorded at the next commit.
+- Decision T4-3d-1 (malformed type parameter lists) is open with the owner. `T4-4` waits for
+  it.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -163,7 +165,7 @@ Current wave: Foundation reset (`FR-T4` active)
 | FR-T4 | T4-3 | Done: T4-3 explicit calls | T4-2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | FR-T4 | T4-3b | Done: T4-3b any as an explicit type argument | T4-3 | `packages/zts/src/parser/parse.zig`, `packages/tools/src/precompile_check_tests.zig`, `packages/pi/src/tools/common.zig`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `CHANGELOG.md`, `tests/corpus/` |
 | FR-T4 | T4-3c | Done: T4-3c the authored count of explicit type arguments | T4-3b | `packages/zts/src/type_env.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `CHANGELOG.md` |
-| FR-T4 | T4-3d | T4-3d the combined opener of an explicit call | T4-3c | `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/pi/src/tools/common.zig`, `CHANGELOG.md`, `tests/corpus/` |
+| FR-T4 | T4-3d | Done: T4-3d the combined opener of an explicit call | T4-3c | `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/pi/src/tools/common.zig`, `CHANGELOG.md`, `tests/corpus/` |
 | FR-T4 | T4-4 | T4-4 generic owners | T4-3d | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | FR-T4 | T4-5 | T4-5 declarations and brands | T4-4 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | FR-T4 | T4-6 | T4-6 lowering, type-only modules, and runtime | T4-5 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |

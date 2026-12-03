@@ -460,6 +460,33 @@ records the output of the call with `<<`, the same call with a space between the
 and a declaration with `<<T>>`. It fixes the call with `<<` and reports the others. Gates as
 for T4-3b.
 
+T4-3d result (lead, 2026-12-03). `scanExplicitCallTypeArgumentsCore` now refuses a list whose
+opener is the first byte of `<<`. `id<<string>>("a")` gets ZTS001 at the `<<`, the bitwise
+refusal. The new pipeline test failed first: the parse succeeded. Mutant row
+`explicit-call-combined-opener` is killed by that test. One `parse/bad` case moved the corpus
+floor to 224 and the R7c census to 181 and 171. Two depth tests used a run of bare
+`<` as nested lists; they now nest `A<` to the same depth. All three mutant tables pass, and
+`verify.sh` passed on an empty cache.
+
+The probes of T4-3d and the lead found that the front end does not check the grammar of a
+declaration type parameter list. These sources pass the parse and type stages of `zts check`:
+`function g<<T>>(value: T): T`, `function g< <T>>(value: T): T`, `function g<1>(...)`,
+`function g<"a">(...)`, `function g<(T)>(...)`, `function g<T U>(...)`,
+`function g<T extends>(...)`, and `type Box<1> = ...`. `type Box<<T>> = ...` gets ZTS065, by
+accident of the projection. The call `id< <string>>("a")` also passes, and the row "An
+unrecognized type" of `docs/ts-restrictions.md` gives ZTS001 for an unrecognized explicit
+call type argument. The probable cause is `projectedListBody` in
+`packages/zts/src/parser/type_syntax_parser.zig`: it removes one outer angle pair, and the
+parameter projection splits the rest on commas with no check of each name. A probe of each
+form after a fix confirms or refutes this.
+
+Decision T4-3d-1 is open. Option (a), the lead's recommendation: unit T4-3e runs before T4-4.
+It parses each declaration type parameter as a name with an optional `extends` type, and
+refuses other text with ZTS001 at the first bad token. It also refuses `id< <string>>("a")`.
+It adds the declaration forms as examples to the row "An unrecognized type". Option (b): fix
+only the call form now and queue the declaration grammar after FR-T4. Option (c): record the
+gap and continue to T4-4.
+
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
 Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets

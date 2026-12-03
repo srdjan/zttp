@@ -35,6 +35,13 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **A combined `<<` opener is the bitwise operator in an explicit call (`packages/zts/src/parser/type_syntax_scan.zig`, `docs/ts-restrictions.md`):**
+  The call scanner accepted any `<` as the opener of a type argument list, so it
+  also accepted the combined token `<<`. The source `id<<string>>(1)` was read as
+  `id<string>(1)`. It now gets ZTS001 at the `<<`, the refusal that the profile
+  gives every bitwise operator. The tests
+  `explicit call: a combined << opener is the bitwise operator ZTS001` and the
+  corpus case `parse/bad/explicit_call_combined_opener` pin it.
 - **ZTS210 counts every written explicit type argument (`packages/zts/src/type_env.zig`, `packages/zts/src/type_checker.zig`, `docs/ts-restrictions.md`):**
   The checker compared only the first eight type arguments of a call with the
   declared type parameters. A ninth argument to an eight-parameter function,

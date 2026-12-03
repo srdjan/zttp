@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS001","severity":"error","message":"bitwise operators are not supported","file":"parse/bad/explicit_call_combined_opener.ts","line":3,"column":13,"suggestion":"use arithmetic or a comparison","repair_intent":null}

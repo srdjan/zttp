@@ -831,7 +831,7 @@ test "explicit call scanner separates its depth exclusion from comparisons" {
     var boundary: std.ArrayListUnmanaged(u8) = .empty;
     defer boundary.deinit(std.testing.allocator);
     try boundary.appendSlice(std.testing.allocator, "id<");
-    try boundary.appendNTimes(std.testing.allocator, '<', max_type_depth - 1);
+    for (0..max_type_depth - 1) |_| try boundary.appendSlice(std.testing.allocator, "A<");
     try boundary.append(std.testing.allocator, 'T');
     try boundary.appendNTimes(std.testing.allocator, '>', max_type_depth);
     try boundary.appendSlice(std.testing.allocator, "(value)");
@@ -846,7 +846,7 @@ test "explicit call scanner separates its depth exclusion from comparisons" {
     var excluded: std.ArrayListUnmanaged(u8) = .empty;
     defer excluded.deinit(std.testing.allocator);
     try excluded.appendSlice(std.testing.allocator, "id<");
-    try excluded.appendNTimes(std.testing.allocator, '<', max_type_depth);
+    for (0..max_type_depth) |_| try excluded.appendSlice(std.testing.allocator, "A<");
     try excluded.append(std.testing.allocator, 'T');
     try excluded.appendNTimes(std.testing.allocator, '>', max_type_depth + 1);
     try excluded.appendSlice(std.testing.allocator, "(value)");

@@ -224,5 +224,15 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "explicit-call-combined-opener",
+            .file = "packages/zts/src/parser/type_syntax_scan.zig",
+            .old = "    if (start + 1 < source.len and source[start + 1] == '<') return .not_matched;",
+            .new = "    if (false) return .not_matched;",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: a combined << opener is the bitwise operator ZTS001",
+            },
+            .equivalent = null,
+        },
     },
 }

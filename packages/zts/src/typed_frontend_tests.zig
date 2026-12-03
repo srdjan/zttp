@@ -4099,7 +4099,7 @@ test "explicit call depth exclusion does not fall back to comparison admission" 
     var source: std.ArrayListUnmanaged(u8) = .empty;
     defer source.deinit(std.testing.allocator);
     try source.appendSlice(std.testing.allocator, "const seed: number = 1; const result=id<");
-    try source.appendNTimes(std.testing.allocator, '<', TypeSyntax.max_type_depth);
+    for (0..TypeSyntax.max_type_depth) |_| try source.appendSlice(std.testing.allocator, "A<");
     try source.append(std.testing.allocator, 'T');
     try source.appendNTimes(std.testing.allocator, '>', TypeSyntax.max_type_depth + 1);
     try source.appendSlice(std.testing.allocator, "(seed);");

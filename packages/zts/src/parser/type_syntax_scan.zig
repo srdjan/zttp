@@ -1097,6 +1097,7 @@ fn scanExplicitCallTypeArgumentsCore(
     if (source.len > std.math.maxInt(u32)) return error.TypeSourceTooLarge;
     if (@as(usize, start) > source.len) return error.InvalidAdmissionSpan;
     if (@as(usize, start) == source.len or source[start] != '<') return .not_matched;
+    if (start + 1 < source.len and source[start + 1] == '<') return .not_matched;
     const caught_checkpoint = if (caught) |items| items.items.len else 0;
     errdefer {
         if (caught) |items| items.items.len = caught_checkpoint;
