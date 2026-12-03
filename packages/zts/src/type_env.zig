@@ -316,6 +316,8 @@ pub const ParsedGenericSet = struct {
 pub const CallTypeArgs = struct {
     args: [MAX_TYPE_PARAMS]TypeIndex = undefined,
     count: u8 = 0,
+    /// Every argument the author wrote; `count` holds the at most `MAX_TYPE_PARAMS` projected ones.
+    authored_count: u32 = 0,
 };
 
 // ---------------------------------------------------------------------------
@@ -885,6 +887,7 @@ pub const TypeEnv = struct {
                 lowered,
                 explicit.owner,
                 explicit.semantic_fragments,
+                explicit.authored_arguments.count,
             );
         }
     }
@@ -896,6 +899,7 @@ pub const TypeEnv = struct {
         lowered: []TypeIndex,
         owner: NodeIndex,
         fragment_range: TypeSyntax.Range,
+        authored_count: u32,
     ) !void {
         try self.pool.ensureHealthy();
         try self.ensureHealthy();
@@ -922,6 +926,7 @@ pub const TypeEnv = struct {
             );
         }
         arguments.count = @intCast(fragments.len);
+        arguments.authored_count = authored_count;
         try self.pool.ensureHealthy();
         try self.ensureHealthy();
         try self.direct_call_type_args.put(self.allocator, owner, arguments);

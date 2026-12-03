@@ -420,9 +420,12 @@ three cases with no replacement. The probes found these items:
   message give the authored count, 9.
 - `id<<string>>(1)` is accepted as `id<string>(1)`. `<string>` is not a TypeScript type, and
   row 202 refuses `<<` with ZTS001. The lead removed the test case that pinned the accept.
-  Decision T4-3-1 is open.
+  The owner chose option (a) of Decision T4-3-1 on 2026-12-02: unit T4-3d refuses the
+  combined opener with ZTS001 before T4-4 runs.
 - `1 < "a"` gives no diagnostic. No rule covers the operand types of `<`. TypeScript refuses it
-  with TS2365 (the knowledge of the lead, not measured here). Decision T4-3-2 is open.
+  with TS2365 (the knowledge of the lead, not measured here). The owner chose option (a) of
+  Decision T4-3-2 on 2026-12-02: after FR-T4, the lead proposes a restriction for the operand
+  types of `<`, `<=`, `>`, and `>=`, with a new code and a row in `docs/ts-restrictions.md`.
 
 T4-3b result (lead, 2026-12-02). `classifyAdmissionGenericList` in
 `packages/zts/src/parser/parse.zig` admitted every generic list with the policy
@@ -437,6 +440,25 @@ The lead found a probable second effect of the projection cap while T4-3b ran. T
 in `instantiateSignature` compares the projected count, which stops at 8. A call with nine
 type arguments to a function with eight type parameters then probably passes with no
 diagnostic. Unit T4-3c probes that case first, then compares and reports the authored count.
+
+T4-3c result (lead, 2026-12-02). The probe confirmed the fail-open: nine type arguments to a
+function with eight type parameters gave no diagnostic. Nine arguments to a function with one
+type parameter reported "got 8". `CallTypeArgs` in `packages/zts/src/type_env.zig` now
+carries `authored_count`, and `instantiateSignature` compares and reports it. Both new tests
+failed first and now expect ZTS210 with "got 9". Mutant row `explicit-call-authored-arity`
+caps the authored count at the projected count, and both tests kill it. The nominal
+constructor check compares the projected count with 1. The projected count is the authored
+count capped at 8, so that check refuses every count other than 1, and it is not a fail-open.
+
+T4-3d (Sonnet, 50 calls). `id<<string>>(1)` gets ZTS001 at the `<<` operator, by the
+bitwise row of `docs/ts-restrictions.md`. The shared scanner core
+`scanExplicitCallTypeArgumentsCore` in `packages/zts/src/parser/type_syntax_scan.zig` admits
+a list whose opener is the first byte of `<<`. The call hook `selectExplicitCall` in
+`packages/zts/src/parser/parse.zig` reaches that core, so one check there decides the call
+form. The legacy splitter that needed one outer angle pair removed is gone. The unit first
+records the output of the call with `<<`, the same call with a space between the two `<`,
+and a declaration with `<<T>>`. It fixes the call with `<<` and reports the others. Gates as
+for T4-3b.
 
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 

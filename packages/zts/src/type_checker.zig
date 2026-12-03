@@ -6588,7 +6588,7 @@ pub const TypeChecker = struct {
         /// The signature is monomorphic; nothing to substitute.
         none,
         ok: TypeBindings,
-        arity: struct { expected: u8, got: u8 },
+        arity: struct { expected: u8, got: u32 },
         ambiguous: []const u8,
         violated: struct { name: []const u8, arg: TypeIndex, constraint: TypeIndex },
     };
@@ -6619,8 +6619,8 @@ pub const TypeChecker = struct {
 
         if (self.explicitTypeArgs(node)) |explicit| {
             // Explicit arguments skip inference entirely (D1 section 4).
-            if (explicit.count != type_params.len) {
-                return .{ .arity = .{ .expected = @intCast(type_params.len), .got = explicit.count } };
+            if (explicit.authored_count != type_params.len) {
+                return .{ .arity = .{ .expected = @intCast(type_params.len), .got = explicit.authored_count } };
             }
             for (0..bindings.count) |i| bindings.types[i] = explicit.args[i];
         } else {

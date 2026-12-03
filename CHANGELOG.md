@@ -35,6 +35,12 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **ZTS210 counts every written explicit type argument (`packages/zts/src/type_env.zig`, `packages/zts/src/type_checker.zig`, `docs/ts-restrictions.md`):**
+  The checker compared only the first eight type arguments of a call with the
+  declared type parameters. A ninth argument to an eight-parameter function,
+  as in `id8<A, B, C, D, E, F, G, H>`, passed with no diagnostic. A call with
+  nine arguments to a one-parameter function reported "got 8". Both calls now
+  report the written count, "got 9".
 - **`any` in a generic list is ZTS041 (`packages/zts/src/parser/parse.zig`, `docs/ts-restrictions.md`):**
   `any` as an explicit call type argument, as in `id<any>(seed)`, and as a
   generic constraint, as in `function f<T extends any>`, now gets ZTS041 at the

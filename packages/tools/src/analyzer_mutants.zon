@@ -213,5 +213,16 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "explicit-call-authored-arity",
+            .file = "packages/zts/src/type_env.zig",
+            .old = "        arguments.authored_count = authored_count;",
+            .new = "        arguments.authored_count = @min(authored_count, arguments.count);",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: nine type arguments for one type parameter report the written count",
+                "pipeline_tests.test.explicit call: nine type arguments for eight type parameters are refused",
+            },
+            .equivalent = null,
+        },
     },
 }

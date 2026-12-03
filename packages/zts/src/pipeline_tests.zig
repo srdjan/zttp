@@ -8243,6 +8243,22 @@ test "comparison: a less-than that is not an explicit call is a boolean comparis
     , .type_mismatch, "type 'boolean' is not assignable to type 'string'", 3, 1);
 }
 
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "explicit call: nine type arguments for one type parameter report the written count" {
+    try expectOneTypeDiagnosticAt(
+        \\function id<T>(value: T): T { return value; }
+        \\const r = id<number,number,number,number,number,number,number,number,number>(1);
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 1, got 9", 2, 77);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "explicit call: nine type arguments for eight type parameters are refused" {
+    try expectOneTypeDiagnosticAt(
+        \\function id8<A, B, C, D, E, F, G, H>(value: A): A { return value; }
+        \\const r = id8<number,string,boolean,null,undefined,unknown,number,string,number>(1);
+    , .type_argument_count_mismatch, "wrong number of type arguments: expected 8, got 9", 2, 81);
+}
+
 // Rule: docs/ts-restrictions.md, `any` in any position (ZTS041).
 test "explicit call: any as a type argument is ZTS041 at the any" {
     const source =
