@@ -82,7 +82,7 @@ callers), L (cleanup). State: `open`, `done <commit>`, `pending owner`, `after F
 | E6 | Seven write-all helpers for a file descriptor; `trace.writeAll` is unused and can loop | M | open |
 | E7 | Two `console` builtins print the same value differently | M | pending owner (P2) |
 | E9 | Exit code 2 has five meanings | M | pending owner (P3) |
-| E11 | `zttp verify` uses `std.http.Client` with no deadline, so it can hang (probable defect) | H | open |
+| E11 | `zttp verify` used `std.http.Client` with no deadline and hung on a silent server (confirmed by a test) | H | done (round 2) |
 
 ### Data formats
 
@@ -124,4 +124,5 @@ Each decision has a recommended option. Work on other items continues.
 
 | Round | Ids | Commit | Evidence |
 |---|---|---|---|
-| 1 | F4 | recorded at the next commit | `check-docs-drift.sh` passes, and fails when one doc says format 7; `verify.sh` exit 0 |
+| 1 | F4 | `08aadef4` | `check-docs-drift.sh` passes, and fails when one doc says format 7; `verify.sh` exit 0 |
+| 2 | E11 | recorded at the next commit | the new loopback test failed with a 30 s timeout before the fix; unfiltered `test-cli` 765 passed, 1 skipped, 0 failed; `verify.sh` exit 0 |

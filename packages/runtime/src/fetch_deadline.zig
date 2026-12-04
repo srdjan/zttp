@@ -6,6 +6,10 @@
 
 const std = @import("std");
 
+/// The budget of one fetch when the caller sets none: the default of a
+/// handler's `outbound_timeout_ms` and of each request of `zttp verify`.
+pub const default_timeout_ms: u32 = 10_000;
+
 /// Wall-clock deadline for one outbound fetch, enforced by a watchdog thread
 /// that full-shutdowns the socket once the deadline passes. SO_RCVTIMEO is
 /// unusable because the Threaded backend treats a socket EAGAIN as a

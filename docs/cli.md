@@ -297,6 +297,9 @@ SHA-256 of the compact JWS. The JWS is the `attest` member of
 without redirects. It requires `v` to equal `zttp-attest-v5` and the digest of
 `attest` to equal the header. Exit 3 reports a mismatch, and also a header that
 holds a JWS (the old form). Exit 5 reports a failed document fetch.
+Each of the two requests has a deadline of 10 seconds for the connect, the TLS
+handshake, and the exchange. A request that passes it ends with exit 5 and
+`verify: request timed out after 10000 ms`.
 
 The endpoint also supplies the public key that checks its own signature. Without
 `--trust-key <fingerprint>` (the 64-character SHA-256 fingerprint of the expected

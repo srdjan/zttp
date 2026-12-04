@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const zq = @import("zts");
 const embedded_handler = @import("embedded_handler");
 const fault_explain = @import("fault_explain.zig");
+const fetch_deadline = @import("fetch_deadline.zig");
 
 const cost_meter = zq.CostMeter;
 
@@ -41,7 +42,7 @@ pub const RuntimeConfig = struct {
     outbound_http_enabled: bool = false,
     outbound_allow_host: ?[]const u8 = null,
     outbound_max_response_bytes: usize = 1024 * 1024,
-    outbound_timeout_ms: u32 = 10_000,
+    outbound_timeout_ms: u32 = fetch_deadline.default_timeout_ms,
     sqlite_path: ?[]const u8 = null,
     trace_file_path: ?[]const u8 = null,
     /// Opt-in JSONL sink for runtime soundness incidents (`--incident-log`).

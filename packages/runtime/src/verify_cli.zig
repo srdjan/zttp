@@ -18,6 +18,9 @@ const writeAllFd = @import("posix_util.zig").writeAllFd;
 const envelope = @import("attest/envelope.zig");
 const attest_header_strings = @import("attest/header_strings.zig");
 const well_known = @import("attest/well_known.zig");
+const fetch_deadline = @import("fetch_deadline.zig");
+const FetchDeadline = fetch_deadline.FetchDeadline;
+const OutboundIo = @import("outbound_io.zig").OutboundIo;
 
 pub const exit_ok: u8 = 0;
 pub const exit_arg_error: u8 = 1;
@@ -35,6 +38,8 @@ pub const Options = struct {
     /// so `run` reads `std.Io.Clock.real`; tests inject a deterministic timestamp.
     now_unix: ?i64 = null,
     json_output: bool = false,
+    /// The budget of each of the two requests. Tests shorten it.
+    fetch_timeout_ms: u32 = fetch_deadline.default_timeout_ms,
 };
 
 /// Parse a non-negative build-age duration in seconds. Accepts plain integer
@@ -211,22 +216,26 @@ fn runCaptured(
         .stderr_buf = stderr_buf,
     };
 
-    var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
-    defer io_backend.deinit();
+    var outbound = OutboundIo.init(allocator);
+    defer outbound.deinit();
 
-    const uri = parseHttpUri(opts.url) catch |err| return reportFetchError(&sink, err);
+    const uri = parseHttpUri(opts.url) catch |err| return reportFetchError(&sink, err, opts.fetch_timeout_ms);
 
-    var client = std.http.Client{ .allocator = allocator, .io = io_backend.io() };
+    var client = std.http.Client{ .allocator = allocator, .io = outbound.io() };
     defer client.deinit();
 
-    const header_value = fetchAttestHeader(allocator, &client, uri) catch |err| return reportFetchError(&sink, err);
+    const header_value = fetchBounded(allocator, &client, &outbound, uri, opts.fetch_timeout_ms, &.{}, .attest_header) catch |err|
+        return reportFetchError(&sink, err, opts.fetch_timeout_ms);
     defer allocator.free(header_value);
     // The old header form holds a JWS; refuse it before the document fetch.
     if (!std.mem.startsWith(u8, header_value, attest_header_strings.attest_digest_prefix)) {
         sink.writeStderr(verificationFailureMessage(error.UnsupportedAttestationVersion) orelse "verify: attestation format is not supported\n");
         return exit_signature_invalid;
     }
-    const document_body = fetchAttestDocument(allocator, &client, uri) catch |err| return reportFetchError(&sink, err);
+    // A cached document from an earlier deployment would not match the digest.
+    const no_cache: []const std.http.Header = &.{.{ .name = "cache-control", .value = "no-cache" }};
+    const document_body = fetchBounded(allocator, &client, &outbound, documentUri(uri), opts.fetch_timeout_ms, no_cache, .body) catch |err|
+        return reportFetchError(&sink, err, opts.fetch_timeout_ms);
     defer allocator.free(document_body);
 
     const attest_jws = attestationFromDocument(allocator, header_value, document_body) catch |err| {
@@ -260,7 +269,7 @@ fn runCaptured(
     }
 
     if (opts.max_build_age_seconds) |max_age| {
-        const now_unix: i64 = opts.now_unix orelse @intCast(@divTrunc(std.Io.Clock.real.now(io_backend.io()).toNanoseconds(), std.time.ns_per_s));
+        const now_unix: i64 = opts.now_unix orelse @intCast(@divTrunc(std.Io.Clock.real.now(outbound.io()).toNanoseconds(), std.time.ns_per_s));
         checkBuildAge(result.claims.signed_at_unix, now_unix, max_age) catch |err| {
             switch (err) {
                 error.MissingTimestamp => sink.writeStderrFmt(
@@ -305,8 +314,9 @@ fn verificationFailureMessage(err: anyerror) ?[]const u8 {
     };
 }
 
-fn reportFetchError(sink: *const OutputSink, err: anyerror) u8 {
+fn reportFetchError(sink: *const OutputSink, err: anyerror, timeout_ms: u32) u8 {
     switch (err) {
+        error.TimedOut => sink.writeStderrFmt("verify: request timed out after {d} ms\n", .{timeout_ms}),
         error.UnsupportedScheme => sink.writeStderr("verify: only http and https URLs are supported\n"),
         error.NotAttested => sink.writeStderr("verify: endpoint did not return Zttp-Attest header\n"),
         error.HttpStatus => sink.writeStderr("verify: HTTP request returned non-2xx status\n"),
@@ -327,68 +337,88 @@ fn parseHttpUri(url: []const u8) error{UnsupportedScheme}!std.Uri {
     return uri;
 }
 
-/// Fetch the URL, extract the Zttp-Attest header value (`sha256=<hex>`), return
-/// an owned copy. The response body is never read (connection closes via req.deinit).
-fn fetchAttestHeader(
-    allocator: std.mem.Allocator,
-    client: *std.http.Client,
-    uri: std.Uri,
-) ![]u8 {
-    var req = try client.request(.GET, uri, .{
-        .redirect_behavior = .unhandled,
-        .keep_alive = false,
-    });
-    defer req.deinit();
-
-    try req.sendBodiless();
-    var response = try req.receiveHead(&.{});
-
-    const status = @backingInt(response.head.status);
-    if (status < 200 or status >= 300) return error.HttpStatus;
-
-    var it = response.head.iterateHeaders();
-    while (it.next()) |header| {
-        if (std.ascii.eqlIgnoreCase(header.name, attest_header_strings.header_name_attest)) {
-            return try allocator.dupe(u8, header.value);
-        }
-    }
-    return error.NotAttested;
-}
+/// What a bounded GET returns.
+const Answer = enum {
+    /// The `Zttp-Attest` header value (`sha256=<hex>`). The body is never read.
+    attest_header,
+    /// The body, at most `max_document_bytes`.
+    body,
+};
 
 /// Longest `/.well-known/zttp-attest` body the verifier reads.
 const max_document_bytes: usize = 8 * 1024 * 1024;
 
-/// Fetch `/.well-known/zttp-attest` from the scheme, host, and port of `uri`,
-/// without redirects. Return the owned body.
-fn fetchAttestDocument(
+/// GET `uri` without redirects under one fetch deadline of `timeout_ms`, which
+/// bounds the connect, the TLS handshake, and the exchange. Return an owned copy
+/// of the answer. A request that passes the deadline fails with `error.TimedOut`.
+fn fetchBounded(
     allocator: std.mem.Allocator,
     client: *std.http.Client,
+    backend: *OutboundIo,
     uri: std.Uri,
+    timeout_ms: u32,
+    extra_headers: []const std.http.Header,
+    answer: Answer,
 ) ![]u8 {
-    var document_uri = uri;
-    document_uri.path = .{ .raw = "/.well-known/zttp-attest" };
-    document_uri.query = null;
-    document_uri.fragment = null;
-
-    // A cached document from an earlier deployment would not match the digest.
-    var req = try client.request(.GET, document_uri, .{
+    var deadline: FetchDeadline = .{ .timeout_ms = timeout_ms, .io = client.io };
+    try backend.beginFetch(&deadline);
+    var req = client.request(.GET, uri, .{
         .redirect_behavior = .unhandled,
         .keep_alive = false,
-        .extra_headers = &.{.{ .name = "cache-control", .value = "no-cache" }},
-    });
+        .extra_headers = extra_headers,
+    }) catch |err| {
+        backend.endFetch();
+        return if (deadline.expired()) error.TimedOut else err;
+    };
     defer req.deinit();
+    // Runs before `req.deinit`, so the watchdog stops before the connection closes.
+    defer backend.endFetch();
+    if (!deadline.isArmed()) return error.DeadlineUnavailable;
 
+    const value = readAnswer(allocator, &req, answer) catch |err|
+        return if (deadline.expired()) error.TimedOut else err;
+    // The watchdog's shutdown ends a body like a clean close: refuse a cut body.
+    if (deadline.expired()) {
+        allocator.free(value);
+        return error.TimedOut;
+    }
+    return value;
+}
+
+fn readAnswer(allocator: std.mem.Allocator, req: *std.http.Client.Request, answer: Answer) ![]u8 {
     try req.sendBodiless();
     var response = try req.receiveHead(&.{});
 
     const status = @backingInt(response.head.status);
     if (status < 200 or status >= 300) return error.HttpStatus;
 
-    var body_transfer: [4096]u8 = undefined;
-    var decompress: std.http.Decompress = undefined;
-    var decompress_buf: [std.compress.flate.max_window_len]u8 = undefined;
-    var reader = response.readerDecompressing(&body_transfer, &decompress, &decompress_buf);
-    return reader.allocRemaining(allocator, .limited(max_document_bytes));
+    switch (answer) {
+        .attest_header => {
+            var it = response.head.iterateHeaders();
+            while (it.next()) |header| {
+                if (std.ascii.eqlIgnoreCase(header.name, attest_header_strings.header_name_attest)) {
+                    return allocator.dupe(u8, header.value);
+                }
+            }
+            return error.NotAttested;
+        },
+        .body => {
+            var body_transfer: [4096]u8 = undefined;
+            var decompress: std.http.Decompress = undefined;
+            var decompress_buf: [std.compress.flate.max_window_len]u8 = undefined;
+            var reader = response.readerDecompressing(&body_transfer, &decompress, &decompress_buf);
+            return reader.allocRemaining(allocator, .limited(max_document_bytes));
+        },
+    }
+}
+
+/// The URI of `/.well-known/zttp-attest` at the scheme, host, and port of `uri`.
+fn documentUri(uri: std.Uri) std.Uri {
+    var document_uri = uri;
+    document_uri.path = .{ .raw = well_known.route_path };
+    document_uri.query = null;
+    document_uri.fragment = null;
+    return document_uri;
 }
 
 /// Check the well-known document against the `Zttp-Attest` digest and return an
@@ -1014,11 +1044,14 @@ const LoopbackVerifyServer = struct {
     endpoint_response: []const u8,
     well_known_response: []const u8,
     close_immediately: bool = false,
+    /// Read the request and send nothing until `deinit`.
+    stall: bool = false,
 
     const Config = struct {
         endpoint_response: []const u8 = "",
         well_known_response: []const u8 = "",
         close_immediately: bool = false,
+        stall: bool = false,
     };
 
     fn init(allocator: std.mem.Allocator, cfg: Config) !LoopbackVerifyServer {
@@ -1034,6 +1067,7 @@ const LoopbackVerifyServer = struct {
             .endpoint_response = cfg.endpoint_response,
             .well_known_response = cfg.well_known_response,
             .close_immediately = cfg.close_immediately,
+            .stall = cfg.stall,
         };
     }
 
@@ -1078,6 +1112,10 @@ const LoopbackVerifyServer = struct {
             if (self.close_immediately) continue;
 
             const target = readRequestTarget(&stream, io) orelse continue;
+            if (self.stall) {
+                while (!self.stopping.load(.acquire)) std.Io.sleep(io, .fromMilliseconds(10), .awake) catch {};
+                return;
+            }
             const response = if (std.mem.eql(u8, target, well_known.route_path))
                 self.well_known_response
             else
@@ -1854,4 +1892,28 @@ test "loopback: --max-build-age refuses missing (0) or negative signedAt timesta
             stderr_buf.items,
         );
     }
+}
+
+test "loopback: a server that never answers ends verify with a timeout" {
+    const testing = std.testing;
+    var server = try LoopbackVerifyServer.init(testing.allocator, .{ .stall = true });
+    defer server.deinit();
+    try server.start();
+
+    const target_url = try server.url(testing.allocator, "/api");
+    defer testing.allocator.free(target_url);
+
+    var stdout_buf: std.ArrayList(u8) = .empty;
+    defer stdout_buf.deinit(testing.allocator);
+    var stderr_buf: std.ArrayList(u8) = .empty;
+    defer stderr_buf.deinit(testing.allocator);
+
+    const code = try runCaptured(testing.allocator, .{
+        .url = target_url,
+        .fetch_timeout_ms = 200,
+    }, &stdout_buf, &stderr_buf);
+    try testing.expectEqual(exit_http_error, code);
+    try testing.expectEqualStrings("", stdout_buf.items);
+    try testing.expectEqualStrings("verify: request timed out after 200 ms\n", stderr_buf.items);
+    try testing.expectEqual(@as(usize, 1), server.requests_served.load(.acquire));
 }

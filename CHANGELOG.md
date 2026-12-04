@@ -172,6 +172,11 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- **`zttp verify` no longer waits forever on a server that does not answer.**
+  Each of its two requests now has a deadline of 10 seconds for the connect,
+  the TLS handshake, and the exchange, through the same `FetchDeadline` and
+  `OutboundIo` that bound a handler's `fetch`. A request that passes the
+  deadline ends with exit 5 and `verify: request timed out after 10000 ms`.
 - **Literals inside types (`packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/type_syntax_lowering.zig`, `packages/zts/src/type_pool.zig`):**
   A type string literal is now decoded and checked like a value literal. An
   unknown escape reports ZTS013 and a backslash before a newline reports ZTS045.
