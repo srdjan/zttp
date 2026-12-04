@@ -1432,7 +1432,7 @@ fn runCheckOnParsedSource(
     appendCanonicalPublicHelperDiagnostics(allocator, &result, handler_path);
     if (json_mode) appendSpecDiagnosticsJson(allocator, &result, handler_path);
     if (opts.required_properties.len > 0) {
-        if (try project_config_mod.requiredPropertyProblem(allocator, opts.required_properties, result.properties)) |message| {
+        if (try project_config_mod.requiredPropertyProblem(zts.HandlerProperties, allocator, opts.required_properties, result.properties, project_config_mod.handler_subject)) |message| {
             errdefer allocator.free(message);
             try result.json_diagnostics.append(allocator, .{
                 .code = diagnostic_catalog.driverCode(.compiler_io_failure),

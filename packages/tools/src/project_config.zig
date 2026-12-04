@@ -98,31 +98,51 @@ pub const AnalysisContext = struct {
 };
 
 /// Whether `name` is a supported handler proof property name (`zts.v1_spec_names`).
-pub fn isRequiredPropertyName(name: []const u8) bool {
+fn isRequiredPropertyName(name: []const u8) bool {
     for (zts.v1_spec_names) |known| {
         if (std.mem.eql(u8, known, name)) return true;
     }
     return false;
 }
 
-/// Whether `properties` discharges the boolean handler property named `name`.
-pub fn handlerProvesProperty(properties: zts.HandlerProperties, name: []const u8) bool {
-    inline for (@typeInfo(zts.HandlerProperties).@"struct".field_names) |field| {
-        if (@FieldType(zts.HandlerProperties, field) == bool and std.mem.eql(u8, field, name)) {
+/// Whether `properties` proves the boolean property field named `name`. A name
+/// with no boolean field is not proven. `properties` is a struct of property
+/// flags, such as `zts.HandlerProperties` or the expert's snapshot of them.
+pub fn provesProperty(properties: anytype, name: []const u8) bool {
+    const Properties = @TypeOf(properties);
+    inline for (@typeInfo(Properties).@"struct".field_names) |field| {
+        if (@FieldType(Properties, field) == bool and std.mem.eql(u8, field, name)) {
             return @field(properties, field);
         }
     }
     return false;
 }
 
-/// The reason `zttp.json` `requiredProperties` refuses a handler, owned, or
-/// null when every required property is proven (or `required` is empty).
-/// Matches `packages/pi/src/aggregate_proof.zig`: an unknown property name is
-/// reported before a missing property result or undischarged properties.
+/// The words of a `requiredProperties` refusal that name what was checked.
+pub const RequiredPropertySubject = struct {
+    /// The noun of "requires properties that the <noun> does not prove".
+    noun: []const u8,
+    /// The whole refusal when no property result exists.
+    no_result: []const u8,
+};
+
+/// The subject of `zttp check`, `zttp build`, and `zttp deploy`.
+pub const handler_subject: RequiredPropertySubject = .{
+    .noun = "handler",
+    .no_result = "zttp.json requiredProperties requires proven properties, but the handler has no property result",
+};
+
+/// The reason `zttp.json` `requiredProperties` refuses `subject`, owned, or
+/// null when every required property is proven (or `required` is empty). An
+/// unknown property name is reported before a missing property result or
+/// undischarged properties. `Properties` is a struct of boolean property flags.
+/// This is the one check for check, build, deploy, and the expert (D-021).
 pub fn requiredPropertyProblem(
+    comptime Properties: type,
     allocator: std.mem.Allocator,
     required: []const []const u8,
-    properties: ?zts.HandlerProperties,
+    properties: ?Properties,
+    subject: RequiredPropertySubject,
 ) !?[]u8 {
     if (required.len == 0) return null;
     for (required) |name| {
@@ -134,21 +154,18 @@ pub fn requiredPropertyProblem(
             .{ name, hint orelse "" },
         );
     }
-    const proven = properties orelse return try allocator.dupe(
-        u8,
-        "zttp.json requiredProperties requires proven properties, but the handler has no property result",
-    );
+    const proven = properties orelse return try allocator.dupe(u8, subject.no_result);
     var missing: std.ArrayList(u8) = .empty;
     defer missing.deinit(allocator);
     for (required) |name| {
-        if (handlerProvesProperty(proven, name)) continue;
+        if (provesProperty(proven, name)) continue;
         if (missing.items.len > 0) try missing.appendSlice(allocator, ", ");
         try missing.appendSlice(allocator, name);
     }
     if (missing.items.len == 0) return null;
     return try allocator.print(
-        "zttp.json requiredProperties requires properties that the handler does not prove: {s}",
-        .{missing.items},
+        "zttp.json requiredProperties requires properties that the {s} does not prove: {s}",
+        .{ subject.noun, missing.items },
     );
 }
 
@@ -731,28 +748,28 @@ test "requiredPropertyProblem enforces empty, unknown, missing, and discharged p
         .state_isolated = true,
     };
 
-    try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(allocator, &.{}, null));
+    try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(zts.HandlerProperties, allocator, &.{}, null, handler_subject));
 
-    const unknown = try requiredPropertyProblem(allocator, &.{ "deterministic", "cost_bound" }, all_false) orelse return error.TestUnexpectedResult;
+    const unknown = try requiredPropertyProblem(zts.HandlerProperties, allocator, &.{ "deterministic", "cost_bound" }, all_false, handler_subject) orelse return error.TestUnexpectedResult;
     defer allocator.free(unknown);
     try std.testing.expectEqualStrings(
         "zttp.json requiredProperties names an unknown property cost_bound: did you mean `cost_bounded`?",
         unknown,
     );
 
-    const no_props = try requiredPropertyProblem(allocator, &.{"deterministic"}, null) orelse return error.TestUnexpectedResult;
+    const no_props = try requiredPropertyProblem(zts.HandlerProperties, allocator, &.{"deterministic"}, null, handler_subject) orelse return error.TestUnexpectedResult;
     defer allocator.free(no_props);
     try std.testing.expectEqualStrings(
         "zttp.json requiredProperties requires proven properties, but the handler has no property result",
         no_props,
     );
 
-    const missing = try requiredPropertyProblem(allocator, &.{ "deterministic", "cost_bounded" }, all_false) orelse return error.TestUnexpectedResult;
+    const missing = try requiredPropertyProblem(zts.HandlerProperties, allocator, &.{ "deterministic", "cost_bounded" }, all_false, handler_subject) orelse return error.TestUnexpectedResult;
     defer allocator.free(missing);
     try std.testing.expectEqualStrings(
         "zttp.json requiredProperties requires properties that the handler does not prove: deterministic, cost_bounded",
         missing,
     );
 
-    try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(allocator, &.{ "deterministic", "state_isolated" }, with_deterministic));
+    try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(zts.HandlerProperties, allocator, &.{ "deterministic", "state_isolated" }, with_deterministic, handler_subject));
 }

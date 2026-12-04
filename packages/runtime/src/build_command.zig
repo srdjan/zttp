@@ -924,7 +924,7 @@ fn runBuild(
 
     if (request.required_properties.len > 0) {
         const compiled_properties: ?zts.HandlerProperties = if (compiled.contract) |contract| contract.properties else null;
-        if (try project_config_mod.requiredPropertyProblem(allocator, request.required_properties, compiled_properties)) |message| {
+        if (try project_config_mod.requiredPropertyProblem(zts.HandlerProperties, allocator, request.required_properties, compiled_properties, project_config_mod.handler_subject)) |message| {
             defer allocator.free(message);
             if (!builtin.is_test) {
                 std.debug.print(

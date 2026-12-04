@@ -240,7 +240,7 @@ pub fn prove(
         );
     }
 
-    if (try requiredPropertyProblem(allocator, context.required_properties, primary_properties)) |message| {
+    if (try project_config.requiredPropertyProblem(ui_payload.PropertiesSnapshot, allocator, context.required_properties, primary_properties, candidate_subject)) |message| {
         defer allocator.free(message);
         return rejectedFmt(allocator, "required_property_lost", "{s}", .{message});
     }
@@ -708,41 +708,12 @@ fn fileExists(allocator: std.mem.Allocator, path: []const u8) bool {
     return zts.file_io.fileExists(allocator, path);
 }
 
-/// The reason `zttp.json` `requiredProperties` refuses a candidate, owned, or null when the candidate
-/// proves every required property. The test is absolute: the baseline is not consulted. An unknown
-/// name is reported before a missing property.
-fn requiredPropertyProblem(
-    allocator: std.mem.Allocator,
-    required: []const []const u8,
-    properties: ?ui_payload.PropertiesSnapshot,
-) !?[]u8 {
-    if (required.len == 0) return null;
-    for (required) |name| {
-        if (isPropertyName(name)) continue;
-        const hint = try zts.suggestionForUnknownProperty(allocator, name);
-        defer if (hint) |text| allocator.free(text);
-        return try allocator.print(
-            "zttp.json requiredProperties names an unknown property {s}: {s}",
-            .{ name, hint orelse "" },
-        );
-    }
-    const proven = properties orelse return try allocator.dupe(
-        u8,
-        "zttp.json requiredProperties requires proven properties, but the candidate has no property result for the primary handler",
-    );
-    var missing: std.ArrayList(u8) = .empty;
-    defer missing.deinit(allocator);
-    for (required) |name| {
-        if (provesProperty(proven, name)) continue;
-        if (missing.items.len > 0) try missing.appendSlice(allocator, ", ");
-        try missing.appendSlice(allocator, name);
-    }
-    if (missing.items.len == 0) return null;
-    return try allocator.print(
-        "zttp.json requiredProperties requires properties that the candidate does not prove: {s}",
-        .{missing.items},
-    );
-}
+/// The expert's words for a `requiredProperties` refusal of a candidate. The
+/// model reads them (D-012). The check is absolute: the baseline is not consulted.
+const candidate_subject: project_config.RequiredPropertySubject = .{
+    .noun = "candidate",
+    .no_result = "zttp.json requiredProperties requires proven properties, but the candidate has no property result for the primary handler",
+};
 
 /// What the veto's per-root check reports for the primary root of a workspace
 /// as it stands, with the `requiredProperties` that the veto would apply.
@@ -852,24 +823,9 @@ pub fn provenNames(allocator: std.mem.Allocator, properties: ?ui_payload.Propert
     errdefer out.deinit(allocator);
     const proven = properties orelse return try out.toOwnedSlice(allocator);
     for (zts.v1_spec_names) |name| {
-        if (provesProperty(proven, name)) try out.append(allocator, name);
+        if (project_config.provesProperty(proven, name)) try out.append(allocator, name);
     }
     return try out.toOwnedSlice(allocator);
-}
-
-fn isPropertyName(name: []const u8) bool {
-    for (zts.v1_spec_names) |known| {
-        if (std.mem.eql(u8, known, name)) return true;
-    }
-    return false;
-}
-
-/// Whether `properties` proves the boolean field called `name`. A name with no field is not proven.
-fn provesProperty(properties: ui_payload.PropertiesSnapshot, name: []const u8) bool {
-    inline for (@typeInfo(ui_payload.PropertiesSnapshot).@"struct".field_names) |field| {
-        if (@FieldType(ui_payload.PropertiesSnapshot, field) == bool and std.mem.eql(u8, field, name)) return @field(properties, field);
-    }
-    return false;
 }
 
 fn rejectedFmt(
@@ -1440,23 +1396,25 @@ fn snapshotWith(comptime value: bool) ui_payload.PropertiesSnapshot {
 
 test "every v1 spec name is a valid required property that a snapshot can prove" {
     for (zts.v1_spec_names) |name| {
-        try testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(testing.allocator, &.{name}, snapshotWith(true)));
+        try testing.expectEqual(@as(?[]u8, null), try project_config.requiredPropertyProblem(ui_payload.PropertiesSnapshot, testing.allocator, &.{name}, snapshotWith(true), candidate_subject));
     }
 }
 
 test "every v1 spec name is named when the candidate does not prove it" {
     for (zts.v1_spec_names) |name| {
-        const message = try requiredPropertyProblem(testing.allocator, &.{name}, snapshotWith(false)) orelse return error.TestUnexpectedResult;
+        const message = try project_config.requiredPropertyProblem(ui_payload.PropertiesSnapshot, testing.allocator, &.{name}, snapshotWith(false), candidate_subject) orelse return error.TestUnexpectedResult;
         defer testing.allocator.free(message);
         try testing.expect(std.mem.endsWith(u8, message, name));
     }
 }
 
 test "required properties name every missing property in file order" {
-    const message = try requiredPropertyProblem(
+    const message = try project_config.requiredPropertyProblem(
+        ui_payload.PropertiesSnapshot,
         testing.allocator,
         &.{ "state_isolated", "cost_bounded", "fault_covered" },
         snapshotWith(false),
+        candidate_subject,
     ) orelse return error.TestUnexpectedResult;
     defer testing.allocator.free(message);
     try testing.expectEqualStrings(
@@ -1466,7 +1424,7 @@ test "required properties name every missing property in file order" {
 }
 
 test "required properties refuse a candidate that has no property result" {
-    const message = try requiredPropertyProblem(testing.allocator, &.{"cost_bounded"}, null) orelse return error.TestUnexpectedResult;
+    const message = try project_config.requiredPropertyProblem(ui_payload.PropertiesSnapshot, testing.allocator, &.{"cost_bounded"}, null, candidate_subject) orelse return error.TestUnexpectedResult;
     defer testing.allocator.free(message);
     try testing.expectEqualStrings(
         "zttp.json requiredProperties requires proven properties, but the candidate has no property result for the primary handler",
@@ -1475,5 +1433,5 @@ test "required properties refuse a candidate that has no property result" {
 }
 
 test "an empty requiredProperties list refuses nothing" {
-    try testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(testing.allocator, &.{}, null));
+    try testing.expectEqual(@as(?[]u8, null), try project_config.requiredPropertyProblem(ui_payload.PropertiesSnapshot, testing.allocator, &.{}, null, candidate_subject));
 }
