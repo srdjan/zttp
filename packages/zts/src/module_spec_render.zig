@@ -26,6 +26,7 @@
 
 const std = @import("std");
 const module_binding = @import("zts-engine").module_binding;
+const json_utils = @import("zts-base").json_utils;
 
 const ModuleBinding = module_binding.ModuleBinding;
 const FunctionBinding = module_binding.FunctionBinding;
@@ -33,16 +34,9 @@ const FunctionBinding = module_binding.FunctionBinding;
 const Buf = std.ArrayList(u8);
 
 fn appendJsonString(buf: *Buf, a: std.mem.Allocator, s: []const u8) !void {
-    try buf.append(a, '"');
-    for (s) |c| switch (c) {
-        '"' => try buf.appendSlice(a, "\\\""),
-        '\\' => try buf.appendSlice(a, "\\\\"),
-        '\n' => try buf.appendSlice(a, "\\n"),
-        '\r' => try buf.appendSlice(a, "\\r"),
-        '\t' => try buf.appendSlice(a, "\\t"),
-        else => try buf.append(a, c),
-    };
-    try buf.append(a, '"');
+    var writer: std.Io.Writer.Allocating = .fromArrayList(a, buf);
+    defer buf.* = writer.toArrayList();
+    try json_utils.writeJsonString(&writer.writer, s);
 }
 
 fn appendInt(buf: *Buf, a: std.mem.Allocator, v: u8) !void {
