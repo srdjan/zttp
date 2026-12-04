@@ -287,3 +287,51 @@ pub fn attachEmbeddedHandlerStub(
         },
     });
 }
+
+/// A native gate: a host executable, its named step, and the module it builds from.
+pub const HostGate = struct {
+    mod: *std.Build.Module,
+    exe: *std.Build.Step.Compile,
+    step: *std.Build.Step,
+};
+
+pub const HostGateOptions = struct {
+    /// Executable name.
+    name: []const u8,
+    root: std.Build.LazyPath,
+    step_name: []const u8,
+    description: []const u8,
+    /// Hang the gate's own unit tests on the named step.
+    with_tests: bool = true,
+};
+
+/// Wire a gate that runs on the build host with `zts`, `zttp_proof_checker`, and
+/// `project_config`. The caller may add options to `mod` or more steps on `exe`
+/// after the call.
+pub fn addHostGate(ctx: Context, options: HostGateOptions) HostGate {
+    const b = ctx.b;
+    const mod = b.createModule(.{
+        .root_source_file = options.root,
+        .target = b.graph.host,
+        .optimize = ctx.optimize,
+        .link_libc = true,
+    });
+    mod.addImport("zts", ctx.zts_host_mod);
+    mod.addImport("zttp_proof_checker", ctx.proofCheckerHostMod());
+    mod.addImport("project_config", ctx.project_config_host_mod);
+    const exe = b.addExecutable(.{ .name = options.name, .root_module = mod });
+
+    // A Run step caches on its argv and binary, never on the files it reads,
+    // so has_side_effects keeps the gate running on every invocation.
+    const check = b.addRunArtifact(exe);
+    check.has_side_effects = true;
+    check.addPassthruArgs();
+    const step = b.step(options.step_name, options.description);
+    step.dependOn(&check.step);
+
+    // A probe is code: the gate's own tests hang off the same named step, so a
+    // probe that does not compile fails here instead of vanishing.
+    if (options.with_tests) step.dependOn(&ctx.addRunTest(ctx.addTest(.{ .root_module = mod })).step);
+
+    return .{ .mod = mod, .exe = exe, .step = step };
+}

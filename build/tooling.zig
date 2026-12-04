@@ -16,7 +16,6 @@ pub const Result = struct {
 pub fn add(ctx: Context) Result {
     const b = ctx.b;
     const optimize = ctx.optimize;
-    const test_filters = ctx.test_filters;
     const zts_host_mod = ctx.zts_host_mod;
 
     const repo_gate_mod = b.createModule(.{
@@ -111,7 +110,7 @@ pub fn add(ctx: Context) Result {
     const release_check_step = b.step("release-check", "Print this repository's release-readiness passport");
     release_check_step.dependOn(&release_check_cmd.step);
 
-    const release_check_tests = ctx.addTest(.{ .filters = test_filters, .root_module = release_check_mod });
+    const release_check_tests = ctx.addTest(.{ .root_module = release_check_mod });
     const run_release_check_tests = ctx.addRunTest(release_check_tests);
     // The repository-version test reads README.md, VERSION, and the package
     // manifests by relative path, so it must run from the repository root
@@ -123,7 +122,6 @@ pub fn add(ctx: Context) Result {
     // Repository-only AST metric. Its unit tests pin the AST definition and its
     // input floors. It is never installed in user projects.
     const production_branch_metric_tests = ctx.addTest(.{
-        .filters = test_filters,
         .root_module = production_branch_metric_mod,
     });
     const run_production_branch_metric_tests = ctx.addRunTest(production_branch_metric_tests);

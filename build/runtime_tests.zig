@@ -18,7 +18,6 @@ pub fn addUnit(ctx: Context) UnitRuns {
 
     // Tests
     const unit_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
         .root_module = runtime_dep.module("runtime_main_tests"),
     });
 
@@ -35,7 +34,6 @@ pub fn addUnit(ctx: Context) UnitRuns {
     // Dev-CLI-side tests (cli_main.zig root) — covers dev_cli and its
     // dependencies (deploy, pi_app wiring, zts_cli delegation).
     const cli_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
         .root_module = runtime_dep.module("cli_main_tests"),
         .test_runner = .{
             .path = runtime_dep.path("src/cli_test_runner.zig"),
@@ -58,7 +56,6 @@ pub fn addIntegration(ctx: Context, bins: artifacts.Binaries, test_step: *std.Bu
 
     // ZRuntime tests (native Zig runtime)
     const zruntime_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
         .root_module = runtime_dep.module("zruntime"),
     });
     Context.attachEmbeddedHandlerStub(zruntime_tests, runtime_dep, ctx.zts_mod);
@@ -74,7 +71,6 @@ pub fn addIntegration(ctx: Context, bins: artifacts.Binaries, test_step: *std.Bu
     // Tests through public entry points (Server.init/deinit, HandlerPool
     // execute*, RuntimeConfig) — never interpreter/JIT internals.
     const server_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
         .root_module = runtime_dep.module("server_tests"),
     });
     Context.attachEmbeddedHandlerStub(server_tests, runtime_dep, ctx.zts_mod);

@@ -15,7 +15,6 @@ pub fn add(ctx: Context) Result {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
-    const test_filters = ctx.test_filters;
     const zts_dep = ctx.zts_dep;
     const zttp_sdk_dep = ctx.zttp_sdk_dep;
     const zttp_modules_dep = ctx.zttp_modules_dep;
@@ -79,7 +78,6 @@ pub fn add(ctx: Context) Result {
         }
         const tests = ctx.addTest(.{
             .name = entry.name,
-            .filters = test_filters,
             .root_module = root,
         });
         zts_test_step.dependOn(&ctx.addRunTest(tests).step);
@@ -94,7 +92,6 @@ pub fn add(ctx: Context) Result {
         },
     });
     const sdk_tests = ctx.addTest(.{
-        .filters = test_filters,
         .root_module = b.createModule(.{
             .root_source_file = zttp_sdk_dep.path("src/test_root.zig"),
             .target = target,
@@ -110,7 +107,6 @@ pub fn add(ctx: Context) Result {
     // collect its tests or establish that it needs no runtime module imports.
     const descriptor_tests = ctx.addTest(.{
         .name = "zttp-descriptors",
-        .filters = test_filters,
         .root_module = b.createModule(.{
             .root_source_file = zttp_sdk_dep.path("src/descriptors.zig"),
             .target = target,
@@ -122,7 +118,6 @@ pub fn add(ctx: Context) Result {
     sdk_test_step.dependOn(&run_sdk_tests.step);
 
     const modules_tests = ctx.addTest(.{
-        .filters = test_filters,
         .root_module = b.createModule(.{
             .root_source_file = zttp_modules_dep.path("src/test_root.zig"),
             .target = target,
@@ -144,7 +139,6 @@ pub fn add(ctx: Context) Result {
     // when that stops being true. Context.zig states why a release build keeps
     // runtime safety in it.
     const proof_checker_tests = ctx.addTest(.{
-        .filters = test_filters,
         .root_module = b.createModule(.{
             .root_source_file = ctx.proof_checker_dep.path("src/test_root.zig"),
             .target = target,

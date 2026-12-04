@@ -21,7 +21,6 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
-    const test_filters = ctx.test_filters;
     const tools_dep = ctx.tools_dep;
 
     // Probe committed single-point mutations against a private copy of the
@@ -88,11 +87,9 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     // The two runners' own parser tests run in the aggregate, because the
     // manual steps above run the runners, not their tests.
     const run_proof_checker_mutants_tests = ctx.addRunTest(ctx.addTest(.{
-        .filters = test_filters,
         .root_module = proof_checker_mutants_mod,
     }));
     const run_analyzer_mutants_tests = ctx.addRunTest(ctx.addTest(.{
-        .filters = test_filters,
         .root_module = analyzer_mutants_mod,
     }));
 
@@ -146,7 +143,6 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     }));
     const residual_extract = b.addExecutable(.{ .name = "residual-guard-extract", .root_module = residual_extract_mod });
     const residual_extract_tests = ctx.addTest(.{
-        .filters = test_filters,
         .root_module = b.createModule(.{
             .root_source_file = b.path("scripts/residual_guard_extract.zig"),
             .target = b.graph.host,
@@ -180,7 +176,6 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     // the product imports it: it is a corpus plus assertions, and a file no
     // analyzed root reaches contributes no tests.
     const proof_ratchet_tests = ctx.addTest(.{
-        .filters = test_filters,
         .root_module = b.createModule(.{
             .root_source_file = ctx.runtime_dep.path("src/proof_ratchet.zig"),
             .target = target,

@@ -56,7 +56,6 @@ pub fn addRuntimeBench(ctx: Context, test_step: *std.Build.Step) *std.Build.Step
     const bench_record_step = b.step("bench-record", "Record a five-run benchmark baseline from clean committed source");
     bench_record_step.dependOn(&bench_record_cmd.step);
     const benchmark_tool_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
         .root_module = benchmark_tool_mod,
     });
     const bench_diff_test_cmd = ctx.addRunTest(benchmark_tool_tests);
@@ -86,7 +85,6 @@ pub fn addCompileBench(ctx: Context, test_step: *std.Build.Step) void {
     compile_bench_step.dependOn(&compile_bench_cmd.step);
 
     const compile_bench_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
         .root_module = ctx.runtime_dep.module("compile_benchmark"),
     });
     const run_compile_bench_tests = ctx.addRunTest(compile_bench_tests);

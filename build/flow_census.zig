@@ -14,37 +14,11 @@ pub const Result = struct {
 };
 
 pub fn add(ctx: Context) Result {
-    const b = ctx.b;
-    const gate_mod = b.createModule(.{
-        .root_source_file = ctx.tools_dep.path("src/flow_census_gate.zig"),
-        .target = b.graph.host,
-        .optimize = ctx.optimize,
-        .link_libc = true,
-    });
-    gate_mod.addImport("zts", ctx.zts_host_mod);
-    gate_mod.addImport("zttp_proof_checker", ctx.proofCheckerHostMod());
-    gate_mod.addImport("project_config", ctx.project_config_host_mod);
-    const gate_exe = b.addExecutable(.{
+    const gate = ctx.addHostGate(.{
         .name = "flow-census-gate",
-        .root_module = gate_mod,
+        .root = ctx.tools_dep.path("src/flow_census_gate.zig"),
+        .step_name = "test-flow-census",
+        .description = "Check the flow checker's leak verdicts over the generated probe census",
     });
-
-    // A Run step caches on its argv and binary, never on the files it reads,
-    // so has_side_effects keeps the census running on every invocation.
-    const check = b.addRunArtifact(gate_exe);
-    check.has_side_effects = true;
-    check.addPassthruArgs();
-    const census_step = b.step("test-flow-census", "Check the flow checker's leak verdicts over the generated probe census");
-    census_step.dependOn(&check.step);
-
-    // A probe is code: the gate's own tests hang off the same named step, so a
-    // probe that does not compile fails here instead of vanishing.
-    const gate_tests = ctx.addTest(.{
-        .filters = ctx.test_filters,
-        .root_module = gate_mod,
-    });
-    const run_gate_tests = ctx.addRunTest(gate_tests);
-    census_step.dependOn(&run_gate_tests.step);
-
-    return .{ .step = census_step };
+    return .{ .step = gate.step };
 }
