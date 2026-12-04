@@ -51,7 +51,7 @@ fi
 #
 # Every command the two dispatch registries advertise must appear in
 # docs/cli.md as `zttp <name>`. Without this, a command can ship, be listed by
-# `zttp help --all`, and never reach the reference. `.unlisted` entries (`help`) are
+# `zttp help --all`, and never reach the reference. Entries with `.listed = false` (`help`) are
 # exempt, because `help --all` does not advertise them either.
 # ---------------------------------------------------------------------------
 
@@ -67,7 +67,7 @@ listed_commands() {
   awk '
     /^const commands = \[_\]cli_help\.Command\{/ { in_table = 1; next }
     in_table && /^};/ { exit }
-    in_table && /\.section = \.unlisted/ { next }
+    in_table && /\.listed = false/ { next }
     in_table && match($0, /\.name = "[^"]+"/) {
       field = substr($0, RSTART + 9, RLENGTH - 10)
       print field

@@ -7,24 +7,21 @@ const std = @import("std");
 const writeAllFd = @import("posix_util.zig").writeAllFd;
 const zts_cli = @import("zts_cli");
 
-/// One `zttp`-owned command, as both the dispatcher and the `help --all`
-/// listing see it. The analyzer commands are not here: they live in
-/// `zts_cli.commands`, which both binaries already share.
+/// One `zttp`-owned command, as the dispatcher sees it. The analyzer commands
+/// are not here: they live in `zts_cli.commands`, which both binaries share.
 ///
-/// `run` is what makes this a dispatch table rather than a second copy of the
-/// help text. Each entry's wrapper owns that command's argument handling, its
-/// error-to-exit-code mapping, and its own `--help`, because measured, no two
-/// of them agree on any of the three.
+/// The `help --all` text below is the one owner of each command's listing
+/// line. A test in dev_cli.zig checks that the text and this table name the
+/// same commands. Each entry's wrapper owns that command's argument handling,
+/// its error-to-exit-code mapping, and its own `--help`, because measured, no
+/// two of them agree on any of the three.
 pub const Command = struct {
     name: []const u8,
     /// A second spelling that dispatches to the same wrapper (`--version`).
     alias: ?[]const u8 = null,
     run: *const fn (Ctx) anyerror!void,
-    section: Section,
-    /// Argument hint in the listing. Empty for a bare verb.
-    args: []const u8 = "",
-    /// One-line description in the listing.
-    blurb: []const u8 = "",
+    /// False for a command that dispatches but `help --all` does not list.
+    listed: bool = true,
     /// Stored provider keys are injected into the environment before this
     /// command runs. The expert agent is the only consumer; handler execution
     /// paths must see the caller's explicit environment.
@@ -42,17 +39,6 @@ pub const Ctx = struct {
     command: []const u8,
     /// argv[0], which `dev` re-execs.
     argv0: []const u8,
-};
-
-pub const Section = enum {
-    core,
-    run_and_inspect,
-    package,
-    proof_ledger,
-    credentials,
-    advanced,
-    /// Dispatchable, never listed.
-    unlisted,
 };
 
 pub fn hasAllFlag(argv: []const []const u8) bool {

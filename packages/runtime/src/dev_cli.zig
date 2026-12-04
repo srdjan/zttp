@@ -457,21 +457,21 @@ test "unknownHelpTopic flags only a first argument that names no command" {
 }
 
 const commands = [_]cli_help.Command{
-    .{ .name = "auth", .run = cmdAuth, .section = .credentials, .args = "[deepseek|status|revoke]", .blurb = "Manage cloud-provider keys for expert" },
-    .{ .name = "init", .run = cmdInit, .section = .core, .args = "<name> [--template basic|api]", .blurb = "Create a project" },
-    .{ .name = "dev", .run = cmdDev, .section = .core, .args = "[handler.ts]", .blurb = "Run locally, watch and prove on save" },
-    .{ .name = "serve", .run = cmdServe, .section = .run_and_inspect, .args = "[handler.ts]", .blurb = "Run a handler without watch or proof" },
-    .{ .name = "doctor", .run = cmdDoctor, .section = .run_and_inspect, .args = "[path]", .blurb = "Check project readiness" },
-    .{ .name = "test", .run = cmdTest, .section = .core, .args = "[tests.jsonl]", .blurb = "Run handler tests" },
-    .{ .name = "compile", .run = cmdCompile, .section = .package, .args = "<handler.ts> -o <bin>", .blurb = "Build a binary from an explicit path" },
-    .{ .name = "build", .run = cmdBuild, .section = .package, .args = "[-o <bin>]", .blurb = "Emit a self-contained binary" },
-    .{ .name = "ledger", .run = cmdLedger, .section = .proof_ledger, .args = "[export|replay|stats]", .blurb = "Export, replay, or summarize expert-session verified-patch ledgers" },
-    .{ .name = "expert", .run = cmdExpert, .section = .core, .blurb = "Interactive compiler-in-the-loop agent", .injects_stored_providers = true },
-    .{ .name = "deploy", .run = cmdDeploy, .section = .core, .blurb = "Build, prove, deploy (local default)" },
-    .{ .name = "verify", .run = cmdVerify, .section = .proof_ledger, .args = "<url>", .blurb = "Verify a deployed proof receipt" },
-    .{ .name = "proofs", .run = cmdProofs, .section = .proof_ledger, .args = "[list|show|diff|watch|bundle|verify|gate]" },
-    .{ .name = "version", .run = cmdVersion, .section = .advanced, .alias = "--version", .blurb = "Show version" },
-    .{ .name = "help", .alias = "--help", .run = cmdHelp, .section = .unlisted },
+    .{ .name = "auth", .run = cmdAuth },
+    .{ .name = "init", .run = cmdInit },
+    .{ .name = "dev", .run = cmdDev },
+    .{ .name = "serve", .run = cmdServe },
+    .{ .name = "doctor", .run = cmdDoctor },
+    .{ .name = "test", .run = cmdTest },
+    .{ .name = "compile", .run = cmdCompile },
+    .{ .name = "build", .run = cmdBuild },
+    .{ .name = "ledger", .run = cmdLedger },
+    .{ .name = "expert", .run = cmdExpert, .injects_stored_providers = true },
+    .{ .name = "deploy", .run = cmdDeploy },
+    .{ .name = "verify", .run = cmdVerify },
+    .{ .name = "proofs", .run = cmdProofs },
+    .{ .name = "version", .run = cmdVersion, .alias = "--version" },
+    .{ .name = "help", .alias = "--help", .run = cmdHelp, .listed = false },
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
@@ -698,7 +698,7 @@ test "every listed command appears in help --all, and every listing has a comman
     // Direction 1: a command in the table must be advertised, unless it is
     // deliberately unlisted (`help` itself).
     for (commands) |c| {
-        if (c.section == .unlisted) continue;
+        if (!c.listed) continue;
         var needle: [64]u8 = undefined;
         const line = try std.fmt.bufPrint(&needle, "  zttp {s}", .{c.name});
         std.testing.expect(std.mem.find(u8, help_all, line) != null) catch |err| {
