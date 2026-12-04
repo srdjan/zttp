@@ -82,8 +82,16 @@ fn anyLineContains(lines: []const []const u8, needle: []const u8) bool {
     return false;
 }
 
+/// True when `line` starts with `command` and the command ends there: at the
+/// end of the line or before a space. `release-check-disabled` is not `release-check`.
+fn commandStarts(line: []const u8, command: []const u8) bool {
+    const trimmed = std.mem.trimStart(u8, line, " \t");
+    if (!std.mem.startsWith(u8, trimmed, command)) return false;
+    return trimmed.len == command.len or trimmed[command.len] == ' ';
+}
+
 fn anyCommandStarts(lines: []const []const u8, command: []const u8) bool {
-    for (lines) |line| if (std.mem.startsWith(u8, std.mem.trimStart(u8, line, " \t"), command)) return true;
+    for (lines) |line| if (commandStarts(line, command)) return true;
     return false;
 }
 
@@ -101,11 +109,11 @@ fn validateReleaseLines(lines: []const []const u8) ReleaseFailure!void {
         if (std.mem.find(u8, line, "container run") != null and
             std.mem.find(u8, line, "--arch arm64") != null and
             std.mem.find(u8, line, "scripts/verify.sh --release") != null) container_verify = true;
-        if (std.mem.startsWith(u8, trimmed, "bash scripts/verify.sh --release-route bench-check")) {
+        if (commandStarts(trimmed, "bash scripts/verify.sh --release-route bench-check")) {
             bench_lines += 1;
             bench_advisory = std.mem.find(u8, line, "||") != null;
         }
-        if (std.mem.find(u8, line, "gh release create") != null) {
+        if (std.mem.startsWith(u8, trimmed, "gh release create")) {
             create_lines += 1;
             if (std.mem.find(u8, line, "--draft") != null) create_drafts += 1;
             if (std.mem.find(u8, line, "--notes-file") != null) create_notes += 1;
@@ -210,6 +218,10 @@ const negative_cases = [_]NegativeCase{
     .{ .name = "second create is not a draft", .from = "gh release create \"$tag\" --draft --verify-tag", .to = "gh release create \"$tag\" --draft --verify-tag\ngh release create \"$tag\"", .expected = error.ReleaseNotDraft },
     .{ .name = "release notes are not rendered", .from = "sh scripts/render-release-notes.sh \"$tag\" \"$notes\"\n", .to = "", .expected = error.MissingNotesRender },
     .{ .name = "release notes are not attached", .from = " --notes-file \"$notes\"", .to = "", .expected = error.NotesFileMissing },
+    .{ .name = "release check with a suffix", .from = "bash scripts/verify.sh --release-route release-check\n", .to = "bash scripts/verify.sh --release-route release-check-disabled\n", .expected = error.MissingReleaseCheck },
+    .{ .name = "smoke with a suffix", .from = "bash scripts/verify.sh --release-route smoke-getting-started\n", .to = "bash scripts/verify.sh --release-route smoke-getting-started-disabled\n", .expected = error.MissingSmokeGettingStarted },
+    .{ .name = "benchmark with a suffix", .from = "bash scripts/verify.sh --release-route bench-check ||", .to = "bash scripts/verify.sh --release-route bench-check-disabled ||", .expected = error.InvalidBenchmarkStepCount },
+    .{ .name = "release create only inside echo", .from = "gh release create \"$tag\" --draft --verify-tag --notes-file \"$notes\"", .to = "echo 'gh release create \"$tag\" --draft --notes-file \"$notes\"'", .expected = error.ReleaseNotDraft },
 };
 
 fn expectNegativeCase(allocator: std.mem.Allocator, case: NegativeCase) !void {

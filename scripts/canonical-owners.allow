@@ -25,15 +25,17 @@ copy	json-string-escape	packages/runtime/src/verify_cli.zig	A test asserts the e
 copy	json-string-escape	packages/tools/src/precompile_cli.zig	Writes a Zig string literal, not JSON: control bytes and 0x7f become \xNN, where JSON writes \u00NN and leaves 0x7f.
 copy	json-string-escape	packages/zts/src/match_analysis.zig	Writes a string in a diagnostic witness: it escapes only quote, backslash, and newline, and leaves carriage return, tab, and other control bytes raw.
 rule	required-property-message	packages/tools/src/project_config.zig	does not prove: {s}
-rule	http-client	packages/runtime/src/runtime_http.zig	std.http.Client{
+rule	http-client	packages/runtime/src/runtime_http.zig	std.http.Client
 copy	http-client	packages/runtime/src/verify_cli.zig	The request is bounded by FetchDeadline and OutboundIo.
 copy	http-client	packages/pi/src/providers/deepseek/client.zig	The model turn timeout bounds each request: connectWithin, sendBodyWithin, and receiveHeadWithin take config.request_timeout_ms.
 copy	http-client	packages/pi/src/providers/local/client.zig	The model turn timeout bounds each request. The readiness check has the default connect budget and a 15 minute head wait.
 copy	http-client	packages/tools/src/module_audit.zig	The text is a test fixture for the forbidden-pattern check. The file holds no client.
+copy	http-client	packages/pi/src/providers/http_errors.zig	Names the type in parameters and return types of the bounded connect, send, and receive helpers that the model clients call. The file builds no client.
+copy	http-client	packages/runtime/src/outbound_io.zig	Names the type only in a doc comment on the connect timeout that the standard library never reads. The file builds no client.
 rule	fd-full-write	packages/zts/src/file_io.zig	std.c.write(
 copy	fd-full-write	packages/pi/src/session/events.zig	A test writes a partial frame on purpose.
 copy	fd-full-write	packages/pi/src/session/reconstructor.zig	A test writes a partial frame on purpose.
-copy	fd-full-write	packages/pi/src/simulator/recorder.zig	A test double returns the raw write count to the code under test.
+copy	fd-full-write	packages/pi/src/simulator/recorder.zig	writeDiagnosticLine is a production full-write loop over an injectable write function. Its default, writeDiagnosticBytes, is one std.c.write. The loop is injectable so that a test can inject a short write.
 copy	fd-full-write	packages/runtime/bench/benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
 copy	fd-full-write	packages/runtime/bench/compile_benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
 copy	fd-full-write	packages/runtime/src/build_command.zig	One best-effort stderr write of the verification summary before the error return.

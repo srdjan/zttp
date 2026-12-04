@@ -232,7 +232,7 @@ version_docs="$(git ls-files -- 'docs/*.md' README.md SECURITY.md |
   grep -v -E '^docs/(plans|archive|solutions)/|^docs/roadmap\.md$')"
 version_claims=(
   "packages/runtime/src/self_extract.zig	FORMAT_VERSION	(self-extract|payload)[a-z ]{0,12}format \`?[0-9]+	6"
-  "packages/proof-checker/src/proof_system.zig	schema_version	certificate schema \`?[0-9]+	6"
+  "packages/proof-checker/src/proof_system.zig	schema_version	certificate (is )?schema \`?[0-9]+|schema-[0-9]+ certificate|schema \`?[0-9]+\`? (and|under) \`zttp_pcc	9"
 )
 
 for row in "${version_claims[@]}"; do
@@ -244,7 +244,9 @@ for row in "${version_claims[@]}"; do
   claim_count="$(printf '%s\n' "$claims" | grep -c . || true)"
   (( claim_count >= floor )) ||
     fail "found $claim_count docs claims of $constant, floor is $floor; the claim pattern no longer matches"
-  stale="$(printf '%s\n' "$claims" | grep -v -E "[^0-9]${current}\$" || true)"
+  # A claim may end in a word, as in "schema-5 certificate", so test the whole
+  # matched text for the current number, not only its last characters.
+  stale="$(printf '%s\n' "$claims" | grep -v -E "^[^:]+:[0-9]+:.*[^0-9]${current}([^0-9]|\$)" || true)"
   if [[ -n "${stale//[[:space:]]/}" ]]; then
     printf '%s\n' "$stale" >&2
     fail "docs name a $constant other than $current, the value in $owner"

@@ -135,11 +135,6 @@ pub fn check(arena: std.mem.Allocator, source: Source, manifest_text: ?[]const u
     );
     const paths = source.list(source.ctx, arena) catch
         return failf(arena, "canonical owners: failed to list tracked Zig files\n", .{});
-    if (paths.len < floors.files) return failf(
-        arena,
-        "canonical owners: only {d} tracked Zig file(s) listed; the listing read nothing\n",
-        .{paths.len},
-    );
 
     var report: std.ArrayList(u8) = .empty;
     // A rule with a broken owner checks nothing, so its files and copy rows are not judged.
@@ -180,6 +175,12 @@ pub fn check(arena: std.mem.Allocator, source: Source, manifest_text: ?[]const u
             try report.print(arena, "canonical owners: {s} holds a second implementation of {s}; call {s} or add a copy row with the reason to {s}\n", .{ path, rule.id, rule.owner, manifest_path });
         }
     }
+    // The floor counts the files that the scan read. A listed path that is gone does not count.
+    if (scanned < floors.files) return failf(
+        arena,
+        "canonical owners: only {d} tracked Zig file(s) read; the listing read nothing\n",
+        .{scanned},
+    );
     for (manifest.copies) |copy| {
         const index = for (manifest.rules, 0..) |rule, at| {
             if (std.mem.eql(u8, rule.id, copy.rule)) break at;
@@ -427,7 +428,7 @@ test "too few rules or too few files fails the floor" {
     const three = rule_a ++ "rule\tbeta\tsrc/owner_a.zig\tOWNER_NEEDLE_A\n" ++ "rule\tgamma\tsrc/owner_a.zig\tOWNER_NEEDLE_A\n";
     try expectFail(
         try check(arena, src.source(), three, default_floors),
-        "canonical owners: only 2 tracked Zig file(s) listed; the listing read nothing\n",
+        "canonical owners: only 2 tracked Zig file(s) read; the listing read nothing\n",
     );
 }
 
@@ -467,5 +468,18 @@ test "two rules judge each file separately" {
     try expectFail(
         try check(arena, src.source(), manifest, small_floors),
         "canonical owners: src/both.zig holds a second implementation of alpha; call src/owner_a.zig or add a copy row with the reason to scripts/canonical-owners.allow\n",
+    );
+}
+
+test "the file floor counts the files that the gate read, not the files listed" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const gone_a = TestFile{ .path = "src/gone_a.zig", .read_error = error.FileNotFound };
+    const gone_b = TestFile{ .path = "src/gone_b.zig", .read_error = error.FileNotFound };
+    var src: TestSource = .{ .files = &.{ owner_a, gone_a, gone_b } };
+    try expectFail(
+        try check(arena, src.source(), rule_a, .{ .rules = 1, .files = 3 }),
+        "canonical owners: only 1 tracked Zig file(s) read; the listing read nothing\n",
     );
 }
