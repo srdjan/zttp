@@ -151,7 +151,7 @@ fn pop(self: *RangeStack) void {
 
 The second `assert` site is now `safety.check(result.ready())` at `checker.zig`. Every non-test function in `packages/proof-checker/src` begins with the statement: 367 functions in 16 files, which is the count the gate prints at this tree. The package doc comment states the rule and its reason at `packages/proof-checker/src/root.zig`.
 
-**Enforce it with the Zig AST.** `scripts/check-kernel-safety.sh:11-12` lists every kernel source file, tracked or untracked, and runs `scripts/kernel_safety_gate.zig` over the list. The gate parses each file with `std.zig.Ast` and refuses a file the parser cannot read (`scripts/kernel_safety_gate.zig`). It makes three checks:
+**Enforce it with the Zig AST.** `scripts/kernel_safety_gate.zig` lists every kernel source file, tracked or untracked, with `git ls-files` and checks each one. The gate parses each file with `std.zig.Ast` and refuses a file the parser cannot read (`scripts/kernel_safety_gate.zig`). It makes three checks:
 
 - `checkFunctions` (`scripts/kernel_safety_gate.zig`) visits every `fn_decl` outside a `test_decl` and requires that the first statement of its body is exactly the four tokens `@setRuntimeSafety ( true )` (`isRuntimeSafetyStatement`, `scripts/kernel_safety_gate.zig`).
 - `checkDebugAsserts` (`scripts/kernel_safety_gate.zig`) refuses the token sequence `std . debug . assert` outside a test, with the message "use safety.check".

@@ -110,27 +110,40 @@ fn checkSafetyDisabled(path: []const u8, tree: *const std.zig.Ast) usize {
     return failures;
 }
 
+/// Lists the kernel sources, cached and untracked, so a new kernel file is
+/// inside the gate before it is staged. Run from the repository root.
+fn listKernelFiles(arena: std.mem.Allocator, io: std.Io) ![]const []const u8 {
+    const result = try std.process.run(arena, io, .{
+        .argv = &.{ "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "packages/proof-checker/src/*.zig" },
+        .stdout_limit = .limited(4 * 1024 * 1024),
+        .stderr_limit = .limited(256 * 1024),
+    });
+    switch (result.term) {
+        .exited => |code| if (code != 0) return error.GitLsFilesFailed,
+        else => return error.GitLsFilesFailed,
+    }
+    var paths: std.ArrayList([]const u8) = .empty;
+    var pieces = std.mem.splitScalar(u8, result.stdout, 0);
+    while (pieces.next()) |path| {
+        if (path.len > 0) try paths.append(arena, path);
+    }
+    return paths.items;
+}
+
 fn checkFile(
     allocator: std.mem.Allocator,
     io: std.Io,
-    source_root: []const u8,
     path: []const u8,
 ) !Counts {
-    const allocated_path = if (std.mem.eql(u8, source_root, "."))
-        null
-    else
-        try std.fs.path.join(allocator, &.{ source_root, path });
-    defer if (allocated_path) |value| allocator.free(value);
-    const full_path = allocated_path orelse path;
     const source = std.Io.Dir.cwd().readFileAllocOptions(
         io,
-        full_path,
+        path,
         allocator,
         .limited(16 * 1024 * 1024),
         .of(u8),
         0,
     ) catch |err| {
-        std.debug.print("kernel safety: cannot read {s}: {s}\n", .{ full_path, @errorName(err) });
+        std.debug.print("kernel safety: cannot read {s}: {s}\n", .{ path, @errorName(err) });
         return err;
     };
     defer allocator.free(source);
@@ -153,25 +166,18 @@ pub fn main(init: std.process.Init) !void {
     defer _ = debug_allocator.deinit();
     const allocator = debug_allocator.allocator();
 
-    var args = std.process.Args.Iterator.init(init.minimal.args);
-    defer args.deinit();
-    _ = args.next();
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const files = listKernelFiles(arena_state.allocator(), init.io) catch |err| {
+        std.debug.print("kernel safety: cannot list kernel sources: {s}\n", .{@errorName(err)});
+        std.process.exit(2);
+    };
 
-    var source_root: []const u8 = ".";
-    var file_count: usize = 0;
     var function_count: usize = 0;
     var failure_count: usize = 0;
-    while (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--root")) {
-            source_root = args.next() orelse {
-                std.debug.print("kernel safety: --root requires a path\n", .{});
-                std.process.exit(2);
-            };
-            continue;
-        }
-
-        file_count += 1;
-        const counts = checkFile(allocator, init.io, source_root, arg) catch {
+    const file_count = files.len;
+    for (files) |path| {
+        const counts = checkFile(allocator, init.io, path) catch {
             failure_count += 1;
             continue;
         };

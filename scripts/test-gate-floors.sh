@@ -4,7 +4,7 @@
 # treats a broken scanner as "no match" reports a pass over a corpus it never
 # read. Two stubs exercise the two floors: one fails the up-front self-test,
 # the other passes the self-test and then exits 2 on every scan. The input-floor probes
-# for check-kernel-safety.sh take the built kernel-safety gate as their one argument.
+# for the kernel safety gate take the built kernel-safety gate as their one argument.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -14,8 +14,8 @@ fail() {
   exit 1
 }
 
-# The kernel-safety probes run a copy of check-kernel-safety.sh with the built tool, as the
-# build runs it. A missing tool must fail the probe, not skip it.
+# The kernel-safety probes run the built tool in scratch repositories. A missing tool
+# must fail the probe, not skip it.
 if [[ $# -ne 1 ]]; then
   fail "usage: bash scripts/test-gate-floors.sh <kernel-safety-gate-executable>; run zig build test-capability-audit"
 fi
@@ -82,14 +82,14 @@ for script in scripts/check-capability-helpers.sh scripts/check-docs-drift.sh; d
   esac
 done
 
-# check-kernel-safety.sh and check-capability-helpers.sh: BSD xargs exits 0
+# The kernel safety gate and check-capability-helpers.sh: BSD xargs exits 0
 # without running on empty input, so each gate counts its input first. Each
-# probe runs a copy of the script in a scratch repository with too few files.
-# The capability control proves the same scratch layout passes at the floor.
+# probe runs the gate in a scratch repository with too few files. The
+# capability control proves the same scratch layout passes at the floor.
 make_scratch() {
   local dir="$1" count="$2" prefix="$3"
   mkdir -p "$dir/scripts" "$dir/$prefix"
-  command cp scripts/check-kernel-safety.sh scripts/check-capability-helpers.sh "$dir/scripts/"
+  command cp scripts/check-capability-helpers.sh "$dir/scripts/"
   git -C "$dir" init -q
   local i=0
   while [[ "$i" -lt "$count" ]]; do
@@ -117,8 +117,20 @@ make_scratch "$work/k12" 12 packages/proof-checker/src
 make_scratch "$work/c0" 0 packages/modules/src
 make_scratch "$work/c29" 29 packages/modules/src
 make_scratch "$work/c30" 30 packages/modules/src
-expect_floor_failure "kernel safety, empty list" "$work/k0" check-kernel-safety.sh "$kernel_safety_tool"
-expect_floor_failure "kernel safety, 12 files" "$work/k12" check-kernel-safety.sh "$kernel_safety_tool"
+expect_kernel_floor_failure() {
+  local label="$1" dir="$2"
+  local output
+  if output="$(cd "$dir" && "$kernel_safety_tool" 2>&1)"; then
+    fail "$label: the kernel safety gate passed with too few input files"
+  fi
+  case "$output" in
+    *"expected at least 13"*) ;;
+    *) fail "$label: the kernel safety gate failed for the wrong reason: $output" ;;
+  esac
+}
+
+expect_kernel_floor_failure "kernel safety, empty list" "$work/k0"
+expect_kernel_floor_failure "kernel safety, 12 files" "$work/k12"
 expect_floor_failure "capability helpers, empty list" "$work/c0" check-capability-helpers.sh
 expect_floor_failure "capability helpers, 29 files" "$work/c29" check-capability-helpers.sh
 if control_output="$(cd "$work/c30" && bash scripts/check-capability-helpers.sh 2>&1)"; then

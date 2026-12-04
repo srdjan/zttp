@@ -13,7 +13,7 @@ pub fn addCapabilityAudit(ctx: Context) *std.Build.Step.Run {
 /// drift gate. Both gates depend on this one Run step, so each gate step runs it.
 pub fn addGateFloorProbe(ctx: Context, kernel_safety_gate: *std.Build.Step.Compile) *std.Build.Step.Run {
     const probe = ctx.b.addSystemCommand(&.{ "/bin/bash", "scripts/test-gate-floors.sh" });
-    // The kernel-safety floor probes run check-kernel-safety.sh with this tool, as the build does.
+    // The kernel-safety floor probes run this tool in scratch Git repositories.
     probe.addArtifactArg(kernel_safety_gate);
     probe.has_side_effects = true;
     return probe;
@@ -40,7 +40,6 @@ pub const Result = struct {
 pub fn add(ctx: Context, tools: tooling.Result) Result {
     const b = ctx.b;
 
-    const kernel_safety = ctx.addGate(&.{ "/bin/bash", "scripts/check-kernel-safety.sh" }, "test-kernel-safety", "Check local runtime safety in the acceptance kernel");
     const kernel_safety_gate = b.addExecutable(.{
         .name = "kernel-safety-gate",
         .root_module = b.createModule(.{
@@ -49,8 +48,12 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
             .optimize = ctx.optimize,
         }),
     });
-    kernel_safety.run.addArtifactArg(kernel_safety_gate);
-    kernel_safety.run.has_side_effects = true;
+    // The gate lists the kernel sources with git at run time, so the run is never cached.
+    const kernel_safety_run = b.addRunArtifact(kernel_safety_gate);
+    kernel_safety_run.setCwd(b.path("."));
+    kernel_safety_run.has_side_effects = true;
+    const kernel_safety_step = b.step("test-kernel-safety", "Check local runtime safety in the acceptance kernel");
+    kernel_safety_step.dependOn(&kernel_safety_run.step);
 
     // A ReleaseFast root disabled safety in imported modules when measured on
     // Zig 0.16.0; this probe checks the local setting on the current toolchain.
@@ -75,13 +78,13 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     run_kernel_safety_probe.expectStdErrMatch("proof-checker invariant violated");
     run_kernel_safety_probe.addArg("check");
     run_kernel_safety_probe.addCheck(.{ .expect_term = .{ .signal = .ABRT } });
-    kernel_safety.step.dependOn(&run_kernel_safety_probe.step);
+    kernel_safety_step.dependOn(&run_kernel_safety_probe.step);
 
     const run_kernel_safety_index_probe = b.addRunArtifact(kernel_safety_probe);
     run_kernel_safety_index_probe.addArg("index");
     run_kernel_safety_index_probe.expectStdErrMatch("index out of bounds");
     run_kernel_safety_index_probe.addCheck(.{ .expect_term = .{ .signal = .ABRT } });
-    kernel_safety.step.dependOn(&run_kernel_safety_index_probe.step);
+    kernel_safety_step.dependOn(&run_kernel_safety_index_probe.step);
 
     // The native graph gate reads the allowlist, `root.zig`, and the tracked files at run time, so the
     // run is never cached.
@@ -122,7 +125,7 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     const doc_links = ctx.addGate(&.{ "/bin/bash", "scripts/audit-docs.sh" }, "test-doc-links", "Check docs for broken relative links");
 
     return .{
-        .kernel_safety_step = kernel_safety.step,
+        .kernel_safety_step = kernel_safety_step,
         .kernel_safety_gate = kernel_safety_gate,
         .module_boundary = module_boundary,
         .canonical_owners = canonical_owners,
