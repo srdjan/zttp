@@ -806,31 +806,60 @@ test "requiredPropertyProblem enforces empty, unknown, missing, and discharged p
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 
-/// Sets HOME for the length of one test and restores the value it had before.
-/// The old value is copied first: `setenv` can reuse the storage that an earlier
-/// `setenv` made, so a pointer from `getenv` can read the new value later.
-pub const HomeGuard = struct {
-    allocator: std.mem.Allocator,
-    previous: ?[:0]u8,
+/// Sets or unsets one environment variable for the length of one test, then
+/// restores the value it had before. The old value is copied first: `setenv`
+/// can reuse the storage that an earlier `setenv` made, so a pointer from
+/// `getenv` can read the new value later.
+pub const EnvOverride = struct {
+    name_z: [:0]const u8,
+    previous: ?[]u8,
 
-    pub fn set(allocator: std.mem.Allocator, value: [:0]const u8) !HomeGuard {
-        const previous: ?[:0]u8 = if (std.c.getenv("HOME")) |home|
-            try allocator.dupeSentinel(u8, std.mem.sliceTo(home, 0), 0)
-        else
-            null;
-        _ = setenv("HOME", value.ptr, 1);
-        return .{ .allocator = allocator, .previous = previous };
+    pub fn set(
+        allocator: std.mem.Allocator,
+        name_z: [:0]const u8,
+        value: []const u8,
+    ) !EnvOverride {
+        const previous = try capturePrevious(allocator, name_z);
+        errdefer if (previous) |p| allocator.free(p);
+
+        const value_z = try allocator.dupeSentinel(u8, value, 0);
+        defer allocator.free(value_z);
+        _ = setenv(name_z.ptr, value_z.ptr, 1);
+
+        return .{ .name_z = name_z, .previous = previous };
     }
 
-    pub fn restore(self: *HomeGuard) void {
-        if (self.previous) |previous| {
-            _ = setenv("HOME", previous.ptr, 1);
-            self.allocator.free(previous);
+    pub fn unset(
+        allocator: std.mem.Allocator,
+        name_z: [:0]const u8,
+    ) !EnvOverride {
+        const previous = try capturePrevious(allocator, name_z);
+        _ = unsetenv(name_z.ptr);
+        return .{ .name_z = name_z, .previous = previous };
+    }
+
+    pub fn restore(self: *EnvOverride, allocator: std.mem.Allocator) void {
+        if (self.previous) |prev| {
+            const prev_z = allocator.dupeSentinel(u8, prev, 0) catch {
+                allocator.free(prev);
+                self.previous = null;
+                return;
+            };
+            defer allocator.free(prev_z);
+            _ = setenv(self.name_z.ptr, prev_z.ptr, 1);
+            allocator.free(prev);
+            self.previous = null;
         } else {
-            _ = unsetenv("HOME");
+            _ = unsetenv(self.name_z.ptr);
         }
     }
 };
+
+fn capturePrevious(allocator: std.mem.Allocator, name_z: [:0]const u8) !?[]u8 {
+    const prev_opt = std.c.getenv(name_z.ptr) orelse return null;
+    const slice = std.mem.sliceTo(prev_opt, 0);
+    return try allocator.dupe(u8, slice);
+}
 
 test "envNonBlank trims a value and treats a blank value as unset" {
     _ = setenv("ZTTP_TEST_ENV_NON_BLANK", " \t sk-padded \r\n", 1);
@@ -849,8 +878,8 @@ test "envNonBlank trims a value and treats a blank value as unset" {
 
 test "zttpHomePath joins HOME and refuses an unset, blank, or relative HOME" {
     const allocator = std.testing.allocator;
-    var home = try HomeGuard.set(allocator, "/home/someone");
-    defer home.restore();
+    var home = try EnvOverride.set(allocator, "HOME", "/home/someone");
+    defer home.restore(allocator);
 
     const path = try zttpHomePath(allocator, "attest/keypair.bin");
     defer allocator.free(path);

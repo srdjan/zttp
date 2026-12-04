@@ -26,6 +26,7 @@ const std = @import("std");
 const zts = @import("zts");
 const zts_cli = @import("zts_cli");
 const shared = @import("../cli_shared.zig");
+const project_config = @import("project_config");
 
 const contract_diff = zts.contract_diff;
 const file_io = zts.file_io;
@@ -1961,33 +1962,6 @@ const clock_handler_head =
     \\
 ;
 
-extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-
-/// Points HOME at the temporary repository so a signing key, if the gate
-/// wrongly creates one, lands there and not in the developer's home.
-const HomeOverride = struct {
-    previous: ?[:0]u8,
-
-    fn set(path: []const u8) !HomeOverride {
-        const previous: ?[:0]u8 = if (std.c.getenv("HOME")) |h|
-            try testing.allocator.dupeSentinel(u8, std.mem.sliceTo(h, 0), 0)
-        else
-            null;
-        errdefer if (previous) |p| testing.allocator.free(p);
-        const path_z = try testing.allocator.dupeSentinel(u8, path, 0);
-        defer testing.allocator.free(path_z);
-        if (setenv("HOME", path_z.ptr, 1) != 0) return error.TestUnexpectedResult;
-        return .{ .previous = previous };
-    }
-
-    fn restore(self: *HomeOverride) void {
-        if (self.previous) |p| {
-            _ = setenv("HOME", p.ptr, 1);
-            testing.allocator.free(p);
-        }
-    }
-};
-
 test "run: a critical lost proof fails the gate, lists the loss, and writes no ledger row" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -2009,8 +1983,10 @@ test "run: a critical lost proof fails the gate, lists the loss, and writes no l
     const old_cwd = try @import("../proof_ledger.zig").chdirTmpForTest(&tmp);
     defer testing.allocator.free(old_cwd);
     defer std.Io.Threaded.chdir(old_cwd) catch {};
-    var home = try HomeOverride.set(repo_path);
-    defer home.restore();
+    // HOME points at the temporary repository so a signing key, if the gate
+    // wrongly creates one, lands there and not in the developer's home.
+    var home = try project_config.EnvOverride.set(testing.allocator, "HOME", repo_path);
+    defer home.restore(testing.allocator);
 
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();

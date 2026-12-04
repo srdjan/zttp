@@ -321,8 +321,8 @@ test "an empty HOME refuses to mint a key pair in the current directory" {
     try testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
     defer _ = std.c.chdir(@ptrCast(&original_cwd));
 
-    var home = try project_config.HomeGuard.set(allocator, "");
-    defer home.restore();
+    var home = try project_config.EnvOverride.set(allocator, "HOME", "");
+    defer home.restore(allocator);
 
     try testing.expectError(error.HomeNotSet, loadOrCreate(allocator));
     try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, ".zttp", .{}));

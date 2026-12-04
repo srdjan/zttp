@@ -14,7 +14,6 @@ const builtin = @import("builtin");
 const project_config = @import("project_config");
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 
 const providers_file_name = "providers.json";
 const missing_home_message = "zttp auth cannot find ~/.zttp because HOME is unset, empty, or not an absolute path. Set HOME to your home directory and retry.\n";
@@ -611,8 +610,8 @@ test "Store: save then load roundtrip via tmp HOME" {
     const home_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(home_z);
 
-    var home = try project_config.HomeGuard.set(allocator, home_z);
-    defer home.restore();
+    var home = try project_config.EnvOverride.set(allocator, "HOME", home_z);
+    defer home.restore(allocator);
 
     {
         var store = try Store.load(allocator);
@@ -637,8 +636,8 @@ test "writeProvidersFile re-tightens a pre-existing loose 0644 file to 0600" {
     const home_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(home_z);
 
-    var home = try project_config.HomeGuard.set(allocator, home_z);
-    defer home.restore();
+    var home = try project_config.EnvOverride.set(allocator, "HOME", home_z);
+    defer home.restore(allocator);
 
     // First write creates the file at 0600.
     try writeProvidersFile(allocator, "{}");
@@ -674,8 +673,8 @@ test "readProvidersFile rejects files larger than 64 KiB" {
     const home_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(home_z);
 
-    var home = try project_config.HomeGuard.set(allocator, home_z);
-    defer home.restore();
+    var home = try project_config.EnvOverride.set(allocator, "HOME", home_z);
+    defer home.restore(allocator);
 
     const oversized = try allocator.alloc(u8, max_providers_bytes + 1);
     defer allocator.free(oversized);
@@ -707,8 +706,8 @@ test "an empty HOME leaves a providers file in the current directory untouched" 
     try std.testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
     defer _ = std.c.chdir(@ptrCast(&original_cwd));
 
-    var home = try project_config.HomeGuard.set(allocator, "");
-    defer home.restore();
+    var home = try project_config.EnvOverride.set(allocator, "HOME", "");
+    defer home.restore(allocator);
 
     try authCommand(allocator, &.{ "revoke", "deepseek" });
 
@@ -732,8 +731,8 @@ test "an empty HOME refuses to save the provider file in the current directory" 
     try std.testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
     defer _ = std.c.chdir(@ptrCast(&original_cwd));
 
-    var home = try project_config.HomeGuard.set(allocator, "");
-    defer home.restore();
+    var home = try project_config.EnvOverride.set(allocator, "HOME", "");
+    defer home.restore(allocator);
 
     var store: Store = .{ .allocator = allocator, .entries = .empty };
     defer store.deinit();
