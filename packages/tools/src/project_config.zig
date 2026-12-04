@@ -812,7 +812,7 @@ extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 /// `getenv` can read the new value later.
 pub const EnvOverride = struct {
     name_z: [:0]const u8,
-    previous: ?[]u8,
+    previous: ?[:0]u8,
 
     pub fn set(
         allocator: std.mem.Allocator,
@@ -824,7 +824,7 @@ pub const EnvOverride = struct {
 
         const value_z = try allocator.dupeSentinel(u8, value, 0);
         defer allocator.free(value_z);
-        _ = setenv(name_z.ptr, value_z.ptr, 1);
+        if (setenv(name_z.ptr, value_z.ptr, 1) != 0) return error.SetenvFailed;
 
         return .{ .name_z = name_z, .previous = previous };
     }
@@ -840,13 +840,7 @@ pub const EnvOverride = struct {
 
     pub fn restore(self: *EnvOverride, allocator: std.mem.Allocator) void {
         if (self.previous) |prev| {
-            const prev_z = allocator.dupeSentinel(u8, prev, 0) catch {
-                allocator.free(prev);
-                self.previous = null;
-                return;
-            };
-            defer allocator.free(prev_z);
-            _ = setenv(self.name_z.ptr, prev_z.ptr, 1);
+            _ = setenv(self.name_z.ptr, prev.ptr, 1);
             allocator.free(prev);
             self.previous = null;
         } else {
@@ -855,10 +849,26 @@ pub const EnvOverride = struct {
     }
 };
 
-fn capturePrevious(allocator: std.mem.Allocator, name_z: [:0]const u8) !?[]u8 {
+fn capturePrevious(allocator: std.mem.Allocator, name_z: [:0]const u8) !?[:0]u8 {
     const prev_opt = std.c.getenv(name_z.ptr) orelse return null;
-    const slice = std.mem.sliceTo(prev_opt, 0);
-    return try allocator.dupe(u8, slice);
+    return try allocator.dupeSentinel(u8, std.mem.sliceTo(prev_opt, 0), 0);
+}
+
+test "EnvOverride.set reports a name that setenv refuses" {
+    try std.testing.expectError(error.SetenvFailed, EnvOverride.set(std.testing.allocator, "ZTTP_BAD=NAME", "x"));
+}
+
+test "EnvOverride.restore restores HOME when an allocation fails" {
+    const before = std.mem.sliceTo(std.c.getenv("HOME") orelse return error.SkipZigTest, 0);
+    const expected = try std.testing.allocator.dupe(u8, before);
+    defer std.testing.allocator.free(expected);
+
+    // The first two allocations are the copy of HOME and the new value; the third fails.
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 2 });
+    var home = try EnvOverride.set(failing.allocator(), "HOME", "/tmp/zttp-env-override-test");
+    home.restore(failing.allocator());
+
+    try std.testing.expectEqualStrings(expected, std.mem.sliceTo(std.c.getenv("HOME").?, 0));
 }
 
 test "envNonBlank trims a value and treats a blank value as unset" {

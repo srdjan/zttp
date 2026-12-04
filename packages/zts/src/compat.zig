@@ -22,7 +22,7 @@ pub fn realtimeNowNs() ClockError!u64 {
 
 pub fn realtimeNowMs() ClockError!i64 {
     const ts = try clockGetTime(.REALTIME);
-    return ts.sec * 1000 + @divTrunc(ts.nsec, 1_000_000);
+    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
 pub fn monotonicNowNs() ClockError!u64 {
