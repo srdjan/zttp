@@ -507,28 +507,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // `zts`, so it is deliberately excluded from the shared registry.
     if (zts_cli.isAnalyzerCommand(command)) {
         zts_cli.run(allocator, user_args) catch |err| {
-            if (err == error.NoProjectConfig) {
-                printNoProjectConfigDiagnostic(command);
-                std.process.exit(1);
-            }
-            // Usage errors (bad/unknown/missing flags or args) must not escape
-            // as a raw Zig stack trace: IDE/CI cannot read those. Map them to a
-            // clean one-line message and exit 1. Generic across every analyzer
-            // command routed through this dispatch.
-            if (err == error.InvalidArgument or
-                err == error.InvalidArguments or
-                err == error.MissingArgument or
-                err == error.UnknownArgument or
-                err == error.UnknownOption or
-                err == error.UnknownFlag or
-                err == error.TooManyArguments)
-            {
-                std.debug.print(
-                    "zttp {s}: invalid arguments ({s}). Run `zttp {s} --help` for usage.\n",
-                    .{ command, @errorName(err), command },
-                );
-                std.process.exit(1);
-            }
+            // Usage errors and a missing project must not escape as a raw Zig
+            // stack trace: IDE/CI cannot read those. `zts` calls the same
+            // function, so the two binaries print the same text.
+            zts_cli.exitOnUsageError("zttp", command, err);
             return err;
         };
         return;

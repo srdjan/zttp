@@ -28,33 +28,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
 
     // Map usage errors (bad/unknown/missing flags or args) to a clean one-line
-    // message + exit 1 instead of a raw Zig stack trace, mirroring the `zttp`
-    // developer binary's analyzer dispatch so the two surfaces stay identical
-    // for IDE/CI integrations that call `zts` directly.
-    zts_cli.run(allocator, user_args) catch |err| switch (err) {
-        error.InvalidArgument,
-        error.InvalidArguments,
-        error.MissingArgument,
-        error.UnknownArgument,
-        error.UnknownOption,
-        error.UnknownFlag,
-        error.TooManyArguments,
-        => {
-            const cmd = if (user_args.len > 0) user_args[0] else "";
-            std.debug.print(
-                "zts {s}: invalid arguments ({s}). Run `zts {s} --help` for usage.\n",
-                .{ cmd, @errorName(err), cmd },
-            );
-            std.process.exit(1);
-        },
-        error.NoProjectConfig => {
-            std.debug.print(
-                "No zttp.json found in the current directory or any parent.\n" ++
-                    "Pass a handler path, for example `zts {s} src/handler.ts`.\n",
-                .{if (user_args.len > 0) user_args[0] else ""},
-            );
-            std.process.exit(1);
-        },
-        else => return err,
+    // message + exit 1 instead of a raw Zig stack trace. `zttp` calls the same
+    // function, so the two surfaces stay identical for IDE/CI integrations.
+    zts_cli.run(allocator, user_args) catch |err| {
+        zts_cli.exitOnUsageError("zts", if (user_args.len > 0) user_args[0] else "", err);
+        return err;
     };
 }

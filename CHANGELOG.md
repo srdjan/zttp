@@ -172,6 +172,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- **The `zttp` analyzer commands print the same errors as `zts`.** A usage error
+  and a missing `zttp.json` now give the same text in both binaries, apart from
+  the binary name. Before, `zttp check` outside a project printed the
+  `zttp init` advice, and `zts check` printed a handler-path hint.
 - **`zttp verify` no longer waits forever on a server that does not answer.**
   Each of its two requests now has a deadline of 10 seconds for the connect,
   the TLS handshake, and the exchange, through the same `FetchDeadline` and

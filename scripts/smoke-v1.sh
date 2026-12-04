@@ -115,6 +115,23 @@ dev_flag_out=$(cd "$TMP_DIR/no-project" && "$ZTTP" dev -p abc missing-handler.ts
 dev_flag_want='zttp dev: the port must be a whole number from 0 to 65535 (-p, --port). Run `zttp dev --help` for usage.'
 [ "$dev_flag_out" = "$dev_flag_want" ] || fail "dev -p abc printed unexpected text: $dev_flag_out"
 
+step "negative: zts and zttp print the same analyzer usage errors, apart from the binary name"
+# Arguments: label, binary path, expected exit status, expected output, then the command arguments.
+analyzer_error_case() {
+    local label="$1" bin="$2" want_status="$3" want_out="$4"
+    shift 4
+    local got_status=0 got_out
+    got_out=$(cd "$TMP_DIR/no-project" && "$bin" "$@" 2>&1 </dev/null) || got_status=$?
+    [ "$got_status" -eq "$want_status" ] || fail "$label $* exited $got_status, expected $want_status: $got_out"
+    [ "$got_out" = "$want_out" ] || fail "$label $* printed unexpected text: $got_out"
+}
+analyzer_error_case zts "$ZTS" 1 "No zttp.json found in the current directory or any parent.
+Pass a handler path, for example \`zts check src/handler.ts\`." check
+analyzer_error_case zttp "$ZTTP" 1 "No zttp.json found in the current directory or any parent.
+Pass a handler path, for example \`zttp check src/handler.ts\`." check
+analyzer_error_case zts "$ZTS" 1 "zts check: invalid arguments (InvalidArgument). Run \`zts check --help\` for usage." check --no-such-flag
+analyzer_error_case zttp "$ZTTP" 1 "zttp check: invalid arguments (InvalidArgument). Run \`zttp check --help\` for usage." check --no-such-flag
+
 step "negative: help for an unknown command is an error"
 help_status=0
 help_out=$("$ZTTP" help bogus 2>&1 </dev/null) || help_status=$?

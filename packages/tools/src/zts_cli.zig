@@ -80,6 +80,46 @@ pub fn isAnalyzerCommand(name: []const u8) bool {
     return false;
 }
 
+/// The errors that an analyzer command returns for a wrong command line.
+/// `run` passes them to the caller. `exitOnUsageError` prints them.
+pub const UsageError = error{
+    InvalidArgument,
+    InvalidArguments,
+    MissingArgument,
+    UnknownArgument,
+    UnknownOption,
+    UnknownFlag,
+    TooManyArguments,
+};
+
+fn isUsageError(err: anyerror) bool {
+    inline for (@typeInfo(UsageError).error_set.error_names.?) |name| {
+        if (std.mem.eql(u8, @errorName(err), name)) return true;
+    }
+    return false;
+}
+
+/// Print the one message for a usage error or a missing project, then exit 1.
+/// Return for any other error, so the caller can return it. `zts` and `zttp`
+/// both call this with their own binary name, so the output differs only there.
+pub fn exitOnUsageError(binary: []const u8, command: []const u8, err: anyerror) void {
+    if (isUsageError(err)) {
+        std.debug.print(
+            "{s} {s}: invalid arguments ({s}). Run `{s} {s} --help` for usage.\n",
+            .{ binary, command, @errorName(err), binary, command },
+        );
+        std.process.exit(1);
+    }
+    if (err == error.NoProjectConfig) {
+        std.debug.print(
+            "No zttp.json found in the current directory or any parent.\n" ++
+                "Pass a handler path, for example `{s} {s} src/handler.ts`.\n",
+            .{ binary, command },
+        );
+        std.process.exit(1);
+    }
+}
+
 /// Render the `zttp help --all` lines for one category from the registry, so
 /// the developer CLI's analyzer/machine sections cannot drift from the surface
 /// `zts` actually dispatches. Aligns the description column at byte 41.
@@ -144,13 +184,6 @@ pub fn run(allocator: std.mem.Allocator, argv: []const []const u8) !void {
             error.OutOfMemory,
             error.WriteFailed,
             error.NoProjectConfig,
-            error.InvalidArgument,
-            error.InvalidArguments,
-            error.MissingArgument,
-            error.UnknownArgument,
-            error.UnknownOption,
-            error.UnknownFlag,
-            error.TooManyArguments,
             => return err,
             error.SoundModeViolation,
             error.VerificationFailed,
@@ -163,6 +196,7 @@ pub fn run(allocator: std.mem.Allocator, argv: []const []const u8) !void {
             error.UnsupportedRuntimeAuthority,
             => std.process.exit(1),
             else => {
+                if (isUsageError(err)) return err;
                 inline for (@typeInfo(zts.PrepareSourceError).error_set.error_names.?) |source_error| {
                     if (std.mem.eql(u8, @errorName(err), source_error)) std.process.exit(1);
                 }
@@ -178,15 +212,9 @@ pub fn run(allocator: std.mem.Allocator, argv: []const []const u8) !void {
                 error.OutOfMemory,
                 error.WriteFailed,
                 error.NoProjectConfig,
-                error.InvalidArgument,
-                error.InvalidArguments,
-                error.MissingArgument,
-                error.UnknownArgument,
-                error.UnknownOption,
-                error.UnknownFlag,
-                error.TooManyArguments,
                 => return err,
                 else => {
+                    if (isUsageError(err)) return err;
                     if (c.category != .analyze) return err;
                     try writeCommandAnalyzerError(allocator, c.name, argv[1..], err);
                     std.process.exit(1);
