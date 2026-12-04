@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const zts = @import("zts");
+const project_config = @import("project_config");
 const compaction = @import("compaction.zig");
 const models = @import("providers/models.zig");
 
@@ -76,11 +77,12 @@ pub fn load(
     return .{ .loaded = value };
 }
 
+/// No settings file when HOME is unset, blank, or relative.
 fn homeSettingsPath(allocator: std.mem.Allocator) !?[]u8 {
-    const raw = std.c.getenv("HOME") orelse return null;
-    const home = std.mem.sliceTo(raw, 0);
-    if (home.len == 0) return null;
-    return try std.fs.path.join(allocator, &.{ home, ".zttp", "settings.json" });
+    return project_config.zttpHomePath(allocator, "settings.json") catch |err| switch (err) {
+        error.HomeNotSet => null,
+        error.OutOfMemory => error.OutOfMemory,
+    };
 }
 
 fn projectSettingsPath(allocator: std.mem.Allocator) ![]u8 {

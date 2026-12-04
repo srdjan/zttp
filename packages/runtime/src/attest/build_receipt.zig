@@ -46,6 +46,13 @@ pub fn buildJws(
     executable_root_sha256: []const u8,
 ) ![]u8 {
     const loaded = identity.loadOrCreate(allocator) catch |err| {
+        if (err == error.HomeNotSet) {
+            std.log.err(
+                "attest: cannot locate ~/.zttp/attest/keypair.bin because HOME is unset, empty, or not an absolute path. Set HOME to your home directory and retry.",
+                .{},
+            );
+            return err;
+        }
         std.log.err(
             "attest: failed to load identity from ~/.zttp/attest/keypair.bin: {s}. Inspect the file, fix the permissions (chmod 600), or delete it to mint a fresh key.",
             .{@errorName(err)},

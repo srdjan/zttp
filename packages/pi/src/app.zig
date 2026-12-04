@@ -1,6 +1,7 @@
 //! Top-level entrypoint for `zttp expert` (developer CLI).
 
 const std = @import("std");
+const project_config = @import("project_config");
 const registry_mod = @import("registry/registry.zig");
 const repl = @import("repl.zig");
 const loop = @import("loop.zig");
@@ -14,8 +15,7 @@ const gate_record = @import("gate_record.zig");
 const fd_io = @import("fd_io.zig");
 
 pub fn checkLocalReadiness(allocator: std.mem.Allocator) !void {
-    const raw = if (std.c.getenv("ZTTP_MLX_BASE_URL")) |value| std.mem.sliceTo(value, 0) else null;
-    const base_url = local_client.effectiveBaseUrl(raw);
+    const base_url = local_client.effectiveBaseUrl(project_config.envNonBlank("ZTTP_MLX_BASE_URL"));
     return local_client.checkReadiness(allocator, base_url, local_client.default_model);
 }
 
@@ -24,13 +24,8 @@ pub fn checkLocalReadiness(allocator: std.mem.Allocator) !void {
 pub fn checkDefaultProviderReadiness(allocator: std.mem.Allocator) !void {
     switch (models_registry.default_provider) {
         .local => return checkLocalReadiness(allocator),
-        .deepseek => if (!envHasNonBlank("DEEPSEEK_API_KEY")) return error.MissingDeepSeekCredential,
+        .deepseek => if (project_config.envNonBlank("DEEPSEEK_API_KEY") == null) return error.MissingDeepSeekCredential,
     }
-}
-
-fn envHasNonBlank(name: [:0]const u8) bool {
-    const raw = std.c.getenv(name) orelse return false;
-    return std.mem.trim(u8, std.mem.sliceTo(raw, 0), " \t\r\n").len > 0;
 }
 
 const Registry = registry_mod.Registry;

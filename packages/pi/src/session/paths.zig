@@ -12,6 +12,7 @@
 const std = @import("std");
 
 const zts = @import("zts");
+const project_config = @import("project_config");
 const file_io = zts.file_io;
 
 const events_mod = @import("events.zig");
@@ -43,17 +44,10 @@ pub fn validateSessionId(session_id: []const u8) SessionPathError!void {
 /// when set (used by tests to redirect under /tmp). Caller owns the slice.
 /// Does not create the directory.
 pub fn sessionRoot(allocator: std.mem.Allocator) ![]u8 {
-    if (envVar("ZTTP_SESSIONS_DIR")) |override| {
-        if (override.len > 0) return try allocator.dupe(u8, override);
+    if (project_config.envNonBlank("ZTTP_SESSIONS_DIR")) |override| {
+        return try allocator.dupe(u8, override);
     }
-    const home = envVar("HOME") orelse return error.HomeNotSet;
-    if (home.len == 0) return error.HomeNotSet;
-    return try std.fs.path.join(allocator, &.{ home, ".zttp", "sessions" });
-}
-
-fn envVar(name_z: [:0]const u8) ?[]const u8 {
-    const raw = std.c.getenv(name_z.ptr) orelse return null;
-    return std.mem.sliceTo(raw, 0);
+    return project_config.zttpHomePath(allocator, "sessions");
 }
 
 /// Resolves cwd to its realpath, then returns SHA-256 of those bytes as

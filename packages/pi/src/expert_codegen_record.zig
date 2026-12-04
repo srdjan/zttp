@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const zts = @import("zts");
+const project_config = @import("project_config");
 const local = @import("providers/local/client.zig");
 const deepseek = @import("providers/deepseek/client.zig");
 const model_request = @import("providers/model_request.zig");
@@ -33,6 +34,7 @@ const models = @import("providers/models.zig");
 const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const IsolatedTmp = @import("test_support/tmp.zig").IsolatedTmp;
 const cwdPathAlloc = @import("test_support/cwd.zig").cwdPathAlloc;
+const EnvOverride = @import("test_support/env.zig").EnvOverride;
 
 const testing = std.testing;
 
@@ -160,14 +162,14 @@ fn flowRoot(provider: agent.Provider) []const u8 {
 }
 
 fn recordingProvider() !agent.Provider {
-    const value = envValue("ZTTP_CODEGEN_PROVIDER") orelse return models.default_provider;
+    const value = project_config.envNonBlank("ZTTP_CODEGEN_PROVIDER") orelse return models.default_provider;
     return agent.Provider.parsePublic(value) orelse error.UnsupportedRecordingProvider;
 }
 
 fn recordingAuthAvailable(provider: agent.Provider) bool {
     return switch (provider) {
         .local => true,
-        .deepseek => envValue("DEEPSEEK_API_KEY") != null,
+        .deepseek => project_config.envNonBlank("DEEPSEEK_API_KEY") != null,
     };
 }
 
@@ -221,7 +223,7 @@ test "recording remediation preserves the replay provider and requires the full 
 const RuntimeIdentity = struct { name: []const u8, version: []const u8 };
 
 fn declaredRuntime(provider: agent.Provider) !?RuntimeIdentity {
-    return declaredRuntimeFrom(provider, envValue("ZTTP_CODEGEN_LOCAL_RUNTIME"));
+    return declaredRuntimeFrom(provider, project_config.envNonBlank("ZTTP_CODEGEN_LOCAL_RUNTIME"));
 }
 
 test "a declared runtime identity splits on the first at-sign" {
@@ -252,11 +254,11 @@ fn declaredRuntimeFrom(provider: agent.Provider, raw_opt: ?[]const u8) !?Runtime
 }
 
 fn cachedModelRevision(allocator: std.mem.Allocator, provider: agent.Provider, model: []const u8) !?[]u8 {
-    if (envValue("ZTTP_CODEGEN_MODEL_REVISION")) |revision| return try allocator.dupe(u8, revision);
+    if (project_config.envNonBlank("ZTTP_CODEGEN_MODEL_REVISION")) |revision| return try allocator.dupe(u8, revision);
     if (provider != .local or !std.mem.eql(u8, model, local.default_model)) return null;
-    const cache_root = if (envValue("HF_HOME")) |root|
+    const cache_root = if (project_config.envNonBlank("HF_HOME")) |root|
         try allocator.dupe(u8, root)
-    else if (envValue("HOME")) |home|
+    else if (project_config.envNonBlank("HOME")) |home|
         try std.fs.path.join(allocator, &.{ home, ".cache", "huggingface" })
     else
         return null;
@@ -426,21 +428,13 @@ fn replayCorpusTurn(
     return .{ .result = result, .transcript = transcript };
 }
 
-/// Borrowed env-var read (no allocation), mirroring agent_bootstrap.zig's `envVar`:
-/// std.process env helpers are not the 0.16 path; std.c.getenv is.
-fn envValue(name_z: [:0]const u8) ?[]const u8 {
-    const raw = std.c.getenv(name_z) orelse return null;
-    const v = std.mem.sliceTo(raw, 0);
-    return if (v.len == 0) null else v;
-}
-
 fn recordingRequested() bool {
-    const flag = envValue("ZTTP_CODEGEN_RECORD") orelse return false;
+    const flag = project_config.envNonBlank("ZTTP_CODEGEN_RECORD") orelse return false;
     return std.mem.eql(u8, flag, "1");
 }
 
 fn greenRecordingRequired() bool {
-    const flag = envValue("ZTTP_CODEGEN_REQUIRE_GREEN") orelse return false;
+    const flag = project_config.envNonBlank("ZTTP_CODEGEN_REQUIRE_GREEN") orelse return false;
     return std.mem.eql(u8, flag, "1");
 }
 
@@ -662,7 +656,7 @@ test "intent cohort is explicit and non-vacuous" {
 /// quietly shrank the catalog further would read as a stronger result than it
 /// is.
 fn applyToolAllowlist(registry: *registry_mod.Registry) !void {
-    const raw = envValue("ZTTP_CODEGEN_TOOLS") orelse return;
+    const raw = project_config.envNonBlank("ZTTP_CODEGEN_TOOLS") orelse return;
     var kept: usize = 0;
     const before = registry.entries.items.len;
 
@@ -2183,19 +2177,19 @@ test "record codegen baseline corpus (live, gated)" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    const corpus_model = envValue("ZTTP_CODEGEN_MODEL") orelse
+    const corpus_model = project_config.envNonBlank("ZTTP_CODEGEN_MODEL") orelse
         models.defaultForProvider(corpus_provider).id;
-    const only_case: ?[]const u8 = if (envValue("ZTTP_CODEGEN_ONLY")) |value|
+    const only_case: ?[]const u8 = if (project_config.envNonBlank("ZTTP_CODEGEN_ONLY")) |value|
         if (value.len == 0) null else value
     else
         null;
     const require_green = greenRecordingRequired();
-    const record_turn_timeout_ms: u64 = if (envValue("ZTTP_CODEGEN_TURN_TIMEOUT_MS")) |raw|
+    const record_turn_timeout_ms: u64 = if (project_config.envNonBlank("ZTTP_CODEGEN_TURN_TIMEOUT_MS")) |raw|
         std.fmt.parseInt(u64, raw, 10) catch default_record_turn_timeout_ms
     else
         default_record_turn_timeout_ms;
     var limit: usize = record_corpus.len;
-    if (envValue("ZTTP_CODEGEN_LIMIT")) |raw| {
+    if (project_config.envNonBlank("ZTTP_CODEGEN_LIMIT")) |raw| {
         limit = std.fmt.parseInt(usize, raw, 10) catch limit;
     }
     const selected_case_count = selectedRecordCaseCount(limit, only_case);
@@ -2204,8 +2198,8 @@ test "record codegen baseline corpus (live, gated)" {
         return error.CodegenCorpusCountMismatch;
     }
 
-    const has_limit = if (envValue("ZTTP_CODEGEN_LIMIT")) |value| value.len != 0 else false;
-    const has_tool_filter = if (envValue("ZTTP_CODEGEN_TOOLS")) |value| value.len != 0 else false;
+    const has_limit = if (project_config.envNonBlank("ZTTP_CODEGEN_LIMIT")) |value| value.len != 0 else false;
+    const has_tool_filter = if (project_config.envNonBlank("ZTTP_CODEGEN_TOOLS")) |value| value.len != 0 else false;
     const repo_root = try cwdPathAlloc(allocator);
     const out_dir = try allocator.print("{s}/{s}", .{ repo_root, flowRoot(corpus_provider) });
     var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
@@ -2491,7 +2485,7 @@ fn sortedCodes(a: std.mem.Allocator, set: *const codegen.CodeSet) ![][]const u8 
 
 fn replayIsFiltered() bool {
     inline for (&.{ "ZTTP_CODEGEN_ONLY", "ZTTP_CODEGEN_LIMIT", "ZTTP_CODEGEN_TOOLS" }) |name| {
-        if (envValue(name)) |value| if (value.len != 0) return true;
+        if (project_config.envNonBlank(name)) |value| if (value.len != 0) return true;
     }
     return false;
 }
@@ -2663,7 +2657,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
     const a = arena.allocator();
 
     const repo_root = try cwdPathAlloc(a);
-    const replay_provider = if (envValue("ZTTP_CODEGEN_REPLAY_PROVIDER")) |name|
+    const replay_provider = if (project_config.envNonBlank("ZTTP_CODEGEN_REPLAY_PROVIDER")) |name|
         agent.Provider.parsePublic(name) orelse return error.UnsupportedRecordingProvider
     else
         headline_provider;
@@ -2916,7 +2910,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
     // A replay that names no provider is the headline run. A corpus recorded
     // against another model is not the headline corpus, and it must not pass
     // the headline checks under that name.
-    if (envValue("ZTTP_CODEGEN_REPLAY_PROVIDER") == null and
+    if (project_config.envNonBlank("ZTTP_CODEGEN_REPLAY_PROVIDER") == null and
         !std.mem.eql(u8, published_model, headline_model))
     {
         std.debug.print(
@@ -3273,4 +3267,11 @@ test "a case with neither recording resolves to no steps" {
     try std.testing.expectEqual(@as(usize, 0), resolved.responseCount());
     // The absence is named `.missing`.
     try std.testing.expectEqual(StepSource.missing, resolved.source);
+}
+
+test "recording auth refuses a whitespace-only DeepSeek key" {
+    const allocator = std.testing.allocator;
+    var key = try EnvOverride.set(allocator, "DEEPSEEK_API_KEY", " \t\r\n");
+    defer key.restore(allocator);
+    try std.testing.expect(!recordingAuthAvailable(.deepseek));
 }

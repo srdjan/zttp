@@ -48,6 +48,9 @@ test {
     // Ed25519 verifier arg parsing incl. trust-key validation) actually run.
     _ = @import("cli_auth.zig");
     _ = @import("verify_cli.zig");
+    // The attestation identity is reached only through build_command, which
+    // does not collect its tests. Reference it so they run in this root.
+    _ = @import("attest/identity.zig");
 }
 
 /// `init --expert` must verify the product-default provider before scaffolding.
@@ -117,7 +120,7 @@ fn dispatchExpert(allocator: std.mem.Allocator, expert_args: []const []const u8)
 
 fn cmdAuth(ctx: cli_help.Ctx) anyerror!void {
     cli_auth.authCommand(ctx.allocator, ctx.args) catch |err| switch (err) {
-        error.InvalidArgument, error.NotATty, error.EmptyKey, error.InvalidKey => std.process.exit(1),
+        error.InvalidArgument, error.NotATty, error.EmptyKey, error.InvalidKey, error.HomeNotSet => std.process.exit(1),
         else => return err,
     };
     return;

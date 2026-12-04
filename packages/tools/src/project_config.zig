@@ -7,6 +7,35 @@ pub const retired_authority = @import("retired_authority.zig");
 /// project root.
 pub const default_test_suite = "tests/handler.test.jsonl";
 
+/// Borrowed read of an environment variable, trimmed of spaces, tabs, CR, and
+/// LF. A set-but-blank variable counts as unset. An empty or whitespace-only
+/// API key is never a legitimate credential, so callers fall through to their
+/// missing-value path rather than build a client that fails with a 401 on the
+/// first request. Trimming also removes the padding that a .env loader can add
+/// (for example `KEY = "..."`). The slice points into the process environment.
+pub fn envNonBlank(name: [:0]const u8) ?[]const u8 {
+    const raw = std.c.getenv(name) orelse return null;
+    const trimmed = std.mem.trim(u8, std.mem.sliceTo(raw, 0), " \t\r\n");
+    if (trimmed.len == 0) return null;
+    return trimmed;
+}
+
+/// The HOME directory, or null when HOME is unset, blank, or not an absolute
+/// path. A relative HOME would put credentials and signing keys under the
+/// current directory, and the absolute-path file calls assert on it.
+pub fn homeDir() ?[]const u8 {
+    const home = envNonBlank("HOME") orelse return null;
+    if (!std.fs.path.isAbsolute(home)) return null;
+    return home;
+}
+
+/// `$HOME/.zttp/<sub_path>`. `error.HomeNotSet` when `homeDir` is null. The
+/// caller frees the result.
+pub fn zttpHomePath(allocator: std.mem.Allocator, sub_path: []const u8) error{ HomeNotSet, OutOfMemory }![]u8 {
+    const home = homeDir() orelse return error.HomeNotSet;
+    return std.fs.path.join(allocator, &.{ home, ".zttp", sub_path });
+}
+
 pub const ProjectConfig = struct {
     root_dir: []const u8,
     manifest_path: []const u8,
@@ -772,4 +801,49 @@ test "requiredPropertyProblem enforces empty, unknown, missing, and discharged p
     );
 
     try std.testing.expectEqual(@as(?[]u8, null), try requiredPropertyProblem(zts.HandlerProperties, allocator, &.{ "deterministic", "state_isolated" }, with_deterministic, handler_subject));
+}
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+
+test "envNonBlank trims a value and treats a blank value as unset" {
+    _ = setenv("ZTTP_TEST_ENV_NON_BLANK", " \t sk-padded \r\n", 1);
+    defer _ = unsetenv("ZTTP_TEST_ENV_NON_BLANK");
+    try std.testing.expectEqualStrings("sk-padded", envNonBlank("ZTTP_TEST_ENV_NON_BLANK").?);
+
+    _ = setenv("ZTTP_TEST_ENV_NON_BLANK", " \t\r\n", 1);
+    try std.testing.expectEqual(@as(?[]const u8, null), envNonBlank("ZTTP_TEST_ENV_NON_BLANK"));
+
+    _ = setenv("ZTTP_TEST_ENV_NON_BLANK", "", 1);
+    try std.testing.expectEqual(@as(?[]const u8, null), envNonBlank("ZTTP_TEST_ENV_NON_BLANK"));
+
+    _ = unsetenv("ZTTP_TEST_ENV_NON_BLANK");
+    try std.testing.expectEqual(@as(?[]const u8, null), envNonBlank("ZTTP_TEST_ENV_NON_BLANK"));
+}
+
+test "zttpHomePath joins HOME and refuses an unset, blank, or relative HOME" {
+    const allocator = std.testing.allocator;
+    const previous_home = std.c.getenv("HOME");
+    defer if (previous_home) |p| {
+        _ = setenv("HOME", p, 1);
+    } else {
+        _ = unsetenv("HOME");
+    };
+
+    _ = setenv("HOME", "/home/someone", 1);
+    const path = try zttpHomePath(allocator, "attest/keypair.bin");
+    defer allocator.free(path);
+    try std.testing.expectEqualStrings("/home/someone/.zttp/attest/keypair.bin", path);
+
+    _ = setenv("HOME", "", 1);
+    try std.testing.expectError(error.HomeNotSet, zttpHomePath(allocator, "providers.json"));
+
+    _ = setenv("HOME", "  ", 1);
+    try std.testing.expectError(error.HomeNotSet, zttpHomePath(allocator, "providers.json"));
+
+    _ = setenv("HOME", "relative/home", 1);
+    try std.testing.expectError(error.HomeNotSet, zttpHomePath(allocator, "providers.json"));
+
+    _ = unsetenv("HOME");
+    try std.testing.expectError(error.HomeNotSet, zttpHomePath(allocator, "providers.json"));
 }

@@ -176,6 +176,16 @@ For releases prior to v0.16 see git tags and
   and a missing `zttp.json` now give the same text in both binaries, apart from
   the binary name. Before, `zttp check` outside a project printed the
   `zttp init` advice, and `zts check` printed a handler-path hint.
+- **An empty `HOME` no longer reaches the current directory.** Before this
+  change, `zttp auth` and the proof signer built the path `.zttp/...` from an
+  empty `HOME`. The signer wrote its key pair into the current directory.
+  `zttp auth` stopped with an assertion failure. One reader now builds every
+  `$HOME/.zttp` path, and an unset, empty, or relative `HOME` is refused.
+  `zttp auth deepseek` and a build that signs a receipt print a message that
+  names `HOME`. The session and settings paths treat a blank `HOME` as unset.
+- **A whitespace-only `DEEPSEEK_API_KEY` no longer passes the recorder check.**
+  The codegen recorder now treats a blank value as unset, the same as
+  `zttp expert`, so the check fails there and not later at start-up.
 - **`zttp verify` no longer waits forever on a server that does not answer.**
   Each of its two requests now has a deadline of 10 seconds for the connect,
   the TLS handshake, and the exchange, through the same `FetchDeadline` and

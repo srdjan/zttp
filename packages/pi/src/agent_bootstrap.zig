@@ -4,6 +4,7 @@
 const std = @import("std");
 const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const zts = @import("zts");
+const project_config = @import("project_config");
 const transcript_mod = @import("transcript.zig");
 const registry_mod = @import("registry/registry.zig");
 const local_client = @import("providers/local/client.zig");
@@ -286,7 +287,7 @@ pub fn initFromEnvWithPreparedResume(
         const resolved = resolution orelse return error.NoActiveProvider;
         switch (resolved.provider) {
             .local => {
-                const base_url = local_client.effectiveBaseUrl(envVar("ZTTP_MLX_BASE_URL"));
+                const base_url = local_client.effectiveBaseUrl(project_config.envNonBlank("ZTTP_MLX_BASE_URL"));
                 try local_client.checkReadiness(allocator, base_url, resolved.model.id);
                 const system_prompt = try expert_persona.buildSystemPromptWithContext(allocator, project_ctx);
                 defer allocator.free(system_prompt);
@@ -295,8 +296,8 @@ pub fn initFromEnvWithPreparedResume(
                 break :blk try AgentSession.initLocal(allocator, system_prompt, tools_json, base_url);
             },
             .deepseek => {
-                const api_key = envVar("DEEPSEEK_API_KEY") orelse return error.MissingDeepSeekCredential;
-                const base_url = deepseek_client.effectiveBaseUrl(envVar("DEEPSEEK_BASE_URL"));
+                const api_key = project_config.envNonBlank("DEEPSEEK_API_KEY") orelse return error.MissingDeepSeekCredential;
+                const base_url = deepseek_client.effectiveBaseUrl(project_config.envNonBlank("DEEPSEEK_BASE_URL"));
                 try deepseek_client.validateBaseUrl(base_url);
                 const system_prompt = try expert_persona.buildSystemPromptWithContext(allocator, project_ctx);
                 defer allocator.free(system_prompt);
@@ -550,20 +551,6 @@ pub fn restampSessionIdentity(
         .provider = provider.publicName(),
         .model = model,
     });
-}
-
-fn envVar(name_z: [:0]const u8) ?[]const u8 {
-    const raw = std.c.getenv(name_z) orelse return null;
-    const value = std.mem.sliceTo(raw, 0);
-    // Treat a set-but-blank variable as absent. An empty or whitespace-only
-    // API key is never a legitimate credential, so callers (the `expert`
-    // fail-fast and `initFromEnvWithSessionConfig`) should both fall through
-    // to the missing-backend path rather than build a client that 401s on
-    // first request. Trimming is also how a .env loader's accidental
-    // padding (e.g. `KEY = "..."`) would otherwise sneak through.
-    const trimmed = std.mem.trim(u8, value, " \t\n\r");
-    if (trimmed.len == 0) return null;
-    return trimmed;
 }
 
 pub fn nowUnixMs() i64 {

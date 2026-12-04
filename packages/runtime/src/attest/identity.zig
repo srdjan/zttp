@@ -11,6 +11,7 @@
 
 const std = @import("std");
 const zts = @import("zts");
+const project_config = @import("project_config");
 const Ed25519 = std.crypto.sign.Ed25519;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -31,13 +32,10 @@ const permission_group_bits: std.posix.mode_t = 0o077;
 /// Default user-scoped entry. Resolves `$HOME/.zttp/attest/keypair.bin`,
 /// loads on cache hit, generates and writes on cache miss.
 pub fn loadOrCreate(allocator: std.mem.Allocator) !SignerIdentity {
-    const home_raw = std.c.getenv("HOME") orelse return error.HomeDirUnavailable;
-    const home = std.mem.sliceTo(home_raw, 0);
-
-    const dir_path = try std.fs.path.join(allocator, &.{ home, ".zttp", "attest" });
+    const dir_path = try project_config.zttpHomePath(allocator, "attest");
     defer allocator.free(dir_path);
 
-    const file_path = try std.fs.path.join(allocator, &.{ dir_path, "keypair.bin" });
+    const file_path = try project_config.zttpHomePath(allocator, "attest/keypair.bin");
     defer allocator.free(file_path);
 
     return loadOrCreateAt(dir_path, file_path);
@@ -308,4 +306,32 @@ test "fingerprint equals sha256 of public key, lowercase hex" {
     Sha256.hash(&id.key_pair.public_key.bytes, &digest, .{});
     const expected = std.fmt.bytesToHex(digest, .lower);
     try testing.expectEqualSlices(u8, &expected, &id.fingerprint_hex);
+}
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+
+test "an empty HOME refuses to mint a key pair in the current directory" {
+    const allocator = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const work_z = try tmp.dir.realPathFileAlloc(testing.io, ".", allocator);
+    defer allocator.free(work_z);
+
+    var original_cwd: [std.fs.max_path_bytes]u8 = undefined;
+    try testing.expect(std.c.getcwd(&original_cwd, original_cwd.len) != null);
+    try testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
+    defer _ = std.c.chdir(@ptrCast(&original_cwd));
+
+    const previous_home = std.c.getenv("HOME");
+    _ = setenv("HOME", "", 1);
+    defer if (previous_home) |p| {
+        _ = setenv("HOME", p, 1);
+    } else {
+        _ = unsetenv("HOME");
+    };
+
+    try testing.expectError(error.HomeNotSet, loadOrCreate(allocator));
+    try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, ".zttp", .{}));
 }

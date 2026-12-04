@@ -11,12 +11,13 @@
 const std = @import("std");
 const writeAllFd = @import("posix_util.zig").writeAllFd;
 const builtin = @import("builtin");
+const project_config = @import("project_config");
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 
-const rel_dir: []const u8 = ".zttp";
-const rel_file: []const u8 = ".zttp/providers.json";
+const providers_file_name = "providers.json";
+const missing_home_message = "zttp auth cannot find ~/.zttp because HOME is unset, empty, or not an absolute path. Set HOME to your home directory and retry.\n";
 
 /// Providers we know how to store and inject. Add new entries here when a
 /// new provider lands in `packages/pi/src/providers/`.
@@ -126,6 +127,11 @@ fn authProviderSet(
         );
         return error.NotATty;
     }
+    // Refuse before the prompt: do not ask for a secret that cannot be saved.
+    if (project_config.homeDir() == null) {
+        std.debug.print("{s}", .{missing_home_message});
+        return error.HomeNotSet;
+    }
 
     std.debug.print(
         "Paste your {s} API key (input hidden), then press Enter.\nKey: ",
@@ -175,7 +181,7 @@ fn authStatus(allocator: std.mem.Allocator) !void {
     std.debug.print("Provider keys:\n", .{});
     for (providers) |p| {
         const file_value = store.get(p.name);
-        const env_value = readEnvVar(p.env_var);
+        const env_value = project_config.envNonBlank(p.env_var);
 
         const source: []const u8 = if (env_value != null)
             "shell"
@@ -227,7 +233,7 @@ pub fn injectStoredProvidersIntoEnv(allocator: std.mem.Allocator) void {
 
     for (providers) |p| {
         const file_value = store.get(p.name) orelse continue;
-        if (readEnvVar(p.env_var) != null) continue;
+        if (project_config.envNonBlank(p.env_var) != null) continue;
 
         const value_z = allocator.dupeSentinel(u8, file_value, 0) catch continue;
         defer {
@@ -261,7 +267,7 @@ const Store = struct {
         errdefer store.deinit();
 
         const bytes = readProvidersFile(allocator) catch |err| switch (err) {
-            error.FileNotFound, error.HomeDirMissing => return store,
+            error.FileNotFound, error.HomeNotSet => return store,
             error.ProvidersPermissionsTooOpen => {
                 std.log.warn("ignoring ~/.zttp/providers.json: permissions are too open (must be 0600); run `zttp auth` to rewrite it", .{});
                 return store;
@@ -373,21 +379,8 @@ const Store = struct {
     }
 };
 
-fn homeDirAlloc(allocator: std.mem.Allocator) ![]u8 {
-    const raw = std.c.getenv("HOME") orelse return error.HomeDirMissing;
-    return allocator.dupe(u8, std.mem.sliceTo(raw, 0));
-}
-
 fn providersFilePath(allocator: std.mem.Allocator) ![]u8 {
-    const home = try homeDirAlloc(allocator);
-    defer allocator.free(home);
-    return std.fs.path.join(allocator, &.{ home, rel_file });
-}
-
-fn providersDirPath(allocator: std.mem.Allocator) ![]u8 {
-    const home = try homeDirAlloc(allocator);
-    defer allocator.free(home);
-    return std.fs.path.join(allocator, &.{ home, rel_dir });
+    return project_config.zttpHomePath(allocator, providers_file_name);
 }
 
 const max_providers_bytes: usize = 64 * 1024;
@@ -422,15 +415,13 @@ fn writeProvidersFile(allocator: std.mem.Allocator, bytes: []const u8) !void {
     defer io_backend.deinit();
     const io = io_backend.io();
 
-    const dir_path = try providersDirPath(allocator);
-    defer allocator.free(dir_path);
+    const file_path = try providersFilePath(allocator);
+    defer allocator.free(file_path);
+    const dir_path = std.fs.path.dirname(file_path) orelse return error.HomeNotSet;
     std.Io.Dir.createDirAbsolute(io, dir_path, std.Io.File.Permissions.fromMode(0o700)) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
-
-    const file_path = try providersFilePath(allocator);
-    defer allocator.free(file_path);
 
     // Write-then-rename for atomicity using a unique exclusive temp file so
     // concurrent writers cannot collide and pre-existing symlinks are refused.
@@ -483,14 +474,6 @@ fn writeProvidersFile(allocator: std.mem.Allocator, bytes: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Helpers: env, TTY input, masking
 // ---------------------------------------------------------------------------
-
-fn readEnvVar(name_z: [:0]const u8) ?[]const u8 {
-    const raw = std.c.getenv(name_z) orelse return null;
-    const value = std.mem.sliceTo(raw, 0);
-    const trimmed = std.mem.trim(u8, value, " \t\r\n");
-    if (trimmed.len == 0) return null;
-    return trimmed;
-}
 
 fn stdinIsTty() bool {
     return switch (builtin.target.os.tag) {
@@ -706,4 +689,71 @@ test "readProvidersFile rejects files larger than 64 KiB" {
     try writeProvidersFile(allocator, oversized);
 
     try std.testing.expectError(error.ProvidersFileTooLarge, readProvidersFile(allocator));
+}
+
+const stored_key_file = "{\"deepseek\":{\"api_key\":\"sk-stored-in-the-working-directory\"}}\n";
+
+test "an empty HOME leaves a providers file in the current directory untouched" {
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const work_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(work_z);
+    try tmp.dir.createDirPath(std.testing.io, ".zttp");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".zttp/providers.json", .data = stored_key_file });
+    const file_z = try std.fmt.allocPrintSentinel(allocator, "{s}/.zttp/providers.json", .{work_z}, 0);
+    defer allocator.free(file_z);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(file_z, 0o600));
+
+    var original_cwd: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expect(std.c.getcwd(&original_cwd, original_cwd.len) != null);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
+    defer _ = std.c.chdir(@ptrCast(&original_cwd));
+
+    const previous_home = std.c.getenv("HOME");
+    _ = setenv("HOME", "", 1);
+    defer if (previous_home) |p| {
+        _ = setenv("HOME", p, 1);
+    } else {
+        _ = unsetenv("HOME");
+    };
+
+    try authCommand(allocator, &.{ "revoke", "deepseek" });
+
+    const after = try tmp.dir.readFileAlloc(std.testing.io, ".zttp/providers.json", allocator, .limited(4096));
+    defer allocator.free(after);
+    try std.testing.expectEqualStrings(stored_key_file, after);
+}
+
+test "an empty HOME refuses to save the provider file in the current directory" {
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const work_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(work_z);
+
+    var original_cwd: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expect(std.c.getcwd(&original_cwd, original_cwd.len) != null);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
+    defer _ = std.c.chdir(@ptrCast(&original_cwd));
+
+    const previous_home = std.c.getenv("HOME");
+    _ = setenv("HOME", "", 1);
+    defer if (previous_home) |p| {
+        _ = setenv("HOME", p, 1);
+    } else {
+        _ = unsetenv("HOME");
+    };
+
+    var store: Store = .{ .allocator = allocator, .entries = .empty };
+    defer store.deinit();
+    try store.set("deepseek", "sk-would-be-written-to-cwd");
+    try std.testing.expectError(error.HomeNotSet, store.save());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(std.testing.io, ".zttp", .{}));
 }
