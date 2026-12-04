@@ -15,6 +15,7 @@ const value = @import("value.zig");
 const object = @import("object.zig");
 const string = @import("string.zig");
 const util = @import("modules/internal/util.zig");
+const file_io = @import("file_io.zig");
 
 const module_slots = @import("zts-base").module_slots;
 const json_utils = @import("zts-base").json_utils;
@@ -211,12 +212,8 @@ pub const TraceRecorder = struct {
         self.output_mutex.lock();
         defer self.output_mutex.unlock();
 
-        var remaining = self.buf.items;
-        while (remaining.len > 0) {
-            const result = std.c.write(self.output_fd, remaining.ptr, remaining.len);
-            if (result < 0) break;
-            remaining = remaining[@intCast(result)..];
-        }
+        // A trace is best effort: a failed write drops the buffered lines.
+        file_io.writeAllFd(self.output_fd, self.buf.items) catch {};
 
         self.buf.clearRetainingCapacity();
     }

@@ -17,6 +17,7 @@ const cost_meter = context.cost_meter;
 const compat = @import("zts-base").compat;
 const sqlite_runtime = @import("../sqlite.zig");
 const security_events = @import("../security_events.zig");
+const file_io = @import("../file_io.zig");
 const gc = @import("../gc.zig");
 const handler_policy = @import("../handler_policy.zig");
 const module_slots = @import("zts-base").module_slots;
@@ -248,8 +249,7 @@ pub fn writeStderrForActiveModule(ctx: *context.Context, buf: []const u8) Active
     try requireActiveCapability(ctx, .stderr);
     if (buf.len == 0) return;
 
-    const written = std.c.write(std.c.STDERR_FILENO, buf.ptr, buf.len);
-    if (written != @as(isize, @intCast(buf.len))) return error.StderrWriteFailed;
+    file_io.writeAllFd(std.c.STDERR_FILENO, buf) catch return error.StderrWriteFailed;
 }
 
 fn realPathAlloc(allocator: std.mem.Allocator, path: []const u8) ![]u8 {

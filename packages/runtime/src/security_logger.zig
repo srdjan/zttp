@@ -89,7 +89,8 @@ pub const SecurityLogger = struct {
 
     fn flushBuf(self: *SecurityLogger, bytes: []const u8) void {
         if (bytes.len == 0) return;
-        _ = std.c.write(self.fd, bytes.ptr, bytes.len);
+        // The log is best effort; the drain thread is the only writer of this descriptor.
+        zq.file_io.writeAllFd(self.fd, bytes) catch {};
     }
 };
 
