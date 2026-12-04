@@ -20,6 +20,7 @@
 //!         "suggestion": "remove Date.now() ..." } ] }
 
 const std = @import("std");
+const zts = @import("zts");
 const registry_mod = @import("../registry/registry.zig");
 const common = @import("common.zig");
 
@@ -142,7 +143,7 @@ fn writeJsonValue(w: *std.Io.Writer, value: std.json.Value) !void {
         .integer => |i| try w.print("{d}", .{i}),
         .float => |f| try w.print("{d}", .{f}),
         .number_string => |s| try w.writeAll(s),
-        .string => |s| try writeJsonString(w, s),
+        .string => |s| try zts.writeJsonString(w, s),
         .array => |arr| {
             try w.writeByte('[');
             for (arr.items, 0..) |item, i| {
@@ -158,34 +159,13 @@ fn writeJsonValue(w: *std.Io.Writer, value: std.json.Value) !void {
             while (it.next()) |entry| {
                 if (!first) try w.writeByte(',');
                 first = false;
-                try writeJsonString(w, entry.key_ptr.*);
+                try zts.writeJsonString(w, entry.key_ptr.*);
                 try w.writeByte(':');
                 try writeJsonValue(w, entry.value_ptr.*);
             }
             try w.writeByte('}');
         },
     }
-}
-
-fn writeJsonString(w: *std.Io.Writer, s: []const u8) !void {
-    try w.writeByte('"');
-    for (s) |c| {
-        switch (c) {
-            '\\' => try w.writeAll("\\\\"),
-            '"' => try w.writeAll("\\\""),
-            '\n' => try w.writeAll("\\n"),
-            '\r' => try w.writeAll("\\r"),
-            '\t' => try w.writeAll("\\t"),
-            else => {
-                if (c < 0x20) {
-                    try w.print("\\u{x:0>4}", .{c});
-                } else {
-                    try w.writeByte(c);
-                }
-            },
-        }
-    }
-    try w.writeByte('"');
 }
 
 const testing = std.testing;

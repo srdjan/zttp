@@ -17,6 +17,7 @@ const dict_mod = @import("dict.zig");
 const helpers = @import("builtins/helpers.zig");
 const json_mod = @import("modules/data/json_mod.zig");
 const statusTextFor = @import("zts-base").status_text.forCode;
+const json_utils = @import("zts-base").json_utils;
 
 // ============================================================================
 // Function Component Callback
@@ -773,42 +774,6 @@ fn getStringArgWithCtx(val: value.JSValue, ctx: ?*context.Context) ![]const u8 {
     return "";
 }
 
-fn writeJsonString(data: []const u8, writer: *std.Io.Writer) RenderError!void {
-    try writer.writeByte('"');
-    // Fast path: check if any escaping is needed
-    var needs_escape = false;
-    for (data) |c| {
-        if (c == '"' or c == '\\' or c == '\n' or c == '\r' or c == '\t' or c < 0x20) {
-            needs_escape = true;
-            break;
-        }
-    }
-    if (!needs_escape) {
-        try writer.writeAll(data);
-    } else {
-        for (data) |c| {
-            switch (c) {
-                '"' => try writer.writeAll("\\\""),
-                '\\' => try writer.writeAll("\\\\"),
-                '\n' => try writer.writeAll("\\n"),
-                '\r' => try writer.writeAll("\\r"),
-                '\t' => try writer.writeAll("\\t"),
-                else => {
-                    if (c < 0x20) {
-                        try writer.writeAll("\\u00");
-                        const hex = "0123456789abcdef";
-                        try writer.writeByte(hex[c >> 4]);
-                        try writer.writeByte(hex[c & 0xF]);
-                    } else {
-                        try writer.writeByte(c);
-                    }
-                },
-            }
-        }
-    }
-    try writer.writeByte('"');
-}
-
 /// Estimate JSON size for buffer pre-allocation
 fn estimateJsonSize(val: value.JSValue) usize {
     if (val.isObject()) {
@@ -914,7 +879,7 @@ fn writeJson(ctx: *context.Context, val: value.JSValue, writer: *std.Io.Writer, 
                 break :blk slice.data();
             }
         };
-        try writeJsonString(data, writer);
+        try json_utils.writeJsonString(writer, data);
     } else if (val.isObject()) {
         const obj = object.JSObject.fromValue(val);
         // A Dict keeps its entries in the object's own slots and carries no
@@ -991,7 +956,7 @@ fn writeJson(ctx: *context.Context, val: value.JSValue, writer: *std.Io.Writer, 
                             if (!first) try writer.writeByte(',');
                             first = false;
 
-                            try writeJsonString(name, writer);
+                            try json_utils.writeJsonString(writer, name);
                             try writer.writeByte(':');
                             try writeJsonDepth(ctx, v, writer, depth + 1);
                         }

@@ -3,20 +3,29 @@
 
 const std = @import("std");
 
+/// Write `s` as the content of a JSON string: escape the quote, the backslash,
+/// and every control byte, and write each run of other bytes in one call.
 pub fn writeJsonStringContent(writer: anytype, s: []const u8) !void {
-    for (s) |c| {
-        switch (c) {
-            '"' => try writer.writeAll("\\\""),
-            '\\' => try writer.writeAll("\\\\"),
-            '\n' => try writer.writeAll("\\n"),
-            '\r' => try writer.writeAll("\\r"),
-            '\t' => try writer.writeAll("\\t"),
-            0x00...0x08, 0x0b...0x0c, 0x0e...0x1f => {
-                try writer.print("\\u{x:0>4}", .{@as(u16, c)});
-            },
-            else => try writer.writeByte(c),
+    var run_start: usize = 0;
+    for (s, 0..) |c, i| {
+        const short_escape: []const u8 = switch (c) {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            0x00...0x08, 0x0b...0x0c, 0x0e...0x1f => "",
+            else => continue,
+        };
+        try writer.writeAll(s[run_start..i]);
+        run_start = i + 1;
+        if (short_escape.len > 0) {
+            try writer.writeAll(short_escape);
+        } else {
+            try writer.print("\\u{x:0>4}", .{@as(u16, c)});
         }
     }
+    try writer.writeAll(s[run_start..]);
 }
 
 pub fn writeJsonString(writer: anytype, s: []const u8) !void {

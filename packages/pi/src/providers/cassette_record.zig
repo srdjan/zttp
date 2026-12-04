@@ -55,12 +55,12 @@ pub fn serializeCassette(
         var it = SseRecordIterator{ .input = body };
         while (it.next()) |record| {
             try w.writeAll("{\"sse\":");
-            try writeJsonString(w, record);
+            try zts.writeJsonString(w, record);
             try w.writeAll("}\n");
         }
     } else {
         try w.writeAll("{\"body\":");
-        try writeJsonString(w, body);
+        try zts.writeJsonString(w, body);
         try w.writeAll("}\n");
     }
 
@@ -87,24 +87,24 @@ pub fn writeCassette(
 
 fn writeHeaderLine(w: anytype, options: WriteOptions) !void {
     try w.writeAll("{\"v\":1,\"provider\":");
-    try writeJsonString(w, switch (options.provider) {
+    try zts.writeJsonString(w, switch (options.provider) {
         .local => "local",
         .deepseek => "deepseek",
     });
     try w.writeAll(",\"scenario\":");
-    try writeJsonString(w, options.scenario);
+    try zts.writeJsonString(w, options.scenario);
     try w.print(",\"stream\":{s}", .{if (options.stream) "true" else "false"});
     if (options.model) |model| {
         try w.writeAll(",\"model\":");
-        try writeJsonString(w, model);
+        try zts.writeJsonString(w, model);
     }
     if (options.request_sha256) |digest| {
         try w.writeAll(",\"request_sha256\":");
-        try writeJsonString(w, digest);
+        try zts.writeJsonString(w, digest);
     }
     if (options.recorded_at) |stamp| {
         try w.writeAll(",\"recorded_at\":");
-        try writeJsonString(w, stamp);
+        try zts.writeJsonString(w, stamp);
     }
     try w.writeByte('}');
 }
@@ -131,24 +131,6 @@ const SseRecordIterator = struct {
         return self.input[start..];
     }
 };
-
-fn writeJsonString(writer: anytype, s: []const u8) !void {
-    try writer.writeByte('"');
-    for (s) |c| {
-        switch (c) {
-            '"' => try writer.writeAll("\\\""),
-            '\\' => try writer.writeAll("\\\\"),
-            '\n' => try writer.writeAll("\\n"),
-            '\r' => try writer.writeAll("\\r"),
-            '\t' => try writer.writeAll("\\t"),
-            0x00...0x08, 0x0b...0x0c, 0x0e...0x1f => {
-                try writer.print("\\u{x:0>4}", .{@as(u16, c)});
-            },
-            else => try writer.writeByte(c),
-        }
-    }
-    try writer.writeByte('"');
-}
 
 // -----------------------------------------------------------------------
 // Tests
