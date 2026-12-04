@@ -30,3 +30,20 @@ copy	http-client	packages/runtime/src/verify_cli.zig	The request is bounded by F
 copy	http-client	packages/pi/src/providers/deepseek/client.zig	The model turn timeout bounds each request: connectWithin, sendBodyWithin, and receiveHeadWithin take config.request_timeout_ms.
 copy	http-client	packages/pi/src/providers/local/client.zig	The model turn timeout bounds each request. The readiness check has the default connect budget and a 15 minute head wait.
 copy	http-client	packages/tools/src/module_audit.zig	The text is a test fixture for the forbidden-pattern check. The file holds no client.
+rule	fd-full-write	packages/zts/src/file_io.zig	std.c.write(
+copy	fd-full-write	packages/pi/src/session/events.zig	A test writes a partial frame on purpose.
+copy	fd-full-write	packages/pi/src/session/reconstructor.zig	A test writes a partial frame on purpose.
+copy	fd-full-write	packages/pi/src/simulator/recorder.zig	A test double returns the raw write count to the code under test.
+copy	fd-full-write	packages/runtime/bench/benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
+copy	fd-full-write	packages/runtime/bench/compile_benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
+copy	fd-full-write	packages/runtime/src/build_command.zig	One best-effort stderr write of the verification summary before the error return.
+copy	fd-full-write	packages/runtime/src/cli_shared.zig	One best-effort stderr line and its newline.
+copy	fd-full-write	packages/runtime/src/incident_log.zig	One best-effort write of a log line; a short write can truncate it (governance E12).
+copy	fd-full-write	packages/runtime/src/runtime_cli.zig	One best-effort stderr line for an address in use.
+copy	fd-full-write	packages/runtime/src/runtime_console.zig	One best-effort write of console output.
+copy	fd-full-write	packages/runtime/src/security_logger.zig	One best-effort write of a log line; a short write can truncate it (governance E12).
+copy	fd-full-write	packages/runtime/src/verify_cli.zig	One best-effort stderr line when no capture buffer is set.
+copy	fd-full-write	packages/tools/src/module_audit.zig	The text is a forbidden pattern that the module audit searches for, not a write.
+copy	fd-full-write	packages/zts/src/builtins/console.zig	One best-effort write of console output.
+copy	fd-full-write	packages/zts/src/module_binding/capabilities.zig	One stderr write that refuses a short write with StderrWriteFailed (governance E12).
+copy	fd-full-write	packages/zts/src/trace.zig	TraceRecorder.flush has its own loop with no EINTR retry, and it makes no progress when write returns 0 (governance E12).
