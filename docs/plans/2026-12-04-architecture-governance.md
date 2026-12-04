@@ -56,7 +56,7 @@ callers), L (cleanup). State: `open`, `done <commit>`, `pending owner`, `after F
 | Id | Finding | Value | State |
 |---|---|---|---|
 | F4 | Six docs give self-extract format 7. S1 moved `FORMAT_VERSION` to 8 at `455c738a`, and no gate caught it | H | done (round 1) |
-| G1 | `zts-graph-gate import-graph` has no caller: no step, script, or doc | M | open |
+| G1 | `zts-graph-gate import-graph` has no caller: no step, script, or doc | M | done (round 3) |
 | G2 | Three tools check the text of `scripts/release.sh` | M | open |
 | G3 | Four build files hold the same `add` helper; 20 `.filters` arguments do nothing | L | open |
 | G4 | `check-kernel-safety.sh` and `kernel_safety_gate.zig` repeat the file floor of `kernel-leaf` | M | open |
@@ -125,4 +125,5 @@ Each decision has a recommended option. Work on other items continues.
 | Round | Ids | Commit | Evidence |
 |---|---|---|---|
 | 1 | F4 | `08aadef4` | `check-docs-drift.sh` passes, and fails when one doc says format 7; `verify.sh` exit 0 |
-| 2 | E11 | recorded at the next commit | the new loopback test failed with a 30 s timeout before the fix; unfiltered `test-cli` 765 passed, 1 skipped, 0 failed; `verify.sh` exit 0 |
+| 2 | E11 | `fe82e44c` | the new loopback test failed with a 30 s timeout before the fix; unfiltered `test-cli` 765 passed, 1 skipped, 0 failed; `verify.sh` exit 0 |
+| 3 | G1 | recorded at the next commit | `import-graph`, its Tarjan report, and the unresolved-import list that only it read are deleted (330 lines); `verify.sh` exit 0 |
