@@ -18,14 +18,23 @@ pub fn add(ctx: Context) Result {
     const optimize = ctx.optimize;
     const zts_host_mod = ctx.zts_host_mod;
 
+    // The one checker for scripts/release.sh. The gate command and the release
+    // passport both import it, so it is a module of its own.
+    const release_script_mod = b.createModule(.{
+        .root_source_file = b.path("tooling/release_script.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
     const repo_gate_mod = b.createModule(.{
         .root_source_file = b.path("tooling/repo_gate.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
+    repo_gate_mod.addImport("release_script", release_script_mod);
     const repo_gate_exe = b.addExecutable(.{ .name = "repo-gate", .root_module = repo_gate_mod });
     const repo_gate_tests = ctx.addTest(.{ .root_module = repo_gate_mod });
     const run_repo_gate_tests = ctx.addRunTest(repo_gate_tests);
+    const run_release_script_tests = ctx.addRunTest(ctx.addTest(.{ .root_module = release_script_mod }));
     const graph_gate_mod = b.createModule(.{
         .root_source_file = b.path("tooling/zts_graph_gate.zig"),
         .target = b.graph.host,
@@ -45,6 +54,7 @@ pub fn add(ctx: Context) Result {
     });
     const native_gate_test_step = b.step("test-native-gates", "Run native repository gate tests");
     native_gate_test_step.dependOn(&run_repo_gate_tests.step);
+    native_gate_test_step.dependOn(&run_release_script_tests.step);
     native_gate_test_step.dependOn(&run_graph_gate_tests.step);
 
     // Separate gate processes inherit the same redirected stdout descriptor.
@@ -100,6 +110,7 @@ pub fn add(ctx: Context) Result {
         .link_libc = true,
     });
     release_check_mod.addImport("zts", zts_host_mod);
+    release_check_mod.addImport("release_script", release_script_mod);
     const release_check_exe = b.addExecutable(.{
         .name = "release-check",
         .root_module = release_check_mod,

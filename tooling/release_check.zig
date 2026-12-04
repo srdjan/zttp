@@ -15,18 +15,13 @@
 const std = @import("std");
 const zts = @import("zts");
 const release_version = @import("release_version.zig");
+const release_script = @import("release_script");
 
 const release_verify_commands = [_][]const u8{
     "bash scripts/verify.sh",
     "zig build smoke-getting-started",
     "zig build bench-check",
     "zig build release-check",
-};
-const release_script_commands = [_][]const u8{
-    "bash scripts/verify.sh --release",
-    "bash scripts/verify.sh --release-route smoke-getting-started",
-    "bash scripts/verify.sh --release-route bench-check",
-    "bash scripts/verify.sh --release-route release-check",
 };
 
 const build_gate_markers = [_][]const u8{
@@ -43,15 +38,6 @@ const build_gate_markers = [_][]const u8{
 };
 
 // The stable shell entry point delegates to the shared native route driver.
-
-// The local release script creates the GitHub release. The passport asserts it
-// still does, so a script that verifies and builds but never publishes fails.
-const release_publish_marker = "gh release create";
-
-// Some verification routes run only under `--release`. A plain
-// `scripts/verify.sh` run omits them; only the release script passes
-// `--release`, and this asserts it still does.
-const release_only_verify_marker = "bash scripts/verify.sh --release";
 
 pub const ReleaseDoctorOptions = struct {
     json: bool = false,
@@ -349,17 +335,21 @@ fn addReleaseGateCheck(allocator: std.mem.Allocator, io: std.Io, passport: *Rele
     const examples_ok = zts.file_io.fileExists(allocator, "scripts/test-examples.sh");
     const installer_ok = zts.file_io.fileExists(allocator, "scripts/test-install-archive-safety.sh");
     const semantics_ok = zts.file_io.fileExists(allocator, "scripts/check-semantics-spec.sh");
-    const release_script_ok = release_script: {
-        const build_bytes = build_zig orelse break :release_script false;
-        const release_bytes = release_sh orelse break :release_script false;
-        const verify_bytes = verify_sh orelse break :release_script false;
-        break :release_script releaseGateRequirementsPresent(build_bytes, release_bytes, verify_bytes);
+    const release_refusal: ?[]const u8 = if (release_sh) |bytes|
+        try release_script.refusal(allocator, bytes)
+    else
+        "release script: scripts/release.sh is missing";
+    const wiring_ok = wiring: {
+        const build_bytes = build_zig orelse break :wiring false;
+        const verify_bytes = verify_sh orelse break :wiring false;
+        break :wiring releaseGateRequirementsPresent(build_bytes, verify_bytes);
     };
 
-    if (smoke_ok and examples_ok and installer_ok and semantics_ok and release_script_ok) {
-        try passport.add(allocator, "release_gates", "Release gates", .ok, "release script, local verifier, installer, semantics, docs, smoke, and doctor gates are wired", "bash scripts/verify.sh && zig build release-check");
+    const command = "bash scripts/verify.sh && zig build release-check";
+    if (smoke_ok and examples_ok and installer_ok and semantics_ok and wiring_ok and release_refusal == null) {
+        try passport.add(allocator, "release_gates", "Release gates", .ok, "release script, local verifier, installer, semantics, docs, smoke, and doctor gates are wired", command);
     } else {
-        try passport.add(allocator, "release_gates", "Release gates", .fail, "one or more release gates are missing from build wiring or scripts", "bash scripts/verify.sh && zig build release-check");
+        try passport.add(allocator, "release_gates", "Release gates", .fail, release_refusal orelse "one or more release gates are missing from build wiring or scripts", command);
     }
 }
 
@@ -581,11 +571,8 @@ fn shellInvokes(source: []const u8, command: []const u8) bool {
     return false;
 }
 
-fn releaseGateRequirementsPresent(build_zig: []const u8, release_sh: []const u8, verify_sh: []const u8) bool {
-    if (!containsAll(build_zig, &build_gate_markers)) return false;
-    for (release_script_commands) |command| if (!shellInvokes(release_sh, command)) return false;
-    return shellInvokes(release_sh, release_only_verify_marker) and
-        shellInvokes(release_sh, release_publish_marker) and
+fn releaseGateRequirementsPresent(build_zig: []const u8, verify_sh: []const u8) bool {
+    return containsAll(build_zig, &build_gate_markers) and
         shellInvokes(verify_sh, "exec zig build verify --");
 }
 
@@ -610,38 +597,16 @@ test "pending receipt-backed measurement note tolerates markdown wrapping" {
     try std.testing.expect(!hasPendingReceiptBackedMeasurementNote("pending manual benchmark measurement"));
 }
 
-test "release gate requirements require semantics and doctor wiring" {
+test "release gate requirements require build and verifier wiring" {
     const build_zig =
         "smoke-v1 test-panic-isolation smoke-getting-started " ++
         "test-module-governance test-capability-audit test-docs-drift " ++
         "test-examples";
-    const release_sh =
-        "bash scripts/verify.sh --release\n" ++
-        "bash scripts/verify.sh --release-route smoke-getting-started\n" ++
-        "bash scripts/verify.sh --release-route bench-check\nbash scripts/verify.sh --release-route release-check\ngh release create\n";
     const verify_sh = "exec zig build verify -- \"$@\"\n";
 
-    try std.testing.expect(releaseGateRequirementsPresent(build_zig, release_sh, verify_sh));
-    try std.testing.expect(!releaseGateRequirementsPresent(build_zig, "zig build test\n", verify_sh));
-    try std.testing.expect(!releaseGateRequirementsPresent(build_zig, release_sh, "zig build test\n"));
-    try std.testing.expect(!releaseGateRequirementsPresent("// no gate markers\n", release_sh, verify_sh));
-
-    // The release script must run the release form. A script that runs only
-    // the per-commit verifier never reaches the release-only routes, and
-    // the passport would still report every gate wired.
-    const per_commit_release_sh =
-        "bash scripts/verify.sh\n" ++
-        "bash scripts/verify.sh --release-route smoke-getting-started\n" ++
-        "bash scripts/verify.sh --release-route bench-check\nbash scripts/verify.sh --release-route release-check\ngh release create\n";
-    try std.testing.expect(!releaseGateRequirementsPresent(build_zig, per_commit_release_sh, verify_sh));
-
-    // A script that verifies and builds but never creates the release has
-    // nothing to publish.
-    const never_publishes =
-        "bash scripts/verify.sh --release\n" ++
-        "bash scripts/verify.sh --release-route smoke-getting-started\n" ++
-        "bash scripts/verify.sh --release-route bench-check\nbash scripts/verify.sh --release-route release-check\n";
-    try std.testing.expect(!releaseGateRequirementsPresent(build_zig, never_publishes, verify_sh));
+    try std.testing.expect(releaseGateRequirementsPresent(build_zig, verify_sh));
+    try std.testing.expect(!releaseGateRequirementsPresent(build_zig, "zig build test\n"));
+    try std.testing.expect(!releaseGateRequirementsPresent("// no gate markers\n", verify_sh));
 }
 
 fn chdirTmpForTest(tmp: *std.testing.TmpDir) ![:0]u8 {
@@ -914,10 +879,13 @@ fn writeReleaseDoctorFixture(io: std.Io, tmp: *std.testing.TmpDir, opts: Release
         .sub_path = "scripts/release.sh",
         .data =
         \\bash scripts/verify.sh --release
+        \\container run --rm --arch arm64 "$image" bash -c "bash scripts/verify.sh --release"
         \\bash scripts/verify.sh --release-route smoke-getting-started
-        \\bash scripts/verify.sh --release-route bench-check
+        \\bash scripts/verify.sh --release-route bench-check || echo advisory
         \\bash scripts/verify.sh --release-route release-check
-        \\gh release create
+        \\targets=("x86_64-linux-gnu" "aarch64-linux-gnu" "aarch64-macos-none")
+        \\sh scripts/render-release-notes.sh "$tag" "$notes"
+        \\gh release create "$tag" --draft --notes-file "$notes"
         ,
     });
     try tmp.dir.writeFile(io, .{
@@ -1006,4 +974,28 @@ test "release gate markers are read from build.zig and build/*.zig together" {
     defer testing.allocator.free(sources);
     try testing.expect(containsAll(sources, &build_gate_markers));
     try testing.expect(std.mem.find(u8, sources, "not a build file") == null);
+}
+
+test "release gates row names the release script refusal" {
+    const testing = std.testing;
+    const io = testing.io;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try chdirTmpForTest(&tmp);
+    defer testing.allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try tmp.dir.createDirPath(io, "scripts");
+    try tmp.dir.writeFile(io, .{ .sub_path = "scripts/release.sh", .data = "zig build test\n" });
+
+    var passport = try ReleasePassport.init(testing.allocator, "0.0.0");
+    defer passport.deinit(testing.allocator);
+    try addReleaseGateCheck(testing.allocator, io, &passport);
+
+    try testing.expectEqual(ReleaseCheckStatus.fail, passport.checks.items[0].status);
+    try testing.expectEqualStrings(
+        "release script: missing a `bash scripts/verify.sh --release` host gate",
+        passport.checks.items[0].detail,
+    );
 }
