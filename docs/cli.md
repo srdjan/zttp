@@ -203,10 +203,10 @@ zttp verify http://127.0.0.1:8080
 default. `--no-attest` disables signing for that build.
 
 The strict artifact chain is certificate schema `5`, proof system
-`zttp_pcc_v3 = 3`, self-extract format `7`, `zttp-attest-v5`, and
+`zttp_pcc_v3 = 3`, self-extract format `8`, `zttp-attest-v5`, and
 `zttp-bundle-3`. The readers check each identity for exact equality.
 They refuse older attestation and bundle versions.
-They refuse schema 4 and format 6 with a rebuild-oriented error.
+They refuse schema 4 and an older payload format with a rebuild-oriented error.
 An existing self-contained binary keeps its embedded runtime.
 
 `deploy` takes no arguments: it auto-detects the handler file and the project

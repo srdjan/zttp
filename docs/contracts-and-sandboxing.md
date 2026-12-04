@@ -173,11 +173,11 @@ won't boot" and "individual requests get rejected".
   conservative policy because source contracts are not artifact
   certificates. The current production policy does not accept the
   lifecycle properties, so deployed artifacts also stay bounded.
-- Production accepts self-extract format 7, certificate schema 5, and
+- Production accepts self-extract format 8, certificate schema 5, and
   `zttp_pcc_v3 = 3` only. For a
   guarded artifact, the kernel independently decodes the exact serialized
   runtime policy and requires exact residual-plan coverage before pool init or
-  prewarm. Format 6, schema 4, or a mismatched plan produces rebuild guidance.
+  prewarm. An older payload format, schema 4, or a mismatched plan produces rebuild guidance.
   The process serves nothing after these refusals.
 - The attestation envelope is materialized for
   `GET /.well-known/zttp-attest`. The `Zttp-Attest` response header holds only

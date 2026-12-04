@@ -750,10 +750,10 @@ artifact, so that command reports provenance and says so.
 ### Format cutover
 
 Production accepts certificate schema `5` and proof system `zttp_pcc_v3 = 3`
-only. The self-extract payload is format 7, the attestation envelope is
+only. The self-extract payload is format 8, the attestation envelope is
 `zttp-attest-v5`, and the proof bundle is `zttp-bundle-3`. Every identity is
-checked for equality rather than a lower bound. Schema 4 and format 6 are
-refused with a rebuild diagnostic. The runtime does not reinterpret them.
+checked for equality rather than a lower bound. Schema 4 and an older payload
+format are refused with a rebuild diagnostic. The runtime does not reinterpret them.
 
 The `Zttp-Attest` response header changed with `zttp-attest-v5`. It holds
 `sha256=<hex>`, the SHA-256 of the compact JWS, and no longer holds the JWS.

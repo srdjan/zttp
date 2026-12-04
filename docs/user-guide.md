@@ -479,11 +479,11 @@ what reason. That check happens before any runtime is warmed, so a refused
 artifact never has a handler ready.
 
 Production artifacts use certificate schema `5`, proof system
-`zttp_pcc_v3 = 3`, self-extract format `7`, attestation
+`zttp_pcc_v3 = 3`, self-extract format `8`, attestation
 `zttp-attest-v5`, and bundle format `zttp-bundle-3`. Readers require an exact
-match for each identity. Schema 4 and format 6 are refused with a rebuild instruction.
+match for each identity. Schema 4 and an older payload format are refused with a rebuild instruction.
 Existing self-contained binaries keep their embedded runtime.
-Format 7 requires bytecode and a complete policy section.
+The payload requires bytecode and a complete policy section.
 The reader refuses truncated dependency records and bytes after the declared records.
 A guarded artifact must have exact residual-plan and runtime-policy coverage before startup.
 Guarded generations cannot use the certificate-free live-swap path.

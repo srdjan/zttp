@@ -217,6 +217,40 @@ for row in "${prose_bans[@]}"; do
   fi
 done
 
+# ---------------------------------------------------------------------------
+# Artifact version claims.
+#
+# Docs state the current self-extract payload format and certificate schema.
+# Unit S1 moved the payload format from 7 to 8, and six docs kept 7. Each claim
+# must name the value of the owning constant. A claim about a refused version
+# names no number, so it cannot drift. The roadmap and dated records keep the
+# version that was current when they were written. Fields are tab-separated:
+# owner file, constant, claim pattern (grep -E, case-insensitive), floor.
+# ---------------------------------------------------------------------------
+
+version_docs="$(git ls-files -- 'docs/*.md' README.md SECURITY.md |
+  grep -v -E '^docs/(plans|archive|solutions)/|^docs/roadmap\.md$')"
+version_claims=(
+  "packages/runtime/src/self_extract.zig	FORMAT_VERSION	(self-extract|payload)[a-z ]{0,12}format \`?[0-9]+	6"
+  "packages/proof-checker/src/proof_system.zig	schema_version	certificate schema \`?[0-9]+	6"
+)
+
+for row in "${version_claims[@]}"; do
+  IFS=$'\t' read -r owner constant claim floor <<<"$row"
+  current="$(sed -n -E "s/^pub const ${constant}: u16 = ([0-9]+);\$/\\1/p" "$owner")"
+  [[ -n "$current" ]] || fail "could not read $constant from $owner"
+  claims="$(printf '%s\n' "$version_docs" | tr '\n' '\0' |
+    xargs -0 grep -n -o -i -E -- "$claim" || true)"
+  claim_count="$(printf '%s\n' "$claims" | grep -c . || true)"
+  (( claim_count >= floor )) ||
+    fail "found $claim_count docs claims of $constant, floor is $floor; the claim pattern no longer matches"
+  stale="$(printf '%s\n' "$claims" | grep -v -E "[^0-9]${current}\$" || true)"
+  if [[ -n "${stale//[[:space:]]/}" ]]; then
+    printf '%s\n' "$stale" >&2
+    fail "docs name a $constant other than $current, the value in $owner"
+  fi
+done
+
 # The model-1 proof capsules are ambient. A stale `zttp:types` import is
 # refused as ZTS053, so no live source, scaffold, skill, or current document
 # may teach it. Historical records and the three refusal/negative probes must
