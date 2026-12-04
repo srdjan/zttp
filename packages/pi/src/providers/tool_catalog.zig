@@ -4,6 +4,7 @@
 //! `{name, description, input_schema}` inventory that every provider sees.
 
 const std = @import("std");
+const framed_hash = @import("zts").framed_hash;
 const TextBuffer = @import("../text_buffer.zig").TextBuffer;
 const registry_mod = @import("../registry/registry.zig");
 
@@ -133,7 +134,7 @@ pub fn count(registry: *const registry_mod.Registry) usize {
 /// the same name, description, and schema bytes in this order.
 pub fn providerNeutralHash(registry: *const registry_mod.Registry) [64]u8 {
     var hasher = CatalogHasher.init();
-    hasher.u64Field("definition-count", count(registry));
+    framed_hash.u64Field(&hasher.state, "definition-count", count(registry));
     var definitions = iterator(registry);
     var index: usize = 0;
     while (definitions.next()) |definition| : (index += 1) {
@@ -147,7 +148,7 @@ pub fn providerNeutralHash(registry: *const registry_mod.Registry) [64]u8 {
 /// catalog. This keeps evaluation manifests and sessions on one authority.
 pub fn providerNeutralHashForDefinitions(definitions: []const Definition) [64]u8 {
     var hasher = CatalogHasher.init();
-    hasher.u64Field("definition-count", definitions.len);
+    framed_hash.u64Field(&hasher.state, "definition-count", definitions.len);
     for (definitions, 0..) |definition, index| hasher.definition(index, definition);
     return hasher.finish();
 }
@@ -157,33 +158,15 @@ const CatalogHasher = struct {
 
     fn init() CatalogHasher {
         var out: CatalogHasher = .{ .state = std.crypto.hash.sha2.Sha256.init(.{}) };
-        out.field("domain", "zttp-expert-provider-neutral-catalog-v1");
+        framed_hash.field(&out.state, "domain", "zttp-expert-provider-neutral-catalog-v1");
         return out;
     }
 
-    fn frame(self: *CatalogHasher, value: []const u8) void {
-        var length: [8]u8 = undefined;
-        std.mem.writeInt(u64, &length, @intCast(value.len), .big);
-        self.state.update(&length);
-        self.state.update(value);
-    }
-
-    fn field(self: *CatalogHasher, label: []const u8, value: []const u8) void {
-        self.frame(label);
-        self.frame(value);
-    }
-
-    fn u64Field(self: *CatalogHasher, label: []const u8, value: usize) void {
-        var bytes: [8]u8 = undefined;
-        std.mem.writeInt(u64, &bytes, @intCast(value), .big);
-        self.field(label, &bytes);
-    }
-
     fn definition(self: *CatalogHasher, index: usize, value: Definition) void {
-        self.u64Field("definition-index", index);
-        self.field("name", value.name);
-        self.field("description", value.description);
-        self.field("input-schema", value.input_schema);
+        framed_hash.u64Field(&self.state, "definition-index", index);
+        framed_hash.field(&self.state, "name", value.name);
+        framed_hash.field(&self.state, "description", value.description);
+        framed_hash.field(&self.state, "input-schema", value.input_schema);
     }
 
     fn finish(self: *CatalogHasher) [64]u8 {

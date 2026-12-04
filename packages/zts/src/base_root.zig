@@ -22,6 +22,9 @@ pub const compat = @import("compat.zig");
 /// JSON writer in this repository reached for.
 pub const json_utils = @import("json_utils.zig");
 
+/// The length-framed SHA-256 encoding that stored and pinned identities share.
+pub const framed_hash = @import("framed_hash.zig");
+
 /// Typed JSON reading: the wire structs and the parser that fills them.
 pub const json_wire = @import("json_wire.zig");
 

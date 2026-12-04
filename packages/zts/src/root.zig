@@ -736,6 +736,10 @@ pub const TRACE_STATE_SLOT = trace.TRACE_STATE_SLOT;
 /// consumer that writes JSON by hand reached `json_utils` for this one function.
 pub const writeJsonString = json_utils.writeJsonString;
 
+/// The one length-framed SHA-256 encoding behind every stored identity hash:
+/// `frame`, `field`, and `u64Field`.
+pub const framed_hash = base.framed_hash;
+
 /// Every virtual module linked into this build: the core built-ins plus any
 /// explicitly registered extensions. Iterate it to register the module set.
 pub const builtinModules = builtin_modules.all;

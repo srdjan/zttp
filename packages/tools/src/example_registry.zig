@@ -26,6 +26,7 @@
 const std = @import("std");
 
 const zts = @import("zts");
+const framed_hash = zts.framed_hash;
 
 pub const NodeTag = zts.parser.NodeTag;
 pub const BinaryOp = zts.parser.BinaryOp;
@@ -529,23 +530,23 @@ pub const module_examples = [_]ModuleExample{
 /// guidance cannot be replayed as if the old authority were still active.
 pub fn catalogHash() [64]u8 {
     var hasher = ExampleHasher.init();
-    hasher.usizeField("syntax-example-count", examples.len);
+    framed_hash.u64Field(&hasher.state, "syntax-example-count", examples.len);
     for (&examples, 0..) |entry, index| {
-        hasher.usizeField("syntax-example-index", index);
-        hasher.field("feature", entry.feature);
-        hasher.field("source", entry.source);
+        framed_hash.u64Field(&hasher.state, "syntax-example-index", index);
+        framed_hash.field(&hasher.state, "feature", entry.feature);
+        framed_hash.field(&hasher.state, "source", entry.source);
     }
-    hasher.usizeField("module-example-count", module_examples.len);
+    framed_hash.u64Field(&hasher.state, "module-example-count", module_examples.len);
     for (&module_examples, 0..) |entry, index| {
-        hasher.usizeField("module-example-index", index);
-        hasher.field("name", entry.name);
-        hasher.field("purpose", entry.purpose);
-        hasher.usizeField("module-count", entry.modules.len);
+        framed_hash.u64Field(&hasher.state, "module-example-index", index);
+        framed_hash.field(&hasher.state, "name", entry.name);
+        framed_hash.field(&hasher.state, "purpose", entry.purpose);
+        framed_hash.u64Field(&hasher.state, "module-count", entry.modules.len);
         for (entry.modules, 0..) |specifier, module_index| {
-            hasher.usizeField("module-index", module_index);
-            hasher.field("module", specifier);
+            framed_hash.u64Field(&hasher.state, "module-index", module_index);
+            framed_hash.field(&hasher.state, "module", specifier);
         }
-        hasher.field("source", entry.source);
+        framed_hash.field(&hasher.state, "source", entry.source);
     }
     return hasher.finish();
 }
@@ -555,26 +556,8 @@ const ExampleHasher = struct {
 
     fn init() ExampleHasher {
         var out: ExampleHasher = .{ .state = std.crypto.hash.sha2.Sha256.init(.{}) };
-        out.field("domain", "zts-agent-example-registry-v1");
+        framed_hash.field(&out.state, "domain", "zts-agent-example-registry-v1");
         return out;
-    }
-
-    fn frame(self: *ExampleHasher, value: []const u8) void {
-        var length: [8]u8 = undefined;
-        std.mem.writeInt(u64, &length, @intCast(value.len), .big);
-        self.state.update(&length);
-        self.state.update(value);
-    }
-
-    fn field(self: *ExampleHasher, label: []const u8, value: []const u8) void {
-        self.frame(label);
-        self.frame(value);
-    }
-
-    fn usizeField(self: *ExampleHasher, label: []const u8, value: usize) void {
-        var bytes: [8]u8 = undefined;
-        std.mem.writeInt(u64, &bytes, @intCast(value), .big);
-        self.field(label, &bytes);
     }
 
     fn finish(self: *ExampleHasher) [64]u8 {

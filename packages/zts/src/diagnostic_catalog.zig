@@ -14,6 +14,7 @@ const handler_verifier = @import("handler_verifier.zig");
 const property_diagnostics = @import("property_diagnostics.zig");
 const strict_checker = @import("strict_checker.zig");
 const type_checker = @import("type_checker.zig");
+const framed_hash = @import("zts-base").framed_hash;
 
 pub const ParserKind = engine.parser.ErrorKind;
 pub const StripKind = @import("zts-base").source_diagnostics.StripDiagnosticKind;
@@ -600,22 +601,15 @@ pub fn findByCode(code: []const u8) ?*const Entry {
     return null;
 }
 
-fn hashField(hasher: *std.crypto.hash.sha2.Sha256, bytes: []const u8) void {
-    var length: [8]u8 = undefined;
-    std.mem.writeInt(u64, &length, @intCast(bytes.len), .big);
-    hasher.update(&length);
-    hasher.update(bytes);
-}
-
 pub fn catalogHash() [64]u8 {
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-    hashField(&hasher, "zts-diagnostic-catalog-v1");
+    framed_hash.frame(&hasher, "zts-diagnostic-catalog-v1");
     for (&all_entries) |*entry| {
-        hashField(&hasher, @tagName(entry.producer));
-        hashField(&hasher, entry.kind);
-        hashField(&hasher, entry.code);
-        hashField(&hasher, @tagName(entry.family));
-        hashField(&hasher, @tagName(entry.risk));
+        framed_hash.frame(&hasher, @tagName(entry.producer));
+        framed_hash.frame(&hasher, entry.kind);
+        framed_hash.frame(&hasher, entry.code);
+        framed_hash.frame(&hasher, @tagName(entry.family));
+        framed_hash.frame(&hasher, @tagName(entry.risk));
     }
     return std.fmt.bytesToHex(hasher.finalResult(), .lower);
 }

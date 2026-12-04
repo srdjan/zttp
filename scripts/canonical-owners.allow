@@ -46,3 +46,4 @@ copy	fd-full-write	packages/runtime/src/runtime_console.zig	One best-effort writ
 copy	fd-full-write	packages/runtime/src/verify_cli.zig	One best-effort stderr line when no capture buffer is set.
 copy	fd-full-write	packages/tools/src/module_audit.zig	The text is a forbidden pattern that the module audit searches for, not a write.
 copy	fd-full-write	packages/zts/src/builtins/console.zig	One best-effort write of console output.
+rule	framed-hash	packages/zts/src/framed_hash.zig	writeInt(u64, &length,

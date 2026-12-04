@@ -12,6 +12,7 @@ const transcript_mod = @import("../transcript.zig");
 const models = @import("models.zig");
 const request_policy = @import("request_policy.zig");
 const tool_catalog = @import("tool_catalog.zig");
+const hashFrame = @import("zts").framed_hash.frame;
 
 pub const Provider = models.Provider;
 pub const Purpose = request_policy.Purpose;
@@ -367,11 +368,6 @@ fn hashTranscript(items: []const Item) Sha256Hex {
         }
     }
     return finish(&hasher);
-}
-
-fn hashFrame(hasher: *std.crypto.hash.sha2.Sha256, bytes: []const u8) void {
-    hashU64(hasher, @intCast(bytes.len));
-    hasher.update(bytes);
 }
 
 fn hashU64(hasher: *std.crypto.hash.sha2.Sha256, value: u64) void {

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const zts = @import("zts");
+const framed_hash = zts.framed_hash;
 const zts_cli = @import("zts_cli");
 const project_config = @import("project_config");
 const change_set = @import("change_set.zig");
@@ -844,11 +845,11 @@ fn rejectedFmt(
 
 fn digestReadSet(snapshot: *const workspace_snapshot.Snapshot) [64]u8 {
     var hasher = FramedHasher.init("zttp-proof-read-set-v1");
-    hasher.usizeField("count", snapshot.entries.len);
+    framed_hash.u64Field(&hasher.state, "count", snapshot.entries.len);
     for (snapshot.entries) |entry| {
-        hasher.field("path", entry.relative_path);
-        hasher.field("state", if (entry.state == .absent) "absent" else "present");
-        hasher.field("digest", &entry.sha256);
+        framed_hash.field(&hasher.state, "path", entry.relative_path);
+        framed_hash.field(&hasher.state, "state", if (entry.state == .absent) "absent" else "present");
+        framed_hash.field(&hasher.state, "digest", &entry.sha256);
     }
     return hasher.finish();
 }
@@ -860,32 +861,33 @@ fn digestProof(
     system_proven: bool,
 ) [64]u8 {
     var hasher = FramedHasher.init(proof_schema_version);
-    hasher.field("compiler-version", zts.version.string);
-    hasher.field("profile", zts.GrammarCatalog.profile_id);
-    hasher.field("policy", &zts.policyHash());
-    hasher.field("grammar", &zts.grammarHash());
-    hasher.field("semantics", &zts.semanticsHash());
-    hasher.field("diagnostics", &zts.diagnosticCatalogHash());
+    framed_hash.field(&hasher.state, "compiler-version", zts.version.string);
+    framed_hash.field(&hasher.state, "profile", zts.GrammarCatalog.profile_id);
+    framed_hash.field(&hasher.state, "policy", &zts.policyHash());
+    framed_hash.field(&hasher.state, "grammar", &zts.grammarHash());
+    framed_hash.field(&hasher.state, "semantics", &zts.semanticsHash());
+    framed_hash.field(&hasher.state, "diagnostics", &zts.diagnosticCatalogHash());
     // Bind project placement without embedding a host-specific absolute path.
     // Receipts and deterministic flow artifacts must remain replayable after a
     // workspace is copied to another canonical directory.
-    hasher.field(
+    framed_hash.field(
+        &hasher.state,
         "project-relative-root",
         common.relativeToRoot(prepared.workspace_root, prepared.project_root),
     );
-    hasher.usizeField("change-count", prepared.changes.len);
+    framed_hash.u64Field(&hasher.state, "change-count", prepared.changes.len);
     for (prepared.changes, 0..) |change, index| {
-        hasher.usizeField("change-index", index);
-        hasher.field("path", change.authored_path);
-        hasher.field("baseline", &change.baseline_sha256);
+        framed_hash.u64Field(&hasher.state, "change-index", index);
+        framed_hash.field(&hasher.state, "path", change.authored_path);
+        framed_hash.field(&hasher.state, "baseline", &change.baseline_sha256);
         var candidate_digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(change.candidate, &candidate_digest, .{});
-        hasher.field("candidate", &candidate_digest);
+        framed_hash.field(&hasher.state, "candidate", &candidate_digest);
     }
-    hasher.field("read-set", &digestReadSet(snapshot));
-    hasher.usizeField("root-count", roots.len);
-    for (roots) |root| hasher.field("root", root);
-    hasher.field("system-proven", if (system_proven) "true" else "false");
+    framed_hash.field(&hasher.state, "read-set", &digestReadSet(snapshot));
+    framed_hash.u64Field(&hasher.state, "root-count", roots.len);
+    for (roots) |root| framed_hash.field(&hasher.state, "root", root);
+    framed_hash.field(&hasher.state, "system-proven", if (system_proven) "true" else "false");
     return hasher.finish();
 }
 
@@ -894,26 +896,8 @@ const FramedHasher = struct {
 
     fn init(domain: []const u8) FramedHasher {
         var self: FramedHasher = .{ .state = std.crypto.hash.sha2.Sha256.init(.{}) };
-        self.field("domain", domain);
+        framed_hash.field(&self.state, "domain", domain);
         return self;
-    }
-
-    fn frame(self: *FramedHasher, value: []const u8) void {
-        var length: [8]u8 = undefined;
-        std.mem.writeInt(u64, &length, @intCast(value.len), .big);
-        self.state.update(&length);
-        self.state.update(value);
-    }
-
-    fn field(self: *FramedHasher, label: []const u8, value: []const u8) void {
-        self.frame(label);
-        self.frame(value);
-    }
-
-    fn usizeField(self: *FramedHasher, label: []const u8, value: usize) void {
-        var bytes: [8]u8 = undefined;
-        std.mem.writeInt(u64, &bytes, @intCast(value), .big);
-        self.field(label, &bytes);
     }
 
     fn finish(self: *FramedHasher) [64]u8 {

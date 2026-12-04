@@ -132,65 +132,47 @@ pub fn specFor(op: Operation) *const OperationSpec {
 /// change cannot replay under an older schema identity.
 pub fn schemaHash() [64]u8 {
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-    schemaHashField(&hasher, "domain", "zts-agent-protocol-schema-v2");
+    zts.framed_hash.field(&hasher, "domain", "zts-agent-protocol-schema-v2");
     var version_bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &version_bytes, agent_identity.schema_version, .big);
-    schemaHashField(&hasher, "schema-version", &version_bytes);
-    schemaHashField(&hasher, "profile-id", agent_identity.profile_id);
+    zts.framed_hash.field(&hasher, "schema-version", &version_bytes);
+    zts.framed_hash.field(&hasher, "profile-id", agent_identity.profile_id);
     inline for (&.{
         "schema_version", "operation",   "profile_id",        "compiler_version",
         "policy_version", "policy_hash", "module_graph_hash", "success",
         "payload",        "diagnostics", "error",             "code",
         "message",        "field",
     }, 0..) |field, index| {
-        schemaHashIndex(&hasher, "envelope-field-index", index);
-        schemaHashField(&hasher, "envelope-field", field);
+        zts.framed_hash.u64Field(&hasher, "envelope-field-index", index);
+        zts.framed_hash.field(&hasher, "envelope-field", field);
     }
     for (&operations, 0..) |spec, operation_index| {
-        schemaHashIndex(&hasher, "operation-index", operation_index);
-        schemaHashField(&hasher, "operation", @tagName(spec.op));
-        schemaHashField(&hasher, "status", @tagName(spec.status));
+        zts.framed_hash.u64Field(&hasher, "operation-index", operation_index);
+        zts.framed_hash.field(&hasher, "operation", @tagName(spec.op));
+        zts.framed_hash.field(&hasher, "status", @tagName(spec.status));
         for (spec.input_fields, 0..) |field, field_index| {
-            schemaHashIndex(&hasher, "input-field-index", field_index);
-            schemaHashField(&hasher, "input-field", field);
+            zts.framed_hash.u64Field(&hasher, "input-field-index", field_index);
+            zts.framed_hash.field(&hasher, "input-field", field);
         }
         for (spec.payload_fields, 0..) |field, field_index| {
-            schemaHashIndex(&hasher, "payload-field-index", field_index);
-            schemaHashField(&hasher, "payload-field", field);
+            zts.framed_hash.u64Field(&hasher, "payload-field-index", field_index);
+            zts.framed_hash.field(&hasher, "payload-field", field);
         }
-        schemaHashField(
+        zts.framed_hash.field(
             &hasher,
             "deferred-note",
             spec.deferred_note orelse "",
         );
     }
     inline for (@typeInfo(ErrorCode).@"enum".field_names, 0..) |field, error_index| {
-        schemaHashIndex(&hasher, "error-index", error_index);
-        schemaHashField(&hasher, "error-code", field);
+        zts.framed_hash.u64Field(&hasher, "error-index", error_index);
+        zts.framed_hash.field(&hasher, "error-code", field);
     }
     return std.fmt.bytesToHex(hasher.finalResult(), .lower);
 }
 
 pub fn exampleRegistryHash() [64]u8 {
     return example_registry.catalogHash();
-}
-
-fn schemaHashField(hasher: *std.crypto.hash.sha2.Sha256, label: []const u8, value: []const u8) void {
-    schemaHashFrame(hasher, label);
-    schemaHashFrame(hasher, value);
-}
-
-fn schemaHashIndex(hasher: *std.crypto.hash.sha2.Sha256, label: []const u8, value: usize) void {
-    var bytes: [8]u8 = undefined;
-    std.mem.writeInt(u64, &bytes, @intCast(value), .big);
-    schemaHashField(hasher, label, &bytes);
-}
-
-fn schemaHashFrame(hasher: *std.crypto.hash.sha2.Sha256, value: []const u8) void {
-    var length: [8]u8 = undefined;
-    std.mem.writeInt(u64, &length, @intCast(value.len), .big);
-    hasher.update(&length);
-    hasher.update(value);
 }
 
 test "schema hash is deterministic lowercase hex" {

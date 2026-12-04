@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const engine = @import("zts-engine");
+const framed_hash = @import("zts-base").framed_hash;
 
 const parser_mod = engine.parser;
 const object = engine.object;
@@ -232,7 +233,7 @@ const Lowerer = struct {
 
     fn digest(self: *Lowerer, node: NodeIndex) LowerError![32]u8 {
         var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-        frame(&hasher, "zts-expression-kernel-v1");
+        framed_hash.frame(&hasher, "zts-expression-kernel-v1");
         try self.encodeNode(&hasher, node, 0);
         return hasher.finalResult();
     }
@@ -256,42 +257,42 @@ const Lowerer = struct {
                     @floatFromInt(self.view.getIntValue(node) orelse return error.Unsupported)
                 else
                     self.view.ir_constants.getFloat(self.view.getFloatIdx(node) orelse return error.Unsupported) orelse return error.Unsupported;
-                frame(hasher, "float");
+                framed_hash.frame(hasher, "float");
                 var bytes: [8]u8 = undefined;
                 std.mem.writeInt(u64, &bytes, @bitCast(value), .big);
-                frame(hasher, &bytes);
+                framed_hash.frame(hasher, &bytes);
             },
             .lit_string => {
-                frame(hasher, "string");
+                framed_hash.frame(hasher, "string");
                 const index = self.view.getStringIdx(node) orelse return error.Unsupported;
-                frame(hasher, self.view.ir_constants.getString(index) orelse return error.Unsupported);
+                framed_hash.frame(hasher, self.view.ir_constants.getString(index) orelse return error.Unsupported);
             },
             .lit_bool => {
-                frame(hasher, "bool");
-                frame(hasher, if (self.view.getBoolValue(node) orelse return error.Unsupported) "true" else "false");
+                framed_hash.frame(hasher, "bool");
+                framed_hash.frame(hasher, if (self.view.getBoolValue(node) orelse return error.Unsupported) "true" else "false");
             },
-            .lit_null => frame(hasher, "null"),
-            .lit_undefined => frame(hasher, "undefined"),
+            .lit_null => framed_hash.frame(hasher, "null"),
+            .lit_undefined => framed_hash.frame(hasher, "undefined"),
             .identifier => {
-                frame(hasher, "identifier");
+                framed_hash.frame(hasher, "identifier");
                 const name = self.identifierName(node) orelse return error.Unsupported;
                 if (self.forbidden) |forbidden| {
                     if (std.mem.eql(u8, name, forbidden)) return error.Unsupported;
                 }
-                frame(hasher, name);
+                framed_hash.frame(hasher, name);
             },
             .binary_op => {
                 const binary = self.view.getBinary(node) orelse return error.Unsupported;
-                frame(hasher, "binary");
-                frame(hasher, @tagName(binary.op));
+                framed_hash.frame(hasher, "binary");
+                framed_hash.frame(hasher, @tagName(binary.op));
                 try self.encodeNode(hasher, binary.left, depth + 1);
                 try self.encodeNode(hasher, binary.right, depth + 1);
             },
             .unary_op => {
                 const unary = self.view.getUnary(node) orelse return error.Unsupported;
                 if (unary.op == .transparent) return self.encodeNode(hasher, unary.operand, depth);
-                frame(hasher, "unary");
-                frame(hasher, @tagName(unary.op));
+                framed_hash.frame(hasher, "unary");
+                framed_hash.frame(hasher, @tagName(unary.op));
                 try self.encodeNode(hasher, unary.operand, depth + 1);
             },
             .ternary => {
@@ -307,21 +308,21 @@ const Lowerer = struct {
             },
             .member_access, .optional_chain => {
                 const member = self.view.getMember(node) orelse return error.Unsupported;
-                frame(hasher, if (member.is_optional) "optional-member" else "member");
+                framed_hash.frame(hasher, if (member.is_optional) "optional-member" else "member");
                 try self.encodeNode(hasher, member.object, depth + 1);
                 const atom: object.Atom = @fromBackingInt(@intCast(member.property));
-                frame(hasher, self.atoms.getName(atom) orelse return error.Unsupported);
+                framed_hash.frame(hasher, self.atoms.getName(atom) orelse return error.Unsupported);
             },
             .computed_access => {
                 const member = self.view.getMember(node) orelse return error.Unsupported;
-                frame(hasher, "computed-member");
+                framed_hash.frame(hasher, "computed-member");
                 try self.encodeNode(hasher, member.object, depth + 1);
                 try self.encodeNode(hasher, member.computed, depth + 1);
             },
             .array_literal => {
                 const array = self.view.getArray(node) orelse return error.Unsupported;
                 if (array.has_spread) return error.Unsupported;
-                frame(hasher, "array");
+                framed_hash.frame(hasher, "array");
                 frameCount(hasher, array.elements_count);
                 for (0..array.elements_count) |index| {
                     try self.encodeNode(
@@ -386,8 +387,8 @@ const Lowerer = struct {
         else_branch: NodeIndex,
         depth: u32,
     ) LowerError!void {
-        frame(hasher, "select");
-        frame(hasher, "truthy");
+        framed_hash.frame(hasher, "select");
+        framed_hash.frame(hasher, "truthy");
         try condition_lowerer.encodeNode(hasher, condition, depth + 1);
         try self.encodeNode(hasher, then_branch, depth + 1);
         try self.encodeNode(hasher, else_branch, depth + 1);
@@ -464,11 +465,11 @@ const Lowerer = struct {
             }
         }
 
-        frame(hasher, "record");
+        framed_hash.frame(hasher, "record");
         frameCount(hasher, fields.items.len);
         for (fields.items) |field| {
-            frame(hasher, field.key);
-            frame(hasher, &field.value);
+            framed_hash.frame(hasher, field.key);
+            framed_hash.frame(hasher, &field.value);
         }
     }
 
@@ -501,23 +502,16 @@ const Lowerer = struct {
 
     fn digestAtDepth(self: *Lowerer, node: NodeIndex, depth: u32) LowerError![32]u8 {
         var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-        frame(&hasher, "zts-expression-kernel-value-v1");
+        framed_hash.frame(&hasher, "zts-expression-kernel-value-v1");
         try self.encodeNode(&hasher, node, depth);
         return hasher.finalResult();
     }
 };
 
-fn frame(hasher: *std.crypto.hash.sha2.Sha256, value: []const u8) void {
-    var length: [8]u8 = undefined;
-    std.mem.writeInt(u64, &length, @intCast(value.len), .big);
-    hasher.update(&length);
-    hasher.update(value);
-}
-
 fn frameCount(hasher: *std.crypto.hash.sha2.Sha256, value: anytype) void {
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(u64, &bytes, @intCast(value), .big);
-    frame(hasher, &bytes);
+    framed_hash.frame(hasher, &bytes);
 }
 
 const testing = std.testing;

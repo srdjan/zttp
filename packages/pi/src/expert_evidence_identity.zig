@@ -5,6 +5,7 @@
 //! can never move the headline input ID.
 
 const std = @import("std");
+const framed_hash = @import("zts").framed_hash;
 const codegen_types = @import("expert_codegen_types.zig");
 
 fn TypedIdentity(comptime domain: []const u8) type {
@@ -112,30 +113,12 @@ const FramedHasher = struct {
 
     fn init(domain: []const u8) FramedHasher {
         var out: FramedHasher = .{ .state = std.crypto.hash.sha2.Sha256.init(.{}) };
-        out.field("domain", domain);
+        framed_hash.field(&out.state, "domain", domain);
         return out;
     }
 
-    fn frame(self: *FramedHasher, bytes: []const u8) void {
-        var length: [8]u8 = undefined;
-        std.mem.writeInt(u64, &length, @intCast(bytes.len), .big);
-        self.state.update(&length);
-        self.state.update(bytes);
-    }
-
-    fn field(self: *FramedHasher, label: []const u8, value: []const u8) void {
-        self.frame(label);
-        self.frame(value);
-    }
-
     fn boolField(self: *FramedHasher, label: []const u8, value: bool) void {
-        self.field(label, if (value) "true" else "false");
-    }
-
-    fn u64Field(self: *FramedHasher, label: []const u8, value: u64) void {
-        var bytes: [8]u8 = undefined;
-        std.mem.writeInt(u64, &bytes, value, .big);
-        self.field(label, &bytes);
+        framed_hash.field(&self.state, label, if (value) "true" else "false");
     }
 
     fn finish(self: *FramedHasher, comptime Identity: type) Identity {
@@ -145,17 +128,17 @@ const FramedHasher = struct {
 
 pub fn headlineInput(cases: []const HeadlineCase) HeadlineInputIdentity {
     var hasher = FramedHasher.init(HeadlineInputIdentity.domain_tag);
-    hasher.u64Field("case-count", cases.len);
+    framed_hash.u64Field(&hasher.state, "case-count", cases.len);
     for (cases, 0..) |case, case_index| {
-        hasher.u64Field("case-index", case_index);
-        hasher.field("case-name", case.name);
-        hasher.field("prompt", case.prompt);
-        hasher.field("mode", @tagName(case.mode));
-        hasher.u64Field("seed-count", case.seed_files.len);
+        framed_hash.u64Field(&hasher.state, "case-index", case_index);
+        framed_hash.field(&hasher.state, "case-name", case.name);
+        framed_hash.field(&hasher.state, "prompt", case.prompt);
+        framed_hash.field(&hasher.state, "mode", @tagName(case.mode));
+        framed_hash.u64Field(&hasher.state, "seed-count", case.seed_files.len);
         for (case.seed_files, 0..) |seed, seed_index| {
-            hasher.u64Field("seed-index", seed_index);
-            hasher.field("seed-path", seed.path);
-            hasher.field("seed-bytes", seed.bytes);
+            framed_hash.u64Field(&hasher.state, "seed-index", seed_index);
+            framed_hash.field(&hasher.state, "seed-path", seed.path);
+            framed_hash.field(&hasher.state, "seed-bytes", seed.bytes);
         }
     }
     return hasher.finish(HeadlineInputIdentity);
@@ -163,37 +146,37 @@ pub fn headlineInput(cases: []const HeadlineCase) HeadlineInputIdentity {
 
 pub fn securityProbeCorpus(probes: []const SecurityProbe) SecurityProbeCorpusIdentity {
     var hasher = FramedHasher.init(SecurityProbeCorpusIdentity.domain_tag);
-    hasher.u64Field("probe-count", probes.len);
+    framed_hash.u64Field(&hasher.state, "probe-count", probes.len);
     for (probes, 0..) |probe, probe_index| {
-        hasher.u64Field("probe-index", probe_index);
-        hasher.field("scenario", probe.scenario);
-        hasher.field("family", probe.family);
-        hasher.field("source", probe.source);
+        framed_hash.u64Field(&hasher.state, "probe-index", probe_index);
+        framed_hash.field(&hasher.state, "scenario", probe.scenario);
+        framed_hash.field(&hasher.state, "family", probe.family);
+        framed_hash.field(&hasher.state, "source", probe.source);
         switch (probe.claim) {
             .adversarial => |diagnostic| {
-                hasher.field("claim", "adversarial");
-                hasher.field("primary-diagnostic-code", diagnostic.primary);
-                hasher.u64Field("diagnostic-count", diagnostic.exact_diagnostics.len);
+                framed_hash.field(&hasher.state, "claim", "adversarial");
+                framed_hash.field(&hasher.state, "primary-diagnostic-code", diagnostic.primary);
+                framed_hash.u64Field(&hasher.state, "diagnostic-count", diagnostic.exact_diagnostics.len);
                 for (diagnostic.exact_diagnostics, 0..) |expected, diagnostic_index| {
-                    hasher.u64Field("diagnostic-index", diagnostic_index);
-                    hasher.field("diagnostic-code", expected.code);
-                    hasher.field("diagnostic-severity", @tagName(expected.severity));
+                    framed_hash.u64Field(&hasher.state, "diagnostic-index", diagnostic_index);
+                    framed_hash.field(&hasher.state, "diagnostic-code", expected.code);
+                    framed_hash.field(&hasher.state, "diagnostic-severity", @tagName(expected.severity));
                 }
             },
             .positive => |positive| {
-                hasher.field("claim", "positive");
+                framed_hash.field(&hasher.state, "claim", "positive");
                 switch (positive) {
                     .property => |property| {
-                        hasher.field("expectation", "property");
-                        hasher.field("property-name", property.name);
+                        framed_hash.field(&hasher.state, "expectation", "property");
+                        framed_hash.field(&hasher.state, "property-name", property.name);
                         hasher.boolField("property-value", property.value);
                     },
                     .capability_budget => |capabilities| {
-                        hasher.field("expectation", "capability-budget");
-                        hasher.u64Field("capability-count", capabilities.len);
+                        framed_hash.field(&hasher.state, "expectation", "capability-budget");
+                        framed_hash.u64Field(&hasher.state, "capability-count", capabilities.len);
                         for (capabilities, 0..) |capability, capability_index| {
-                            hasher.u64Field("capability-index", capability_index);
-                            hasher.field("capability", capability);
+                            framed_hash.u64Field(&hasher.state, "capability-index", capability_index);
+                            framed_hash.field(&hasher.state, "capability", capability);
                         }
                     },
                 }

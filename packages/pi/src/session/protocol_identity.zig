@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const zts = @import("zts");
+const framed_hash = zts.framed_hash;
 const zts_cli = @import("zts_cli");
 const expert_persona = @import("../expert_persona.zig");
 const registry_mod = @import("../registry/registry.zig");
@@ -35,18 +36,18 @@ pub fn current(
     const example_hash = zts_cli.agent_protocol.exampleRegistryHash();
 
     var hasher = ProtocolHasher.init();
-    hasher.field("persona", persona);
-    hasher.field("compiler-version", zts.version.string);
-    hasher.field("agent-schema", &schema_hash);
-    hasher.field("policy", &policy_hash);
-    hasher.field("grammar", &grammar_hash);
-    hasher.field("semantics", &semantics_hash);
-    hasher.field("diagnostics", &diagnostic_hash);
-    hasher.field("idioms", &idiom_hash);
-    hasher.field("restrictions", &restriction_hash);
-    hasher.field("builtins", &builtin_hash);
-    hasher.field("examples", &example_hash);
-    hasher.field("provider-neutral-catalog", &catalog_hash);
+    framed_hash.field(&hasher.state, "persona", persona);
+    framed_hash.field(&hasher.state, "compiler-version", zts.version.string);
+    framed_hash.field(&hasher.state, "agent-schema", &schema_hash);
+    framed_hash.field(&hasher.state, "policy", &policy_hash);
+    framed_hash.field(&hasher.state, "grammar", &grammar_hash);
+    framed_hash.field(&hasher.state, "semantics", &semantics_hash);
+    framed_hash.field(&hasher.state, "diagnostics", &diagnostic_hash);
+    framed_hash.field(&hasher.state, "idioms", &idiom_hash);
+    framed_hash.field(&hasher.state, "restrictions", &restriction_hash);
+    framed_hash.field(&hasher.state, "builtins", &builtin_hash);
+    framed_hash.field(&hasher.state, "examples", &example_hash);
+    framed_hash.field(&hasher.state, "provider-neutral-catalog", &catalog_hash);
     return hasher.finish();
 }
 
@@ -55,20 +56,8 @@ const ProtocolHasher = struct {
 
     fn init() ProtocolHasher {
         var out: ProtocolHasher = .{ .state = std.crypto.hash.sha2.Sha256.init(.{}) };
-        out.field("domain", "zttp-expert-session-protocol-v1");
+        framed_hash.field(&out.state, "domain", "zttp-expert-session-protocol-v1");
         return out;
-    }
-
-    fn frame(self: *ProtocolHasher, value: []const u8) void {
-        var length: [8]u8 = undefined;
-        std.mem.writeInt(u64, &length, @intCast(value.len), .big);
-        self.state.update(&length);
-        self.state.update(value);
-    }
-
-    fn field(self: *ProtocolHasher, label: []const u8, value: []const u8) void {
-        self.frame(label);
-        self.frame(value);
     }
 
     fn finish(self: *ProtocolHasher) [64]u8 {

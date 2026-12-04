@@ -1,6 +1,7 @@
 //! Fail-closed flow-cassette artifact loading, validation, and hashing.
 
 const std = @import("std");
+const framed_hash = @import("zts").framed_hash;
 const TextBuffer = @import("../text_buffer.zig").TextBuffer;
 pub const contract = @import("artifact_contract.zig");
 
@@ -818,37 +819,30 @@ pub fn computeFlowVersion(
 
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     hasher.update("zttp-flow-cassette-v1\x00");
-    hashFramed(&hasher, canonical.written());
+    framed_hash.frame(&hasher, canonical.written());
     if (manifest.model_revision) |revision| {
-        hashFramed(&hasher, "model-revision-v1");
-        hashFramed(&hasher, revision);
+        framed_hash.frame(&hasher, "model-revision-v1");
+        framed_hash.frame(&hasher, revision);
     }
     if (manifest.mlx_lm_version) |version| {
-        hashFramed(&hasher, "mlx-lm-version-v1");
-        hashFramed(&hasher, version);
+        framed_hash.frame(&hasher, "mlx-lm-version-v1");
+        framed_hash.frame(&hasher, version);
     }
     // Appended after the fields that came before it, and skipped when absent,
     // so every cassette recorded before this field existed keeps its version.
     if (manifest.runtime_name) |name| {
-        hashFramed(&hasher, "runtime-name-v1");
-        hashFramed(&hasher, name);
+        framed_hash.frame(&hasher, "runtime-name-v1");
+        framed_hash.frame(&hasher, name);
     }
     if (manifest.runtime_version) |version| {
-        hashFramed(&hasher, "runtime-version-v1");
-        hashFramed(&hasher, version);
+        framed_hash.frame(&hasher, "runtime-version-v1");
+        framed_hash.frame(&hasher, version);
     }
     for (ordered) |fixture| {
-        hashFramed(&hasher, fixture.path);
-        hashFramed(&hasher, fixture.bytes);
+        framed_hash.frame(&hasher, fixture.path);
+        framed_hash.frame(&hasher, fixture.bytes);
     }
     var digest: [32]u8 = undefined;
     hasher.final(&digest);
     return .{ .bytes = std.fmt.bytesToHex(digest, .lower) };
-}
-
-fn hashFramed(hasher: *std.crypto.hash.sha2.Sha256, bytes: []const u8) void {
-    var length: [8]u8 = undefined;
-    std.mem.writeInt(u64, &length, bytes.len, .big);
-    hasher.update(&length);
-    hasher.update(bytes);
 }
