@@ -582,6 +582,47 @@ The probes found these items:
   the literal as a name with a u8 length (`packages/zts/src/type_pool.zig`). No row of
   `docs/ts-restrictions.md` names the limit. Decision T4-4-3 is open.
 
+The owner chose option (a) of Decisions T4-4-1, T4-4-2, and T4-4-3 on 2026-12-03. Unit T4-4b
+runs before T4-5. The call form of Decision T4-4-2 stays refused with ZTS601 and ZTS600. After
+FR-T4, the lead measures string literal types longer than 255 bytes and proposes a located
+refusal with a new row, or a wider length field.
+
+T4-4b (Sonnet, 90 calls). A reference to a type that the module declares gets ZTS210 when its
+type argument count differs from the type parameter count of the declaration. A bare
+reference has zero arguments. The diagnostic is at the first byte of the reference name, with
+the message and suggestion of the call form. The check goes into the walk of
+`type_names.undeclared`, beside ZTS065, so it reaches every type position: an unused alias
+body, a constraint, and an explicit call type argument too. A checker report would reach only
+the annotations that a value uses. The source is refused before the type check, so no ZTS200
+or ZTS203 follows. A name that a type parameter binds is skipped, and that pass gives a
+function type parameter the whole file as its scope. The lead edited the row "A wrong number
+of explicit type arguments" of `docs/ts-restrictions.md` with the examples `Box<number,
+string>` and a bare `Box`, as Decision T4-4-1 approved. Gates: `zig build test-zts`,
+`test-precompile`, `test-cli`, `test-zruntime`, `test-ts-restrictions`,
+`test-diagnostic-corpus`, `test-bytecode-identity`, and `test-expert-app` with
+`DEEPSEEK_API_KEY` unset. If the replay moves, stop and report (D-012).
+
+T4-4b result (lead, 2026-12-03). The implementer used 127 tool calls: 81 of the 90-call budget,
+then 46 of a 45-call extension. Seven refusal tests and one type parameter test were added to
+`pipeline_tests.zig`, and the comma test now also refuses two arguments. The seven refusal tests
+failed before the change. The fixtures `user_alias_too_few` and `user_alias_too_many` of
+`precompile_check_tests.zig` now expect ZTS210 at 2:14 at the parse stage, as Decision T4-4-1
+approved. A name that the module declares twice is checked against any declaration with the
+written count. One `parse/bad` case moved the corpus floor to 228 and the R7c pins to 184 and
+174. The three new mutant rows are killed. `verify.sh` passed on an empty cache, and the three
+tables of `test-analyzer-mutants` pass. The restriction gate executable ran in 2 seconds on a warm
+cache. The implementer reported a cold run of more than 10 minutes, which was not split into
+build time and test time. These items are open for after FR-T4:
+- An imported generic alias is not counted. `import type { Box } from "./box.ts";` with
+  `Box<number, string>` passes the check.
+- A function type parameter is in scope for the whole file in this pass. So a function type
+  parameter named like an alias turns off the count check for that alias in the whole file.
+- `type Box = number; type Box<T> = T;` is admitted. A probe for two non-generic declarations
+  with the same name is not done. This is a probable restriction candidate.
+- The count checks `firstBadAliasArg` in `type_checker.zig` and the generic application
+  instantiation in `type_env.zig` are probably unreachable for a same-module alias. A probe can
+  confirm it. An imported alias still reaches them.
+
 ### T4-0. Keyword type names (Sonnet, 40 calls)
 
 Rule: a `type` declaration name or a generic parameter name that is a lexer keyword gets

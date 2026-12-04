@@ -8411,6 +8411,98 @@ test "generic alias: a comma inside a constraint string or a parameter comment d
         \\type Box<T /*,*/> = T;
         \\const v: Box<number> = 1;
     );
+    try expectOneFrontendRefusalAt(
+        \\type Box<T extends "a,b"> = T;
+        \\const v: Box<"a,b", "a,b"> = "a,b";
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 2", 2, 10);
+    try expectOneFrontendRefusalAt(
+        \\type Box<T /*,*/> = T;
+        \\const v: Box<number, number> = 1;
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 2", 2, 10);
+}
+
+fn expectOneFrontendRefusalAt(
+    source: []const u8,
+    kind: parser_mod.ErrorKind,
+    message: []const u8,
+    line: u32,
+    column: u32,
+) !void {
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(testing.allocator, testing.allocator, source, "refusal.ts");
+    defer frontend.deinit();
+    const errors = frontend.parserErrors();
+    try testing.expectEqual(@as(usize, 1), errors.len);
+    try testing.expectEqual(kind, errors[0].kind);
+    try testing.expectEqualStrings(message, errors[0].message);
+    try testing.expectEqual(line, errors[0].location.line);
+    try testing.expectEqual(column, errors[0].location.column);
+    try testing.expect(frontend.acceptedCapabilities() == null);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "generic alias: two type arguments for one type parameter in a parameter annotation are refused at the alias name" {
+    try expectOneFrontendRefusalAt(
+        \\type Box<T> = { v: T };
+        \\function f(b: Box<number, string>): number { return 1; }
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 2", 2, 15);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "generic alias: two type arguments in an alias body are refused although the alias is unused" {
+    try expectOneFrontendRefusalAt(
+        \\type Box<T> = { v: T };
+        \\type Two = Box<number, string>;
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 2", 2, 12);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "generic alias: a bare reference to a one-parameter alias is refused at the alias name" {
+    try expectOneFrontendRefusalAt(
+        \\type Box<T> = { v: T };
+        \\function f(b: Box): number { return 1; }
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 0", 2, 15);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "generic alias: a bare reference in a type parameter constraint is refused" {
+    try expectOneFrontendRefusalAt(
+        \\type Box<T> = { v: T };
+        \\function f<U extends Box>(u: U): number { return 1; }
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 0", 2, 22);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "generic alias: two type arguments inside an explicit call type argument are refused" {
+    try expectOneFrontendRefusalAt(
+        \\type Box<T> = { v: T };
+        \\function g<U>(u: U): U { return u; }
+        \\const n = g<Box<number, string>>({ v: 1 });
+    , .type_argument_count, "wrong number of type arguments: expected 1, got 2", 3, 13);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "generic alias: one type argument for two type parameters is refused" {
+    try expectOneFrontendRefusalAt(
+        \\type Pair<A, B> = { a: A; b: B };
+        \\const p: Pair<number> = { a: 1, b: 2 };
+    , .type_argument_count, "wrong number of type arguments: expected 2, got 1", 2, 10);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210).
+test "type alias: a type argument for an alias without type parameters is refused" {
+    try expectOneFrontendRefusalAt(
+        \\type N = number;
+        \\const v: N<string> = 1;
+    , .type_argument_count, "wrong number of type arguments: expected 0, got 1", 2, 10);
+}
+
+// Rule: docs/ts-restrictions.md, a wrong number of explicit type arguments (ZTS210); a type parameter named like the alias is not a reference to the alias.
+test "generic alias: a function type parameter named like the alias is not a reference to the alias" {
+    try expectNoTypeDiagnostic(
+        \\type Box<T> = { v: T };
+        \\function f<Box>(x: Box): Box { return x; }
+    );
 }
 
 // Rule: docs/ts-restrictions.md, bitwise operators (ZTS001).

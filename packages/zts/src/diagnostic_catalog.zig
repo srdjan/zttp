@@ -163,6 +163,7 @@ pub fn parserCode(kind: ParserKind) []const u8 {
         .too_many_parameters => "ZTS028",
         .undeclared_type_name => "ZTS065",
         .unexported_type_import => "ZTS207",
+        .type_argument_count => "ZTS210",
         .too_many_locals => "ZTS029",
         .too_many_upvalues => "ZTS030",
         .too_many_constants => "ZTS031",
@@ -388,6 +389,7 @@ fn parserMetadata(kind: ParserKind) Metadata {
             .missing_semicolon,
             => .source_profile,
             .unexported_type_import => .module_contract,
+            .type_argument_count => .type_safety,
             else => .syntax,
         },
         .risk = .correctness,
@@ -640,7 +642,9 @@ test "only explicitly shared semantic faults have multiple producers" {
     // ZTS207 is shared by the virtual-import check of a value import and the
     // parser-tier check of an `import type` name that the module does not
     // export.
-    const shared_codes = [_][]const u8{ "ZTS001", "ZTS008", "ZTS042", "ZTS044", "ZTS207" };
+    // ZTS210 is shared by the type checker, for an explicit call type
+    // argument list, and the parser-tier check of a reference to a declared type.
+    const shared_codes = [_][]const u8{ "ZTS001", "ZTS008", "ZTS042", "ZTS044", "ZTS207", "ZTS210" };
     var duplicate_count: usize = 0;
     for (all_entries, 0..) |entry, index| {
         for (all_entries[index + 1 ..]) |other| {
@@ -655,7 +659,7 @@ test "only explicitly shared semantic faults have multiple producers" {
             try std.testing.expectEqual(entry.risk, other.risk);
         }
     }
-    try std.testing.expectEqual(@as(usize, 19), duplicate_count);
+    try std.testing.expectEqual(@as(usize, 20), duplicate_count);
 }
 
 test "lower contract tier spec codes match the compiler catalog" {

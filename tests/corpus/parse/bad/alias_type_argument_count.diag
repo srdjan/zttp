@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS210","severity":"error","message":"wrong number of type arguments: expected 1, got 2","file":"parse/bad/alias_type_argument_count.ts","line":3,"column":23,"suggestion":"Give one type argument for each declared type parameter.","repair_intent":null}

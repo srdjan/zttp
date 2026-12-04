@@ -17,6 +17,12 @@
 //! that the runtime or the module owns, and the handler would pass the check
 //! and fail at the first request (ZTS019, at the declared name).
 //!
+//! A reference to a type that the module declares must write one type argument
+//! for each declared type parameter. A bare reference writes none, so it is
+//! refused for a generic declaration. The refusal is ZTS210, at the first byte
+//! of the reference name. A name that is a type parameter in scope, an ambient
+//! name, or an imported name is not counted here.
+//!
 //! A type parameter of a function is in scope for the whole file in this pass,
 //! because the store does not record where a function body ends. A type
 //! parameter of a `structural` or `nominal` declaration is in scope inside that
@@ -73,6 +79,8 @@ pub const RefusalKind = enum {
     reserved_word_declared,
     /// A type-position query that does not resolve to a brand (ZTS001).
     unsupported_type_query,
+    /// A reference to a declared type with the wrong number of type arguments (ZTS210).
+    wrong_type_argument_count,
 };
 
 pub const Refusal = struct {
@@ -81,6 +89,10 @@ pub const Refusal = struct {
     kind: RefusalKind = .undeclared_name,
     /// The specifier of the module, for `unexported_type`.
     module: []const u8 = "",
+    /// The declared type parameter count, for `wrong_type_argument_count`.
+    expected: usize = 0,
+    /// The written type argument count, for `wrong_type_argument_count`.
+    got: usize = 0,
 };
 
 const TypeImport = struct {
@@ -197,6 +209,24 @@ pub fn undeclared(
             continue;
         try refusals.append(allocator, .{ .name = name, .offset = recognized.name_span.start, .kind = kind });
     }
+    // The written type argument count of each application base. A named
+    // reference that no application names as its base is a bare reference.
+    const applied = try allocator.alloc(?usize, store.nodes.items.len);
+    defer allocator.free(applied);
+    @memset(applied, null);
+    for (store.nodes.items) |node| {
+        const application = switch (node.data) {
+            .generic_application => |value| value,
+            else => continue,
+        };
+        const base_index = switch (application.base) {
+            .present => |index| index,
+            .absent => continue,
+        };
+        if (@as(usize, base_index) >= applied.len) continue;
+        const arguments = store.memberSlice(application.arguments) orelse continue;
+        applied[base_index] = arguments.len;
+    }
     for (store.nodes.items, 0..) |node, node_index| {
         const span = switch (node.data) {
             .named_reference => |span| span,
@@ -219,6 +249,18 @@ pub fn undeclared(
         if (name.len == 0) continue;
         if (containsName(&known_types.ambient, name)) continue;
         if (containsName(imported.items, name)) continue;
+        const written = applied[node_index] orelse 0;
+        if (declaredParameterCount(store, name, written)) |expected| {
+            if (isTypeParameterInScope(store, name, span)) continue;
+            if (expected != written) try refusals.append(allocator, .{
+                .name = name,
+                .offset = span.start,
+                .kind = .wrong_type_argument_count,
+                .expected = expected,
+                .got = written,
+            });
+            continue;
+        }
         if (declaresName(store, name)) continue;
         if (isTypeParameterInScope(store, name, span)) continue;
         try refusals.append(allocator, .{ .name = name, .offset = span.start });
@@ -293,6 +335,28 @@ fn declaresName(store: *const Store, name: []const u8) bool {
         if (std.mem.eql(u8, declaration.name_span.text(store.source), name)) return true;
     }
     return false;
+}
+
+/// The type parameter count that `name` is checked against, or null when the
+/// module declares no such type. When the module declares the name more than
+/// once, a declaration whose count equals `written` makes the reference
+/// correct: the answer is `written`. Otherwise the answer is the count of the
+/// first declaration. A parameter list that the store cannot read is accepted.
+fn declaredParameterCount(store: *const Store, name: []const u8, written: usize) ?usize {
+    var first: ?usize = null;
+    for (store.declarations.items) |declaration| {
+        if (!std.mem.eql(u8, declaration.name_span.text(store.source), name)) continue;
+        const count = blk: {
+            const owner_index = declaration.generic_owner orelse break :blk 0;
+            if (@as(usize, owner_index) >= store.generic_owners.items.len) return written;
+            const owner = store.generic_owners.items[owner_index];
+            const parameters = store.projectedGenericParameterSlice(owner.projected_parameters) orelse return written;
+            break :blk parameters.len;
+        };
+        if (count == written) return written;
+        if (first == null) first = count;
+    }
+    return first;
 }
 
 fn isTypeParameterInScope(store: *const Store, name: []const u8, use: Span) bool {

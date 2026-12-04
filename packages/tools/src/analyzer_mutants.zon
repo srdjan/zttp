@@ -375,5 +375,43 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "declared-type-argument-count-comparison",
+            .file = "packages/zts/src/type_names.zig",
+            .old = "            if (expected != written) try refusals.append(allocator, .{",
+            .new = "            if (false and expected != written) try refusals.append(allocator, .{",
+            .killed_by = .{
+                "pipeline_tests.test.generic alias: a comma inside a constraint string or a parameter comment does not declare a parameter",
+                "pipeline_tests.test.generic alias: two type arguments for one type parameter in a parameter annotation are refused at the alias name",
+                "pipeline_tests.test.generic alias: two type arguments in an alias body are refused although the alias is unused",
+                "pipeline_tests.test.generic alias: a bare reference to a one-parameter alias is refused at the alias name",
+                "pipeline_tests.test.generic alias: a bare reference in a type parameter constraint is refused",
+                "pipeline_tests.test.generic alias: two type arguments inside an explicit call type argument are refused",
+                "pipeline_tests.test.generic alias: one type argument for two type parameters is refused",
+                "pipeline_tests.test.type alias: a type argument for an alias without type parameters is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "declared-type-bare-reference",
+            .file = "packages/zts/src/type_names.zig",
+            .old = "        const written = applied[node_index] orelse 0;",
+            .new = "        const written = applied[node_index] orelse (declaredParameterCount(store, name, 0) orelse 0);",
+            .killed_by = .{
+                "pipeline_tests.test.generic alias: a bare reference to a one-parameter alias is refused at the alias name",
+                "pipeline_tests.test.generic alias: a bare reference in a type parameter constraint is refused",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "declared-type-parameter-skip",
+            .file = "packages/zts/src/type_names.zig",
+            .old = "        if (declaredParameterCount(store, name, written)) |expected| {\n            if (isTypeParameterInScope(store, name, span)) continue;\n",
+            .new = "        if (declaredParameterCount(store, name, written)) |expected| {\n",
+            .killed_by = .{
+                "pipeline_tests.test.generic alias: a function type parameter named like the alias is not a reference to the alias",
+            },
+            .equivalent = null,
+        },
     },
 }

@@ -314,7 +314,7 @@ whose value differs from `undefined`.
 | A raw built-in open type in an exported parameter or return | ZTS061 | A named `Nominal` identity or a `type` alias for a closed shape |
 | A recursive alias with a cycle that does not pass through a record, tuple, array, or `Dict` | ZTS212 | Put the cycle under one of those constructors |
 | A type predicate whose body does not prove the predicate | ZTS211 | A predicate body that checks the claimed type |
-| A wrong number of explicit type arguments, or a violated constraint | ZTS210, ZTS209 | Match the declaration |
+| A wrong number of explicit type arguments, such as `Box<number, string>` and a bare `Box` for `type Box<T> = { value: T };`, or a violated constraint | ZTS210, ZTS209 | Match the declaration |
 | A ninth type parameter in one generic declaration, such as `function f<A, B, C, D, E, F, G, H, I>(a: A): A` | ZTS028 | Use at most eight type parameters |
 | A Dict key type other than string or number, such as `Dict<boolean, string>`, `Dict<undefined, string>`, `Dict<unknown, string>`, and `Dict<string \| undefined, string>` | ZTS209 | Use `string` or `number` as the key type |
 | A generic alias argument that breaks the constraint of its parameter, such as `Box<number>` for `type Box<T extends string> = { value: T };` | ZTS209 | Pass a type argument that satisfies the constraint |

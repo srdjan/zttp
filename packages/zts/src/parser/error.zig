@@ -88,6 +88,8 @@ pub const ErrorKind = enum {
     undeclared_type_name,
     /// An `import type` names a type that the module does not export.
     unexported_type_import,
+    /// A reference to a type that the module declares has the wrong number of type arguments.
+    type_argument_count,
 };
 
 /// A single parse error

@@ -88,6 +88,7 @@ fn arr_call(comptime span: []const u8, comptime e: []const u8) Refusal {
 }
 
 const box_alias = "type Box<T extends string> = { value: T };\n";
+const plain_box_alias = "type Box<T> = { value: T };\n";
 
 const dict_round_trip = "import { dictEmpty, dictSet, dictEntries, dictFromEntries } from \"zttp:collections\";\nfunction g(): boolean {\n  const d = dictSet(dictEmpty(), \"a\", 1);\n  const pairs = dictEntries(d).map((p) => [p[0], p[1] * 2]);\n  const rebuilt = dictFromEntries(pairs);\n  return rebuilt.ok;\n}\n" ++ tail;
 
@@ -1195,12 +1196,15 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(top("function isStr(x: unknown): x is string {\n  return typeof x === \"string\";\n}")),
     },
     .{
-        .key = "A wrong number of explicit type arguments, or a violated constraint",
+        .key = "A wrong number of explicit type arguments, such as `Box<number, string>` and a bare `Box` for `type Box<T> = { value: T };`, or a violated constraint",
         .refused = &.{
-            r("", top("function f<T>(a: T): T {\n  return a;\n}\nconst r1 = f<string, number>(\"a\");")),
-            r("", top("function f<T extends string>(a: T): T {\n  return a;\n}\nconst r1 = f<number>(1);")),
+            r("Box<number, string>", top(plain_box_alias ++ "function g(b: Box<number, string>): number {\n  return 1;\n}")),
+            r("Box<number, string>", top(plain_box_alias ++ "type Two = Box<number, string>;")),
+            r("Box", top(plain_box_alias ++ "function g(b: Box): number {\n  return 1;\n}")),
+            r("type Box<T> = { value: T };", top("function f<T>(a: T): T {\n  return a;\n}\nconst r1 = f<string, number>(\"a\");")),
+            r("type Box<T> = { value: T };", top("function f<T extends string>(a: T): T {\n  return a;\n}\nconst r1 = f<number>(1);")),
         },
-        .clean = c(top("function f<T>(a: T): T {\n  return a;\n}\nconst r1 = f<string>(\"a\");")),
+        .clean = c(top(plain_box_alias ++ "function g(b: Box<number>): number {\n  return 1;\n}\nfunction f<T>(a: T): T {\n  return a;\n}\nconst r1 = f<string>(\"a\");")),
     },
     .{
         .key = "A ninth type parameter in one generic declaration, such as `function f<A, B, C, D, E, F, G, H, I>(a: A): A`",

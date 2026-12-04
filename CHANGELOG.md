@@ -35,6 +35,18 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **A reference to a declared type with the wrong number of type arguments is refused (`packages/zts/src/type_names.zig`, `packages/zts/src/source_frontend.zig`, `docs/ts-restrictions.md`):**
+  A reference to a type that the module declares got no diagnostic or ZTS200
+  when it wrote the wrong number of type arguments, for example `Box<number, string>`
+  for `type Box<T> = { v: T };`. A bare reference to a generic alias, such as
+  `Box`, got the same result. Each such reference now gets one ZTS210 at the
+  reference name, with the message `wrong number of type arguments: expected N, got M`.
+  The check runs before the type check, in every type position, including an
+  unused alias body, a constraint, and an explicit call type argument. A name that
+  a type parameter binds, an ambient name, and an imported name are not counted.
+  The tests `generic alias: two type arguments for one type parameter in a parameter annotation are refused at the alias name`
+  and `type alias: a type argument for an alias without type parameters is refused`,
+  and the corpus case `parse/bad/alias_type_argument_count`, pin it.
 - **An empty type parameter or type argument list is refused (`packages/zts/src/parser/type_syntax_parser.zig`, `docs/ts-restrictions.md`):**
   An empty list `<>` was accepted with no diagnostic in `function g<>`,
   `type B<> = number;`, `const x: B<> = 1;`, and `id<>(1)`. It could also change

@@ -1325,6 +1325,8 @@ test "every diagnostic code names exactly one diagnostic" {
     // `unterminated_string`: type-position admission and runtime parsing both
     // report ZTS008 for the same unterminated literal.
     // `nesting_too_deep`: type syntax and expression syntax both report ZTS044.
+    // `type_argument_count_mismatch` and `type_argument_count`: the type checker and the
+    // parser-tier check of a reference to a declared type both report ZTS210 for a wrong type argument count.
     // `type_assertion` and `as_assertion`: the parser's refusal of `<T>x` and the
     // admission of `x as T` both report ZTS042 for a type assertion.
     // Intrinsic references are source-profile refusals, like unsupported parser forms (ZTS001).
@@ -1337,6 +1339,7 @@ test "every diagnostic code names exactly one diagnostic" {
         .{ .code = "ZTS008", .kinds = .{ "unterminated_string", "unterminated_string" } },
         .{ .code = "ZTS042", .kinds = .{ "type_assertion", "as_assertion" } },
         .{ .code = "ZTS044", .kinds = .{ "nesting_too_deep", "nesting_too_deep" } },
+        .{ .code = "ZTS210", .kinds = .{ "type_argument_count_mismatch", "type_argument_count" } },
     };
 
     var shared_used: [shared_codes.len]bool = @splat(false);

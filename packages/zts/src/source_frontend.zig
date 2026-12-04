@@ -157,7 +157,10 @@ pub const AcceptedDirectCapabilities = struct {
 
 /// Refuse each type name of an accepted program that resolves to nothing
 /// (ZTS065) and each `import type` of a name that its module does not export
-/// (ZTS207), at the name. The refusals join the parser's errors, and the
+/// (ZTS207), at the name. A reference to a type that the module declares, with
+/// a type argument count that differs from the declared type parameter count
+/// (a bare reference has zero), is refused with ZTS210 at the reference name.
+/// The refusals join the parser's errors, and the
 /// result is true when there was at least one. Every frontend that parses a
 /// module for checking or compiling calls this after the parse is accepted:
 /// `DirectCheckSource`, `precompile.compileHandler`, and `ModuleCompiler`.
@@ -212,6 +215,13 @@ pub fn refuseUndeclaredTypes(
                 .unsupported_feature,
                 token.location(),
                 "a type-position `typeof` is not supported; write the type",
+            ),
+            .wrong_type_argument_count => p.errors.addErrorFmt(
+                .type_argument_count,
+                token.location(),
+                "wrong number of type arguments: expected {d}, got {d}",
+                .{ refusal.expected, refusal.got },
+                "Give one type argument for each declared type parameter.",
             ),
         }
     }
