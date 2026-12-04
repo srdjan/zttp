@@ -105,10 +105,8 @@ pub const counterexample = compiler.counterexample;
 pub const proof_trace = compiler.proof_trace;
 pub const repair_plan = compiler.repair_plan;
 pub const json_utils = base.json_utils;
-pub const behavior_canonical = compiler.behavior_canonical;
 pub const fault_coverage = compiler.fault_coverage;
 pub const property_diagnostics = compiler.property_diagnostics;
-pub const diagnostic_catalog = compiler.diagnostic_catalog;
 /// The canonical egress endpoint rule and the resolved-address scopes.
 pub const endpoint = base.endpoint;
 
@@ -136,12 +134,10 @@ pub const restriction_registry = compiler.restriction_registry;
 pub const repair_intent = compiler.repair_intent;
 pub const repair_validator = compiler.repair_validator;
 pub const spec_discharge = compiler.spec_discharge;
-pub const function_specs = compiler.function_specs;
 pub const module_binding = engine.module_binding;
 pub const module_manifest = engine.module_manifest;
 pub const manifest_registry = compiler.manifest_registry;
 pub const builtin_modules = engine.builtin_modules;
-pub const module_facts = compiler.module_facts;
 pub const security_events = engine.security_events;
 pub const sqlite = engine.sqlite;
 pub const sql_analysis = compiler.sql_analysis;

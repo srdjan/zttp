@@ -52,8 +52,6 @@ pub const builtin_modules = @import("builtin_modules.zig");
 pub const security_events = @import("security_events.zig");
 pub const sqlite = @import("sqlite.zig");
 pub const modules = @import("modules/root.zig");
-/// Shared HS256 parsing and verification for the retained `zttp:auth` module.
-pub const jwt_auth = @import("zttp-modules").security.auth;
 
 test {
     std.testing.refAllDecls(@This());
