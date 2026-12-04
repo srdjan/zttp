@@ -1,10 +1,11 @@
-//! Native ZTS tier-layering gate, plus the module-boundary and kernel-leaf gates.
+//! Native ZTS tier-layering gate, plus the module-boundary, canonical-owners, and kernel-leaf gates.
 //!
 //! The command reads tracked and untracked nonignored paths through Git. It reads the five
 //! build module names and roots from `build/packages.zig` during each run.
 
 const std = @import("std");
 const module_boundary = @import("module_boundary_gate.zig");
+const canonical_owners = @import("canonical_owners_gate.zig");
 const kernel_leaf = @import("kernel_leaf_gate.zig");
 
 const prefix = "packages/zts/src/";
@@ -516,7 +517,7 @@ fn reportLayering(
 }
 
 fn usage() noreturn {
-    std.debug.print("usage: zts-graph-gate <layering|module-boundary|kernel-leaf>\n", .{});
+    std.debug.print("usage: zts-graph-gate <layering|module-boundary|canonical-owners|kernel-leaf>\n", .{});
     std.process.exit(2);
 }
 
@@ -530,12 +531,16 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 2) usage();
     const command = args[1];
 
-    // The two package-boundary checks read their own inputs and need no zts graph.
-    if (std.mem.eql(u8, command, "module-boundary") or std.mem.eql(u8, command, "kernel-leaf")) {
+    // These checks read their own inputs and need no zts graph.
+    const is_module_boundary = std.mem.eql(u8, command, "module-boundary");
+    const is_canonical_owners = std.mem.eql(u8, command, "canonical-owners");
+    if (is_module_boundary or is_canonical_owners or std.mem.eql(u8, command, "kernel-leaf")) {
         var boundary_buffer: [4096]u8 = undefined;
         var boundary_output = std.Io.File.stdout().writerStreaming(io, &boundary_buffer);
-        const code = (if (std.mem.eql(u8, command, "module-boundary"))
+        const code = (if (is_module_boundary)
             module_boundary.run(io, allocator, &boundary_output.interface)
+        else if (is_canonical_owners)
+            canonical_owners.run(io, allocator, &boundary_output.interface)
         else
             kernel_leaf.run(io, allocator, &boundary_output.interface)) catch |failure| {
             std.debug.print("zts graph: {s} failed: {s}\n", .{ command, @errorName(failure) });
@@ -579,6 +584,7 @@ pub fn main(init: std.process.Init) !void {
 
 test {
     _ = module_boundary;
+    _ = canonical_owners;
     _ = kernel_leaf;
 }
 

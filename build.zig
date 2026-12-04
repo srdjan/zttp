@@ -61,6 +61,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&capability_audit.step);
     test_step.dependOn(gates.kernel_safety_step);
     test_step.dependOn(&gates.module_boundary.step);
+    test_step.dependOn(&gates.canonical_owners.step);
     test_step.dependOn(&gates.release_workflow.step);
     test_step.dependOn(&gates.proof_swallow.step);
     test_step.dependOn(&proofs.residual_guards_drift.step);

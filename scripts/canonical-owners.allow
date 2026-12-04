@@ -1,0 +1,32 @@
+# Canonical owners: one file owns each fact, and no other file repeats its code.
+#
+# Fields are separated by one TAB. A line that starts with # is a comment.
+#   rule<TAB>rule-id<TAB>owner path<TAB>needle
+#   copy<TAB>rule-id<TAB>path<TAB>reason
+#
+# A rule names the file that owns a fact. The needle is an exact piece of source text that
+# marks an implementation of the fact. It runs to the end of the line and is not trimmed.
+# A tracked .zig file other than the owner that holds the needle fails the gate.
+#
+# A copy row lets one file keep its own copy. The reason must be a statement that a reviewer
+# can check in the file. A copy row that the file no longer needs fails as stale, so delete it.
+#
+# `zig build test-canonical-owners` runs the gate. A new rule is one row here.
+
+rule	json-string-escape	packages/zts/src/json_utils.zig	"\\\""
+copy	json-string-escape	packages/modules/src/platform/log.zig	The modules package cannot import zts.
+copy	json-string-escape	packages/zts/src/modules/data/json_mod.zig	Writes the short escapes for backspace and form feed, as JSON.stringify does.
+copy	json-string-escape	packages/runtime/src/proofs/bundle.zig	Writes the same short escapes for backspace and form feed into a stored file.
+copy	json-string-escape	packages/pi/src/providers/json_writer.zig	Also replaces invalid UTF-8.
+copy	json-string-escape	packages/runtime/src/incident_log.zig	Also replaces invalid UTF-8.
+copy	json-string-escape	packages/zts/src/trace.zig	Writes into a fixed buffer with no error union.
+copy	json-string-escape	packages/zts/src/handler_analyzer.zig	Builds static_body, which only a pipeline_tests.zig assertion reads. Deleting it waits for the Foundation reset (governance U1b).
+copy	json-string-escape	packages/runtime/src/verify_cli.zig	A test asserts the escaped output. The file holds no escaper.
+copy	json-string-escape	packages/tools/src/precompile_cli.zig	Writes a Zig string literal, not JSON: control bytes and 0x7f become \xNN, where JSON writes \u00NN and leaves 0x7f.
+copy	json-string-escape	packages/zts/src/match_analysis.zig	Writes a string in a diagnostic witness: it escapes only quote, backslash, and newline, and leaves carriage return, tab, and other control bytes raw.
+rule	required-property-message	packages/tools/src/project_config.zig	does not prove: {s}
+rule	http-client	packages/runtime/src/runtime_http.zig	std.http.Client{
+copy	http-client	packages/runtime/src/verify_cli.zig	The request is bounded by FetchDeadline and OutboundIo.
+copy	http-client	packages/pi/src/providers/deepseek/client.zig	The model turn timeout bounds each request: connectWithin, sendBodyWithin, and receiveHeadWithin take config.request_timeout_ms.
+copy	http-client	packages/pi/src/providers/local/client.zig	The model turn timeout bounds each request. The readiness check has the default connect budget and a 15 minute head wait.
+copy	http-client	packages/tools/src/module_audit.zig	The text is a test fixture for the forbidden-pattern check. The file holds no client.

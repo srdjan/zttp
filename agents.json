@@ -455,6 +455,15 @@
       "requiredWhen": "after imports across the zts boundary change"
     },
     {
+      "task": "test-canonical-owners",
+      "route": "aggregate",
+      "intent": "verify",
+      "effect": "local-write",
+      "approval": "none",
+      "does": "checks that each owned fact has one implementation",
+      "requiredWhen": "after code that an owner already holds is added or moved"
+    },
+    {
       "task": "test-release-workflow",
       "route": "aggregate",
       "intent": "verify",

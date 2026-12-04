@@ -23,6 +23,7 @@ pub const Result = struct {
     kernel_safety_step: *std.Build.Step,
     kernel_safety_gate: *std.Build.Step.Compile,
     module_boundary: *std.Build.Step.Run,
+    canonical_owners: *std.Build.Step.Run,
     release_workflow: *std.Build.Step.Run,
     proof_swallow: *std.Build.Step.Run,
     zts_layering: *std.Build.Step.Run,
@@ -90,6 +91,12 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     module_boundary.has_side_effects = true;
     const module_boundary_step = ctx.b.step("test-module-boundary", "Check consumer reach into zts internals against the allowlist");
     module_boundary_step.dependOn(&module_boundary.step);
+    const canonical_owners = ctx.b.addRunArtifact(tools.zts_graph_gate_exe);
+    canonical_owners.addArg("canonical-owners");
+    canonical_owners.setCwd(ctx.b.path("."));
+    canonical_owners.has_side_effects = true;
+    const canonical_owners_step = ctx.b.step("test-canonical-owners", "Check that each fact has one owner against the manifest");
+    canonical_owners_step.dependOn(&canonical_owners.step);
     const release_workflow = ctx.b.addRunArtifact(tools.repo_gate_exe);
     release_workflow.addArgs(&.{ "release-workflow", "scripts/release.sh" });
     release_workflow.setCwd(ctx.b.path("."));
@@ -118,6 +125,7 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
         .kernel_safety_step = kernel_safety.step,
         .kernel_safety_gate = kernel_safety_gate,
         .module_boundary = module_boundary,
+        .canonical_owners = canonical_owners,
         .release_workflow = release_workflow,
         .proof_swallow = proof_swallow.run,
         .zts_layering = zts_layering,

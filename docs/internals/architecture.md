@@ -44,6 +44,8 @@ No row is deferred. The roadmap lists the open items, such as the `zttp:fetch` s
 
 `identityFromContract` in the same file reads the identity from a `HandlerContract`, which is a different type.
 
+`zig build test-canonical-owners` checks the owners listed in `scripts/canonical-owners.allow`. A tracked `.zig` file that holds the source text of an owned implementation fails the gate, unless a copy row in the manifest names that file and gives the reason.
+
 ### Split modules
 
 A few large modules are a facade plus files that each own one responsibility. The facade
