@@ -186,6 +186,11 @@ For releases prior to v0.16 see git tags and
 - **A whitespace-only `DEEPSEEK_API_KEY` no longer passes the recorder check.**
   The codegen recorder now treats a blank value as unset, the same as
   `zttp expert`, so the check fails there and not later at start-up.
+- **A trace line with an out-of-range integer is refused.** The trace reader
+  read an `io` `seq` that does not fit `u32` as 0, and a `response` `status`
+  that does not fit `u16` as 200. It now fails with `InvalidTraceEntry`
+  (`zttp replay` exit code 2). `zttp test` reads its `request` and `io` rows
+  with the same reader.
 - **`zttp verify` no longer waits forever on a server that does not answer.**
   Each of its two requests now has a deadline of 10 seconds for the connect,
   the TLS handshake, and the exchange, through the same `FetchDeadline` and

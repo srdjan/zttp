@@ -424,6 +424,18 @@ fn appendParsedTest(
     });
 }
 
+/// Read a `request` or `io` row of a fixture with the trace reader.
+fn parseFixtureTraceLine(line: []const u8, line_no: usize) !trace.TraceEntry {
+    return trace.parseTraceLine(line) catch |err| switch (err) {
+        error.InvalidTraceEntry => {
+            if (!builtin.is_test) {
+                std.log.err("Invalid test fixture line {d}: integer field out of range", .{line_no});
+            }
+            return error.InvalidTestFixture;
+        },
+    };
+}
+
 fn parseTestFile(allocator: std.mem.Allocator, source: []const u8) !TestSuite {
     var tests: std.ArrayList(TestCase) = .empty;
     errdefer {
@@ -466,22 +478,9 @@ fn parseTestFile(allocator: std.mem.Allocator, source: []const u8) !TestSuite {
             }
             current_name = trace.findJsonStringValue(trimmed, "\"name\"") orelse "unnamed";
         } else if (std.mem.eql(u8, type_str, "request")) {
-            current_request = .{
-                .method = trace.findJsonStringValue(trimmed, "\"method\"") orelse "GET",
-                .url = trace.findJsonStringValue(trimmed, "\"url\"") orelse "/",
-                .headers_json = trace.findJsonObjectValue(trimmed, "\"headers\"") orelse "{}",
-                .body = trace.findJsonStringValue(trimmed, "\"body\""),
-            };
+            current_request = (try parseFixtureTraceLine(trimmed, line_no)).request;
         } else if (std.mem.eql(u8, type_str, "io")) {
-            const seq_i = trace.findJsonIntValue(trimmed, "\"seq\"") orelse 0;
-            const seq = std.math.cast(u32, seq_i) orelse return error.InvalidTestFixture;
-            try current_io.append(allocator, .{
-                .seq = seq,
-                .module = trace.findJsonStringValue(trimmed, "\"module\"") orelse "",
-                .func = trace.findJsonStringValue(trimmed, "\"fn\"") orelse "",
-                .args_json = trace.findJsonArrayValue(trimmed, "\"args\"") orelse "[]",
-                .result_json = trace.findJsonAnyValue(trimmed, "\"result\"") orelse "null",
-            });
+            try current_io.append(allocator, (try parseFixtureTraceLine(trimmed, line_no)).io);
         } else if (std.mem.eql(u8, type_str, "expect")) {
             const status_val = trace.findJsonIntValue(trimmed, "\"status\"");
             current_assertions.status = if (status_val) |status|
@@ -566,6 +565,19 @@ test "tab-separated fixture assertions still reject a mismatching response" {
     }
     try checkAssertions(std.testing.allocator, &response, &suite.tests[0].assertions, &failures);
     try std.testing.expectEqual(@as(usize, 4), failures.items.len);
+}
+
+test "parseTestFile: io row reads provider fields and refuses an out-of-range seq" {
+    var suite = try parseTestFile(std.testing.allocator,
+        \\{"type":"test","name":"t"}
+        \\{"type":"io","seq":0,"module":"m","fn":"f","args":[],"result":1,"provider_phase":"completed","provider_status":202}
+    );
+    defer suite.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(?u16, 202), suite.tests[0].io_calls[0].provider_status);
+    try std.testing.expectError(error.InvalidTestFixture, parseTestFile(std.testing.allocator,
+        \\{"type":"test","name":"t"}
+        \\{"type":"io","seq":-1,"module":"m","fn":"f","args":[],"result":1}
+    ));
 }
 
 test "parseTestFile: multiple tests" {

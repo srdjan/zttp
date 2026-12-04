@@ -468,7 +468,7 @@ pub fn parseTraceLine(line: []const u8) !TraceEntry {
         } };
     } else if (std.mem.eql(u8, type_str, "io")) {
         return .{ .io = .{
-            .seq = std.math.cast(u32, findJsonIntValue(line, "\"seq\"") orelse 0) orelse 0,
+            .seq = try findJsonUnsignedValue(u32, line, "\"seq\"") orelse 0,
             .module = findJsonStringValue(line, "\"module\"") orelse "",
             .func = findJsonStringValue(line, "\"fn\"") orelse "",
             .args_json = findJsonArrayValue(line, "\"args\"") orelse "[]",
@@ -477,26 +477,35 @@ pub fn parseTraceLine(line: []const u8) !TraceEntry {
                 std.meta.stringToEnum(ProviderPhase, phase)
             else
                 null,
-            .provider_status = if (findJsonIntValue(line, "\"provider_status\"")) |status|
-                std.math.cast(u16, status)
-            else
-                null,
+            .provider_status = try findJsonUnsignedValue(u16, line, "\"provider_status\""),
         } };
     } else if (std.mem.eql(u8, type_str, "response")) {
         return .{ .response = .{
-            .status = std.math.cast(u16, findJsonIntValue(line, "\"status\"") orelse 200) orelse 200,
+            .status = try findJsonUnsignedValue(u16, line, "\"status\"") orelse 200,
             .headers_json = findJsonObjectValue(line, "\"headers\"") orelse "{}",
             .body = findJsonStringValue(line, "\"body\"") orelse "",
         } };
     } else if (std.mem.eql(u8, type_str, "meta")) {
         return .{ .meta = .{
-            .duration_us = std.math.cast(u64, findJsonIntValue(line, "\"duration_us\"") orelse 0) orelse 0,
+            .duration_us = try findJsonUnsignedValue(u64, line, "\"duration_us\"") orelse 0,
             .handler = findJsonStringValue(line, "\"handler\"") orelse "",
-            .pool_slot = std.math.cast(u32, findJsonIntValue(line, "\"pool_slot\"") orelse 0) orelse 0,
-            .io_count = std.math.cast(u32, findJsonIntValue(line, "\"io_count\"") orelse 0) orelse 0,
+            .pool_slot = try findJsonUnsignedValue(u32, line, "\"pool_slot\"") orelse 0,
+            .io_count = try findJsonUnsignedValue(u32, line, "\"io_count\"") orelse 0,
         } };
     }
     return .unknown;
+}
+
+/// Read a top-level integer field as `T`. An absent field, or a value that is
+/// not a number, gives null so the caller keeps its default. A number that
+/// does not fit `T` is a malformed trace line.
+fn findJsonUnsignedValue(comptime T: type, json: []const u8, key: []const u8) error{InvalidTraceEntry}!?T {
+    var pos = findTopLevelValueStart(json, key) orelse return null;
+    const start = pos;
+    if (pos < json.len and json[pos] == '-') pos += 1;
+    while (pos < json.len and json[pos] >= '0' and json[pos] <= '9') : (pos += 1) {}
+    if (pos == start) return null;
+    return std.fmt.parseInt(T, json[start..pos], 10) catch error.InvalidTraceEntry;
 }
 
 // ============================================================================
@@ -1348,6 +1357,45 @@ test "parseTraceFile rejects unknown trace entry types" {
         error.InvalidTraceEntry,
         parseTraceFile(std.testing.allocator, source),
     );
+}
+
+test "parseTraceFile rejects an integer field that does not fit its type" {
+    const request = "{\"type\":\"request\",\"method\":\"GET\",\"url\":\"/\",\"headers\":{},\"body\":null}\n";
+    const response = "{\"type\":\"response\",\"status\":200,\"headers\":{},\"body\":\"ok\"}\n";
+    const cases = [_][]const u8{
+        request ++ "{\"type\":\"io\",\"seq\":-1,\"module\":\"env\",\"fn\":\"env\",\"args\":[],\"result\":1}\n" ++ response,
+        request ++ "{\"type\":\"io\",\"seq\":4294967296,\"module\":\"env\",\"fn\":\"env\",\"args\":[],\"result\":1}\n" ++ response,
+        request ++ "{\"type\":\"io\",\"seq\":0,\"module\":\"env\",\"fn\":\"env\",\"args\":[],\"result\":1,\"provider_status\":70000}\n" ++ response,
+        request ++ "{\"type\":\"response\",\"status\":70000,\"headers\":{},\"body\":\"ok\"}\n",
+        request ++ response ++ "{\"type\":\"meta\",\"duration_us\":-1,\"handler\":\"h.ts\",\"pool_slot\":0,\"io_count\":0}\n",
+        request ++ response ++ "{\"type\":\"meta\",\"duration_us\":1,\"handler\":\"h.ts\",\"pool_slot\":4294967296,\"io_count\":0}\n",
+        request ++ response ++ "{\"type\":\"meta\",\"duration_us\":1,\"handler\":\"h.ts\",\"pool_slot\":0,\"io_count\":-1}\n",
+    };
+    for (cases) |source| {
+        try std.testing.expectError(
+            error.InvalidTraceEntry,
+            parseTraceFile(std.testing.allocator, source),
+        );
+    }
+}
+
+test "parseTraceFile reads the largest value of each integer field" {
+    const source =
+        "{\"type\":\"request\",\"method\":\"GET\",\"url\":\"/\",\"headers\":{},\"body\":null}\n" ++
+        "{\"type\":\"io\",\"seq\":4294967295,\"module\":\"env\",\"fn\":\"env\",\"args\":[],\"result\":1,\"provider_status\":65535}\n" ++
+        "{\"type\":\"response\",\"status\":65535,\"headers\":{},\"body\":\"ok\"}\n" ++
+        "{\"type\":\"meta\",\"duration_us\":18446744073709551615,\"handler\":\"h.ts\",\"pool_slot\":4294967295,\"io_count\":4294967295}\n";
+    const groups = try parseTraceFile(std.testing.allocator, source);
+    defer {
+        for (groups) |g| std.testing.allocator.free(g.io_calls);
+        std.testing.allocator.free(groups);
+    }
+    try std.testing.expectEqual(@as(u32, 4294967295), groups[0].io_calls[0].seq);
+    try std.testing.expectEqual(@as(?u16, 65535), groups[0].io_calls[0].provider_status);
+    try std.testing.expectEqual(@as(u16, 65535), groups[0].response.?.status);
+    try std.testing.expectEqual(@as(u64, 18446744073709551615), groups[0].meta.?.duration_us);
+    try std.testing.expectEqual(@as(u32, 4294967295), groups[0].meta.?.pool_slot);
+    try std.testing.expectEqual(@as(u32, 4294967295), groups[0].meta.?.io_count);
 }
 
 test "parseTraceFile rejects response-less traces without a witness tag" {
