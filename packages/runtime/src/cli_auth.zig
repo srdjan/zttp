@@ -593,6 +593,15 @@ test "Store: set/get/has/remove round-trip in memory" {
     try std.testing.expect(!store.has("deepseek"));
 }
 
+var home_before_tests: [std.fs.max_path_bytes]u8 = undefined;
+var home_before_tests_len: usize = 0;
+
+test "record HOME before the tests that change it" {
+    const home = std.mem.sliceTo(std.c.getenv("HOME") orelse return error.SkipZigTest, 0);
+    @memcpy(home_before_tests[0..home.len], home);
+    home_before_tests_len = home.len;
+}
+
 test "Store: save then load roundtrip via tmp HOME" {
     const allocator = std.testing.allocator;
 
@@ -602,13 +611,8 @@ test "Store: save then load roundtrip via tmp HOME" {
     const home_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(home_z);
 
-    const previous_home = std.c.getenv("HOME");
-    _ = setenv("HOME", home_z.ptr, 1);
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try project_config.HomeGuard.set(allocator, home_z);
+    defer home.restore();
 
     {
         var store = try Store.load(allocator);
@@ -633,13 +637,8 @@ test "writeProvidersFile re-tightens a pre-existing loose 0644 file to 0600" {
     const home_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(home_z);
 
-    const previous_home = std.c.getenv("HOME");
-    _ = setenv("HOME", home_z.ptr, 1);
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try project_config.HomeGuard.set(allocator, home_z);
+    defer home.restore();
 
     // First write creates the file at 0600.
     try writeProvidersFile(allocator, "{}");
@@ -675,13 +674,8 @@ test "readProvidersFile rejects files larger than 64 KiB" {
     const home_z = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(home_z);
 
-    const previous_home = std.c.getenv("HOME");
-    _ = setenv("HOME", home_z.ptr, 1);
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try project_config.HomeGuard.set(allocator, home_z);
+    defer home.restore();
 
     const oversized = try allocator.alloc(u8, max_providers_bytes + 1);
     defer allocator.free(oversized);
@@ -713,13 +707,8 @@ test "an empty HOME leaves a providers file in the current directory untouched" 
     try std.testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
     defer _ = std.c.chdir(@ptrCast(&original_cwd));
 
-    const previous_home = std.c.getenv("HOME");
-    _ = setenv("HOME", "", 1);
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try project_config.HomeGuard.set(allocator, "");
+    defer home.restore();
 
     try authCommand(allocator, &.{ "revoke", "deepseek" });
 
@@ -743,17 +732,21 @@ test "an empty HOME refuses to save the provider file in the current directory" 
     try std.testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
     defer _ = std.c.chdir(@ptrCast(&original_cwd));
 
-    const previous_home = std.c.getenv("HOME");
-    _ = setenv("HOME", "", 1);
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try project_config.HomeGuard.set(allocator, "");
+    defer home.restore();
 
     var store: Store = .{ .allocator = allocator, .entries = .empty };
     defer store.deinit();
     try store.set("deepseek", "sk-would-be-written-to-cwd");
     try std.testing.expectError(error.HomeNotSet, store.save());
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(std.testing.io, ".zttp", .{}));
+}
+
+test "the tests that change HOME leave it as it was" {
+    // Declared after every test of this file that sets HOME. `setenv` can reuse
+    // the storage of an earlier `setenv`, so a pointer saved from `getenv`
+    // can read the new value when the test restores it.
+    if (home_before_tests_len == 0) return error.SkipZigTest;
+    const home = std.mem.sliceTo(std.c.getenv("HOME") orelse return error.TestUnexpectedResult, 0);
+    try std.testing.expectEqualStrings(home_before_tests[0..home_before_tests_len], home);
 }

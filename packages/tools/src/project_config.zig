@@ -806,6 +806,32 @@ test "requiredPropertyProblem enforces empty, unknown, missing, and discharged p
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 
+/// Sets HOME for the length of one test and restores the value it had before.
+/// The old value is copied first: `setenv` can reuse the storage that an earlier
+/// `setenv` made, so a pointer from `getenv` can read the new value later.
+pub const HomeGuard = struct {
+    allocator: std.mem.Allocator,
+    previous: ?[:0]u8,
+
+    pub fn set(allocator: std.mem.Allocator, value: [:0]const u8) !HomeGuard {
+        const previous: ?[:0]u8 = if (std.c.getenv("HOME")) |home|
+            try allocator.dupeSentinel(u8, std.mem.sliceTo(home, 0), 0)
+        else
+            null;
+        _ = setenv("HOME", value.ptr, 1);
+        return .{ .allocator = allocator, .previous = previous };
+    }
+
+    pub fn restore(self: *HomeGuard) void {
+        if (self.previous) |previous| {
+            _ = setenv("HOME", previous.ptr, 1);
+            self.allocator.free(previous);
+        } else {
+            _ = unsetenv("HOME");
+        }
+    }
+};
+
 test "envNonBlank trims a value and treats a blank value as unset" {
     _ = setenv("ZTTP_TEST_ENV_NON_BLANK", " \t sk-padded \r\n", 1);
     defer _ = unsetenv("ZTTP_TEST_ENV_NON_BLANK");
@@ -823,14 +849,9 @@ test "envNonBlank trims a value and treats a blank value as unset" {
 
 test "zttpHomePath joins HOME and refuses an unset, blank, or relative HOME" {
     const allocator = std.testing.allocator;
-    const previous_home = std.c.getenv("HOME");
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try HomeGuard.set(allocator, "/home/someone");
+    defer home.restore();
 
-    _ = setenv("HOME", "/home/someone", 1);
     const path = try zttpHomePath(allocator, "attest/keypair.bin");
     defer allocator.free(path);
     try std.testing.expectEqualStrings("/home/someone/.zttp/attest/keypair.bin", path);

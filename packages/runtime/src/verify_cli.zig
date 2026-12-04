@@ -316,7 +316,7 @@ fn verificationFailureMessage(err: anyerror) ?[]const u8 {
 
 fn reportFetchError(sink: *const OutputSink, err: anyerror, timeout_ms: u32) u8 {
     switch (err) {
-        error.TimedOut => sink.writeStderrFmt("verify: request timed out after {d} ms\n", .{timeout_ms}),
+        error.TimedOut, error.Timeout => sink.writeStderrFmt("verify: request timed out after {d} ms\n", .{timeout_ms}),
         error.UnsupportedScheme => sink.writeStderr("verify: only http and https URLs are supported\n"),
         error.NotAttested => sink.writeStderr("verify: endpoint did not return Zttp-Attest header\n"),
         error.HttpStatus => sink.writeStderr("verify: HTTP request returned non-2xx status\n"),
@@ -350,7 +350,8 @@ const max_document_bytes: usize = 8 * 1024 * 1024;
 
 /// GET `uri` without redirects under one fetch deadline of `timeout_ms`, which
 /// bounds the connect, the TLS handshake, and the exchange. Return an owned copy
-/// of the answer. A request that passes the deadline fails with `error.TimedOut`.
+/// of the answer. A request that passes the deadline fails with `error.TimedOut`;
+/// a connect that passes it fails with `error.Timeout`. `reportFetchError` treats both alike.
 fn fetchBounded(
     allocator: std.mem.Allocator,
     client: *std.http.Client,
@@ -1916,4 +1917,20 @@ test "loopback: a server that never answers ends verify with a timeout" {
     try testing.expectEqualStrings("", stdout_buf.items);
     try testing.expectEqualStrings("verify: request timed out after 200 ms\n", stderr_buf.items);
     try testing.expectEqual(@as(usize, 1), server.requests_served.load(.acquire));
+}
+
+test "a connect that passes the deadline reports the same timeout as a stalled exchange" {
+    // `OutboundIo` fails a connect past the deadline with `error.Timeout`,
+    // before the watchdog exists. A stalled exchange fails with `error.TimedOut`.
+    // A loopback listener cannot make a connect hang on every host, so this
+    // test starts at the function that maps the error to the report.
+    const testing = std.testing;
+    const errors = [_]anyerror{ error.Timeout, error.TimedOut };
+    for (errors) |err| {
+        var stderr_buf: std.ArrayList(u8) = .empty;
+        defer stderr_buf.deinit(testing.allocator);
+        const sink = OutputSink{ .allocator = testing.allocator, .stderr_buf = &stderr_buf };
+        try testing.expectEqual(exit_http_error, reportFetchError(&sink, err, 200));
+        try testing.expectEqualStrings("verify: request timed out after 200 ms\n", stderr_buf.items);
+    }
 }

@@ -84,7 +84,7 @@ pub const OutboundIo = struct {
         const deadline = self.fetch orelse return error.OptionUnsupported;
         if (options.mode != .stream) return error.SocketModeUnsupported;
 
-        const socket = try connectBounded(address, deadline);
+        const socket = try connectBounded(self.io(), address, deadline);
         errdefer closeFd(socket.handle);
         // One watchdog per fetch. A concurrent attempt that lost the race is
         // not fatal to `HostName.connect`, which returns the winner.
@@ -113,7 +113,7 @@ pub const OutboundIo = struct {
     }
 };
 
-fn connectBounded(address: *const net.IpAddress, deadline: *const FetchDeadline) ConnectError!net.Socket {
+fn connectBounded(io: Io, address: *const net.IpAddress, deadline: *const FetchDeadline) ConnectError!net.Socket {
     const socket_rc = posix.system.socket(Threaded.posixAddressFamily(address), posix.SOCK.STREAM, 0);
     switch (posix.errno(socket_rc)) {
         .SUCCESS => {},
@@ -139,9 +139,12 @@ fn connectBounded(address: *const net.IpAddress, deadline: *const FetchDeadline)
     while (true) {
         switch (posix.errno(posix.system.connect(fd, &storage.any, addr_len))) {
             .SUCCESS => break,
-            .INTR => continue,
+            .INTR => {
+                try io.checkCancel();
+                continue;
+            },
             .INPROGRESS, .AGAIN => {
-                try waitConnected(fd, deadline);
+                try waitConnected(io, fd, deadline);
                 break;
             },
             else => |err| return mapConnectErrno(err),
@@ -159,15 +162,22 @@ fn connectBounded(address: *const net.IpAddress, deadline: *const FetchDeadline)
     return .{ .handle = fd, .address = Threaded.addressFromPosix(&storage) };
 }
 
+/// The longest `poll` of a connect wait. Threaded sends no signal to a task that
+/// waits in `poll`, so the wait looks for a cancel between slices.
+const cancel_slice_ms: i32 = 50;
+
 /// Waits for a non-blocking connect to finish, until the fetch deadline.
-fn waitConnected(fd: posix.fd_t, deadline: *const FetchDeadline) ConnectError!void {
+/// Returns `error.Canceled` when the task is canceled, for example when another
+/// address of the same host name connected first.
+fn waitConnected(io: Io, fd: posix.fd_t, deadline: *const FetchDeadline) ConnectError!void {
     while (true) {
+        try io.checkCancel();
         const remaining_ms = deadline.remainingMs();
         if (remaining_ms == 0) return error.Timeout;
         var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }};
-        const rc = posix.system.poll(&fds, fds.len, remaining_ms);
+        const rc = posix.system.poll(&fds, fds.len, @min(remaining_ms, cancel_slice_ms));
         switch (posix.errno(rc)) {
-            .SUCCESS => if (rc == 0) return error.Timeout else break,
+            .SUCCESS => if (rc != 0) break,
             .INTR => continue,
             .NOMEM => return error.SystemResources,
             else => return error.Unexpected,
@@ -211,4 +221,42 @@ fn fcntlSet(fd: posix.fd_t, cmd: i32, arg: usize) ConnectError!void {
 
 fn closeFd(fd: posix.fd_t) void {
     _ = posix.system.close(fd);
+}
+
+/// A pipe whose write end is full, so `poll` never reports it writable.
+const FullPipe = struct {
+    read_fd: posix.fd_t,
+    write_fd: posix.fd_t,
+
+    fn init() !FullPipe {
+        var fds: [2]posix.fd_t = undefined;
+        if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+        const flags: usize = @intCast(posix.system.fcntl(fds[1], posix.F.GETFL, @as(usize, 0)));
+        _ = posix.system.fcntl(fds[1], posix.F.SETFL, flags | (1 << @bitOffsetOf(posix.O, "NONBLOCK")));
+        const chunk: [4096]u8 = @splat(0);
+        while (posix.errno(posix.system.write(fds[1], &chunk, chunk.len)) == .SUCCESS) {}
+        return .{ .read_fd = fds[0], .write_fd = fds[1] };
+    }
+
+    fn deinit(self: FullPipe) void {
+        closeFd(self.read_fd);
+        closeFd(self.write_fd);
+    }
+};
+
+test "a connect wait ends with Canceled when its task is canceled" {
+    // `HostName.connect` starts one connect per address and cancels the losers.
+    // The loser waits in `poll` outside a Threaded syscall region, so Threaded
+    // sends it no signal. The wait must look for the cancel itself.
+    var backend = Threaded.init(std.testing.allocator, .{ .environ = .empty });
+    defer backend.deinit();
+    const io = backend.io();
+    const pipe = try FullPipe.init();
+    defer pipe.deinit();
+
+    var deadline: FetchDeadline = .{ .timeout_ms = 3000, .io = io };
+    try deadline.begin();
+    var wait = try io.concurrent(waitConnected, .{ io, pipe.write_fd, &deadline });
+    try std.Io.sleep(io, .fromMilliseconds(100), .awake);
+    try std.testing.expectError(error.Canceled, wait.cancel(io));
 }

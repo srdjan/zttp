@@ -308,9 +308,6 @@ test "fingerprint equals sha256 of public key, lowercase hex" {
     try testing.expectEqualSlices(u8, &expected, &id.fingerprint_hex);
 }
 
-extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-extern "c" fn unsetenv(name: [*:0]const u8) c_int;
-
 test "an empty HOME refuses to mint a key pair in the current directory" {
     const allocator = testing.allocator;
     var tmp = testing.tmpDir(.{});
@@ -324,13 +321,8 @@ test "an empty HOME refuses to mint a key pair in the current directory" {
     try testing.expectEqual(@as(c_int, 0), std.c.chdir(work_z));
     defer _ = std.c.chdir(@ptrCast(&original_cwd));
 
-    const previous_home = std.c.getenv("HOME");
-    _ = setenv("HOME", "", 1);
-    defer if (previous_home) |p| {
-        _ = setenv("HOME", p, 1);
-    } else {
-        _ = unsetenv("HOME");
-    };
+    var home = try project_config.HomeGuard.set(allocator, "");
+    defer home.restore();
 
     try testing.expectError(error.HomeNotSet, loadOrCreate(allocator));
     try testing.expectError(error.FileNotFound, tmp.dir.statFile(testing.io, ".zttp", .{}));

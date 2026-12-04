@@ -172,6 +172,12 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- **A host name with one silent address no longer fails `zttp verify` or a
+  handler fetch.** std tries every address of a host at once and cancels the
+  slower attempts. A connect that waited in `poll` did not see the cancel, so
+  the fetch waited for its full deadline and then cut the good connection. The
+  wait now checks for a cancel every 50 ms. A connect that passes the deadline
+  in `zttp verify` also prints `request timed out after <N> ms`.
 - **The `zttp` analyzer commands print the same errors as `zts`.** A usage error
   and a missing `zttp.json` now give the same text in both binaries, apart from
   the binary name. Before, `zttp check` outside a project printed the
