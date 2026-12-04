@@ -879,20 +879,7 @@ fn preadExact(fd: std.c.fd_t, buf: []u8, offset: i64) !void {
 }
 
 fn writeAllCapability(_: ?*anyopaque, fd: std.c.fd_t, data: []const u8) !void {
-    try writeAll(fd, data);
-}
-
-fn writeAll(fd: std.c.fd_t, data: []const u8) !void {
-    var total: usize = 0;
-    while (total < data.len) {
-        const result = std.c.write(fd, data[total..].ptr, data.len - total);
-        if (result < 0) {
-            if (std.posix.errno(result) == .INTR) continue;
-            return error.WriteFailure;
-        }
-        if (result == 0) return error.WriteFailure;
-        total += @intCast(result);
-    }
+    try zts.file_io.writeAllFd(fd, data);
 }
 
 // -- Binary format helpers --
@@ -940,7 +927,7 @@ const FailingArtifactWriter = struct {
     fn write(context: ?*anyopaque, fd: std.c.fd_t, data: []const u8) !void {
         const self: *FailingArtifactWriter = @ptrCast(@alignCast(context.?));
         const amount = @min(self.remaining, data.len);
-        if (amount > 0) try writeAll(fd, data[0..amount]);
+        if (amount > 0) try zts.file_io.writeAllFd(fd, data[0..amount]);
         self.remaining -= amount;
         if (amount != data.len) return error.InjectedWriteFailure;
     }

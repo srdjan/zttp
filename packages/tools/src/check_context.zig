@@ -4,7 +4,7 @@
 const std = @import("std");
 const project_config = @import("project_config");
 const precompile = @import("precompile.zig");
-const writeAllFd = @import("precompile_util.zig").writeAllFd;
+const writeAllFd = @import("zts").file_io.writeAllFd;
 
 pub const CheckContext = struct {
     analysis: project_config.AnalysisContext,

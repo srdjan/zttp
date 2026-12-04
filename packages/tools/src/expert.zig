@@ -5,7 +5,7 @@
 //! missing args or unknown flags propagate an error (1).
 
 const std = @import("std");
-const writeAllFd = @import("precompile_util.zig").writeAllFd;
+const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 const module_audit = @import("module_audit.zig");
 const expert_meta = @import("expert_meta.zig");

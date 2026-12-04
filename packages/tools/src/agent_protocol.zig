@@ -11,7 +11,7 @@
 //! the verdict.
 
 const std = @import("std");
-const writeAllFd = @import("precompile_util.zig").writeAllFd;
+const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 const agent_identity = @import("agent_identity.zig");
 const module_graph_record = @import("module_graph_record.zig");

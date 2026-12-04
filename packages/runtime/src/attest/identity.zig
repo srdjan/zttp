@@ -170,16 +170,7 @@ fn writeFileStrict(file_path: []const u8, bytes: []const u8) !void {
         if (!write_ok) _ = std.c.unlink(tmp_path);
     }
 
-    var total: usize = 0;
-    while (total < bytes.len) {
-        const n = std.c.write(fd, bytes[total..].ptr, bytes.len - total);
-        if (n < 0) {
-            if (std.posix.errno(n) == .INTR) continue;
-            return error.WriteFailed;
-        }
-        if (n == 0) return error.WriteFailed;
-        total += @intCast(n);
-    }
+    try zts.file_io.writeAllFd(fd, bytes);
 
     // Tighten permissions before the rename so the final path is never
     // readable at a looser mode.

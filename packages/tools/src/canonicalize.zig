@@ -4,7 +4,7 @@
 //! through edit-simulate / compiler veto; this module never writes source.
 
 const std = @import("std");
-const writeAllFd = @import("precompile_util.zig").writeAllFd;
+const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 const project_config_mod = @import("project_config");
 const precompile = @import("precompile.zig");

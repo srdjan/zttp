@@ -529,10 +529,10 @@ pub const JournalWriter = struct {
         std.mem.writeInt(u64, footer[0..@sizeOf(u64)], @intCast(payload.len), .big);
         @memcpy(footer[@sizeOf(u64)..], frame_footer_magic);
 
-        try writeAllFd(self.events_fd, &header);
-        try writeAllFd(self.events_fd, payload);
-        try writeAllFd(self.events_fd, &footer);
-        try writeAllFd(self.events_fd, "\n");
+        try zts.file_io.writeAllFd(self.events_fd, &header);
+        try zts.file_io.writeAllFd(self.events_fd, payload);
+        try zts.file_io.writeAllFd(self.events_fd, &footer);
+        try zts.file_io.writeAllFd(self.events_fd, "\n");
         if (std.c.fsync(self.events_fd) != 0) return error.SyncFailure;
         const frame_len = std.math.add(
             u64,
@@ -562,16 +562,6 @@ fn appendEnvelope(
     var writer = try JournalWriter.open(allocator, events_path);
     defer writer.deinit();
     return writer.appendEnvelope(allocator, envelope);
-}
-
-fn writeAllFd(fd: std.c.fd_t, bytes: []const u8) !void {
-    var total: usize = 0;
-    while (total < bytes.len) {
-        const rc = std.c.write(fd, bytes[total..].ptr, bytes.len - total);
-        if (rc < 0 and std.posix.errno(rc) == .INTR) continue;
-        if (rc <= 0) return error.WriteFailure;
-        total += @intCast(rc);
-    }
 }
 
 fn writeEnvelopeJson(writer: *std.Io.Writer, envelope: Envelope) !void {
@@ -974,7 +964,7 @@ pub fn copyJournalClaimed(
     while (true) {
         const count = std.posix.read(source_fd, &buffer) catch return error.ReadFailure;
         if (count == 0) break;
-        try writeAllFd(destination_fd, buffer[0..count]);
+        try zts.file_io.writeAllFd(destination_fd, buffer[0..count]);
     }
     if (std.c.fsync(destination_fd) != 0) return error.SyncFailure;
 }

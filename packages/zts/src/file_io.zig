@@ -79,6 +79,21 @@ pub fn fileExists(allocator: std.mem.Allocator, path: []const u8) bool {
     return true;
 }
 
+/// Write every byte of `bytes` to `fd`. Retry after EINTR and continue after a
+/// short write. Fail with `error.WriteFailed` on a negative result or a zero result.
+pub fn writeAllFd(fd: std.c.fd_t, bytes: []const u8) error{WriteFailed}!void {
+    var total: usize = 0;
+    while (total < bytes.len) {
+        const result = std.c.write(fd, bytes[total..].ptr, bytes.len - total);
+        if (result < 0) {
+            if (std.posix.errno(result) == .INTR) continue;
+            return error.WriteFailed;
+        }
+        if (result == 0) return error.WriteFailed;
+        total += @intCast(result);
+    }
+}
+
 /// Write a file synchronously and atomically using POSIX operations. New files
 /// are created 0600: callers include session transcripts, project memory, and
 /// edited handler source, which carry tool output that must not be
@@ -128,16 +143,7 @@ pub fn writeFile(allocator: std.mem.Allocator, path: []const u8, data: []const u
 
     {
         defer std.Io.Threaded.closeFd(fd);
-        var total_written: usize = 0;
-        while (total_written < data.len) {
-            const result = std.c.write(fd, data[total_written..].ptr, data.len - total_written);
-            if (result < 0) {
-                if (std.posix.errno(result) == .INTR) continue;
-                return error.WriteFailure;
-            }
-            if (result == 0) return error.WriteFailure;
-            total_written += @intCast(result);
-        }
+        writeAllFd(fd, data) catch return error.WriteFailure;
         if (preserved_mode) |mode| {
             while (true) {
                 const chmod_rc = std.c.fchmod(fd, @intCast(mode));
@@ -445,4 +451,19 @@ test "openAppend creates new files with mode 0600" {
 
     const mode = try statMode(allocator, path);
     try testing.expectEqual(@as(u32, 0o600), mode & 0o777);
+}
+
+test "writeAllFd writes every byte to a pipe and fails for fd -1" {
+    var fds: [2]std.c.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.pipe(&fds));
+    defer std.Io.Threaded.closeFd(fds[0]);
+    defer std.Io.Threaded.closeFd(fds[1]);
+
+    try writeAllFd(fds[1], "hello pipe");
+    var buf: [10]u8 = undefined;
+    const n = std.c.read(fds[0], &buf, buf.len);
+    try testing.expectEqual(@as(isize, 10), n);
+    try testing.expectEqualStrings("hello pipe", &buf);
+
+    try testing.expectError(error.WriteFailed, writeAllFd(-1, "x"));
 }

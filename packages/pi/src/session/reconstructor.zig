@@ -376,13 +376,7 @@ fn appendRawSchema4Frame(
     defer allocator.free(frame);
     const fd = try zts.file_io.openAppend(allocator, path);
     defer std.Io.Threaded.closeFd(fd);
-    var written: usize = 0;
-    while (written < frame.len) {
-        const result = std.c.write(fd, frame[written..].ptr, frame.len - written);
-        if (result < 0 and std.posix.errno(result) == .INTR) continue;
-        if (result <= 0) return error.TestWriteFailed;
-        written += @intCast(result);
-    }
+    try zts.file_io.writeAllFd(fd, frame);
 }
 
 fn rawSchema4Frame(allocator: std.mem.Allocator, payload: []const u8) ![]u8 {

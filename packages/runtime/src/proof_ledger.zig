@@ -123,17 +123,7 @@ pub fn appendEvent(allocator: std.mem.Allocator, params: AppendParams) !void {
     const fd = try zts.file_io.openAppend(allocator, ledgerPath());
     defer std.Io.Threaded.closeFd(fd);
 
-    var written: usize = 0;
-    while (written < bytes.len) {
-        const result = std.c.write(fd, bytes[written..].ptr, bytes.len - written);
-        if (result < 0) {
-            // SIGCHLD from cleanup of child processes is the common case during deploys.
-            if (std.posix.errno(result) == .INTR) continue;
-            return error.LedgerWriteFailed;
-        }
-        if (result == 0) return error.LedgerWriteFailed;
-        written += @intCast(result);
-    }
+    zts.file_io.writeAllFd(fd, bytes) catch return error.LedgerWriteFailed;
 }
 
 /// Reads in chronological order (oldest first). A missing ledger file
@@ -816,16 +806,7 @@ const old_equivalence_row =
 fn appendBytesForTest(bytes: []const u8) !void {
     const fd = try zts.file_io.openAppend(testing.allocator, ledgerPath());
     defer std.Io.Threaded.closeFd(fd);
-    var written: usize = 0;
-    while (written < bytes.len) {
-        const result = std.c.write(fd, bytes[written..].ptr, bytes.len - written);
-        if (result < 0) {
-            if (std.posix.errno(result) == .INTR) continue;
-            return error.WriteFailure;
-        }
-        if (result == 0) return error.WriteFailure;
-        written += @intCast(result);
-    }
+    try zts.file_io.writeAllFd(fd, bytes);
 }
 
 test "follower emits an initial EOF row once and waits for split appends" {

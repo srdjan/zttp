@@ -1207,19 +1207,6 @@ pub fn unixMillis() i64 {
     return 0;
 }
 
-/// Write all bytes to fd, retrying on partial writes.
-pub fn writeAll(fd: std.c.fd_t, data: []const u8) void {
-    var remaining = data;
-    while (remaining.len > 0) {
-        const result = std.c.write(fd, remaining.ptr, remaining.len);
-        if (result < 0) {
-            if (std.posix.errno(result) == .INTR) continue;
-            break;
-        }
-        remaining = remaining[@intCast(result)..];
-    }
-}
-
 // ============================================================================
 // Tests
 // ============================================================================

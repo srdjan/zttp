@@ -8,7 +8,7 @@
 //! per file.
 
 const std = @import("std");
-const writeAllFd = @import("precompile_util.zig").writeAllFd;
+const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 
 const file_io = zts.file_io;

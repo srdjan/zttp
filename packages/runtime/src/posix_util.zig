@@ -10,26 +10,14 @@
 const std = @import("std");
 const Io = std.Io;
 const engine = @import("engine_adapter.zig");
+const zts = @import("zts");
+
 pub fn unixMillisNow() i64 {
     return engine.unixMillis();
 }
 
-/// Loop-until-done write to a raw file descriptor. Used by the threaded
-/// backend for response sends that bypass the std.Io.Stream writer.
-pub fn writeAllFd(fd: std.posix.fd_t, data: []const u8) !void {
-    var remaining = data;
-    while (remaining.len > 0) {
-        const result = std.c.write(fd, remaining.ptr, remaining.len);
-        if (result < 0) {
-            // A delivered signal must not truncate the response; retry.
-            if (std.posix.errno(result) == .INTR) continue;
-            return error.WriteFailed;
-        }
-        const n: usize = @intCast(result);
-        if (n == 0) return error.WriteFailed;
-        remaining = remaining[n..];
-    }
-}
+/// Full write to a raw file descriptor. `zts.file_io.writeAllFd` owns the loop.
+pub const writeAllFd = zts.file_io.writeAllFd;
 
 pub fn createUnixSocketPair() ![2]std.posix.fd_t {
     if (@TypeOf(std.posix.system.socketpair) == void) {

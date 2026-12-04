@@ -1,7 +1,7 @@
 //! Agent protocol command line entry: `runWithArgs` and its help text.
 
 const std = @import("std");
-const writeAllFd = @import("precompile_util.zig").writeAllFd;
+const writeAllFd = @import("zts").file_io.writeAllFd;
 const edit_simulate = @import("edit_simulate.zig");
 const dispatch_mod = @import("agent_protocol_dispatch.zig");
 const handleRequest = dispatch_mod.handleRequest;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const posix_util = @import("../posix_util.zig");
 
 // Stream writes through the supplied descriptor and preserve write errors.
 pub const FdWriter = struct {
@@ -55,16 +56,6 @@ pub const FdWriter = struct {
     }
 
     fn writeFd(fd: c_int, bytes: []const u8) std.Io.Writer.Error!void {
-        var offset: usize = 0;
-        while (offset < bytes.len) {
-            const rest = bytes[offset..];
-            const n = std.c.write(fd, rest.ptr, rest.len);
-            if (n < 0) {
-                if (std.posix.errno(n) == .INTR) continue;
-                return error.WriteFailed;
-            }
-            if (n == 0) return error.WriteFailed;
-            offset += @intCast(n);
-        }
+        try posix_util.writeAllFd(fd, bytes);
     }
 };
