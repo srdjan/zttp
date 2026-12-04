@@ -89,7 +89,7 @@ pub const SecurityLogger = struct {
 
     fn flushBuf(self: *SecurityLogger, bytes: []const u8) void {
         if (bytes.len == 0) return;
-        // The log is best effort; the drain thread is the only writer of this descriptor.
+        // The log is best effort. One thread writes this descriptor at a time: the drain thread, then deinit after the join.
         zq.file_io.writeAllFd(self.fd, bytes) catch {};
     }
 };

@@ -40,7 +40,7 @@ copy	fd-full-write	packages/runtime/bench/benchmark.zig	A benchmark tool writes 
 copy	fd-full-write	packages/runtime/bench/compile_benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
 copy	fd-full-write	packages/runtime/src/build_command.zig	One best-effort stderr write of the verification summary before the error return.
 copy	fd-full-write	packages/runtime/src/cli_shared.zig	One best-effort stderr line and its newline.
-copy	fd-full-write	packages/runtime/src/incident_log.zig	One write under O_APPEND keeps each line whole across pooled runtimes; a retry loop could interleave a second piece with another runtime line.
+copy	fd-full-write	packages/runtime/src/incident_log.zig	Pooled runtimes write lines to one O_APPEND descriptor with no lock. One write appends a line in one piece unless the write is short; a retry loop could put the rest after a line of another runtime.
 copy	fd-full-write	packages/runtime/src/runtime_cli.zig	One best-effort stderr line for an address in use.
 copy	fd-full-write	packages/runtime/src/runtime_console.zig	One best-effort write of console output.
 copy	fd-full-write	packages/runtime/src/verify_cli.zig	One best-effort stderr line when no capture buffer is set.
