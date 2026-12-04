@@ -36,7 +36,8 @@ const Buf = std.ArrayList(u8);
 fn appendJsonString(buf: *Buf, a: std.mem.Allocator, s: []const u8) !void {
     var writer: std.Io.Writer.Allocating = .fromArrayList(a, buf);
     defer buf.* = writer.toArrayList();
-    try json_utils.writeJsonString(&writer.writer, s);
+    // The allocating writer reports a failed allocation as WriteFailed.
+    json_utils.writeJsonString(&writer.writer, s) catch return error.OutOfMemory;
 }
 
 fn appendInt(buf: *Buf, a: std.mem.Allocator, v: u8) !void {
@@ -521,6 +522,14 @@ test "cache renders byte-identical to its committed spec" {
 
 test "sql renders byte-identical to its committed spec" {
     try expectMatchesCommitted(testing.allocator, "zttp:sql");
+}
+
+fn renderCacheSpecAndFree(a: std.mem.Allocator) !void {
+    a.free(try renderBySpecifier(a, "zttp:cache"));
+}
+
+test "a failed allocation while rendering a spec is OutOfMemory" {
+    try testing.checkAllAllocationFailures(testing.allocator, renderCacheSpecAndFree, .{});
 }
 
 test "renders every builtin module without error" {

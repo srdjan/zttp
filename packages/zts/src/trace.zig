@@ -504,7 +504,7 @@ fn findJsonUnsignedValue(comptime T: type, json: []const u8, key: []const u8) er
     const start = pos;
     if (pos < json.len and json[pos] == '-') pos += 1;
     while (pos < json.len and json[pos] >= '0' and json[pos] <= '9') : (pos += 1) {}
-    if (pos == start) return null;
+    if (pos == start or (pos == start + 1 and json[start] == '-')) return null;
     return std.fmt.parseInt(T, json[start..pos], 10) catch error.InvalidTraceEntry;
 }
 
@@ -1756,4 +1756,9 @@ test "ReplayState divergence on mismatch" {
     const entry = state.nextIO("cache", "env");
     try std.testing.expect(entry != null);
     try std.testing.expectEqual(@as(u32, 1), state.divergences);
+}
+
+test "parseTraceLine reads a lone minus sign as an absent integer" {
+    const entry = try parseTraceLine("{\"type\":\"io\",\"seq\":-,\"module\":\"env\",\"fn\":\"env\",\"args\":[],\"result\":1}");
+    try std.testing.expectEqual(@as(u32, 0), entry.io.seq);
 }
