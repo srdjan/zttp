@@ -212,7 +212,7 @@ pub fn collectSessionLedger(
             .workspace_hash = workspace_hash,
             .session_id = meta_session_id,
             .parent_session_id = parent_session_id,
-            .exported_at_unix_ms = nowUnixMs(),
+            .exported_at_unix_ms = zts.realtimeNowMs() catch 0,
         },
         .change_sets = owned_change_sets,
     };
@@ -428,7 +428,7 @@ pub fn replayLedgerOntoRef(
     const root = try tools_common.workspaceRoot(allocator);
     defer allocator.free(root);
 
-    const worktree_dir = try allocator.print("/tmp/zts-ledger-replay-{d}", .{nowUnixMs()});
+    const worktree_dir = try allocator.print("/tmp/zts-ledger-replay-{d}", .{zts.realtimeNowMs() catch 0});
     defer allocator.free(worktree_dir);
 
     const add_argv = [_][]const u8{ "git", "worktree", "add", "--detach", worktree_dir, onto_ref };
@@ -1012,12 +1012,6 @@ fn getOptionalString(obj: std.json.ObjectMap, key: []const u8) !?[]const u8 {
 fn getInteger(obj: std.json.ObjectMap, key: []const u8) ?i64 {
     const value = obj.get(key) orelse return null;
     return if (value == .integer) value.integer else null;
-}
-
-fn nowUnixMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.c.clock_gettime(@fromBackingInt(@intCast(@backingInt(std.posix.CLOCK.REALTIME))), &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
 fn printReplayResult(result: ReplayResult) void {

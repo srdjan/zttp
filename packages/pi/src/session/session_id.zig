@@ -4,6 +4,7 @@
 //! suffix disambiguates same-millisecond collisions.
 
 const std = @import("std");
+const zts = @import("zts");
 
 const alphabet = "0123456789abcdef";
 
@@ -12,7 +13,7 @@ pub fn generate(allocator: std.mem.Allocator) ![]u8 {
     const out = try allocator.alloc(u8, 26);
     errdefer allocator.free(out);
 
-    var v: u64 = @bitCast(nowUnixMs());
+    var v: u64 = @bitCast(zts.realtimeNowMs() catch 0);
     var i: usize = 16;
     while (i > 0) : (i -= 1) {
         out[i - 1] = alphabet[v & 0x0F];
@@ -32,12 +33,6 @@ pub fn generate(allocator: std.mem.Allocator) ![]u8 {
     }
 
     return out;
-}
-
-fn nowUnixMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.c.clock_gettime(@fromBackingInt(@intCast(@backingInt(std.posix.CLOCK.REALTIME))), &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
 // ---------------------------------------------------------------------------

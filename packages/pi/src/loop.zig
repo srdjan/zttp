@@ -1229,7 +1229,7 @@ fn applyVerifiedChangeSet(
         prepared,
         snapshot,
         proof,
-        tools_common.nowUnixMs(),
+        zts.realtimeNowMs() catch 0,
         provenance,
     ) };
     var receipt_owned = true;

@@ -440,7 +440,7 @@ pub fn initFromEnvWithPreparedResume(
         try session_events.writeMeta(allocator, meta_path, .{
             .session_id = sid,
             .workspace_realpath = realpath,
-            .created_at_unix_ms = nowUnixMs(),
+            .created_at_unix_ms = zts.realtimeNowMs() catch 0,
             .parent_id = fork_id,
             .policy_hash = current_hash,
             .protocol_hash = current_protocol_hash,
@@ -455,7 +455,7 @@ pub fn initFromEnvWithPreparedResume(
         try session_events.writeMeta(allocator, meta_path, .{
             .session_id = sid,
             .workspace_realpath = realpath,
-            .created_at_unix_ms = nowUnixMs(),
+            .created_at_unix_ms = zts.realtimeNowMs() catch 0,
             .policy_hash = current_hash,
             .protocol_hash = current_protocol_hash,
             .approval_policy = config.approval_policy_tag,
@@ -551,12 +551,6 @@ pub fn restampSessionIdentity(
         .provider = provider.publicName(),
         .model = model,
     });
-}
-
-pub fn nowUnixMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.c.clock_gettime(@fromBackingInt(@intCast(@backingInt(std.posix.CLOCK.REALTIME))), &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
 fn buildLocalToolsJson(allocator: std.mem.Allocator, registry: *const Registry) ![]u8 {

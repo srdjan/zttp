@@ -2,6 +2,7 @@
 //! and `/new`.
 
 const std = @import("std");
+const zts = @import("zts");
 const registry_mod = @import("registry/registry.zig");
 const provider_selection = @import("providers/selection.zig");
 const session_id_mod = @import("session/session_id.zig");
@@ -14,7 +15,6 @@ const Registry = registry_mod.Registry;
 const AgentSession = agent.AgentSession;
 const SessionConfig = agent.SessionConfig;
 const initFromEnvWithPreparedResume = agent_bootstrap.initFromEnvWithPreparedResume;
-const nowUnixMs = agent_bootstrap.nowUnixMs;
 const readSessionMeta = agent_bootstrap.readSessionMeta;
 
 /// Branch the current session: create a new session directory, copy the
@@ -73,7 +73,7 @@ pub fn fork(
     try session_events.writeMeta(allocator, new_meta_path, .{
         .session_id = new_sid,
         .workspace_realpath = realpath,
-        .created_at_unix_ms = nowUnixMs(),
+        .created_at_unix_ms = zts.realtimeNowMs() catch 0,
         .parent_id = old_sid,
         .policy_hash = old_meta.policy_hash,
         .protocol_hash = old_meta.protocol_hash,

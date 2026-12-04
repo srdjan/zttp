@@ -105,15 +105,6 @@ fn realPathAlloc(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     return try allocator.dupe(u8, path_z);
 }
 
-/// Current unix time in milliseconds. `std.time.milliTimestamp` is unavailable
-/// in the zig 0.16 dev builds this project targets, so its callers reach
-/// through `std.c.clock_gettime` here.
-pub fn nowUnixMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.c.clock_gettime(@fromBackingInt(@intCast(@backingInt(std.posix.CLOCK.REALTIME))), &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
-}
-
 pub fn resolveInsideWorkspace(
     allocator: std.mem.Allocator,
     root: []const u8,

@@ -50,3 +50,8 @@ rule	framed-hash	packages/zts/src/framed_hash.zig	writeInt(u64, &length,
 rule	env-override	packages/tools/src/project_config.zig	extern "c" fn setenv(
 copy	env-override	packages/runtime/src/cli_auth.zig	Production code: injectStoredProvidersIntoEnv sets a provider environment variable from the stored provider key. It is not a test override and restores nothing.
 copy	env-override	packages/runtime/src/zruntime_tests.zig	The probe sets two ZTTP_PROBE_ variables, runs a handler, and unsets both in a defer. It reads no earlier value, so it needs no restore.
+rule	wall-clock	packages/zts/src/compat.zig	clock_gettime(
+copy	wall-clock	packages/zts/src/trace.zig	unixMillis compiles its clock read out on a freestanding target, where compat.zig does not build.
+copy	wall-clock	packages/pi/src/test_support/tmp.zig	Reads seconds and nanoseconds to name a unique temporary directory.
+copy	wall-clock	packages/pi/src/workspace_snapshot.zig	Reads seconds and nanoseconds to name a unique scratch directory.
+copy	wall-clock	packages/runtime/bench/benchmark.zig	A benchmark tool reads a monotonic nanosecond clock (UPTIME_RAW on macOS), not the real-time clock.

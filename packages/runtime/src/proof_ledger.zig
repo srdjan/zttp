@@ -462,15 +462,7 @@ pub fn resolve(events: []const Event, ref: Ref) ResolveError!usize {
 // includes ms precision so two events appended within the same second still
 // sort deterministically.
 pub fn defaultNowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(.REALTIME, &ts))) {
-        .SUCCESS => {
-            const sec_ms: i64 = @as(i64, @intCast(ts.sec)) * 1000;
-            const nsec_ms: i64 = @divTrunc(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
-            return sec_ms + nsec_ms;
-        },
-        else => return 0,
-    }
+    return zts.realtimeNowMs() catch 0;
 }
 
 fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Event {
