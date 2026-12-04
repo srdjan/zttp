@@ -42,11 +42,14 @@ pub const HttpState = struct {
     }
 };
 
+/// The largest response body a fetch reads when the handler config sets no limit.
+pub const default_max_response_bytes: usize = 1024 * 1024;
+
 pub const Config = struct {
     enabled: bool = false,
     allow_host: ?[]const u8 = null,
-    max_response_bytes: usize = 1024 * 1024,
-    timeout_ms: u32 = 10_000,
+    max_response_bytes: usize = default_max_response_bytes,
+    timeout_ms: u32 = fetch_deadline.default_timeout_ms,
     replay: bool = false,
 };
 
@@ -980,7 +983,8 @@ fn outboundBody(method: std.http.Method, body: ?[]const u8) ?[]const u8 {
 /// The outbound-exchange watchdog. Defined in its own file so the developer
 /// CLI can arm the same one without importing this module; see that file for
 /// why std cannot bound the exchange itself.
-const FetchDeadline = @import("fetch_deadline.zig").FetchDeadline;
+const fetch_deadline = @import("fetch_deadline.zig");
+const FetchDeadline = fetch_deadline.FetchDeadline;
 const OutboundIo = @import("outbound_io.zig").OutboundIo;
 
 /// The public adapters own validation and serialization. This native exchange
