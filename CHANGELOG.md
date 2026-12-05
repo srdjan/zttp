@@ -35,6 +35,10 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **`zttp serve` outside a project listens on port 3000 (`packages/tools/src/project_config.zig`, `packages/runtime/src/server.zig`):**
+  `zttp serve` with no `zttp.json` and no `-p` listened on port 8080, while a
+  project, `zttp init`, and a deployed binary used 3000. `project_config.default_port`
+  is now the one default, and every path listens on 3000 when nothing names a port.
 - **`zts --version` prints on standard output (`packages/tools/src/zts_cli.zig`, `build/goldens.zig`):**
   `zts --version` printed the version on standard error, and `zttp version` printed
   it on standard output. Both binaries now print the line on standard output and

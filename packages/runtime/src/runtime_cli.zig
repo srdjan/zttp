@@ -723,7 +723,8 @@ fn parseLifecycle(str: []const u8) ?contract_runtime.PoolingPolicy {
 /// this wiring a deployed handler fell back to the
 /// allow-all stub policy and ran effectively unsandboxed.
 fn appendedServerConfig(payload: *const self_extract.Payload) ServerConfig {
-    // Matches the curl hint printed by `zttp deploy`; -p PORT still overrides.
+    // The port is `project_config.default_port`, which the curl hint of
+    // `zttp deploy` prints; -p PORT still overrides.
     return .{
         .handler = .{ .appended_payload = .{
             .bytecode = payload.bytecode,
@@ -734,7 +735,6 @@ fn appendedServerConfig(payload: *const self_extract.Payload) ServerConfig {
         .policy_section_sha256 = payload.policy_section_sha256,
         .policy_section = payload.policy_section,
         .certificate = payload.certificate,
-        .port = 3000,
         // The deployed binary runs the interpreter against the appended bytecode,
         // so (like dev/serve) it needs the contract-derived allowlist supplied as
         // `dev_capability_policy`; otherwise applyEmbeddedCapabilityPolicy keeps
@@ -934,6 +934,14 @@ test "parseServeArgs parses internal debug panic path flag" {
 
     const config = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--_debug-panic-path", "/flag" })).config;
     try std.testing.expectEqualStrings("/flag", config.runtime_config.debug_panic_path.?);
+}
+
+test "serve outside a project listens on port 3000" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+
+    const config = (try parseServeArgs(arena.allocator(), &.{"handler.ts"})).config;
+    try std.testing.expectEqual(@as(u16, 3000), config.port);
 }
 
 test "every serve_value_flags entry is a value flag in applyServeFlags" {

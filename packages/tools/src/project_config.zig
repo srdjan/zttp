@@ -36,11 +36,15 @@ pub fn zttpHomePath(allocator: std.mem.Allocator, sub_path: []const u8) error{ H
     return std.fs.path.join(allocator, &.{ home, ".zttp", sub_path });
 }
 
+/// The port that `zttp serve`, a project, and a deployed binary listen on when
+/// nothing names one.
+pub const default_port: u16 = 3000;
+
 pub const ProjectConfig = struct {
     root_dir: []const u8,
     manifest_path: []const u8,
     entry: []const u8,
-    port: u16 = 3000,
+    port: u16 = default_port,
     host: []const u8 = "127.0.0.1",
     static_dir: ?[]const u8 = null,
     sqlite: ?[]const u8 = null,
@@ -359,7 +363,7 @@ pub fn loadAbsolute(
         errdefer allocator.free(root_dir);
         const manifest_path_copy = try allocator.dupe(u8, manifest_path);
         errdefer allocator.free(manifest_path_copy);
-        const port = try parseU16Field(obj, "port", 3000);
+        const port = try parseU16Field(obj, "port", default_port);
         const static_dir = try dupOptionalStringField(allocator, obj, "staticDir");
         errdefer if (static_dir) |p| allocator.free(p);
         const sqlite = try dupOptionalStringField(allocator, obj, "sqlite");

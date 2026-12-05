@@ -8,6 +8,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const engine = @import("engine_adapter.zig");
+const project_config = @import("project_config");
 const runtime_config_mod = @import("runtime_config.zig");
 const Io = std.Io;
 const net = std.Io.net;
@@ -61,7 +62,7 @@ const ConnectionPool = server_connection_pool_mod.ConnectionPool;
 
 pub const ServerConfig = struct {
     /// Port to listen on
-    port: u16 = 8080,
+    port: u16 = project_config.default_port,
 
     /// Host to bind to
     host: []const u8 = "127.0.0.1",

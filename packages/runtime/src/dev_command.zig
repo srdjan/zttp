@@ -114,7 +114,7 @@ pub fn printDevHelp() !void {
         \\proves each change before hot-swapping the running handler.
         \\
         \\Common options:
-        \\  -p, --port <PORT>     Port to listen on (project default: 3000)
+        \\  -p, --port <PORT>     Port to listen on (default: 3000)
         \\  -h, --host <HOST>     Host to bind to (project default: 127.0.0.1)
         \\  --no-prove            Watch and reload without contract proof gating
         \\  --outbound-http       Enable native outbound HTTP bridge
