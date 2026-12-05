@@ -1,7 +1,9 @@
 # Architecture governance
 
-Status: active, started 2026-12-04. The owner asked for incremental, verified reduction of
-architectural entropy, run without a stop between rounds.
+Status: converged 2026-12-04. The owner asked for incremental, verified reduction of
+architectural entropy, run without a stop between rounds. 27 rounds landed. Each item that is
+still in the pool is deferred, rejected, pending owner, or after FR. The branch waits for the
+owner to merge it into `main`.
 Branch: `governance/entropy`, in the worktree `.claude/worktrees/governance`, made from local
 `main` at `4ee6ab3f`. Nobody pushes.
 
@@ -48,7 +50,8 @@ the pool below. A finding is "confirmed" only after the lead read the code.
 ## Task pool
 
 Value: H (removes a defect or a drift that already happened), M (removes a duplicate with
-callers), L (cleanup). State: `open`, `done <commit>`, `pending owner`, `after FR`,
+callers), L (cleanup). State: `open`, `running` (an implementer works on it), `prepared <commit>` (committed in a
+worktree, waits to land), `done` (landed; the commit is in Progress), `pending owner`, `after FR`,
 `rejected` (with the reason).
 
 ### Documentation and gates
@@ -57,53 +60,62 @@ callers), L (cleanup). State: `open`, `done <commit>`, `pending owner`, `after F
 |---|---|---|---|
 | F4 | Six docs give self-extract format 7. S1 moved `FORMAT_VERSION` to 8 at `455c738a`, and no gate caught it | H | done (round 1) |
 | G1 | `zts-graph-gate import-graph` has no caller: no step, script, or doc | M | done (round 3) |
-| G2 | Three tools check the text of `scripts/release.sh` | M | open |
-| G3 | Four build files hold the same `add` helper; 20 `.filters` arguments do nothing | L | open |
-| G4 | `check-kernel-safety.sh` and `kernel_safety_gate.zig` repeat the file floor of `kernel-leaf` | M | open |
-| G5 | Seven shell gates parse Zig registries with awk | M | open |
+| G2 | Three tools check the text of `scripts/release.sh` | M | done `6f33e8f4` |
+| G3 | Four build files hold the same `add` helper; 21 `.filters` arguments do nothing | L | done `4729254d` |
+| G4 | `check-kernel-safety.sh` and `kernel_safety_gate.zig` repeat the file floor of `kernel-leaf` | M | done `74b69935` |
+| G5 | Seven shell gates parse Zig registries with awk | M | deferred: each of the seven gates asserts an input floor and fails closed when a registry format moves; a Zig port rewrites about 1000 shell lines and fixes no found defect |
+| G6 | No gate stops a new second implementation of an owned fact | H | done `68363f0e`; rule `fd-full-write` added at `6e9505c8` |
 
 ### Configuration and CLI
 
 | Id | Finding | Value | State |
 |---|---|---|---|
 | C1 | `zttp serve` outside a project binds 8080; a project and `zttp init` use 3000 | H | pending owner (P1) |
-| C2 | `requiredPropertyProblem` exists in `project_config.zig` and in `pi/src/aggregate_proof.zig`; D-021 names `project_config` | M | open |
-| C3 | `zttp` command metadata is in `dev_cli.commands` and in the static text of `cli_help.zig`; the text drifted | M | open |
-| C4 | `zts` and `zttp` each map the same usage errors; the no-project message differs | M | open |
-| C5 | `$HOME/.zttp` is built in four places with three empty-HOME behaviors | M | open |
-| C6 | Five environment wrappers treat a blank value in three ways | M | open |
-| C10 | The outbound fetch timeout and size limit have defaults in two files | L | open |
+| C2 | `requiredPropertyProblem` exists in `project_config.zig` and in `pi/src/aggregate_proof.zig`; D-021 names `project_config` | M | done |
+| C3 | `zttp` command metadata is in `dev_cli.commands` and in the static text of `cli_help.zig`; the text drifted | M | done `2244156c` |
+| C4 | `zts` and `zttp` each map the same usage errors; the no-project message differs | M | done `7ed921f6` |
+| C5 | `$HOME/.zttp` is built in four places with three empty-HOME behaviors | M | done `4a18a5f6`; confirmed defect: an empty HOME aborted `zttp auth` and put the signing key pair in the current directory |
+| C6 | Five environment wrappers treat a blank value in three ways | M | done `4a18a5f6` |
+| C10 | The outbound fetch timeout and size limit have defaults in two files | L | done `347563cb` |
+| C8 | `zts --version` prints to stderr; `zttp version` prints to stdout | M | pending owner (P6) |
 
 ### Errors and output
 
 | Id | Finding | Value | State |
 |---|---|---|---|
 | E1 | About eight text renderers for one diagnostic; some drop the ZTS code | M | after FR (S2) |
-| E6 | Seven write-all helpers for a file descriptor; `trace.writeAll` is unused and can loop | M | open |
+| E6 | Seven write-all helpers for a file descriptor; `trace.writeAll` is unused and can loop | M | done `0c67ab03` |
 | E7 | Two `console` builtins print the same value differently | M | pending owner (P2) |
 | E9 | Exit code 2 has five meanings | M | pending owner (P3) |
 | E11 | `zttp verify` used `std.http.Client` with no deadline and hung on a silent server (confirmed by a test) | H | done (round 2) |
+| E12 | `TraceRecorder.flush` in `trace.zig` does not retry after EINTR and makes no progress when `write` returns 0; best-effort single writes in `incident_log.zig` and `security_logger.zig` can truncate a log line; `capabilities.zig` refuses a short stderr write | L | done `1e890321`: `trace.zig`, `security_logger.zig`, and `capabilities.zig` use `writeAllFd`; `incident_log.zig` keeps one write, because one write under O_APPEND keeps a line whole across pooled runtimes |
+| E13 | `zttp verify` starts its deadline after name resolution, so a slow resolver is not bounded (review F-3) | L | rejected: DNS is out of scope by design (section 2 of `docs/plans/2026-09-23-m4-t1b-connect-deadline-design.md`); std `getaddrinfo` cannot be interrupted |
 
 ### Data formats
 
 | Id | Finding | Value | State |
 |---|---|---|---|
-| F1 | Two writers and two readers of the trace lines; the readers disagree on overflow | M | open |
+| F1 | Two writers and two readers of the trace lines; the readers disagree on overflow | M | done `a1a5f59b`; confirmed defect: an out-of-range `seq` was read as 0 |
 | F2 | Eight diagnostic JSON writers with two field namings | M | pending owner (P4, D-012) |
-| F3 | `ledger.readLastSessionSummary` reads the journal without the typed decoder | M | open |
-| F5 | `verify_cli.zig` spells the attestation route and claim keys outside `attest/` | M | open |
+| F3 | `ledger.readLastSessionSummary` reads the journal without the typed decoder | M | rejected: `decodeEnvelope` accepts a journal record only at the current `schema_version`, and the ledger reads summaries of every version (D-017) |
+| F5 | `verify_cli.zig` spells the attestation route and claim keys outside `attest/` | M | done: E11 moved the route; `verify_cli.zig` reads the header name, digest prefix, and claims through `attest/`; the rest is help text and literal test fixtures |
 
 ### Modules and utilities
 
 | Id | Finding | Value | State |
 |---|---|---|---|
 | M1 | `runtime/src/engine_adapter.zig` only forwards calls; it exists for a shell gate on 3 files | M | pending owner (P5) |
-| M2 | `handler_contract.zig` re-exports 55 names of `contract_types.zig` | M | open |
-| M3 | Unused re-exports: 4 names of the `zts` root internal tier, `jwt_auth` in `engine_root.zig` | L | open |
-| U1 | `module_spec_render.zig` and `handler_analyzer.zig` write raw control bytes into JSON (probable defect) | H | open |
-| U2 | `repair_validator.zig` judges assignments differently from `canonicalize.zig` (probable defect) | H | open |
-| U3 | Twelve JSON string escapers; `json_utils.writeJsonString` is the owner | M | open |
-| U4 | Ten length-framed hash helpers; the bytes are stored or golden | M | open |
+| M2 | `handler_contract.zig` re-exports 55 names of `contract_types.zig` | M | rejected: the re-exports are the facade of an earlier file split; a migration changes about 40 files and no coupling |
+| M3 | Unused re-exports: 4 names of the `zts` root internal tier, `jwt_auth` in `engine_root.zig` | L | done `5392651a` |
+| U1 | `module_spec_render.zig` and `handler_analyzer.zig` write raw control bytes into JSON (probable defect) | H | done `56e4453a` |
+| U1b | `handler_analyzer.zig` builds `static_body`, which only a `pipeline_tests.zig` assertion reads | L | after FR |
+| U2 | `repair_validator.zig` judges assignments differently from `canonicalize.zig` (probable defect) | H | rejected: a deliberate independent re-derivation; no reachable difference found by reading |
+| U3 | Twelve JSON string escapers; `json_utils.writeJsonString` is the owner | M | done `513d54ef` |
+| U4 | Ten length-framed hash helpers; the bytes are stored or golden | M | done `cefbd813`: ten identical u64 big-endian frames (with `model_request.zig`) use one `zts-base` owner, `framed_hash.zig`; `bytecode_cache.zig` (u32 little-endian) and `proof-checker` (D-005) keep their own; the new file needs one row in the FR file `scripts/zts-tiers.allow` |
+| C11 | Three test helpers override an environment variable: `pi` `EnvOverride`, `tools` `HomeGuard`, and `runtime` `pr_gate.HomeOverride`; the last does not unset HOME on restore when HOME was unset | L | done `f749cff5`: `EnvOverride` moves to `project_config`; `HomeGuard` and `pr_gate.HomeOverride` are deleted; rule `env-override`; review fix `17166b89` |
+| E14 | Four `pi` copies of `nowUnixMs` and `proof_ledger.defaultNowMs` read the real-time clock themselves; the pi copies ignore the `clock_gettime` return code; the owner `compat.realtimeNowMs` exists | L | done `67df7a17`: callers use `zts.realtimeNowMs() catch 0`; rule `wall-clock`; review fix `17166b89` |
+| U5 | Nine one-line identifier predicates (`isIdentStart`, `isIdentChar`) | L | rejected: two rules (Zig source without `$`, JS text with `$`) in five packages and two gate executables; each copy is one line |
+| U6 | Six four-line `containsString` loops over a string list | L | rejected: the only shared owner, `json_utils`, is not cohesive for a list check, and one owner would add four cross-package imports for four lines |
 
 ## Decisions that wait for the owner
 
@@ -119,6 +131,8 @@ Each decision has a recommended option. Work on other items continues.
 - P5 (M1, engine adapter). (a) Delete the adapter and the shell rule that needs it.
   (b) Keep the server boundary and enforce it in `module_boundary_gate.zig`.
   Recommendation: (b), because the boundary is a real rule and the shell gate covers 3 files.
+- P6 (C8, version output stream). (a) Both binaries print the version on stdout. (b) Keep stderr
+  for `zts`. Recommendation: (a), because a script reads the version from stdout.
 
 ## Progress
 
@@ -126,4 +140,75 @@ Each decision has a recommended option. Work on other items continues.
 |---|---|---|---|
 | 1 | F4 | `08aadef4` | `check-docs-drift.sh` passes, and fails when one doc says format 7; `verify.sh` exit 0 |
 | 2 | E11 | `fe82e44c` | the new loopback test failed with a 30 s timeout before the fix; unfiltered `test-cli` 765 passed, 1 skipped, 0 failed; `verify.sh` exit 0 |
-| 3 | G1 | recorded at the next commit | `import-graph`, its Tarjan report, and the unresolved-import list that only it read are deleted (330 lines); `verify.sh` exit 0 |
+| 3 | G1 | `a2565db4` | `import-graph`, its Tarjan report, and the unresolved-import list that only it read are deleted (330 lines); `verify.sh` exit 0 |
+| 4 | C2 | `1e0c6784` | `project_config.requiredPropertyProblem` serves check, build, deploy, and the expert; the pi copy is deleted; `verify.sh` exit 0 in 1533 s |
+| 5 | U1 | `56e4453a` | module spec strings go through `json_utils.writeJsonString` and the local escaper is deleted; `verify.sh` exit 0 in 1807 s |
+| 6 | U3 | `513d54ef` | `json_utils.writeJsonStringContent` escapes for zts, http rendering, and pi; the copies are deleted; `verify.sh` exit 0 in 1755 s |
+| 7 | C10 | `347563cb` | each outbound fetch default has one owner; `verify.sh` exit 0 in 359 s (all 11 routes ran; unchanged zts steps came from the cache) |
+| 8 | M3 | `5392651a` | five zts re-exports that nothing reads are deleted; `verify.sh` exit 0 in 1693 s |
+| 9 | C4 | `7ed921f6` | `zts` and `zttp` share one analyzer usage-error handler; `verify.sh` exit 0 in 636 s |
+| 10 | G3 | `4729254d` | `Context.addHostGate` wires each native host gate; `verify.sh` exit 0 in 133 s (11 routes; unchanged steps from the cache) |
+| 11 | G2 | `6f33e8f4` | `tooling/release_script.zig` is the one checker of `release.sh`; `verify.sh` exit 0 in 147 s (11 routes) |
+| 12 | C3 | `2244156c` | `help --all` text owns each `zttp` listing line; `verify.sh` exit 0 in 311 s |
+| 13 | E6 | `0c67ab03` | one full-write loop for a file descriptor, `file_io.writeAllFd`; `verify.sh` exit 0 in 1456 s |
+| 14 | C5, C6 | `4a18a5f6` | one reader for HOME paths and blank environment values; `verify.sh` exit 0 in 1207 s |
+| 15 | G6 | `68363f0e` | `canonical_owners_gate` fails on a second implementation of an owned fact; `verify.sh` exit 0 in 136 s (11 routes) |
+| 16 | F1 | `a1a5f59b` | `trace.parseTraceLine` is the one reader of a trace line; an out-of-range integer is refused; `verify.sh` exit 0 in 1385 s |
+| 17 | E6 follow-up | `6e9505c8` | rule `fd-full-write` checks raw descriptor writes; `verify.sh` exit 0 in 132 s (11 routes) |
+| 18 | review | `e436e02d` | U1 and F1 review fixes, each test failed first; `verify.sh` exit 0 in 1413 s |
+| 19 | R1 | `152ee489` | gate holes from the first review are closed; `verify.sh` exit 0 in 140 s (11 routes) |
+| 20 | R2 | `a4f75b76` | the verify deadline and HOME test fixes; `verify.sh` exit 0 in 1207 s |
+| 21 | G4 | `74b69935` | the kernel safety gate lists its own sources; the shell script is deleted; `verify.sh` exit 0 in 142 s (11 routes) |
+| 22 | E12 | `1e890321` | three best-effort writes use `writeAllFd`; `verify.sh` exit 0 in 1561 s |
+| 23 | U4 | `cefbd813` | nine sites and `model_request.zig` use `zts.framed_hash`; two endianness mutants of the owner each fail `zig build test`; `verify.sh` exit 0 in 1357 s |
+| 24 | review | `c871bb43` | two E12 texts corrected (the `flushBuf` writer comment and the `incident_log.zig` row reason); `verify.sh` exit 0 in 307 s |
+| 25 | C11 | `f749cff5` | `project_config.EnvOverride` is the one test helper; `HomeGuard` and `pr_gate.HomeOverride` are deleted; `verify.sh` exit 0 in 1366 s |
+| 26 | E14 | `67df7a17` | four `pi` copies of `nowUnixMs` are deleted; callers use `zts.realtimeNowMs`; `verify.sh` exit 0 in 344 s |
+| 27 | review | `17166b89` | `EnvOverride.restore` does not allocate, `set` reports a `setenv` failure, and `realtimeNowMs` widens before it multiplies; each host test failed first; `verify.sh` exit 0 in 1308 s |
+
+## Independent review (2026-12-04)
+
+Codex astra read the refactor and gate commits. Fable read the commits that change behavior. Both
+read the code at the tip of the prepared chain and ran nothing.
+
+| Finding | Disposition |
+|---|---|
+| Codex 1: the version-claim check misses "the certificate is schema N" | R1 |
+| Codex 2: U1 turned an allocation failure into `WriteFailed` | fixed at `e436e02d`, test failed first |
+| Codex 3, 4: G2 accepts an `echo` of `gh release create`, and a route name with a suffix | R1 |
+| Codex 5: the `http-client` needle misses `std.http.Client = .{` | R1 |
+| Codex 6: the copy row of `recorder.zig` calls a production write loop a test double | R1 |
+| Fable F-1: a connect timeout in `zttp verify` prints `request failed: Timeout` | R2 |
+| Fable F-2: a host with one silent address can fail `zttp verify` (probable) | R2, confirm first |
+| Fable F-3: name resolution is outside the verify deadline | E13 |
+| Fable F-4: the HOME tests leave HOME empty for later tests on macOS (measured) | R2 |
+| Fable F-5: `TraceRecorder.flush` keeps its own loop | E12 |
+| Fable F-6: the journal append now fails with `WriteFailed`; no caller matches the old name | accepted |
+| Fable F-7: a lone minus sign in a trace integer was refused | fixed at `e436e02d`, test failed first |
+| Fable F-8: HOME is trimmed; the Hugging Face cache accepts a relative HOME | accepted: no real HOME ends in a space, and the cache path is not a `.zttp` path |
+
+## Second review (2026-12-04): G4, E12, U4
+
+Codex astra compared each U4 site with its parent, argument by argument, and ran nothing. Fable read G4
+and E12, and built and ran the kernel safety gate by hand.
+
+| Finding | Disposition |
+|---|---|
+| Codex: no U4 site changes a hashed byte | none needed; two endianness mutants of the owner each fail `zig build test` |
+| Codex: the `framed-hash` needle misses a renamed `length`, a line break in the call, an alias, and an untracked file | accepted: a literal needle is a tripwire, not a proof |
+| Fable: G4 has no defect; it fails closed outside a repository, in a subdirectory, and with no `git` | none needed |
+| Fable 1 (probable): after EINTR on a pipe whose reader stalled, `writeAllFd` blocks again, so shutdown waits for a second signal | accepted: std `writeAll` also retries EINTR, and `RESETHAND` makes the second signal end the process |
+| Fable 2: the `flushBuf` comment names one writer; `deinit` also writes after the join | fixed at `c871bb43` |
+| Fable 3: the `incident_log.zig` row says one write keeps a line whole; a short write truncates it | fixed at `c871bb43` |
+| Fable: `docs/solutions` says 367 functions in 16 files; the gate now counts 266 in 13 | accepted: the solution records the count at the time it was written |
+
+## Third review (2026-12-04): C11, E14
+
+Codex astra read both commits and ran nothing.
+
+| Finding | Disposition |
+|---|---|
+| Codex 1: `EnvOverride.restore` allocates; when that allocation fails, HOME keeps the test value for later tests | fixed at `17166b89`; the test failed first (HOME stayed at the test path) |
+| Codex 2: `EnvOverride.set` ignores a `setenv` failure; the deleted `pr_gate` helper returned an error | fixed in the same commit; the test failed first (`set` returned success for `ZTTP_BAD=NAME`) |
+| Codex 3: `compat.realtimeNowMs` multiplies `ts.sec` before it widens to i64, so a 32-bit target traps; the deleted copies widened first | fixed in the same commit; no host test can run a 32-bit `timespec` |
+| Codex: E14 keeps every value and type on 64-bit targets; the four `wall-clock` copy rows are true | none needed |
