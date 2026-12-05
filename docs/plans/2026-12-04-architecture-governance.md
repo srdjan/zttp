@@ -1,7 +1,7 @@
 # Architecture governance
 
 Status: converged 2026-12-04. The owner asked for incremental, verified reduction of
-architectural entropy, run without a stop between rounds. 27 rounds landed. Each item that is
+architectural entropy, run without a stop between rounds. 30 rounds landed. Each item that is
 still in the pool is deferred, rejected, pending owner, or after FR. The branch waits for the
 owner to merge it into `main`.
 Branch: `governance/entropy`, in the worktree `.claude/worktrees/governance`, made from local
@@ -70,14 +70,14 @@ worktree, waits to land), `done` (landed; the commit is in Progress), `pending o
 
 | Id | Finding | Value | State |
 |---|---|---|---|
-| C1 | `zttp serve` outside a project binds 8080; a project and `zttp init` use 3000 | H | pending owner (P1) |
+| C1 | `zttp serve` outside a project binds 8080; a project and `zttp init` use 3000 | H | done `65d89614` (P1 a): `project_config.default_port` is the one default |
 | C2 | `requiredPropertyProblem` exists in `project_config.zig` and in `pi/src/aggregate_proof.zig`; D-021 names `project_config` | M | done |
 | C3 | `zttp` command metadata is in `dev_cli.commands` and in the static text of `cli_help.zig`; the text drifted | M | done `2244156c` |
 | C4 | `zts` and `zttp` each map the same usage errors; the no-project message differs | M | done `7ed921f6` |
 | C5 | `$HOME/.zttp` is built in four places with three empty-HOME behaviors | M | done `4a18a5f6`; confirmed defect: an empty HOME aborted `zttp auth` and put the signing key pair in the current directory |
 | C6 | Five environment wrappers treat a blank value in three ways | M | done `4a18a5f6` |
 | C10 | The outbound fetch timeout and size limit have defaults in two files | L | done `347563cb` |
-| C8 | `zts --version` prints to stderr; `zttp version` prints to stdout | M | pending owner (P6) |
+| C8 | `zts --version` prints to stderr; `zttp version` prints to stdout | M | done `2f742f95` (P6 a) |
 
 ### Errors and output
 
@@ -85,8 +85,8 @@ worktree, waits to land), `done` (landed; the commit is in Progress), `pending o
 |---|---|---|---|
 | E1 | About eight text renderers for one diagnostic; some drop the ZTS code | M | after FR (S2) |
 | E6 | Seven write-all helpers for a file descriptor; `trace.writeAll` is unused and can loop | M | done `0c67ab03` |
-| E7 | Two `console` builtins print the same value differently | M | pending owner (P2) |
-| E9 | Exit code 2 has five meanings | M | pending owner (P3) |
+| E7 | Two `console` builtins print the same value differently | M | pending owner (P2, measured: no admitted source reaches either builtin) |
+| E9 | Exit code 2 has five meanings | M | pending owner (P3, reopened: option (a) breaks two documented codes) |
 | E11 | `zttp verify` used `std.http.Client` with no deadline and hung on a silent server (confirmed by a test) | H | done (round 2) |
 | E12 | `TraceRecorder.flush` in `trace.zig` does not retry after EINTR and makes no progress when `write` returns 0; best-effort single writes in `incident_log.zig` and `security_logger.zig` can truncate a log line; `capabilities.zig` refuses a short stderr write | L | done `1e890321`: `trace.zig`, `security_logger.zig`, and `capabilities.zig` use `writeAllFd`; `incident_log.zig` keeps one write, because one write under O_APPEND keeps a line whole across pooled runtimes |
 | E13 | `zttp verify` starts its deadline after name resolution, so a slow resolver is not bounded (review F-3) | L | rejected: DNS is out of scope by design (section 2 of `docs/plans/2026-09-23-m4-t1b-connect-deadline-design.md`); std `getaddrinfo` cannot be interrupted |
@@ -104,7 +104,7 @@ worktree, waits to land), `done` (landed; the commit is in Progress), `pending o
 
 | Id | Finding | Value | State |
 |---|---|---|---|
-| M1 | `runtime/src/engine_adapter.zig` only forwards calls; it exists for a shell gate on 3 files | M | pending owner (P5) |
+| M1 | `runtime/src/engine_adapter.zig` only forwards calls; it exists for a shell gate on 3 files | M | done `5adf424d` (P5 b): the rule moved from `check-runtime-purity.sh` into `module_boundary_gate.zig` |
 | M2 | `handler_contract.zig` re-exports 55 names of `contract_types.zig` | M | rejected: the re-exports are the facade of an earlier file split; a migration changes about 40 files and no coupling |
 | M3 | Unused re-exports: 4 names of the `zts` root internal tier, `jwt_auth` in `engine_root.zig` | L | done `5392651a` |
 | U1 | `module_spec_render.zig` and `handler_analyzer.zig` write raw control bytes into JSON (probable defect) | H | done `56e4453a` |
@@ -121,18 +121,30 @@ worktree, waits to land), `done` (landed; the commit is in Progress), `pending o
 
 Each decision has a recommended option. Work on other items continues.
 
-- P1 (C1, default serve port). (a) One default, 3000, owned by `project_config`. (b) Keep 8080
-  outside a project. Recommendation: (a).
-- P2 (E7, console output). (a) The runtime console becomes the one implementation. (b) The
-  `zts` builtin becomes the one implementation. Recommendation: measure both outputs first.
-- P3 (E9, exit codes). (a) A typed exit code set: 1 for failure, 2 for usage error only.
-  (b) Keep the per-command codes. Recommendation: (a), because scripts read these codes.
-- P4 (F2, diagnostic JSON field names). Waits for the D-012 re-record window.
-- P5 (M1, engine adapter). (a) Delete the adapter and the shell rule that needs it.
-  (b) Keep the server boundary and enforce it in `module_boundary_gate.zig`.
-  Recommendation: (b), because the boundary is a real rule and the shell gate covers 3 files.
-- P6 (C8, version output stream). (a) Both binaries print the version on stdout. (b) Keep stderr
-  for `zts`. Recommendation: (a), because a script reads the version from stdout.
+On 2026-12-04 the owner chose the recommended option of each decision ("as recommended").
+
+- P1 (C1, default serve port): (a), done at `65d89614`.
+- P5 (M1, engine adapter): (b), done at `5adf424d`.
+- P6 (C8, version output stream): (a), done at `2f742f95`.
+- P4 (F2, diagnostic JSON field names): waits for the D-012 re-record window.
+- P2 (E7, console output): the owner chose "measure first". The measurement changes the
+  question. `zttp check` and `zttp serve` refuse `console.log` in a handler with ZTS629 and
+  exit 1, so no admitted source reaches either builtin. The analyzer still models
+  `console.log` as a flow sink (73 references in `flow_checker_tests.zig`, 2 in
+  `rule_registry.zig`). New options: (a) delete both runtime implementations
+  (`runtime_console.zig`, `builtins/console.zig`) and their install, keep the analyzer rows,
+  and require `test-expert-app` unchanged; (b) keep both. Recommendation: (a), because no
+  user source can reach the code. Waits for the owner.
+- P3 (E9, exit codes): option (a) as approved breaks two documented codes, so it waits for
+  the owner again. The earlier finding listed five meanings of exit code 2 and missed that
+  `docs/cli.md` documents two of them for CI: `check` exits 2 for warnings only, and
+  `zttp proofs gate` exits 2 when a declared capsule fails. `zttp expert --print` exits 2
+  for an exhausted veto, `zttp replay` for an invalid fixture, and `zttp help <unknown>`
+  exits 1 for a usage error. New options: (a) keep each documented per-command code, write
+  one exit-code table in `docs/cli.md`, and make each usage error exit 2; (b) the full
+  split: 2 only for a usage error, `check` warnings-only moves to 3, and the gate, replay,
+  and print-mode outcomes move off 2. Recommendation: (a), because (b) breaks every CI
+  script that reads the `check` exit code.
 
 ## Progress
 
@@ -165,6 +177,9 @@ Each decision has a recommended option. Work on other items continues.
 | 25 | C11 | `f749cff5` | `project_config.EnvOverride` is the one test helper; `HomeGuard` and `pr_gate.HomeOverride` are deleted; `verify.sh` exit 0 in 1366 s |
 | 26 | E14 | `67df7a17` | four `pi` copies of `nowUnixMs` are deleted; callers use `zts.realtimeNowMs`; `verify.sh` exit 0 in 344 s |
 | 27 | review | `17166b89` | `EnvOverride.restore` does not allocate, `set` reports a `setenv` failure, and `realtimeNowMs` widens before it multiplies; each host test failed first; `verify.sh` exit 0 in 1308 s |
+| 28 | P6 | `2f742f95` | `zts --version` prints on stdout; the new `test-expert-golden` check failed first (the line was on stderr); `verify.sh` exit 0 (11 routes) |
+| 29 | P1 | `65d89614` | `project_config.default_port` is the one default port, 3000; the new test failed first ("expected 3000, found 8080"); `verify.sh` exit 0 in 1866 s |
+| 30 | P5 | `5adf424d` | `module_boundary_gate.zig` checks the three server files; three new tests failed first; a probe import in `server.zig` fails the gate; `verify.sh` exit 0 in 140 s (11 routes) |
 
 ## Independent review (2026-12-04)
 
