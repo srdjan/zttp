@@ -153,6 +153,7 @@ pub fn add(ctx: Context, bins: artifacts.Binaries) Result {
     // no Zig error trace.
     addUsageErrorCheck(b, expert_golden_step, cli_exe, &.{ "ledger", "nosuch" }, "zttp ledger: invalid arguments (UnknownArgument). Run `zttp ledger --help` for usage.\n");
     addUsageErrorCheck(b, expert_golden_step, cli_exe, &.{ "ledger", "stats", "--bogus" }, "zttp ledger: invalid arguments (InvalidArgument). Run `zttp ledger --help` for usage.\n");
+    addUsageErrorCheck(b, expert_golden_step, cli_exe, &.{ "expert", "--yes", "--no-edit" }, "error: --yes and --no-edit are mutually exclusive\n");
 
     // Machine-command unknown-flag contract (plan 009): a typo'd flag is a loud
     // non-zero exit via the clean dev-CLI mapping, not a silently-ignored arg

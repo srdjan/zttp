@@ -35,6 +35,10 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **A `zttp expert` flag error exits 1, like every other usage error.** A
+  missing or unsupported flag value, or two flags that exclude each other,
+  exited 2, which `zttp expert --print` also returns when the compiler veto
+  is not satisfied. A script can now tell the two apart.
 - **`zttp serve` outside a project listens on port 3000 (`packages/tools/src/project_config.zig`, `packages/runtime/src/server.zig`):**
   `zttp serve` with no `zttp.json` and no `-p` listened on port 8080, while a
   project, `zttp init`, and a deployed binary used 3000. `project_config.default_port`

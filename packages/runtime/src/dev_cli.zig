@@ -91,7 +91,7 @@ fn dispatchExpert(allocator: std.mem.Allocator, expert_args: []const []const u8)
     }
     _ = pi_app.parseExpertFlags(expert_args) catch |err| {
         std.debug.print("{s}", .{pi_app.flagErrorMessage(err)});
-        std.process.exit(2);
+        std.process.exit(1);
     };
     pi_app.setInvocationArgv(expert_args);
     // The interactive session runs `zttp test` before it asks for approval. A
