@@ -42,7 +42,6 @@ copy	fd-full-write	packages/runtime/src/build_command.zig	One best-effort stderr
 copy	fd-full-write	packages/runtime/src/cli_shared.zig	One best-effort stderr line and its newline.
 copy	fd-full-write	packages/runtime/src/incident_log.zig	Pooled runtimes write lines to one O_APPEND descriptor with no lock. One write appends a line in one piece unless the write is short; a retry loop could put the rest after a line of another runtime.
 copy	fd-full-write	packages/runtime/src/runtime_cli.zig	One best-effort stderr line for an address in use.
-copy	fd-full-write	packages/runtime/src/runtime_console.zig	One best-effort write of console output.
 copy	fd-full-write	packages/runtime/src/verify_cli.zig	One best-effort stderr line when no capture buffer is set.
 copy	fd-full-write	packages/tools/src/module_audit.zig	The text is a forbidden pattern that the module audit searches for, not a write.
 copy	fd-full-write	packages/zts/src/builtins/console.zig	One best-effort write of console output.

@@ -18,7 +18,6 @@ const trace_request_recorder = @import("trace_request_recorder.zig");
 const fault_explain = @import("fault_explain.zig");
 const incident_log = @import("incident_log.zig");
 const runtime_builtins = @import("runtime_builtins.zig");
-const console = @import("runtime_console.zig");
 const http = @import("runtime_http.zig");
 const natives = @import("runtime_natives.zig");
 const buildQueryObject = natives.buildQueryObject;
@@ -462,8 +461,6 @@ pub const HandlerInstance = struct {
         self.cached_handler_obj = null;
 
         try self.installHttpConstructors();
-        // Install console object
-        try self.installConsole();
         try self.installHttpRequest();
         try self.installFetchSync();
 
@@ -591,27 +588,6 @@ pub const HandlerInstance = struct {
     fn addDynamicMethod(self: *Self, obj: *zq.JSObject, name: []const u8, func: zq.NativeFn, arg_count: u8) !void {
         const atom = try self.ctx.atoms.intern(name);
         try self.addMethod(obj, atom, func, arg_count);
-    }
-
-    fn installConsole(self: *Self) !void {
-        const pool = self.ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
-
-        // Create console object
-        const root_class_idx = self.ctx.root_class_idx;
-        const console_obj = try zq.JSObject.create(self.allocator, root_class_idx, null, pool);
-        var console_obj_unowned = true;
-        errdefer if (console_obj_unowned) console_obj.destroyBuiltin(self.allocator, pool);
-        try self.ctx.builtin_objects.append(self.allocator, console_obj);
-        console_obj_unowned = false;
-
-        try self.addMethod(console_obj, .log, console.consoleLog, 0);
-        try self.addDynamicMethod(console_obj, "error", console.consoleError, 0);
-        try self.addDynamicMethod(console_obj, "warn", console.consoleError, 0);
-        try self.addDynamicMethod(console_obj, "info", console.consoleLog, 0);
-        try self.addDynamicMethod(console_obj, "debug", console.consoleLog, 0);
-
-        // Register on global
-        try self.ctx.setGlobal(.console, console_obj.toValue());
     }
 
     fn installHttpRequest(self: *Self) !void {
