@@ -1,9 +1,9 @@
 # Architecture governance
 
 Status: converged 2026-12-04. The owner asked for incremental, verified reduction of
-architectural entropy, run without a stop between rounds. 30 rounds landed. Each item that is
-still in the pool is deferred, rejected, pending owner, or after FR. The branch waits for the
-owner to merge it into `main`.
+architectural entropy, run without a stop between rounds. 34 rounds landed. Each item that is
+still in the pool is deferred, rejected, pending owner, or after FR. The owner chose to merge
+(Decision 1), so I fast-forward local `main` to the branch after each landed batch.
 Branch: `governance/entropy`, in the worktree `.claude/worktrees/governance`, made from local
 `main` at `4ee6ab3f`. Nobody pushes.
 
@@ -85,8 +85,8 @@ worktree, waits to land), `done` (landed; the commit is in Progress), `pending o
 |---|---|---|---|
 | E1 | About eight text renderers for one diagnostic; some drop the ZTS code | M | after FR (S2) |
 | E6 | Seven write-all helpers for a file descriptor; `trace.writeAll` is unused and can loop | M | done `0c67ab03` |
-| E7 | Two `console` builtins print the same value differently | M | pending owner (P2, measured: no admitted source reaches either builtin) |
-| E9 | Exit code 2 has five meanings | M | pending owner (P3, reopened: option (a) breaks two documented codes) |
+| E7 | Two `console` builtins print the same value differently | M | done `b2c5e74d`: the runtime copy is deleted; the engine `builtins/console.zig` stays, because census C1 binds the analyzer `console.log` sink row to that global |
+| E9 | Exit code 2 has five meanings | M | done `a9c56bc1` and `75d2a691`: one exit-code table in `docs/cli.md`; each per-command code stays; every usage error exits 1, and `zttp expert` flag errors moved from 2 to 1 |
 | E11 | `zttp verify` used `std.http.Client` with no deadline and hung on a silent server (confirmed by a test) | H | done (round 2) |
 | E12 | `TraceRecorder.flush` in `trace.zig` does not retry after EINTR and makes no progress when `write` returns 0; best-effort single writes in `incident_log.zig` and `security_logger.zig` can truncate a log line; `capabilities.zig` refuses a short stderr write | L | done `1e890321`: `trace.zig`, `security_logger.zig`, and `capabilities.zig` use `writeAllFd`; `incident_log.zig` keeps one write, because one write under O_APPEND keeps a line whole across pooled runtimes |
 | E13 | `zttp verify` starts its deadline after name resolution, so a slow resolver is not bounded (review F-3) | L | rejected: DNS is out of scope by design (section 2 of `docs/plans/2026-09-23-m4-t1b-connect-deadline-design.md`); std `getaddrinfo` cannot be interrupted |
@@ -114,6 +114,8 @@ worktree, waits to land), `done` (landed; the commit is in Progress), `pending o
 | U4 | Ten length-framed hash helpers; the bytes are stored or golden | M | done `cefbd813`: ten identical u64 big-endian frames (with `model_request.zig`) use one `zts-base` owner, `framed_hash.zig`; `bytecode_cache.zig` (u32 little-endian) and `proof-checker` (D-005) keep their own; the new file needs one row in the FR file `scripts/zts-tiers.allow` |
 | C11 | Three test helpers override an environment variable: `pi` `EnvOverride`, `tools` `HomeGuard`, and `runtime` `pr_gate.HomeOverride`; the last does not unset HOME on restore when HOME was unset | L | done `f749cff5`: `EnvOverride` moves to `project_config`; `HomeGuard` and `pr_gate.HomeOverride` are deleted; rule `env-override`; review fix `17166b89` |
 | E14 | Four `pi` copies of `nowUnixMs` and `proof_ledger.defaultNowMs` read the real-time clock themselves; the pi copies ignore the `clock_gettime` return code; the owner `compat.realtimeNowMs` exists | L | done `67df7a17`: callers use `zts.realtimeNowMs() catch 0`; rule `wall-clock`; review fix `17166b89` |
+| E15 | `zttp ledger` sends no usage error to the shared owner `zts_cli.exitOnUsageError`, so an unknown subcommand or argument prints a Zig error trace with absolute source paths | M | done `2dd57e51` |
+| E16 | `zts module-spec-render --check` prints a Zig error trace when `docs/virtual-modules/README.md` is missing (found by the P3 census) | L | open: a maintainer command that runs from the repository root, where the file exists |
 | U5 | Nine one-line identifier predicates (`isIdentStart`, `isIdentChar`) | L | rejected: two rules (Zig source without `$`, JS text with `$`) in five packages and two gate executables; each copy is one line |
 | U6 | Six four-line `containsString` loops over a string list | L | rejected: the only shared owner, `json_utils`, is not cohesive for a list check, and one owner would add four cross-package imports for four lines |
 
@@ -134,7 +136,11 @@ On 2026-12-04 the owner chose the recommended option of each decision ("as recom
   `rule_registry.zig`). New options: (a) delete both runtime implementations
   (`runtime_console.zig`, `builtins/console.zig`) and their install, keep the analyzer rows,
   and require `test-expert-app` unchanged; (b) keep both. Recommendation: (a), because no
-  user source can reach the code. Waits for the owner.
+  user source can reach the code. On 2026-12-05 the owner chose (a). Done at `b2c5e74d`, in a
+  narrower form: deleting the engine `builtins/console.zig` failed census C1 in
+  `flow_interp.zig`, which requires the analyzer `console.log` sink row to name an engine
+  global. Removing that row would remove the advertised secret-in-log rules (D-012). So only
+  the runtime copy and its install are deleted, and `scripts/zts-tiers.allow` is unchanged.
 - P3 (E9, exit codes): option (a) as approved breaks two documented codes, so it waits for
   the owner again. The earlier finding listed five meanings of exit code 2 and missed that
   `docs/cli.md` documents two of them for CI: `check` exits 2 for warnings only, and
@@ -144,7 +150,13 @@ On 2026-12-04 the owner chose the recommended option of each decision ("as recom
   one exit-code table in `docs/cli.md`, and make each usage error exit 2; (b) the full
   split: 2 only for a usage error, `check` warnings-only moves to 3, and the gate, replay,
   and print-mode outcomes move off 2. Recommendation: (a), because (b) breaks every CI
-  script that reads the `check` exit code.
+  script that reads the `check` exit code. On 2026-12-05 the owner chose (a).
+- P3-b (usage-error exit code): a probe of 20 usage errors showed that each already exits
+  1, so the note above about `zttp help <unknown>` was wrong. Exit 2 for a usage error would
+  also make `zttp check --typo` look like "warnings only" to CI. Options: (a) keep usage
+  errors at exit 1 and record the rule in the table; (b) move them to 2 except for `check`.
+  The owner chose (a). The P3 census then found one exception: a `zttp expert` flag error
+  exited 2. It now exits 1 (`75d2a691`). The table is `a9c56bc1`.
 
 ## Progress
 
@@ -180,6 +192,10 @@ On 2026-12-04 the owner chose the recommended option of each decision ("as recom
 | 28 | P6 | `2f742f95` | `zts --version` prints on stdout; the new `test-expert-golden` check failed first (the line was on stderr); `verify.sh` exit 0 (11 routes) |
 | 29 | P1 | `65d89614` | `project_config.default_port` is the one default port, 3000; the new test failed first ("expected 3000, found 8080"); `verify.sh` exit 0 in 1866 s |
 | 30 | P5 | `5adf424d` | `module_boundary_gate.zig` checks the three server files; three new tests failed first; a probe import in `server.zig` fails the gate; `verify.sh` exit 0 in 140 s (11 routes) |
+| 31 | E15 | `2dd57e51` | `zttp ledger` usage errors go through `zts_cli.exitOnUsageError`; two new `test-expert-golden` checks failed first (stderr held a Zig error trace); `verify.sh` exit 0 in 3473 s (11 routes) |
+| 32 | P3-b | `75d2a691` | a `zttp expert` flag error exits 1; the new check failed first ("exited with code 2"); `verify.sh` exit 0 in 414 s (11 routes) |
+| 33 | P3 | `a9c56bc1` | one exit-code table in `docs/cli.md` (18 rows, each from a probe or a named test); `docs/reliability.md` links to it; `verify.sh` exit 0 in 519 s (11 routes) |
+| 34 | P2 | `b2c5e74d` | `runtime_console.zig` and its install are deleted; census C1 kept the engine console; `verify.sh` exit 0 in 2456 s, and 462 s after landing (11 routes) |
 
 ## Independent review (2026-12-04)
 
