@@ -181,6 +181,9 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- **A `zttp ledger` usage error prints one line, not a Zig error trace.** An
+  unknown subcommand or argument prints one line that names the reason and
+  `zttp ledger --help`, and exits 1, like the analyzer commands.
 - **A host name with one silent address no longer fails `zttp verify` or a
   handler fetch.** std tries every address of a host at once and cancels the
   slower attempts. A connect that waited in `poll` did not see the cancel, so

@@ -518,7 +518,7 @@ pub fn runWithArgs(
         return;
     }
 
-    return error.UnknownCommand;
+    return error.UnknownArgument;
 }
 
 pub const VetoHistogramEntry = struct {

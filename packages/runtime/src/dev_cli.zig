@@ -327,8 +327,10 @@ fn cmdLedger(ctx: cli_help.Ctx) anyerror!void {
     // Session ledger commands (export, replay, stats). Lives only
     // in the developer CLI; the pi-free `zts` analyzer binary does not
     // carry it.
-    try pi_app.runLedgerCommand(ctx.allocator, ctx.args);
-    return;
+    pi_app.runLedgerCommand(ctx.allocator, ctx.args) catch |err| {
+        zts_cli.exitOnUsageError("zttp", "ledger", err);
+        return err;
+    };
 }
 
 fn cmdExpert(ctx: cli_help.Ctx) anyerror!void {

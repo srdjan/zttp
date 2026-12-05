@@ -149,6 +149,11 @@ pub fn add(ctx: Context, bins: artifacts.Binaries) Result {
     addVersionCheck(b, expert_golden_step, zts_exe, "zts ");
     addVersionCheck(b, expert_golden_step, cli_exe, "zttp ");
 
+    // A usage error prints one line that names the command and its help, and
+    // no Zig error trace.
+    addUsageErrorCheck(b, expert_golden_step, cli_exe, &.{ "ledger", "nosuch" }, "zttp ledger: invalid arguments (UnknownArgument). Run `zttp ledger --help` for usage.\n");
+    addUsageErrorCheck(b, expert_golden_step, cli_exe, &.{ "ledger", "stats", "--bogus" }, "zttp ledger: invalid arguments (InvalidArgument). Run `zttp ledger --help` for usage.\n");
+
     // Machine-command unknown-flag contract (plan 009): a typo'd flag is a loud
     // non-zero exit via the clean dev-CLI mapping, not a silently-ignored arg
     // that yields wrong output for tool/CI callers; valid invocations stay
@@ -221,6 +226,15 @@ fn addVersionCheck(b: *std.Build, step: *std.Build.Step, exe: *std.Build.Step.Co
     run.expectExitCode(0);
     run.expectStdOutEqual(b.fmt("{s}{s}\n", .{ prefix, @import("../build.zig.zon").version }));
     run.expectStdErrEqual("");
+    step.dependOn(&run.step);
+}
+
+fn addUsageErrorCheck(b: *std.Build, step: *std.Build.Step, exe: *std.Build.Step.Compile, args: []const []const u8, stderr: []const u8) void {
+    const run = runEmitted(b, exe);
+    run.addArgs(args);
+    run.expectExitCode(1);
+    run.expectStdOutEqual("");
+    run.expectStdErrEqual(stderr);
     step.dependOn(&run.step);
 }
 
