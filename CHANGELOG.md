@@ -35,6 +35,11 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- **`zts --version` prints on standard output (`packages/tools/src/zts_cli.zig`, `build/goldens.zig`):**
+  `zts --version` printed the version on standard error, and `zttp version` printed
+  it on standard output. Both binaries now print the line on standard output and
+  nothing on standard error, so a script reads one stream. `zig build
+  test-expert-golden` runs both binaries and checks the exact line.
 - **A reference to a declared type with the wrong number of type arguments is refused (`packages/zts/src/type_names.zig`, `packages/zts/src/source_frontend.zig`, `docs/ts-restrictions.md`):**
   A reference to a type that the module declares got no diagnostic or ZTS200
   when it wrote the wrong number of type arguments, for example `Box<number, string>`

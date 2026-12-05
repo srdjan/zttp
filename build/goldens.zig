@@ -144,6 +144,11 @@ pub fn add(ctx: Context, bins: artifacts.Binaries) Result {
     addExpertExitCheck(b, expert_golden_step, cli_exe, &.{ "ledger", "--help" }, 0);
     addExpertExitCheck(b, expert_golden_step, zts_exe, &.{"verify-paths"}, 1);
 
+    // A script reads the version from stdout, so both binaries print it there
+    // and nothing on stderr.
+    addVersionCheck(b, expert_golden_step, zts_exe, "zts ");
+    addVersionCheck(b, expert_golden_step, cli_exe, "zttp ");
+
     // Machine-command unknown-flag contract (plan 009): a typo'd flag is a loud
     // non-zero exit via the clean dev-CLI mapping, not a silently-ignored arg
     // that yields wrong output for tool/CI callers; valid invocations stay
@@ -207,6 +212,15 @@ fn addExpertMetaGolden(
     run.expectExitCode(0);
     run.expectStdOutMatch("{\"compiler_version\":\"");
     run.expectStdOutMatch(version_independent_tail);
+    step.dependOn(&run.step);
+}
+
+fn addVersionCheck(b: *std.Build, step: *std.Build.Step, exe: *std.Build.Step.Compile, prefix: []const u8) void {
+    const run = runEmitted(b, exe);
+    run.addArg("--version");
+    run.expectExitCode(0);
+    run.expectStdOutEqual(b.fmt("{s}{s}\n", .{ prefix, @import("../build.zig.zon").version }));
+    run.expectStdErrEqual("");
     step.dependOn(&run.step);
 }
 
