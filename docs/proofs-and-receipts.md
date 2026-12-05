@@ -549,8 +549,8 @@ zttp proofs gate
 zttp proofs gate --base origin/main --head HEAD --format json
 ```
 
-Exit code: `0` safe (equivalent / additive), `1` breaking, `2` usage or git
-error, or a changed `.ts` file the analyzer could not read. A file that
+Exit code: `0` safe (equivalent / additive), `1` breaking or a usage error, `2`
+a git error, or a changed `.ts` file the analyzer could not read. A file that
 fails to analyze is never classified: calling it additive or skipping it would
 hide a route the branch removed, so the gate names the file and stops. The
 Markdown form is a ready-to-paste PR comment; the JSON form

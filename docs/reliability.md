@@ -136,17 +136,8 @@ in-flight requests before the process exits.
 
 ## Exit Codes
 
-| Code | Meaning |
-|---:|---|
-| 0 | Success |
-| 1 | Command failed or analyzer found errors |
-| 2 | Bad input or analyzer warnings, where the command distinguishes warnings |
-
-Common cases:
-
-- `zttp check` / `zts check`: `0` clean, `1` errors, `2` warning-only.
-- `zttp build`: `0` success, `1` build failure.
-- `zttp test`: `0` no test failed (a test with no assertion counts as unchecked and does not fail the run), `1` a test failed or a test with no assertion reached a `hole()`, `2` invalid fixture.
+The [exit-code table](cli.md#exit-codes) in the CLI reference lists every exit
+code of `zttp`, `zts`, and `zttp-runtime`.
 
 Security-relevant crashes or bypasses should be reported through
 [SECURITY.md](../SECURITY.md).

@@ -513,6 +513,32 @@ precondition fails emits no rewrite, so there would be nothing to act on.
 Advisories are counted and printed apart from warnings for the same reason -
 they never change an exit code.
 
+## Exit Codes
+
+This table is the one list of the exit codes of `zttp`, `zts`, and
+`zttp-runtime`. Code 0 means success. `zttp-runtime` returns only 0 and 1.
+
+| Command | Code | Meaning |
+|---|---:|---|
+| Every command | 1 | A usage error: an unknown command or flag, a missing or invalid flag value, or two flags that exclude each other. Every other failure also exits 1, unless this table names another code. |
+| `zttp check`, `zts check` | 2 | The check found warnings and no errors. |
+| `zttp serve`, `zttp test` | 2 | The `--test` fixture file is invalid or cannot be read. A failed test exits 1. |
+| `zttp serve --replay` | 2 | The trace file cannot be read or is invalid, or the replay stopped on another error. A replay that does not match exits 1. |
+| `zttp proofs gate` | 2 | The gate cannot decide. Examples: no git history, a base ref that does not resolve, a changed file that cannot be read or analyzed, an import that the gate cannot follow, or a failing declared capsule. |
+| `zttp verify` | 2 | The endpoint does not return a `Zttp-Attest` header. |
+| `zttp verify` | 3 | The signature, the digest, or the attestation document is not valid. |
+| `zttp verify` | 4 | The key fingerprint differs from the `--trust-key` pin. |
+| `zttp verify` | 5 | An HTTP request failed: a status error, a redirect, a timeout, or a transport failure. |
+| `zttp verify` | 6 | The receipt is older than `--max-build-age`, or its `signedAt` is missing or in the future. |
+| `zts spec-check`, `zttp spec-check` | 2 | The check failed with an internal error. A divergence exits 1. |
+| `zts spec-render --check`, `zttp spec-render --check` | 2 | The command cannot read the spec artifact. A stale artifact exits 1. |
+| `zts module-spec-render`, `zttp module-spec-render` | 2 | The generated region markers are missing in `docs/virtual-modules/README.md`. |
+| `zttp expert` | 2 | The session cannot start: the model provider, its credential or base URL, the stored session, or the project instructions are not usable. |
+| `zttp expert --print` | 2 | The compiler veto was not satisfied within the attempt budget. |
+| `zttp expert --print` | 3 | A turn budget ended the turn: round-trips, tool calls, or the time limit. |
+| `zttp expert --print` | 4 | The approval prompt rejected a verified edit. |
+| `zttp dev` | the child code | `dev` exits with the code of its `serve` child when that code is not 0. A child that a fatal signal stops gives 128 plus the signal number. Ctrl+C exits 0. |
+
 ## Expert Mode
 
 The current default is DeepSeek:
