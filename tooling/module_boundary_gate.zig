@@ -20,6 +20,13 @@ const consumer_packages = [_][]const u8{ "runtime", "tools", "pi", "modules", "z
 const min_internals = 40;
 const banner = "// Internal implementation modules";
 const tier_prefixes = [_][]const u8{ "base.", "contracts.", "engine.", "compiler." };
+/// The HTTP server reaches the zts engine only through `packages/runtime/src/engine_adapter.zig`.
+/// These files must name `zts` nowhere; a missing file is a failure, not a skip.
+const engine_free_files = [_][]const u8{
+    "packages/runtime/src/server.zig",
+    "packages/runtime/src/server_activation.zig",
+    "packages/runtime/src/server_connection_pool.zig",
+};
 
 /// Where the gate reads its package listings and file bodies. The real one asks
 /// Git and the file system; the tests answer from memory.
@@ -33,7 +40,7 @@ pub const Source = struct {
 };
 
 pub const Outcome = union(enum) {
-    pass: struct { internals: usize, reaches: usize },
+    pass: struct { internals: usize, reaches: usize, engine_free: usize },
     /// The complete diagnostic text, newline terminated, for stderr.
     fail: []const u8,
 };
@@ -214,6 +221,46 @@ fn contains(items: []const []const u8, wanted: []const u8) bool {
     return false;
 }
 
+/// Whether the line names the `zts` module: `@import("zts")`, or `zts.` that follows
+/// the start of the line or a character outside `[A-Za-z0-9_]`.
+fn namesEngine(line: []const u8) bool {
+    if (std.mem.find(u8, line, "@import(\"zts\")") != null) return true;
+    var from: usize = 0;
+    while (std.mem.find(u8, line[from..], "zts.")) |relative| {
+        const at = from + relative;
+        if (at == 0 or !isIdentChar(line[at - 1])) return true;
+        from = at + 1;
+    }
+    return false;
+}
+
+/// Reads each engine-free server file. The first one that is missing or names the
+/// engine yields the failure text; null means all of them are clean.
+fn engineBoundaryFailure(arena: std.mem.Allocator, source: Source) !?[]const u8 {
+    for (engine_free_files) |path| {
+        const text = source.read(source.ctx, arena, path) catch |failure| switch (failure) {
+            error.FileNotFound => return try std.fmt.allocPrint(
+                arena,
+                "module boundary: {s} does not exist; the engine boundary has no input, so point the gate at the file's new location\n",
+                .{path},
+            ),
+            else => return try std.fmt.allocPrint(arena, "module boundary: failed to read {s}\n", .{path}),
+        };
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        var number: usize = 0;
+        while (lines.next()) |line| {
+            number += 1;
+            if (!namesEngine(line)) continue;
+            return try std.fmt.allocPrint(
+                arena,
+                "module boundary: {s} reaches zts directly; use packages/runtime/src/engine_adapter.zig\n  {d}: {s}\n",
+                .{ path, number, line },
+            );
+        }
+    }
+    return null;
+}
+
 pub fn check(
     arena: std.mem.Allocator,
     source: Source,
@@ -282,7 +329,8 @@ pub fn check(
         try report.appendSlice(arena, "Delete those rows: the allowlist only ratchets down.\n");
         return .{ .fail = report.items };
     }
-    return .{ .pass = .{ .internals = internals.len, .reaches = used_pairs.len } };
+    if (try engineBoundaryFailure(arena, source)) |message| return .{ .fail = message };
+    return .{ .pass = .{ .internals = internals.len, .reaches = used_pairs.len, .engine_free = engine_free_files.len } };
 }
 
 // ---------------------------------------------------------------------------
@@ -344,7 +392,10 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, stdout: *std.Io.Writer) !u8
     const outcome = try check(arena, source, allow_text, root_text);
     switch (outcome) {
         .pass => |counts| {
-            try stdout.print("module boundary: OK ({d} internal modules, {d} allowed package reaches)\n", .{ counts.internals, counts.reaches });
+            try stdout.print(
+                "module boundary: OK ({d} internal modules, {d} allowed package reaches, {d} engine-free server files)\n",
+                .{ counts.internals, counts.reaches, counts.engine_free },
+            );
             return 0;
         },
         .fail => |message| {
@@ -365,9 +416,14 @@ fn readOptional(io: std.Io, arena: std.mem.Allocator, path: []const u8) ?[]const
 const TestPackage = struct { name: []const u8, files: []const TestFile };
 const TestFile = struct { path: []const u8, text: ?[]const u8 = null, read_error: ?anyerror = null };
 
+/// The engine boundary reads three server files that most tests do not care about.
+/// A server file that no test package lists reads as this clean text, unless `absent` names it.
+const test_clean_server_text = "const std = @import(\"std\");\n";
+
 const TestSource = struct {
     packages: []const TestPackage,
     list_failure: ?[]const u8 = null,
+    absent: ?[]const u8 = null,
 
     fn source(self: *TestSource) Source {
         return .{ .ctx = self, .package_exists = packageExists, .list = list, .read = read };
@@ -397,6 +453,8 @@ const TestSource = struct {
             if (file.read_error) |failure| return failure;
             return file.text orelse error.FileNotFound;
         };
+        const absent = if (self.absent) |name| std.mem.eql(u8, name, path) else false;
+        if (!absent and contains(&engine_free_files, path)) return test_clean_server_text;
         return error.FileNotFound;
     }
 };
@@ -655,4 +713,59 @@ test "the internal tier stops at the rule after the last entry and reads only ti
     try std.testing.expectEqualStrings("first", names[0]);
     try std.testing.expectEqualStrings("second", names[1]);
     try std.testing.expectEqualStrings("third", names[2]);
+}
+
+const server_path = "packages/runtime/src/server.zig";
+
+fn engineBoundaryOutcome(arena: std.mem.Allocator, src: *TestSource) !Outcome {
+    const root = try testRoot(arena, 41);
+    const allow = try testAllow(arena, &.{"runtime m1"});
+    return check(arena, src.source(), allow, root);
+}
+
+test "a server file that imports zts directly fails and names the file" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var src: TestSource = .{ .packages = &.{.{ .name = "runtime", .files = &.{
+        reach_runtime,
+        .{ .path = server_path, .text = "const zts = @import(\"zts\");\n" },
+    } }} };
+    try expectFail(
+        try engineBoundaryOutcome(arena, &src),
+        "module boundary: packages/runtime/src/server.zig reaches zts directly; use packages/runtime/src/engine_adapter.zig\n  1: const zts = @import(\"zts\");\n",
+    );
+}
+
+test "a zts member access after a non-identifier character fails and a longer name passes" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var src: TestSource = .{ .packages = &.{.{ .name = "runtime", .files = &.{
+        reach_runtime,
+        .{ .path = "packages/runtime/src/server_activation.zig", .text = "const a = 1;\nconst x = zq.zts.x;\n" },
+    } }} };
+    try expectFail(
+        try engineBoundaryOutcome(arena, &src),
+        "module boundary: packages/runtime/src/server_activation.zig reaches zts directly; use packages/runtime/src/engine_adapter.zig\n  2: const x = zq.zts.x;\n",
+    );
+    var longer: TestSource = .{ .packages = &.{.{ .name = "runtime", .files = &.{
+        reach_runtime,
+        .{ .path = "packages/runtime/src/server_activation.zig", .text = "const x = myzts.x;\n" },
+    } }} };
+    try expectPass(try engineBoundaryOutcome(arena, &longer), 41, 1);
+}
+
+test "a missing server file fails by name instead of being skipped" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var src: TestSource = .{
+        .packages = &.{.{ .name = "runtime", .files = &.{reach_runtime} }},
+        .absent = "packages/runtime/src/server_connection_pool.zig",
+    };
+    try expectFail(
+        try engineBoundaryOutcome(arena, &src),
+        "module boundary: packages/runtime/src/server_connection_pool.zig does not exist; the engine boundary has no input, so point the gate at the file's new location\n",
+    );
 }

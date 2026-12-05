@@ -88,27 +88,6 @@ for family in $declared_families; do
   fi
 done
 
-# 3. The HTTP server must go through engine_adapter for zts engine types and
-#    policy helpers. Other runtime files still have direct engine imports while
-#    the larger decoupling work proceeds, but server.zig is now an enforced
-#    boundary.
-#    A missing input is a failure, not a skip. This was wrapped in
-#    `if [ -f ... ]` with no else, so renaming or moving the file made the
-#    "enforced boundary" silently stop being enforced - in the very script
-#    a-gate-that-counts-nothing-still-reports-a-pass.md cites as the model.
-for server_src in packages/runtime/src/server.zig packages/runtime/src/server_activation.zig packages/runtime/src/server_connection_pool.zig; do
-  if [ ! -f "$server_src" ]; then
-    echo "error: '$server_src' does not exist - the engine-import boundary this gate enforces has no input; point the gate at the file's new location" >&2
-    exit 1
-  fi
-  server_boundary_hits="$(grep -nE '@import\("zts"\)|(^|[^[:alnum:]_])zts\.' "$server_src" || true)"
-  if [ -n "$server_boundary_hits" ]; then
-    echo "error: $(basename "$server_src") imports zts directly; use packages/runtime/src/engine_adapter.zig" >&2
-    echo "$server_boundary_hits" >&2
-    fail=1
-  fi
-done
-
 if [ "$fail" -eq 0 ]; then
   echo "runtime purity OK: no agent/provider surface in $(basename "$runtime_bin") or $(basename "$zts_bin")"
 fi

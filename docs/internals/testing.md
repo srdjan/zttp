@@ -476,9 +476,12 @@ needs a row in `scripts/module-boundary.allow`, and a row
 that nothing uses fails the same gate. Run `zig build test-module-boundary`.
 
 `zig build test-module-boundary` runs `zts-graph-gate module-boundary`
-(`tooling/module_boundary_gate.zig`). Its Zig tests carry the rejection probes: an unlisted reach,
-a stale row, an alias that leaks between files, a failed file listing, a failed scan, and a layout
-that parses too few internals.
+(`tooling/module_boundary_gate.zig`). The gate also holds the HTTP server to
+`packages/runtime/src/engine_adapter.zig`: `server.zig`, `server_activation.zig`, and
+`server_connection_pool.zig` must name `zts` nowhere, and a missing file fails. Its Zig tests carry
+the rejection probes: an unlisted reach, a stale row, an alias that leaks between files, a failed
+file listing, a failed scan, a layout that parses too few internals, a server file that names
+`zts`, and a missing server file.
 
 `packages/proof-checker` is the consumer acceptance kernel and the only thing
 in the repository whose word decides whether an artifact may serve production
