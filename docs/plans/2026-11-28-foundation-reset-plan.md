@@ -1093,9 +1093,54 @@ The design must say: the shared analysis record for the single-file and the grap
 order of stderr output; how both D-006 reader paths stay; the change to the `caps` interface of
 `runBuild`, which 26 tests in `build_command.zig` use; and which parity tests the merge deletes.
 
-S2a, before the merge: commit a differential baseline test. For each `tests/corpus` case and
-each example: the compile exit status, the compile stderr bytes, the contract JSON bytes, and
-the bytecode digest. The merge keeps each value.
+S2a records the current behavior before the merge. Use every tracked source case in
+`tests/corpus` and every tracked TypeScript example. The record holds each input path
+and the source revision. Use the existing dispositions for helper files.
+
+Record the exit status and exact diagnostic bytes from `zts check` and
+`zts compile --verify --contract` separately. Record the exact contract JSON bytes
+and the entry and dependency bytecode digest when the compiler emits them. Record
+the absence of each output on refusal. Preserve the source paths and diagnostic order.
+
+Run the comparison twice with fixed relative input and output paths. The baseline
+refuses an empty or incomplete inventory. The merge keeps each recorded value.
+
+#### S2 design for review
+
+The driver owns admission and analysis for one run. It holds the source,
+parser, atoms, and the `ModuleAnalysisSession` until its last output is built.
+For file imports, it also owns the resolved graph and the ordered compile result.
+The check and compile entry points still own their options and output records.
+Neither output can borrow data after the driver releases its analysis.
+
+For a single file, run admission, resolution, and type analysis once when the
+options match. Check still collects the full diagnostic list. Compile still
+reports boolean, type, and strict findings in that order, and stops after its
+first failing class. A check-only run does not generate single-file bytecode.
+For a graph, retain the result of the existing graph compile. Each entry point
+still applies its own policy and proof checks.
+
+Keep the imported fault traversal separate from graph loading. Check still
+passes its revision reader to that traversal. Compile still uses the existing
+compile reader policy. Preserve the call order, stopping rules, and repeated
+reads that D-006 specifies. Share facts only when they come from identical
+inputs and compatible options.
+
+`runBuild` asks one compiler capability for the compiled artifact and the
+check result it needs. Migrate the existing build capability tests to that
+ownership. Keep source failures, compile failures, verification failures,
+spec failures, and merged contract failures in their current order. Keep
+artifact creation and ledger writes after all existing acceptance checks.
+
+The tracked handler-with-imports parity case can leave the in-process suite
+when its exact check and compile results are in the differential baseline.
+Keep the synthetic graph, path coverage, and policy cases unless the new
+baseline covers their specific assertions.
+
+A two-run probe on `25f9c43a` compared 261 tracked inputs. Both runs produced
+the same command streams and files for each input. Check refused 33 cases
+that compile accepted. The baseline must preserve each command's result
+independently. This probe does not install the baseline gate.
 
 Gates: `zig build test-precompile`, `zig build test-diagnostic-corpus`,
 `zig build test-contract-golden`, `zig build test-proof-ratchet`,
