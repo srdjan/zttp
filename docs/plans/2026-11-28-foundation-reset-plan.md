@@ -1097,55 +1097,144 @@ S2a records the current behavior before the merge. Use every tracked source case
 `tests/corpus` and every tracked TypeScript example. The record holds each input path
 and the source revision. Use the existing dispositions for helper files.
 
-Record the exit status and exact diagnostic bytes from `zts check` and
-`zts compile --verify --contract` separately. Record the exact contract JSON bytes
-and the entry and dependency bytecode digest when the compiler emits them. Record
-the absence of each output on refusal. Preserve the source paths and diagnostic order.
+Capture the exit status, stdout, and stderr for `zts check`, `zts check --json`,
+and `zts compile --verify --contract` separately. Start each invocation with an
+empty output directory at the same relative path. Compare the full list of
+output paths. Record the exact bytes of each contract, counterexample file
+such as `handler.violations.jsonl`, and generated fixture.
 
-Run the comparison twice with fixed relative input and output paths. The baseline
-refuses an empty or incomplete inventory. The merge keeps each recorded value.
+For bytecode, read the emitted entry and dependency arrays in execution order.
+Use the encoding in `bytecode_identity_golden.zig`. SHA-256 covers the entry bytes,
+then each dependency's little-endian 64-bit length and bytes. The contract's
+`artifact_sha256` alone covers only the entry.
+
+Also capture a small build and deploy fixture set through the public CLI. Use
+unsigned local artifacts. Cover a clean handler, a dependency refusal, and a
+handler that compile accepts and check refuses. Also cover a build verification
+failure that prints its summary and no check output. Record exit status, exact
+diagnostics, and the exact set of output paths under the test artifact and ledger
+directories. Record the empty set for each refusal with no outputs. Use the
+extracted contract and bytecode for a successful build. Include one compile run
+without verification.
+
+Commit the record as `packages/tools/src/check_compile_parity_golden.jsonl`.
+The `test-check-compile-parity` build step compares the live results with that
+record. The step refuses a missing, empty, or incomplete inventory. Prove the
+comparison rejects a changed status, contract byte, and dependency order.
+Take two matching runs before committing the record. Preserve outcomes during
+the merge. The merge does not regenerate the record. If an outcome conflicts
+with a standing rule, report the defect.
 
 #### S2 design for review
 
-The driver owns admission and analysis for one run. It holds the source,
-parser, atoms, and the `ModuleAnalysisSession` until its last output is built.
-For file imports, it also owns the resolved graph and the ordered compile result.
-The check and compile entry points still own their options and output records.
-Neither output can borrow data after the driver releases its analysis.
+**Admission and resolution.** Standalone check keeps its collecting admission.
+Standalone compile keeps its compile admission. Each entry point keeps its
+current path rules, source refusals, and diagnostic coordinates. A check of one
+file does not emit bytecode.
 
-For a single file, run admission, resolution, and type analysis once when the
-options match. Check still collects the full diagnostic list. Compile still
-reports boolean, type, and strict findings in that order, and stops after its
-first failing class. A check-only run does not generate single-file bytecode.
-For a graph, retain the result of the existing graph compile. Each entry point
-still applies its own policy and proof checks.
+For an accepted single-file build, use the compile-admitted program for shared
+resolution only after a characterization proves equivalence with collecting
+admission. Preserve check's source refusals. The source bytes, path, strict
+setting, manifest, policy sections, and import signatures must match. The
+session's verifier and flow selections and the checked preparation inputs
+must match too. Build already supplies one source buffer and the same
+configured policy bytes. Keep separate sessions when any condition fails.
 
-Keep the imported fault traversal separate from graph loading. Check still
-passes its revision reader to that traversal. Compile still uses the existing
-compile reader policy. Preserve the call order, stopping rules, and repeated
-reads that D-006 specifies. Share facts only when they come from identical
-inputs and compatible options.
+Before enabling sharing, add the characterization to `test-check-compile-parity`.
+Use the accepted single-file cases from S2a. Compare collecting admission with
+the compile-admitted program and its source facts. Record the eligible cases in
+the S2 result record in this plan. Reuse stays off until the characterization
+passes.
 
-`runBuild` asks one compiler capability for the compiled artifact and the
-check result it needs. Migrate the existing build capability tests to that
-ownership. Keep source failures, compile failures, verification failures,
-spec failures, and merged contract failures in their current order. Keep
-artifact creation and ledger writes after all existing acceptance checks.
+**Projections.** Compile reports boolean, type, then strict findings. It stops
+after the first failing class. Check reports all classes and removes repeats
+under a type error only in its own projection. Keep raw diagnostics available
+to compile. The existing analysis and checked observers keep their call order
+and callback-local borrows. Preserve the separate locations of entry and
+dependency findings.
 
-The tracked handler-with-imports parity case can leave the in-process suite
-when its exact check and compile results are in the differential baseline.
-Keep the synthetic graph, path coverage, and policy cases unless the new
-baseline covers their specific assertions.
+Keep verifier, flow, and witness selection independent. Check derives its
+verifier and flow options from `skip_contract`. Single-file compile selects
+the verifier with `emit_verify` and selects flow. Compile folds graph proof
+evidence only with `emit_proof_evidence`, which build enables. Check preserves
+its own graph witness selection and fold. Prepare checked state once for
+each session. Share the prepared state only if all its inputs match.
+
+**Graphs and readers.** Keep the current separate graph compilations in build.
+They differ in dependency reads, frontend refusal mode, witness selection,
+table ownership, and per-module checks. The driver keeps each graph's entry
+parser, ordered compile result, and diagnostics with that graph. Compile
+reads the working tree. Check uses its supplied revision reader, or the
+working tree by default. Keep each imported fault scan independent of graph
+loading and of the other scan. Preserve its reader, call order, repeated
+reads, and stopping rules under D-006.
+
+**Ownership.** Initialize the source, analysis session, and graph at their
+final addresses. The source or graph owns its parser, atoms, and string table.
+An analysis session borrows those values. A graph entry session also borrows
+the graph's link arena.
+Release that session before the graph. Release codegen constant payloads
+before destroying their compile result. Each allocation of proof evidence has
+one owner. Transfer or copy owned output data before releasing analysis and
+source storage. A caller can release the returned check and compile records
+independently.
+
+**Build capability.** Replace the separate compile and check capabilities
+with one capability. Its outcome names the failed stage or contains the
+compiled output and spec error count. Compile error, verification failure,
+absent bytecode, and check error remain distinct. Migrate the capability tests
+to an adapter over today's calls before sharing analysis.
+
+Keep the refusal order. The source read can fail first. A compile error prints
+the current remediation message. Verification failure prints its summary, and
+empty bytecode reports `NoBytecode`. Only then does the capability run the quiet
+check. Check errors propagate separately. The check prints spec failure
+sections once, before build prints its refusal. The capability owns the
+compiled output until it returns that output to build. On an earlier return,
+it releases the output and preserves any verification summary for reporting.
+After transfer, build owns cleanup. Build checks the merged contract and
+required properties in that order. Keep its remaining acceptance checks
+before artifacts and ledger writes.
+
+**Retained checks.** `test-precompile` runs the CHECK reader trace and
+seven-import allocation cleanup tests. It also runs the read-only database
+schema tests in `precompile_sql.zig` and the schema conflict tests in
+`precompile.zig`. `test-cli` runs the spec refusal, project required-property,
+and `env.public` build tests in `build_command.zig`. It also runs the folded
+graph acceptance and Result limit cases there. `test-proof-ratchet` checks
+the proof boundary. Keep these suites under their current options.
+
+The build capability tests must preserve the first verdict when more than
+one failure applies. The public build fixtures check output order and
+refusal side effects.
+
+**Test removal.** Only the case named
+`check parity: examples/handler/handler-with-imports.ts passes zts check and zts compile`
+can leave the in-process suite. Its baseline must prove zero check errors in
+JSON mode and successful verified compile. The observed warning gives text
+status 2 and JSON status 0. Keep the other parity cases.
 
 A two-run probe on `25f9c43a` compared 261 tracked inputs. Both runs produced
 the same command streams and files for each input. Check refused 33 cases
 that compile accepted. The baseline must preserve each command's result
 independently. This probe does not install the baseline gate.
 
+**Review record.** Fable and Codex Astra returned `REVISE` on the first draft.
+Both identified missing boundaries for graph reuse, analysis options, diagnostic
+projection, ownership, and build failures. The revision above addresses those
+gaps and expands the parity criteria to cover the combined build path.
+
+On recheck, Fable said the baseline can proceed in the Foundation sequence.
+It required a named admission characterization before sharing and a public
+verification-failure record. Astra requested an explicit session predicate,
+compiled-output ownership on every failure, exact output sets, and named test
+owners. The text above now includes those requirements. Both reviews used
+source excerpts and ran no tests.
+
 Gates: `zig build test-precompile`, `zig build test-diagnostic-corpus`,
 `zig build test-contract-golden`, `zig build test-proof-ratchet`,
 `zig build test-bytecode-identity`, `zig build test-cli`, `zig build test-expert-app`, and the
-S2a baseline.
+`zig build test-check-compile-parity` step introduced by S2a.
 
 ### S3. One specialization rule (Opus measure, then design)
 
