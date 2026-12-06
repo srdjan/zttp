@@ -11,6 +11,15 @@ ZIG="${ZIG:-zig}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ZTTP="${ZTTP:-$REPO_ROOT/zig-out/bin/zttp}"
 ZTS="${ZTS:-$REPO_ROOT/zig-out/bin/zts}"
+MISSING_CERTIFICATE_FIXTURE="${1:-}"
+
+# The build step passes its fixture writer as the first argument. A direct
+# Bash run asks the same build step to run only that writer.
+if [ "${2:-}" = "--fixture-only" ]; then
+    [ "$#" -eq 4 ] || { printf 'usage: smoke-v1.sh WRITER --fixture-only SOURCE OUTPUT\n' >&2; exit 1; }
+    exec "$MISSING_CERTIFICATE_FIXTURE" "$3" "$4"
+fi
+[ "$#" -le 1 ] || { printf 'usage: bash scripts/smoke-v1.sh\n' >&2; exit 1; }
 
 # Random ports in the ephemeral range; reduces flake when smoke runs concurrently.
 BASE_PORT=$((RANDOM % 1000 + 5000))
@@ -46,6 +55,15 @@ run_captured() {
         [ ! -s "$output_path" ] || /bin/cat "$output_path" >&2
         fail "$failure_message"
     fi
+}
+
+write_missing_certificate_fixture() {
+    local source_artifact="$1" output_artifact="$2"
+    if [ -n "$MISSING_CERTIFICATE_FIXTURE" ]; then
+        "$MISSING_CERTIFICATE_FIXTURE" "$source_artifact" "$output_artifact"
+        return
+    fi
+    (cd "$REPO_ROOT" && "$ZIG" build smoke-v1 -- --fixture-only "$source_artifact" "$output_artifact")
 }
 
 # Poll URL until reachable (HTTP 2xx) or attempts exhausted, printing the
@@ -265,13 +283,36 @@ EOF
 guard_status=0
 guard_out=$(cd "$TMP_DIR/guard-app" && "$ZTTP" build --no-attest 2>&1 </dev/null) || guard_status=$?
 [ "$guard_status" -eq 0 ] || fail "build with a computed capability read in a dependency exited $guard_status, expected 0: $guard_out"
-ALLOWED_KEY=one OTHER_KEY=two "$TMP_DIR/guard-app/.zttp/build/guard-app" -p "$GUARD_PORT" >/dev/null 2>&1 </dev/null &
+guard_artifact="$TMP_DIR/guard-app/.zttp/build/guard-app"
+guard_log="$TMP_DIR/guard-startup.log"
+missing_certificate_artifact="$TMP_DIR/guard-app/.zttp/build/guard-app-missing-certificate"
+write_missing_certificate_fixture "$guard_artifact" "$missing_certificate_artifact" || fail "could not write the missing-certificate fixture"
+ALLOWED_KEY=one OTHER_KEY=two "$guard_artifact" -p "$GUARD_PORT" >"$guard_log" 2>&1 </dev/null &
 guard_pid=$!
-guard_body=$(wait_for_http "http://127.0.0.1:$GUARD_PORT/" 25) || { stop_bg "$guard_pid" "$TMP_DIR/guard-app/.zttp/build/guard-app"; fail "binary with a dependency guard did not serve"; }
-guard_denied=$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GUARD_PORT/other" </dev/null)
-stop_bg "$guard_pid" "$TMP_DIR/guard-app/.zttp/build/guard-app"
+guard_body=$(wait_for_http "http://127.0.0.1:$GUARD_PORT/" 25) || { stop_bg "$guard_pid" "$guard_artifact"; fail "binary with a dependency guard did not serve"; }
+guard_allowed_status=$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GUARD_PORT/" </dev/null) ||
+    { stop_bg "$guard_pid" "$guard_artifact"; fail "could not read status for an allowed key"; }
+guard_denied=$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GUARD_PORT/other" </dev/null) ||
+    { stop_bg "$guard_pid" "$guard_artifact"; fail "could not read status for a disallowed key"; }
+
+step "negative: the guarded artifact without its certificate refuses before pool creation"
+# The accepted binary holds the port. Check that refusal occurs before the
+# second process attempts to bind.
+missing_certificate_status=0
+missing_certificate_out=$(ALLOWED_KEY=one OTHER_KEY=two perl -e 'alarm 60; exec @ARGV' "$missing_certificate_artifact" -p "$GUARD_PORT" 2>&1 </dev/null) ||
+    missing_certificate_status=$?
+kill -0 "$guard_pid" 2>/dev/null || fail "the accepted artifact stopped before the refusal check finished"
+stop_bg "$guard_pid" "$guard_artifact"
+
+[ "$guard_allowed_status" = '200' ] || fail "a key inside the policy gave status $guard_allowed_status, expected 200"
 [ "$guard_body" = 'present' ] || fail "a key inside the policy read as: $guard_body"
 [ "$guard_denied" = '500' ] || fail "a key outside the policy gave status $guard_denied, expected 500"
+grep -qF -- 'Proof accepted:' "$guard_log" || fail "the guarded artifact did not report proof acceptance: $(/bin/cat "$guard_log")"
+
+[ "$missing_certificate_status" -eq 1 ] || fail "the missing-certificate artifact exited $missing_certificate_status, expected 1: $missing_certificate_out"
+grep -qF -- 'activation: proof acceptance failed at decode (missing_required_section); refusing to serve.' <<<"$missing_certificate_out" || fail "the missing-certificate artifact did not report decode/missing_required_section: $missing_certificate_out"
+! grep -qF -- 'Pool ready' <<<"$missing_certificate_out" || fail "the missing-certificate artifact created a handler pool: $missing_certificate_out"
+! grep -qF -- 'Server listening' <<<"$missing_certificate_out" || fail "the missing-certificate artifact started listening: $missing_certificate_out"
 
 step "negative: two modules that bind one top-level name are refused by compile and serve"
 mkdir -p "$TMP_DIR/shared-name-app"
