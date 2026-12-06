@@ -161,13 +161,12 @@
     },
     {
       "task": "test-precompile",
-      "route": "manual",
-      "reason": "subset-of-test-agent-protocol",
+      "route": "aggregate",
       "intent": "verify",
       "effect": "local-write",
       "approval": "none",
-      "does": "runs focused precompile and CHECK behavior tests",
-      "requiredWhen": "after precompile or CHECK changes; aggregate coverage is in test-agent-protocol"
+      "does": "runs the dedicated precompile and CHECK behavior suite",
+      "requiredWhen": "after precompile or CHECK changes"
     },
     {
       "task": "test-canonicalize",

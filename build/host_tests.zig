@@ -32,7 +32,9 @@ pub const HostTestRoot = struct {
 // their `test {}` blocks. Rooting at the file directly is the only way they
 // run at all; see the `collected_via_named_module` note on each entry.
 const host_test_roots = [_]HostTestRoot{
-    .{ .owner = .tools, .src = "src/precompile.zig", .step = "test-precompile", .desc = "Run precompile tool tests", .project_config = true, .aggregate = false },
+    // The CHECK suite runs once in the aggregate. Its root imports the
+    // precompiler, and callers of the precompiler do not collect this suite.
+    .{ .owner = .tools, .src = "src/precompile_check_tests.zig", .step = "test-precompile", .desc = "Run precompile tool tests", .project_config = true },
     // collected_via_named_module: canonicalize.zig is reached only through
     // the `zts_cli` module, so this root is what runs its tests.
     .{ .owner = .tools, .src = "src/canonicalize.zig", .step = "test-canonicalize", .desc = "Run canonicalize/normalize tool tests", .project_config = true, .aggregate = false },
