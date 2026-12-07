@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS019","severity":"error","message":"type name `null` is ambient and cannot be declared again","file":"parse/bad/type_alias_named_null.ts","line":2,"column":6,"suggestion":"write a different name","repair_intent":null}

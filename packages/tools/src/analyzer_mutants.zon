@@ -154,6 +154,30 @@
             .equivalent = null,
         },
         .{
+            .id = "declaration-body-recorded",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "        .body = body,",
+            .new = "        .body = if (true) .absent else body,",
+            .killed_by = .{
+                "pipeline_tests.test.declaration body: a structural alias rejects the wrong scalar",
+                "pipeline_tests.test.declaration body: numeric and continuation forms reject wrong values",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "nominal-brand-declaration-recorded",
+            .file = "packages/zts/src/parser/parse.zig",
+            .old = "if (!self.source_only) try self.type_store.brand_declarations.append(",
+            .new = "if (false) try self.type_store.brand_declarations.append(",
+            .killed_by = .{
+                "pipeline_tests.test.nominal brand: a raw string cannot initialize the branded alias",
+                "typed_frontend_tests.test.nominal brand: an imported alias resolves a local unique-symbol brand",
+                "typed_frontend_tests.test.nominal brand: trivia before a brand query preserves name resolution",
+                "typed_frontend_tests.test.nominal brand: a transparent local scalar alias resolves as the base",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "parse-annotation-binding",
             .file = "packages/zts/src/parser/parse.zig",
             .old = "type_syntax.parseAdmittedAnnotationAndStore(\n            &self.type_store,\n            binding,\n",

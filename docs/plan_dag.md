@@ -81,7 +81,9 @@ Current wave: Foundation reset (`FR-T4` active)
 - The owner chose option (a) of Decisions T4-4-1, T4-4-2, and T4-4-3 on 2026-12-03. Unit
   `T4-4b` checks the type argument count at a type reference before `T4-5`. After `FR-T4`, the
   lead proposes a fix for string literal types longer than 255 bytes.
-- `T4-4b` is done. Its commit hash is recorded at the next commit.
+- `T4-4b` is done at `4ee6ab3f`.
+- `T4-5` is done. Its commit hash is recorded at the next commit.
+- `T4-6` is next. It replaces private assertions for lowering, type-only modules, and runtime behavior.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -181,7 +183,7 @@ Current wave: Foundation reset (`FR-T4` active)
 | FR-T4 | T4-3f | Done: T4-3f empty generic lists | T4-3e | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/parse.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/precompile_check_tests.zig`, `packages/tools/src/ts_restrictions_probes.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/pi/src/tools/common.zig`, `docs/ts-restrictions.md`, `CHANGELOG.md`, `tests/corpus/` |
 | FR-T4 | T4-4 | Done: T4-4 generic owners | T4-3f | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `tests/corpus/` |
 | FR-T4 | T4-4b | Done: T4-4b type argument count at a type reference | T4-4 | `packages/zts/src/type_names.zig`, `packages/zts/src/source_frontend.zig`, `packages/zts/src/parser/error.zig`, `packages/zts/src/diagnostic_catalog.zig`, `packages/tools/src/json_diagnostics.zig`, `packages/tools/src/precompile_check_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/ts_restrictions_probes.zig`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/pi/src/tools/common.zig`, `docs/ts-restrictions.md`, `CHANGELOG.md`, `tests/corpus/` |
-| FR-T4 | T4-5 | T4-5 declarations and brands | T4-4b | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
+| FR-T4 | T4-5 | Done: T4-5 declarations and brands | T4-4b | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/tools/src/bytecode_identity_golden.txt`, `packages/pi/src/tools/common.zig`, `tests/corpus/` |
 | FR-T4 | T4-6 | T4-6 lowering, type-only modules, and runtime | T4-5 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | FR-T4 | T4-7 | T4-7 predicate whitespace trim | T4-6 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |

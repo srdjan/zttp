@@ -505,23 +505,6 @@ fn expectDirectAccepted(source: []const u8) !void {
     );
 }
 
-test "standard type alias reaches direct type checking" {
-    try expectDirectAccepted(
-        "type Label = string;\n" ++
-            "const value: Label = \"ok\";\n",
-    );
-}
-
-test "imported Nominal resolves a local unique-symbol brand" {
-    try expectDirectSourceWithAllocator(
-        std.testing.allocator,
-        "import type { Nominal as N } from \"zttp:core\";\n" ++
-            "declare const userIdBrand: unique symbol;\n" ++
-            "type UserId = N<string, typeof userIdBrand>;\n" ++
-            "const value: UserId = \"u1\";\n",
-    );
-}
-
 test "unique-symbol brands require termination and remain type-only" {
     const cases = [_]struct { source: []const u8, expected_error: anyerror, message: []const u8 }{
         .{
@@ -4397,49 +4380,6 @@ test "declaration semantic census observes every case" {
     try std.testing.expectEqual(@typeInfo(DeclarationCase).@"enum".field_names.len, seen.count());
 }
 
-test "declaration bodies admit numeric leading and blank-line continuations" {
-    const cases = [_]struct { source: []const u8, name: []const u8, body: []const u8, tag: TypeTag }{
-        .{ .source = "type Numeric = 1;", .name = "Numeric", .body = "1", .tag = .t_literal_number },
-        .{ .source = "type LeadingUnion = | number;", .name = "LeadingUnion", .body = "| number", .tag = .t_number },
-        .{ .source = "type LeadingIntersection = & number;", .name = "LeadingIntersection", .body = "& number", .tag = .t_number },
-        .{ .source = "type Union = number |\n\n string;", .name = "Union", .body = "number |\n\n string", .tag = .t_union },
-        .{ .source = "type Intersection = number &\n\n { value: string };", .name = "Intersection", .body = "number &\n\n { value: string }", .tag = .t_intersection },
-    };
-    for (cases) |case| {
-        var atoms = AtomTable.init(std.testing.allocator);
-        defer atoms.deinit();
-        var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, case.source, .compile);
-        defer parser.deinit();
-        parser.setAtomTable(&atoms);
-        const root = try parser.parse();
-        const view = parserIrView(&parser);
-        try std.testing.expectEqual(engine.parser.NodeTag.program, view.getTag(root).?);
-        try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
-        try std.testing.expectEqual(@as(usize, 1), parser.type_store.declarations.items.len);
-        try std.testing.expectEqual(@as(usize, 0), parser.type_store.annotations.items.len);
-        const body = switch (parser.type_store.declarations.items[0].body) {
-            .present => |value| value,
-            .absent => return error.TestUnexpectedResult,
-        };
-        try std.testing.expectEqualStrings(case.body, body.raw_span.text(case.source));
-
-        var pool = TypePool.init(std.testing.allocator);
-        defer pool.deinit(std.testing.allocator);
-        var env = TypeEnv.init(std.testing.allocator, &pool);
-        defer env.deinit();
-        try env.populateSourceTypes(.{ .direct = .{
-            .store = &parser.type_store,
-            .ir_view = view,
-            .atoms = &atoms,
-            .module_path = "test://direct",
-        } });
-        const alias = env.getTypeAlias(case.name) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(case.tag, pool.getTag(alias).?);
-        try pool.ensureHealthy();
-        try env.ensureHealthy();
-    }
-}
-
 test "type text left after the type parser stops is refused with ZTS001" {
     const Case = struct { source: []const u8, offset: u32 };
     const cases = [_]Case{
@@ -4649,15 +4589,6 @@ test "unterminated trailing declaration comment is refused directly" {
     }
 }
 
-test "declaration names admit identifier-shaped keyword tokens" {
-    const names = [_][]const u8{ "true", "null", "undefined", "function" };
-    for (names) |name| {
-        const source = try std.testing.allocator.print("type {s} = number;\nconst value: {s} = 1;", .{ name, name });
-        defer std.testing.allocator.free(source);
-        try expectDirectAccepted(source);
-    }
-}
-
 test "nominal declaration admission preserves direct diagnostic order and spans" {
     const cases = [_]struct {
         source: []const u8,
@@ -4729,70 +4660,6 @@ test "direct primitive and grouped annotations lower to exact builtins" {
             try std.testing.expectEqual(expected, lowered);
         }
     }
-}
-
-fn expectDirectDeclarationNeutral(
-    source: []const u8,
-    name: []const u8,
-    expected_base: enum { number, string },
-    nominal: bool,
-    expected_runtime_variables: usize,
-) !void {
-    var atoms = AtomTable.init(std.testing.allocator);
-    defer atoms.deinit();
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    parser.setAtomTable(&atoms);
-    const root = try parser.parse();
-    const view = parserIrView(&parser);
-    try std.testing.expectEqual(engine.parser.NodeTag.program, view.getTag(root).?);
-    try parser.type_store.validateRuntimeOwners(std.testing.allocator, view);
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.declarations.items.len);
-    try std.testing.expectEqual(expected_runtime_variables, parser.type_store.annotations.items.len);
-    var runtime_variables: usize = 0;
-    for (parser.nodes.tags.items) |tag| if (tag == .var_decl) {
-        runtime_variables += 1;
-    };
-    try std.testing.expectEqual(expected_runtime_variables, runtime_variables);
-
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    try env.populateSourceTypes(.{ .direct = .{
-        .store = &parser.type_store,
-        .ir_view = view,
-        .atoms = &atoms,
-        .module_path = "test://direct",
-    } });
-    const alias = env.getTypeAlias(name) orelse return error.TestUnexpectedResult;
-    const base = switch (expected_base) {
-        .number => pool.idx_number,
-        .string => pool.idx_string,
-    };
-    if (nominal) {
-        try std.testing.expect(pool.isNominal(alias));
-        try std.testing.expectEqualStrings(name, pool.nominalName(alias));
-        try std.testing.expectEqual(base, pool.unwrapNominal(alias));
-    } else {
-        try std.testing.expectEqual(base, alias);
-    }
-    if (expected_runtime_variables == 1) {
-        const annotation = parser.type_store.annotations.items[0];
-        const owner = annotation.runtime_owner orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(alias, env.getVarTypeForDeclaration(view, owner.declaration).?);
-    }
-    try pool.ensureHealthy();
-    try env.ensureHealthy();
-}
-
-test "simple structural declaration is runtime neutral and lowers directly" {
-    try expectDirectDeclarationNeutral("type Alias = number; const value: Alias = 1;", "Alias", .number, false, 1);
-    try expectDirectDeclarationNeutral("type Alias = number;", "Alias", .number, false, 0);
-}
-
-test "simple nominal declaration is runtime neutral and lowers directly" {
-    try expectDirectDeclarationNeutral("import type { Nominal } from \"zttp:core\";\ndeclare const userIdBrand: unique symbol;\ntype UserId = Nominal<string, typeof userIdBrand>;\nconst value: UserId = \"x\";", "UserId", .string, true, 1);
 }
 
 test "direct compound slice keeps ordered record fields and nested arrays" {
@@ -9557,6 +9424,41 @@ fn expectNamesResolve(source: []const u8) !void {
     try std.testing.expect(frontend.acceptedCapabilities() != null);
 }
 
+test "nominal brand: an imported alias resolves a local unique-symbol brand" {
+    try expectNamesResolve(
+        "import type { Nominal as N } from \"zttp:core\";\n" ++
+            "declare const userIdBrand: unique symbol;\n" ++
+            "type UserId = N<string, typeof userIdBrand>;\n",
+    );
+}
+
+test "nominal brand: trivia before a brand query preserves name resolution" {
+    try expectNamesResolve(
+        "import type { Nominal } from \"zttp:core\";\n" ++
+            "declare const idBrand: unique symbol;\n" ++
+            "type Id = Nominal<string, typeof\tidBrand>;\n",
+    );
+    try expectNamesResolve(
+        "import type { Nominal } from \"zttp:core\";\n" ++
+            "declare const idBrand: unique symbol;\n" ++
+            "type Id = Nominal<string, typeof\nidBrand>;\n",
+    );
+    try expectNamesResolve(
+        "import type { Nominal } from \"zttp:core\";\n" ++
+            "declare const idBrand: unique symbol;\n" ++
+            "type Id = Nominal<string, typeof /* identity */ idBrand>;\n",
+    );
+}
+
+test "nominal brand: a transparent local scalar alias resolves as the base" {
+    try expectNamesResolve(
+        "import type { Nominal } from \"zttp:core\";\n" ++
+            "type Text = string;\n" ++
+            "declare const idBrand: unique symbol;\n" ++
+            "type Id = Nominal<Text, typeof idBrand>;\n",
+    );
+}
+
 fn expectUndeclaredNameAt(source: []const u8, offset: u32, message: []const u8, suggestion: []const u8) !void {
     var frontend: engine.source_frontend.DirectCheckSource = undefined;
     try frontend.initCompileInPlace(std.testing.allocator, std.testing.allocator, source, "names.ts");
@@ -9788,35 +9690,6 @@ test "a nested brand query outside imported Nominal is refused with ZTS001" {
         errors[0].message,
     );
     try std.testing.expect(frontend.acceptedCapabilities() == null);
-}
-
-test "nominal brand queries admit parsed trivia before the brand" {
-    const queries = [_][]const u8{
-        "typeof\tidBrand",
-        "typeof\nidBrand",
-        "typeof /* identity */ idBrand",
-    };
-    for (queries) |query| {
-        const source = try std.fmt.allocPrint(
-            std.testing.allocator,
-            "import type {{ Nominal }} from \"zttp:core\";\n" ++
-                "declare const idBrand: unique symbol;\n" ++
-                "type Id = Nominal<string, {s}>;\n",
-            .{query},
-        );
-        defer std.testing.allocator.free(source);
-        try expectDirectSourceWithAllocator(std.testing.allocator, source);
-    }
-}
-
-test "nominal bases resolve transparent local scalar aliases" {
-    try expectDirectSourceWithAllocator(
-        std.testing.allocator,
-        "import type { Nominal } from \"zttp:core\";\n" ++
-            "type Text = string;\n" ++
-            "declare const idBrand: unique symbol;\n" ++
-            "type Id = Nominal<Text, typeof idBrand>;\n",
-    );
 }
 
 test "nominal bases refuse another nominal identity" {

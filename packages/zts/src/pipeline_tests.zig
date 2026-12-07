@@ -8025,6 +8025,52 @@ test "signature owner: a number argument for a string parameter is ZTS203 at the
     , .arg_type_mismatch, "argument type does not match parameter type: expected string, got 1", 3, 28);
 }
 
+// Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); a structural alias keeps its declared scalar type.
+test "declaration body: a structural alias rejects the wrong scalar" {
+    try expectOneTypeDiagnosticAt(
+        \\type Label = string;
+        \\const value: Label = 1;
+    , .type_mismatch, "type '1' is not assignable to type 'string'", 2, 1);
+}
+
+// Rule: docs/typescript.md and ZTS200; each admitted declaration continuation keeps its complete body type.
+test "declaration body: numeric and continuation forms reject wrong values" {
+    try expectOneMismatch(
+        \\type Numeric = 1;
+        \\const value: Numeric = 2;
+    , "type '2' is not assignable to type '1'");
+    try expectOneMismatch(
+        \\type LeadingUnion = | number;
+        \\const value: LeadingUnion = "x";
+    , "type '\"x\"' is not assignable to type 'number'");
+    try expectOneMismatch(
+        \\type LeadingIntersection = & number;
+        \\const value: LeadingIntersection = "x";
+    , "type '\"x\"' is not assignable to type 'number'");
+    try expectOneMismatch(
+        \\type Union = number |
+        \\
+        \\ string;
+        \\const value: Union = true;
+    , "type 'true' is not assignable to type 'number | string'");
+    try expectOneMismatch(
+        \\type Intersection = number &
+        \\
+        \\ { value: string };
+        \\const value: Intersection = 1;
+    , "type '1' is not assignable to type 'number & { value: string }'");
+}
+
+// Rule: docs/ts-restrictions.md, a raw initializer assigned to a nominal type reports ZTS200.
+test "nominal brand: a raw string cannot initialize the branded alias" {
+    try expectOneTypeDiagnosticAt(
+        \\import type { Nominal } from "zttp:core";
+        \\declare const userIdBrand: unique symbol;
+        \\type UserId = Nominal<string, typeof userIdBrand>;
+        \\const value: UserId = "x";
+    , .type_mismatch, "type '\"x\"' is not assignable to type 'UserId'", 4, 1);
+}
+
 // Rule: docs/ts-restrictions.md, a direct arrow callback is checked against its typed callback position (ZTS203).
 test "arrow owner: an annotated callback parameter that refuses the element is ZTS203 at the arrow" {
     try expectOneTypeDiagnosticAt(
