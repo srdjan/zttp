@@ -188,6 +188,96 @@
             .equivalent = null,
         },
         .{
+            .id = "type-only-module-recorded",
+            .file = "packages/zts/src/parser/type_syntax_store.zig",
+            .old = "        try self.type_only_modules.append(self.allocator, stored);",
+            .new = "        try self.type_only_modules.append(self.allocator, stored);\n        _ = self.type_only_modules.pop();",
+            .killed_by = .{
+                "pipeline_tests.test.extractContract resolves a file imported only for exported types",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-only-module-block-comment-end",
+            .file = "packages/zts/src/parser/type_syntax_scan.zig",
+            .old = "                    const close = std.mem.findPos(u8, self.source, pos + 2, \"*/\") orelse return self.source.len;\n                    pos = close + 2;",
+            .new = "                    const close = std.mem.findPos(u8, self.source, pos + 2, \"*/\") orelse return self.source.len;\n                    pos += 2;\n                    _ = close;",
+            .killed_by = .{
+                "pipeline_tests.test.extractContract resolves a file imported only for exported types",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-lowering-dict-application",
+            .file = "packages/zts/src/type_syntax_lowering.zig",
+            .old = "                if (std.mem.eql(u8, base_name, \"Dict\") and arguments.items.len == 2) {",
+            .new = "                if (false and std.mem.eql(u8, base_name, \"Dict\") and arguments.items.len == 2) {",
+            .killed_by = .{
+                "pipeline_tests.test.dict types: dictGet accepts a Dict of string keys",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-lowering-generic-alias-instantiation",
+            .file = "packages/zts/src/type_env.zig",
+            .old = "                const alias = self.generic_aliases.get(base_name) orelse return idx;",
+            .new = "                if (true) return idx;\n                const alias = self.generic_aliases.get(base_name) orelse return idx;",
+            .killed_by = .{
+                "pipeline_tests.test.explicit call: an applied generic alias argument instantiates the alias",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-lowering-group-child",
+            .file = "packages/zts/src/type_syntax_lowering.zig",
+            .old = "            .group => |group| try loweredChild(lowered, group.child, index),",
+            .new = "            .group => |group| if (true) null_type_idx else try loweredChild(lowered, group.child, index),",
+            .killed_by = .{
+                "pipeline_tests.test.grouped annotation: a grouped string annotation binds to its declaration",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-lowering-record-field-optional",
+            .file = "packages/zts/src/type_syntax_lowering.zig",
+            .old = "                        .optional = field.optional,",
+            .new = "                        .optional = false,",
+            .killed_by = .{
+                "pipeline_tests.test.an omitted optional record field remains optional after lowering",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "annotation-raw-span-end",
+            .file = "packages/zts/src/parser/type_syntax_parser.zig",
+            .old = "        .raw_span = value.raw_span,\n        .admission_end = value.admission_end,\n        .semantic_prefix_end = value.semantic_prefix_end,\n    };\n    try store.validateAnnotation(annotation);",
+            .new = "        .raw_span = .{ .start = value.raw_span.start, .end = value.admission_end },\n        .admission_end = value.admission_end,\n        .semantic_prefix_end = value.semantic_prefix_end,\n    };\n    try store.validateAnnotation(annotation);",
+            .killed_by = .{
+                "parser.type_syntax.test.compound annotation keeps raw admission and semantic prefix ends separate",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-pool-packed-function-boundary",
+            .file = "packages/zts/src/type_pool.zig",
+            .old = "        return start <= 0x0FFF and count <= 15;",
+            .new = "        return start <= 0x0FFF and count < 15;",
+            .killed_by = .{
+                "pipeline_tests.test.a fifteen-parameter function type accepts fifteen arguments",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "arrow-header-runtime-delimiter",
+            .file = "packages/zts/src/parser/type_syntax_scan.zig",
+            .old = "    if (cursor.current.type == .arrow) return cursor.current.start;",
+            .new = "    if (false and cursor.current.type == .arrow) return cursor.current.start;",
+            .killed_by = .{
+                "pipeline_tests.test.an arrow parameter comment can contain an unmatched opening parenthesis",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "predicate-header-target-span",
             .file = "packages/zts/src/parser/type_syntax_parser.zig",
             .old = ".target_span = .{ .start = @intCast(target_start), .end = @intCast(target_end) },",

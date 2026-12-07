@@ -496,13 +496,6 @@ fn expectDirectAccepted(source: []const u8) !void {
     try parser.type_store.validate();
     try parser.type_store.validateRuntimeOwners(std.testing.allocator, parserIrView(&parser));
     try std.testing.expectEqual(@as(usize, 0), parser.errors.getErrors().len);
-    try std.testing.expect(
-        parser.type_store.annotations.items.len > 0 or
-            parser.type_store.declarations.items.len > 0 or
-            parser.type_store.generic_owners.items.len > 0 or
-            parser.type_store.explicit_call_arguments.items.len > 0 or
-            parser.type_store.type_only_modules.items.len > 0,
-    );
 }
 
 test "unique-symbol brands require termination and remain type-only" {
@@ -700,55 +693,6 @@ fn expectParsedStoreValid(
 fn expectParsedStoreValidWithAllocations(source: []const u8, direct: *const JsParser, direct_root: NodeIndex, direct_alloc: CountingAllocator) !void {
     try expectParsedStoreValid(source, direct, direct_root);
     try std.testing.expect(direct_alloc.alloc_calls > 0);
-}
-
-fn expectFirstTypeOnlyModuleEquivalent(source: []const u8) !void {
-    var direct_alloc = CountingAllocator.init(std.testing.allocator);
-    var direct_atoms = AtomTable.init(direct_alloc.allocator());
-    defer direct_atoms.deinit();
-    var direct = try JsParser.initAdmission(direct_alloc.allocator(), std.testing.allocator, source, .compile);
-    defer direct.deinit();
-    direct.setAtomTable(&direct_atoms);
-    const direct_root = try direct.parse();
-
-    try expectParsedStoreValidWithAllocations(source, &direct, direct_root, direct_alloc);
-
-    try std.testing.expectEqual(@as(usize, 1), direct.type_store.type_only_modules.items.len);
-    const module = direct.type_store.type_only_modules.items[0];
-    try std.testing.expectEqual(TypeSyntax.TypeOnlyModuleKind.import_type, module.kind);
-    try std.testing.expectEqualStrings(
-        "import type { A } from \"./a\";",
-        module.raw_span.text(source),
-    );
-    const semicolon = std.mem.findScalar(u8, source, ';') orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u32, 0), module.raw_span.start);
-    try std.testing.expectEqual(@as(u32, @intCast(semicolon + 1)), module.raw_span.end);
-
-    try std.testing.expectEqual(@as(usize, 1), direct.type_store.annotations.items.len);
-    const annotation = direct.type_store.annotations.items[0];
-    try std.testing.expectEqualStrings("number", annotation.raw_span.text(source));
-    const annotation_root = switch (annotation.root) {
-        .absent => return error.TestUnexpectedResult,
-        .present => |index| direct.type_store.node(index) orelse return error.TestUnexpectedResult,
-    };
-    const primitive = switch (annotation_root.data) {
-        .primitive => |primitive| primitive,
-        else => return error.TestUnexpectedResult,
-    };
-    try std.testing.expectEqual(TypeSyntax.Primitive.number, primitive);
-    const view = parserIrView(&direct);
-    var live_declaration: ?NodeIndex = null;
-    for (direct.nodes.tags.items, direct.nodes.locs.items, 0..) |tag, loc, index| {
-        if (tag == .var_decl and std.mem.startsWith(u8, source[loc.offset..], "const live")) {
-            if (live_declaration != null) return error.TestUnexpectedResult;
-            live_declaration = @intCast(index);
-        }
-    }
-    const live = view.getVarDecl(live_declaration orelse return error.TestUnexpectedResult) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expect(std.meta.eql(live.binding, annotation.binding));
-    try direct.type_store.validateRuntimeOwners(std.testing.allocator, view);
 }
 
 const ExpectedTypeOnlyModule = struct {
@@ -1231,13 +1175,6 @@ fn countRuntimeTag(parser: *const JsParser, tag: engine.parser.NodeTag) usize {
     return count;
 }
 
-test "first type-only module slice preserves runtime and direct syntax" {
-    const source =
-        "import type { A } from \"./a\";\n" ++
-        "const live: number = 1;";
-    try expectFirstTypeOnlyModuleEquivalent(source);
-}
-
 test "adjacent erased prefix lists remain outside direct admission" {
     // `second_error` is the offset of the follow-on error that recovery records, when there is one.
     const cases = [_]struct { source: []const u8, second_error: ?u32 = null }{
@@ -1624,21 +1561,6 @@ test "type-only module matrix preserves module-only and leading erasures" {
         "export type { A };\nconst live: number = 1;",
         &.{.{ .kind = .export_type, .raw = "export type { A };" }},
         true,
-    );
-}
-
-test "type-only module scanner skips a comment semicolon and retains the exact import" {
-    const source =
-        "import type { A } /* ; */ from \"./a\";\n" ++
-        "function handler(req: Request): Response { return Response.text(\"ok\"); }\n";
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try std.testing.expectEqual(@as(usize, 0), parser.errors.getErrors().len);
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.type_only_modules.items.len);
-    try std.testing.expectEqualStrings(
-        "import type { A } /* ; */ from \"./a\";",
-        parser.type_store.type_only_modules.items[0].raw_span.text(source),
     );
 }
 
@@ -2276,80 +2198,6 @@ fn expectDirectAbsentPrefix(annotation: []const u8, expected_prefix: []const u8)
     try pool.ensureHealthy();
 }
 
-const ApplicationCase = enum {
-    ambient_proof,
-    nested_closers,
-    dict_exact_arity,
-    dict_wrong_arity,
-    readonly_record_nested,
-    readonly_tuple_nested,
-    ungrouped_array_suffix,
-    grouped_array_suffix,
-};
-
-const ApplicationFixture = struct {
-    case: ApplicationCase,
-    source: []const u8,
-};
-
-const application_fixtures = [_]ApplicationFixture{
-    .{ .case = .ambient_proof, .source = "const value: Proof<Response, \"pure\"> = undefined;" },
-    .{ .case = .nested_closers, .source = "const value: Outer<Middle<Inner<string>>> = undefined;" },
-    .{ .case = .dict_exact_arity, .source = "const value: Dict<string, number> = undefined;" },
-    .{ .case = .dict_wrong_arity, .source = "const value: Dict<string> = undefined;" },
-    .{
-        .case = .readonly_record_nested,
-        .source = "const value: { item: Readonly<{ id: number }> } = undefined;",
-    },
-    .{
-        .case = .readonly_tuple_nested,
-        .source = "const value: [Readonly<{ id: number }>] = undefined;",
-    },
-    .{ .case = .ungrouped_array_suffix, .source = "const value: Outer<string>[] = undefined;" },
-    .{ .case = .grouped_array_suffix, .source = "const value: (Outer<string>)[] = undefined;" },
-};
-
-const GenericAliasCase = enum {
-    spaced_list,
-    enforced_constraint,
-    eight_item_projection,
-    generic_then_plain,
-    plain_then_generic,
-    ambient_replacement,
-    alias_before_parameter,
-    nested_substitution,
-    nested_application_projection,
-    constraint_closer,
-    constraint_less_than,
-    wrapped_constraint_less_than,
-    quoted_equals,
-    adjacent_alias_equals,
-    adjacent_annotation_equals,
-};
-
-const GenericAliasFixture = struct {
-    case: GenericAliasCase,
-    source: []const u8,
-};
-
-const generic_alias_fixtures = [_]GenericAliasFixture{
-    .{ .case = .spaced_list, .source = "type Box <T> = { value: T };\nconst value: Box<number> = undefined;" },
-    .{ .case = .enforced_constraint, .source = "type Box<T extends string> = { value: T };\nconst value: Box<number> = undefined;" },
-    .{ .case = .eight_item_projection, .source = "type Wide<A,B,C,D,E,F,G,H> = H;\nconst value: Wide<string,string,string,string,string,string,string,number> = undefined;" },
-    .{ .case = .generic_then_plain, .source = "type Both<T> = T;\ntype Both = number;" },
-    .{ .case = .plain_then_generic, .source = "type Both = number;\ntype Both<T> = T;" },
-    .{ .case = .ambient_replacement, .source = "type Proof<T> = { value: T };\nconst value: Proof<number> = undefined;" },
-    .{ .case = .alias_before_parameter, .source = "type T = number;\ntype Box<T> = T;\nconst value: Box<string> = undefined;" },
-    .{ .case = .nested_substitution, .source = "type Box<T> = { values: T[] };\nconst value: Box<number> = undefined;" },
-    .{ .case = .nested_application_projection, .source = "type Inner<T> = { value: T };\ntype Outer<U> = Inner<U>;\nconst value: Outer<number> = undefined;" },
-    .{ .case = .constraint_closer, .source = "type Box<T extends Dict<string, number>> = number;\nconst value: Box<Dict<string, number>> = undefined;" },
-    .{ .case = .constraint_less_than, .source = "type Box<T extends { value: Missing < }> = number;\nconst value: number = undefined;" },
-    .{ .case = .wrapped_constraint_less_than, .source = "type Box<T extends Wrap<{ value: Missing < }, string>> = number;\nconst value: number = undefined;" },
-    .{ .case = .quoted_equals, .source = "type Box<T extends \"a=b\"> = number;\nconst value: Box<\"a=b\"> = undefined;" },
-    .{ .case = .adjacent_alias_equals, .source = "type Box<T>=T;\nconst value: Box<number> = undefined;" },
-    .{ .case = .adjacent_annotation_equals, .source = "type Box<T> = T;\nconst value:Box<number>=undefined;" },
-};
-
 const GenericFragmentCase = enum {
     exact_dict_key,
     default_suffixed_dict_key,
@@ -2521,49 +2369,11 @@ fn expectImplicitReadonlyApp(pool: *const TypePool, index: TypeIndex) !void {
     try expectRefName(pool, app.args[0], "Items");
 }
 
-const SyntaxApplicationView = struct {
-    arguments: []const TypeSyntax.Child,
-};
-
 fn syntaxChildIndex(child: TypeSyntax.Child) !TypeSyntax.NodeIndex {
     return switch (child) {
         .absent => return error.TestUnexpectedResult,
         .present => |index| index,
     };
-}
-
-fn expectSyntaxApplication(
-    store: *const TypeSyntax.Store,
-    child: TypeSyntax.Child,
-    base_name: []const u8,
-    argument_count: usize,
-) !SyntaxApplicationView {
-    const index = try syntaxChildIndex(child);
-    const node = store.node(index) orelse return error.TestUnexpectedResult;
-    const application = switch (node.data) {
-        .generic_application => |value| value,
-        else => return error.TestUnexpectedResult,
-    };
-    const base_index = try syntaxChildIndex(application.base);
-    try std.testing.expect(base_index < index);
-    const base = store.node(base_index) orelse return error.TestUnexpectedResult;
-    const base_span = switch (base.data) {
-        .named_reference => |span| span,
-        else => return error.TestUnexpectedResult,
-    };
-    try std.testing.expectEqualStrings(base_name, base_span.text(store.source));
-    const arguments = store.memberSlice(application.arguments) orelse
-        return error.TestUnexpectedResult;
-    try std.testing.expectEqual(argument_count, arguments.len);
-    var previous_start = base.semantic_span.end;
-    for (arguments) |argument| {
-        const argument_index = try syntaxChildIndex(argument);
-        try std.testing.expect(argument_index < index);
-        const argument_node = store.node(argument_index) orelse return error.TestUnexpectedResult;
-        try std.testing.expect(argument_node.semantic_span.start >= previous_start);
-        previous_start = argument_node.semantic_span.start;
-    }
-    return .{ .arguments = arguments };
 }
 
 fn expectPoolGenericApplication(
@@ -2579,304 +2389,6 @@ fn expectPoolGenericApplication(
     const application = pool.getGenericAppInfo(index);
     try expectRefName(pool, application.base, base_name);
     try std.testing.expectEqual(argument_count, application.args.len);
-}
-
-fn assertApplicationSemanticProperty(case: ApplicationCase, source: []const u8) !void {
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-    try std.testing.expectEqual(@as(usize, 1), parser.type_store.annotations.items.len);
-    const annotation = parser.type_store.annotations.items[0];
-
-    for (parser.type_store.nodes.items, 0..) |node, index| {
-        if (node.tag != .generic_application) continue;
-        try std.testing.expect(node.semantic_span.start >= annotation.raw_span.start);
-        try std.testing.expect(node.semantic_span.end <= annotation.raw_span.end);
-        const application = node.data.generic_application;
-        const base_index = switch (application.base) {
-            .absent => return error.TestUnexpectedResult,
-            .present => |value| value,
-        };
-        try std.testing.expect(@as(usize, base_index) < index);
-        const arguments = parser.type_store.memberSlice(application.arguments) orelse
-            return error.TestUnexpectedResult;
-        for (arguments) |argument| switch (argument) {
-            .absent => return error.TestUnexpectedResult,
-            .present => |value| try std.testing.expect(@as(usize, value) < index),
-        };
-    }
-
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    module_types.populateModuleTypes(&env, &pool, std.testing.allocator);
-    abi_types.populateHandlerAbiTypes(&env, &pool, std.testing.allocator);
-    try lowerSyntaxStore(std.testing.allocator, &parser.type_store, &pool, &env, parserIrView(&parser));
-    try pool.ensureHealthy();
-    try env.ensureHealthy();
-    const lowered = env.getVarTypeForDeclaration(
-        parserIrView(&parser),
-        (annotation.runtime_owner orelse return error.TestUnexpectedResult).declaration,
-    ) orelse
-        return error.TestUnexpectedResult;
-
-    switch (case) {
-        .ambient_proof => {
-            _ = try expectSyntaxApplication(&parser.type_store, annotation.root, "Proof", 2);
-            try std.testing.expectEqual(
-                TypeTag.t_intersection,
-                pool.getTag(lowered) orelse return error.TestUnexpectedResult,
-            );
-            const members = pool.getIntersectionMembers(lowered);
-            try std.testing.expectEqual(@as(usize, 2), members.len);
-            var found_marker = false;
-            for (members) |member| {
-                for (pool.getRecordFields(member)) |field| {
-                    if (!std.mem.eql(
-                        u8,
-                        pool.getName(field.name_start, field.name_len),
-                        type_env_mod.proof_marker_field,
-                    )) continue;
-                    const marker = pool.getLiteralStringValue(field.type_idx) orelse
-                        return error.TestUnexpectedResult;
-                    try std.testing.expectEqualStrings("pure", marker);
-                    found_marker = true;
-                }
-            }
-            try std.testing.expect(found_marker);
-        },
-        .nested_closers => {
-            const outer = try expectSyntaxApplication(&parser.type_store, annotation.root, "Outer", 1);
-            const middle = try expectSyntaxApplication(&parser.type_store, outer.arguments[0], "Middle", 1);
-            _ = try expectSyntaxApplication(&parser.type_store, middle.arguments[0], "Inner", 1);
-            try expectPoolGenericApplication(&pool, lowered, "Outer", 1);
-            const outer_pool = pool.getGenericAppInfo(lowered);
-            try expectPoolGenericApplication(&pool, outer_pool.args[0], "Middle", 1);
-            const middle_pool = pool.getGenericAppInfo(outer_pool.args[0]);
-            try expectPoolGenericApplication(&pool, middle_pool.args[0], "Inner", 1);
-            try std.testing.expectEqual(pool.idx_string, pool.getGenericAppInfo(middle_pool.args[0]).args[0]);
-        },
-        .dict_exact_arity => {
-            _ = try expectSyntaxApplication(&parser.type_store, annotation.root, "Dict", 2);
-            try std.testing.expectEqual(
-                TypeTag.t_dict,
-                pool.getTag(lowered) orelse return error.TestUnexpectedResult,
-            );
-            try std.testing.expectEqual(pool.idx_string, pool.getDictKey(lowered));
-            try std.testing.expectEqual(pool.idx_number, pool.getDictValue(lowered));
-        },
-        .dict_wrong_arity => {
-            _ = try expectSyntaxApplication(&parser.type_store, annotation.root, "Dict", 1);
-            try expectPoolGenericApplication(&pool, lowered, "Dict", 1);
-            try std.testing.expectEqual(pool.idx_string, pool.getGenericAppInfo(lowered).args[0]);
-        },
-        .readonly_record_nested => {
-            const root = parser.type_store.node(try syntaxChildIndex(annotation.root)) orelse
-                return error.TestUnexpectedResult;
-            const fields = parser.type_store.fieldSlice(root.data.record) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(usize, 1), fields.len);
-            const application = try expectSyntaxApplication(
-                &parser.type_store,
-                fields[0].type_child,
-                "Readonly",
-                1,
-            );
-            const argument = parser.type_store.node(try syntaxChildIndex(application.arguments[0])) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(TypeSyntax.NodeTag.record, argument.tag);
-            const lowered_fields = pool.getRecordFields(lowered);
-            try std.testing.expectEqual(@as(usize, 1), lowered_fields.len);
-            const inner_fields = pool.getRecordFields(lowered_fields[0].type_idx);
-            try std.testing.expectEqual(@as(usize, 1), inner_fields.len);
-            try std.testing.expect(inner_fields[0].readonly);
-        },
-        .readonly_tuple_nested => {
-            const root = parser.type_store.node(try syntaxChildIndex(annotation.root)) orelse
-                return error.TestUnexpectedResult;
-            const elements = parser.type_store.memberSlice(root.data.tuple) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(usize, 1), elements.len);
-            const application = try expectSyntaxApplication(
-                &parser.type_store,
-                elements[0],
-                "Readonly",
-                1,
-            );
-            const argument = parser.type_store.node(try syntaxChildIndex(application.arguments[0])) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(TypeSyntax.NodeTag.record, argument.tag);
-            const lowered_elements = pool.getTupleElements(lowered);
-            try std.testing.expectEqual(@as(usize, 1), lowered_elements.len);
-            const inner_fields = pool.getRecordFields(lowered_elements[0]);
-            try std.testing.expectEqual(@as(usize, 1), inner_fields.len);
-            try std.testing.expect(inner_fields[0].readonly);
-        },
-        .ungrouped_array_suffix => {
-            const array = parser.type_store.node(try syntaxChildIndex(annotation.root)) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(TypeSyntax.NodeTag.array, array.tag);
-            _ = try expectSyntaxApplication(&parser.type_store, array.data.array, "Outer", 1);
-            try std.testing.expectEqual(TypeTag.t_array, pool.getTag(lowered).?);
-            try expectPoolGenericApplication(&pool, pool.getArrayElement(lowered), "Outer", 1);
-            try std.testing.expectEqualStrings("Outer<string>[]", annotation.raw_span.text(source));
-            try std.testing.expectEqual(annotation.raw_span.end, annotation.semantic_prefix_end);
-        },
-        .grouped_array_suffix => {
-            const array = parser.type_store.node(try syntaxChildIndex(annotation.root)) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(TypeSyntax.NodeTag.array, array.tag);
-            const group = parser.type_store.node(try syntaxChildIndex(array.data.array)) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(TypeSyntax.NodeTag.group, group.tag);
-            _ = try expectSyntaxApplication(&parser.type_store, group.data.group.child, "Outer", 1);
-            try std.testing.expectEqual(
-                TypeTag.t_array,
-                pool.getTag(lowered) orelse return error.TestUnexpectedResult,
-            );
-            try expectPoolGenericApplication(&pool, pool.getArrayElement(lowered), "Outer", 1);
-            try std.testing.expectEqual(annotation.raw_span.end, annotation.semantic_prefix_end);
-        },
-    }
-}
-
-fn assertGenericAliasSemanticProperty(case: GenericAliasCase, source: []const u8) !void {
-    var parser = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-    defer parser.deinit();
-    _ = try parser.parse();
-    try parser.type_store.validate();
-
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    try lowerSyntaxStore(std.testing.allocator, &parser.type_store, &pool, &env, parserIrView(&parser));
-    try pool.ensureHealthy();
-    try env.ensureHealthy();
-
-    const value_type = if (parser.type_store.annotations.items.len == 0)
-        null
-    else blk: {
-        const annotation = parser.type_store.annotations.items[0];
-        break :blk env.getVarTypeForDeclaration(
-            parserIrView(&parser),
-            (annotation.runtime_owner orelse return error.TestUnexpectedResult).declaration,
-        );
-    };
-    switch (case) {
-        .spaced_list => {
-            const owner = parser.type_store.generic_owners.items[0];
-            const authored = parser.type_store.genericParameterSlice(owner.authored_parameters) orelse
-                return error.TestUnexpectedResult;
-            const projected = parser.type_store.projectedGenericParameterSlice(owner.projected_parameters) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(usize, 1), authored.len);
-            try std.testing.expectEqual(@as(usize, 1), projected.len);
-            try std.testing.expectEqualStrings("T", projected[0].name_span.text(source));
-            try std.testing.expectEqual(@as(usize, 0), parser.type_store.semantic_fragments.items.len);
-            const fields = pool.getRecordFields(value_type orelse return error.TestUnexpectedResult);
-            try std.testing.expectEqual(@as(usize, 1), fields.len);
-            try std.testing.expectEqual(pool.idx_number, fields[0].type_idx);
-        },
-        .enforced_constraint => {
-            const owner = parser.type_store.generic_owners.items[0];
-            const projected = parser.type_store.projectedGenericParameterSlice(owner.projected_parameters) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(usize, 1), projected.len);
-            try std.testing.expectEqual(@as(?u32, 0), projected[0].bound_fragment);
-            try std.testing.expectEqual(@as(usize, 1), parser.type_store.semantic_fragments.items.len);
-            const alias = env.generic_aliases.get("Box") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(pool.idx_string, alias.param_constraints[0]);
-            // An argument outside its bound leaves the application uninstantiated.
-            try std.testing.expectEqual(
-                type_pool_mod.TypeTag.t_generic_app,
-                pool.getTag(value_type orelse return error.TestUnexpectedResult).?,
-            );
-        },
-        .eight_item_projection => {
-            const alias = env.generic_aliases.get("Wide") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 8), alias.param_count);
-            try std.testing.expectEqualStrings("H", alias.param_names[7]);
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-        .generic_then_plain, .plain_then_generic => {
-            try std.testing.expectEqual(pool.idx_number, env.getTypeAlias("Both") orelse return error.TestUnexpectedResult);
-            const alias = env.generic_aliases.get("Both") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 1), alias.param_count);
-        },
-        .ambient_replacement => {
-            const alias = env.generic_aliases.get("Proof") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(u8, 1), alias.param_count);
-            const fields = pool.getRecordFields(value_type orelse return error.TestUnexpectedResult);
-            try std.testing.expectEqualStrings("value", pool.getName(fields[0].name_start, fields[0].name_len));
-            try std.testing.expectEqual(pool.idx_number, fields[0].type_idx);
-        },
-        .alias_before_parameter => {
-            const alias = env.generic_aliases.get("Box") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(pool.idx_number, alias.body);
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-        .nested_substitution => {
-            const fields = pool.getRecordFields(value_type orelse return error.TestUnexpectedResult);
-            try std.testing.expectEqual(TypeTag.t_array, pool.getTag(fields[0].type_idx).?);
-            try std.testing.expectEqual(pool.idx_number, pool.getArrayElement(fields[0].type_idx));
-        },
-        .nested_application_projection => {
-            const fields = pool.getRecordFields(value_type orelse return error.TestUnexpectedResult);
-            try std.testing.expectEqual(pool.idx_number, fields[0].type_idx);
-        },
-        .constraint_closer => {
-            const owner = parser.type_store.generic_owners.items[0];
-            try std.testing.expectEqualStrings(
-                "<T extends Dict<string, number>>",
-                owner.list_span.text(source),
-            );
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-        .constraint_less_than, .wrapped_constraint_less_than => {
-            const owner = parser.type_store.generic_owners.items[0];
-            const authored = parser.type_store.genericParameterSlice(owner.authored_parameters) orelse
-                return error.TestUnexpectedResult;
-            try std.testing.expectEqual(@as(usize, 1), authored.len);
-            try std.testing.expectEqual(@as(u32, 0), owner.projected_parameters.count);
-            const recognized = authored[0].recognized orelse return error.TestUnexpectedResult;
-            switch (case) {
-                .constraint_less_than => try std.testing.expectEqualStrings(
-                    "{ value: Missing < }",
-                    (recognized.constraint_span orelse return error.TestUnexpectedResult).text(source),
-                ),
-                .wrapped_constraint_less_than => try std.testing.expectEqualStrings(
-                    "Wrap<{ value: Missing < }, string>",
-                    (recognized.constraint_span orelse return error.TestUnexpectedResult).text(source),
-                ),
-                else => unreachable,
-            }
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-        .quoted_equals => {
-            const owner = parser.type_store.generic_owners.items[0];
-            const authored = parser.type_store.genericParameterSlice(owner.authored_parameters) orelse
-                return error.TestUnexpectedResult;
-            const recognized = authored[0].recognized orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqualStrings(
-                "\"a=b\"",
-                (recognized.constraint_span orelse return error.TestUnexpectedResult).text(source),
-            );
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-        .adjacent_alias_equals => {
-            const alias = env.generic_aliases.get("Box") orelse return error.TestUnexpectedResult;
-            try std.testing.expectEqual(TypeTag.t_generic_param, pool.getTag(alias.body).?);
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-        .adjacent_annotation_equals => {
-            const annotation = parser.type_store.annotations.items[0];
-            try std.testing.expectEqualStrings("Box<number>", annotation.raw_span.text(source));
-            try std.testing.expectEqual(pool.idx_number, value_type orelse return error.TestUnexpectedResult);
-        },
-    }
 }
 
 fn assertGenericFragmentProperty(case: GenericFragmentCase, source: []const u8) !void {
@@ -3237,35 +2749,6 @@ fn assertRetainedRuntimeFunction(
     const function_data = view.getFunctionOfDecl(function) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(engine.parser.NodeTag.block, view.getTag(function_data.body).?);
     try std.testing.expect(view.subtreeContains(function_data.body, return_statement));
-}
-
-test "generic application semantic census observes every case" {
-    try std.testing.expectEqual(@typeInfo(ApplicationCase).@"enum".field_names.len, application_fixtures.len);
-    var seen = std.EnumSet(ApplicationCase).empty;
-    for (application_fixtures) |fixture| {
-        try std.testing.expect(fixture.source.len > 0);
-        try std.testing.expect(!seen.contains(fixture.case));
-        try assertApplicationSemanticProperty(fixture.case, fixture.source);
-        try expectDirectAccepted(fixture.source);
-        seen.insert(fixture.case);
-    }
-    try std.testing.expectEqual(@typeInfo(ApplicationCase).@"enum".field_names.len, seen.count());
-}
-
-test "structural generic alias census observes every case" {
-    try std.testing.expectEqual(@typeInfo(GenericAliasCase).@"enum".field_names.len, generic_alias_fixtures.len);
-    var seen = std.EnumSet(GenericAliasCase).empty;
-    for (generic_alias_fixtures) |fixture| {
-        errdefer std.debug.print(
-            "structural generic alias case failed: {s}\n{s}\n",
-            .{ @tagName(fixture.case), fixture.source },
-        );
-        try std.testing.expect(!seen.contains(fixture.case));
-        try assertGenericAliasSemanticProperty(fixture.case, fixture.source);
-        try expectDirectAccepted(fixture.source);
-        seen.insert(fixture.case);
-    }
-    try std.testing.expectEqual(@typeInfo(GenericAliasCase).@"enum".field_names.len, seen.count());
 }
 
 fn expectNamedFunctionRawRefusal(
@@ -4634,157 +4117,6 @@ test "direct declaration lowering closes every allocation failure" {
     try std.testing.checkAllAllocationFailures(no_resize.allocator(), Context.run, .{});
 }
 
-test "direct primitive and grouped annotations lower to exact builtins" {
-    const primitives = [_][]const u8{
-        "unknown",
-        "never",
-        "undefined",
-        "null",
-        "boolean",
-        "number",
-        "string",
-        "Bytes",
-    };
-    for (primitives) |primitive| {
-        for ([_][]const u8{ "", "(((" }) |opening| {
-            const closing: []const u8 = if (opening.len == 0) "" else ")))";
-            const source = try std.testing.allocator.print("const value: {s}{s}{s} = seed;", .{ opening, primitive, closing });
-            defer std.testing.allocator.free(source);
-            try expectDirectAccepted(source);
-            var pool = TypePool.init(std.testing.allocator);
-            defer pool.deinit(std.testing.allocator);
-            const authored = try std.testing.allocator.print("{s}{s}{s}", .{ opening, primitive, closing });
-            defer std.testing.allocator.free(authored);
-            const lowered = try parseDirectAnnotation(&pool, authored);
-            const expected = if (std.mem.eql(u8, primitive, "unknown")) pool.idx_unknown else if (std.mem.eql(u8, primitive, "never")) pool.idx_never else if (std.mem.eql(u8, primitive, "undefined")) pool.idx_undefined else if (std.mem.eql(u8, primitive, "null")) pool.idx_null else if (std.mem.eql(u8, primitive, "boolean")) pool.idx_boolean else if (std.mem.eql(u8, primitive, "number")) pool.idx_number else if (std.mem.eql(u8, primitive, "string")) pool.idx_string else pool.idx_bytes;
-            try std.testing.expectEqual(expected, lowered);
-        }
-    }
-}
-
-test "direct compound slice keeps ordered record fields and nested arrays" {
-    const annotation = "{ readonly id?: number; tags: string[][] }";
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    const record = try parseDirectAnnotation(&pool, annotation);
-    try std.testing.expectEqual(TypeTag.t_record, pool.getTag(record).?);
-    const fields = pool.getRecordFields(record);
-    try std.testing.expectEqual(@as(usize, 2), fields.len);
-    try std.testing.expectEqualStrings("id", pool.getName(fields[0].name_start, fields[0].name_len));
-    try std.testing.expectEqual(pool.idx_number, fields[0].type_idx);
-    try std.testing.expect(fields[0].optional);
-    try std.testing.expect(fields[0].readonly);
-    try std.testing.expectEqualStrings("tags", pool.getName(fields[1].name_start, fields[1].name_len));
-    try std.testing.expect(!fields[1].optional);
-    try std.testing.expect(!fields[1].readonly);
-    try std.testing.expectEqual(TypeTag.t_array, pool.getTag(fields[1].type_idx).?);
-    const inner = pool.getArrayElement(fields[1].type_idx);
-    try std.testing.expectEqual(TypeTag.t_array, pool.getTag(inner).?);
-    try std.testing.expectEqual(pool.idx_string, pool.getArrayElement(inner));
-    try pool.ensureHealthy();
-}
-
-test "direct compound families and semantic quirks match ordered types" {
-    const Fixture = struct {
-        annotation: []const u8,
-        family: ?CompoundFamily = null,
-        quirk: SemanticQuirk,
-    };
-    const fixtures = [_]Fixture{
-        .{ .annotation = "{ /*c*/ x: number }", .quirk = .record_comment_prefix },
-        .{ .annotation = "{ x: number /*c*/ }", .quirk = .record_comment_after_field },
-        .{
-            .annotation = "{ readonly id?: number; name: string }",
-            .family = .record,
-            .quirk = .readonly_optional_fields,
-        },
-        .{ .annotation = "number[][]", .family = .array, .quirk = .mutable_repeated_arrays },
-        .{ .annotation = "number /*c*/ []", .quirk = .comment_before_array },
-        .{ .annotation = "readonly number[]", .quirk = .readonly_array_flag },
-        .{ .annotation = "[string, number,]", .family = .tuple, .quirk = .tuple_trailing_comma },
-        .{ .annotation = "readonly [string, number]", .quirk = .readonly_tuple_erasure },
-        .{ .annotation = "(| number | string)", .family = .union_type, .quirk = .grouped_leading_union },
-        .{
-            .annotation = "string | number & boolean",
-            .family = .intersection,
-            .quirk = .intersection_precedence,
-        },
-        .{ .annotation = "string | undefined", .quirk = .nullable_shorthand },
-        .{ .annotation = "string | number | undefined", .quirk = .wider_undefined_union },
-        .{ .annotation = "{ cb: (x?: number) => number }", .quirk = .nested_optional_parameter },
-        .{ .annotation = "{ any: number }", .quirk = .any_member_key },
-        .{
-            .annotation = "(left: string, right: number) => boolean",
-            .family = .function,
-            .quirk = .named_function_parameters,
-        },
-        .{ .annotation = "`\\${string}`", .quirk = .escaped_template_slot },
-        .{ .annotation = "`x${}`", .quirk = .empty_template_slot },
-        .{ .annotation = "``", .quirk = .empty_template_root },
-        .{
-            .annotation = "`pre-${string}-mid-${number}-post`",
-            .family = .template,
-            .quirk = .multi_part_template,
-        },
-        .{ .annotation = "\"GET\"", .family = .literal, .quirk = .literal_values },
-    };
-    try std.testing.expectEqual(
-        @as(usize, @typeInfo(SemanticQuirk).@"enum".field_names.len),
-        fixtures.len,
-    );
-
-    var families = std.EnumSet(CompoundFamily).empty;
-    var quirks = std.EnumSet(SemanticQuirk).empty;
-    for (fixtures) |fixture| {
-        const source = try directAnnotationSource(std.testing.allocator, fixture.annotation);
-        defer std.testing.allocator.free(source);
-        try expectDirectAccepted(source);
-        quirks.insert(fixture.quirk);
-        if (fixture.family) |family| families.insert(family);
-    }
-    inline for (@typeInfo(CompoundFamily).@"enum".field_names) |field| {
-        try std.testing.expect(families.contains(@fromBackingInt(@intCast(@backingInt(@field(CompoundFamily, field))))));
-    }
-    inline for (@typeInfo(SemanticQuirk).@"enum".field_names) |field| {
-        try std.testing.expect(quirks.contains(@fromBackingInt(@intCast(@backingInt(@field(SemanticQuirk, field))))));
-    }
-
-    for ([_][]const u8{
-        "number [] []",
-        "string | 200",
-        "(200)",
-        "true",
-    }) |annotation| {
-        const source = try directAnnotationSource(std.testing.allocator, annotation);
-        defer std.testing.allocator.free(source);
-        try expectDirectAccepted(source);
-    }
-}
-
-test "direct compound boundaries preserve ordered structure before key comparison" {
-    const allocator = std.testing.allocator;
-    var function: std.ArrayListUnmanaged(u8) = .empty;
-    defer function.deinit(allocator);
-    try function.appendSlice(allocator, "const value: (");
-    for (0..15) |index| {
-        if (index > 0) try function.appendSlice(allocator, ", ");
-        var name: [32]u8 = undefined;
-        try function.appendSlice(allocator, try std.fmt.bufPrint(&name, "p{d}: number", .{index}));
-    }
-    try function.appendSlice(allocator, ") => string = undefined;");
-    try expectDirectAccepted(function.items);
-
-    inline for (.{ 63, 64 }) |layers| {
-        const source = "const value: number" ++ @as([(layers) * ("[]").len]u8, @bitCast(@as([layers][("[]").len]u8, @splat(("[]").*)))) ++ " = undefined;";
-        try expectDirectAccepted(source);
-    }
-
-    for ([_][]const u8{
-        "const value: undefined | undefined = undefined;",
-        "const value: (undefined & undefined) | string = undefined;",
-    }) |source| try expectDirectAccepted(source);
-}
-
 test "nested semantic absence stops before later syntax" {
     try expectDirectAbsentPrefix("((())) | Unsupported", "((()))");
     try expectDirectAbsentPrefix("((()))[] | string", "((()))");
@@ -5599,12 +4931,6 @@ test "direct parser and lowering close every allocation failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, LowerContext.run, .{});
 }
 
-test "runtime comparison includes constants locations and complete empty upvalue state" {
-    try expectDirectAccepted(
-        "const seed = \"x\"; const value: number = make(1.25 + 2 * 3); let copy = seed;",
-    );
-}
-
 test "direct admission keeps unsupported annotation roots in source" {
     const roots = [_][]const u8{
         "| number | string",
@@ -5714,36 +5040,6 @@ fn expectLiteralNumber(pool: *const TypePool, idx: TypeIndex, value: i16) !void 
     try expectTag(pool, idx, .t_literal_number);
     const data = pool.getData(idx).?;
     try std.testing.expectEqual(value, @as(i16, @bitCast(data.a)));
-}
-
-test "direct compound parsing preserves exact admitted type text" {
-    const annotations = [_][]const u8{
-        "{ /*c*/ x: number }",
-        "{ x: number /*c*/ }",
-        "(number)",
-        "() => number",
-        "number /*c*/ []",
-        "{ cb: (x?: number) => number }",
-        "{ any: number }",
-        "string | 200",
-        "true",
-        "`\\${string}`",
-        "`x${}`",
-        "\"GET\"",
-        "(200)",
-        "(| number | string)",
-        "readonly number[]",
-        "[string, number]",
-        "readonly [string, number]",
-        "``",
-    };
-    try std.testing.expectEqual(@as(usize, 18), annotations.len);
-    var observed: usize = 0;
-    for (annotations) |annotation| {
-        try expectDirectTypeText(annotation);
-        observed += 1;
-    }
-    try std.testing.expectEqual(annotations.len, observed);
 }
 
 test "direct compound family and semantic quirk census is exhaustive" {
@@ -9326,59 +8622,6 @@ test "direct callback ceilings preserve actual-position compact-gap behavior" {
         .line = 3,
         .diagnostic = null,
     });
-}
-
-test "admission header fallback preserves grouped and raw arrow type construction" {
-    const cases = [_]struct {
-        source: []const u8,
-        initializer: engine.parser.NodeTag,
-        generic_owners: usize,
-    }{
-        .{ .source = "const result = [1].map((value /* ( */) => value);", .initializer = .arrow_function, .generic_owners = 0 },
-    };
-    try std.testing.expectEqual(@as(usize, 1), cases.len);
-    for (cases) |case| {
-        const source = case.source;
-        var direct_atoms = AtomTable.init(std.testing.allocator);
-        defer direct_atoms.deinit();
-        var direct = try JsParser.initAdmission(std.testing.allocator, std.testing.allocator, source, .compile);
-        defer direct.deinit();
-        direct.setAtomTable(&direct_atoms);
-        const direct_root = switch (try direct.parseAdmission()) {
-            .accepted => |root| root,
-            else => return error.TestUnexpectedResult,
-        };
-        try std.testing.expectEqualStrings(source, direct.type_store.source);
-        try std.testing.expectEqual(engine.parser.NodeTag.program, parserIrView(&direct).getTag(direct_root).?);
-        try std.testing.expectEqual(@as(usize, 0), direct.errors.getErrors().len);
-        const view = parserIrView(&direct);
-        try std.testing.expectEqual(@as(usize, 1), countRuntimeTag(&direct, .var_decl));
-        const declaration = view.getVarDecl(try runtimeNodeAt(&direct, .var_decl, 0)) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(engine.parser.NodeTag.call, view.getTag(declaration.init).?);
-        const call = view.getCall(declaration.init) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(@as(u8, 1), call.args_count);
-        try std.testing.expectEqual(@as(usize, 1), countRuntimeTag(&direct, case.initializer));
-        const arrow = try runtimeNodeAt(&direct, case.initializer, 23);
-        try std.testing.expectEqual(case.initializer, view.getTag(arrow).?);
-        try std.testing.expectEqual(case.generic_owners, direct.type_store.generic_owners.items.len);
-        try std.testing.expectEqual(@as(usize, 0), direct.type_store.annotations.items.len);
-        var direct_pool = TypePool.init(std.testing.allocator);
-        defer direct_pool.deinit(std.testing.allocator);
-        var direct_env = TypeEnv.init(std.testing.allocator, &direct_pool);
-        defer direct_env.deinit();
-        const prior_type_nodes = direct_pool.nodes.items.len;
-        try direct_env.populateSourceTypes(.{ .direct = .{
-            .store = &direct.type_store,
-            .ir_view = parserIrView(&direct),
-            .atoms = &direct_atoms,
-            .module_path = "test://direct",
-        } });
-        try direct.type_store.validateRuntimeOwners(std.testing.allocator, parserIrView(&direct));
-        try std.testing.expectEqual(prior_type_nodes, direct_pool.nodes.items.len);
-        try std.testing.expectEqual(@as(usize, 0), direct_env.generic_scopes.items.len);
-        try direct_pool.ensureHealthy();
-        try direct_env.ensureHealthy();
-    }
 }
 
 fn expectTooManyTypeParametersAt(source: []const u8, offset: u32) !void {

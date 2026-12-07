@@ -2047,7 +2047,7 @@ test "extractContract resolves a file imported only for exported types" {
     const entry_path = try allocator.print("{s}/entry.ts", .{dir});
     defer allocator.free(entry_path);
     const source =
-        \\import type { Chain as List, Id as UserId } from "./types.ts";
+        \\import type { Chain as List, Id as UserId } /* ; */ from "./types.ts";
         \\import { nominal } from "zttp:core";
         \\function handler(req: Request): Response {
         \\  const id: UserId = nominal<UserId>("u1");
@@ -7819,6 +7819,33 @@ test "array suffix after a generic application is an array of the application" {
     try expectNoTypeDiagnostic("function f(x: Dict<string, number>[][]): number { return x[0].length; }");
 }
 
+// Rule: docs/typescript.md, optional record fields stay optional after lowering.
+test "an omitted optional record field remains optional after lowering" {
+    try expectNoTypeDiagnostic(
+        \\type Item = { readonly id?: number; tags: string[][] };
+        \\const value: Item = { tags: [["x"]] };
+    );
+}
+
+// Rule: the admitted function-type boundary is fifteen parameters.
+test "a fifteen-parameter function type accepts fifteen arguments" {
+    try expectNoTypeDiagnostic(
+        \\function invoke(f: (p0: number, p1: number, p2: number, p3: number, p4: number, p5: number, p6: number, p7: number, p8: number, p9: number, p10: number, p11: number, p12: number, p13: number, p14: number) => string): string {
+        \\  return f(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
+        \\}
+    );
+}
+
+// Rule: comments in an arrow parameter list do not change the runtime arrow header.
+test "an arrow parameter comment can contain an unmatched opening parenthesis" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const result = [1].map((value /* ( */) => value);
+        \\  return Response.text(String(result[0]));
+        \\}
+    );
+}
+
 test "an imported Result accepts ok and err and a returned Result of its own type" {
     try expectNoTypeDiagnostic(
         \\import { err, ok } from "zttp:result";
@@ -8259,6 +8286,35 @@ test "explicit call: an applied generic alias argument instantiates the alias" {
         \\function id<T>(value: T): T { return value; }
         \\const r: string = id<Outer<Inner<string>>>({ v: { w: "x" } });
     , .type_mismatch, "type '{ v: { w: string } }' is not assignable to type 'string'", 4, 1);
+}
+
+// The generic alias rules in docs/typescript.md determine each expected type.
+test "generic alias annotations retain type arguments through nested and adjacent syntax" {
+    try expectOneTypeDiagnosticAt(
+        \\type Wide<A,B,C,D,E,F,G,H> = H;
+        \\const value: Wide<string,string,string,string,string,string,string,number> = "x";
+    , .type_mismatch, "type '\"x\"' is not assignable to type 'number'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T> = { values: T[] };
+        \\const value: Box<number> = { values: ["x"] };
+    , .type_mismatch, "type '{ values: \"x\"[] }' is not assignable to type '{ values: number[] }'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T extends Dict<string, number>> = number;
+        \\const value: Box<Dict<string, number>> = "x";
+    , .type_mismatch, "type '\"x\"' is not assignable to type 'number'", 2, 1);
+    try expectOneTypeDiagnosticAt(
+        \\type Box<T>=T;
+        \\const value:Box<number>="x";
+    , .type_mismatch, "type '\"x\"' is not assignable to type 'number'", 2, 1);
+}
+
+// The alias_before_parameter case in precompile_check_tests.zig checks this name rule for a function.
+test "a generic alias body resolves an earlier type alias with the parameter name" {
+    try expectOneTypeDiagnosticAt(
+        \\type T = number;
+        \\type Box<T> = T;
+        \\const value: Box<string> = "x";
+    , .type_mismatch, "type '\"x\"' is not assignable to type 'number'", 3, 1);
 }
 
 // Rule: tests/corpus/check/bad/number_assigned_to_string (ZTS200); a `<` that does not open an adjacent type argument list is a comparison of type boolean.
