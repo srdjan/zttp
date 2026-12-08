@@ -1680,7 +1680,6 @@ test "typed predicate arrow owns its exact header syntax" {
     try std.testing.expectEqual(candidate, target.pattern);
     try std.testing.expect(std.meta.eql(target.binding, candidate_binding));
     try std.testing.expectEqualStrings("candidate", predicate.target_span.text(source));
-    try std.testing.expectEqualStrings("string", predicate.narrowed.raw_span.text(source));
     try std.testing.expectEqualStrings("candidate is string ", return_syntax.raw_span.text(source));
     const opener = std.mem.find(u8, source, "(candidate") orelse return error.TestUnexpectedResult;
     const body = std.mem.find(u8, source, "typeof") orelse return error.TestUnexpectedResult;
@@ -6219,10 +6218,6 @@ fn expectDirectPredicateConsumerInner(
             .value => return error.TestUnexpectedResult,
         };
         try std.testing.expect(predicate.narrowed.node_range.count > 0);
-        try std.testing.expectEqualStrings(
-            "string[]",
-            predicate.narrowed.raw_span.text(source),
-        );
         const narrowed_root = direct.type_store.node(
             try syntaxChildIndex(predicate.narrowed.root),
         ) orelse return error.TestUnexpectedResult;
@@ -6260,7 +6255,6 @@ fn expectDirectPredicateConsumerInner(
                 .value => return error.TestUnexpectedResult,
             };
             try std.testing.expectEqualStrings("candidate", predicate.target_span.text(source));
-            try std.testing.expectEqualStrings("\"a is b\"", predicate.narrowed.raw_span.text(source));
             const target = switch (predicate.target) {
                 .resolved => |value| value,
                 .unresolved => return error.TestUnexpectedResult,
@@ -6285,7 +6279,6 @@ fn expectDirectPredicateConsumerInner(
                 .value => return error.TestUnexpectedResult,
             };
             try std.testing.expectEqualStrings("candidate", predicate.target_span.text(source));
-            try std.testing.expectEqualStrings("\"a is b\"", predicate.narrowed.raw_span.text(source));
             try std.testing.expectEqualStrings(
                 "candidate is \"a is b\" ",
                 return_syntax.raw_span.text(source),

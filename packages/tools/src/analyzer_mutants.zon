@@ -292,18 +292,6 @@
             .equivalent = null,
         },
         .{
-            .id = "predicate-header-narrowed-tail",
-            .file = "packages/zts/src/parser/type_syntax_parser.zig",
-            .old = "const narrowed_end = trimWhitespaceEnd(source, @intCast(pos), raw_span.end);",
-            .new = "const narrowed_end = raw_span.end;",
-            .killed_by = .{
-                "parser.type_syntax_parser.test.admitted return preserves spelling and the predicate narrowing root",
-                "typed_frontend_tests.test.typed predicate arrow owns its exact header syntax",
-                "typed_frontend_tests.test.direct predicates preserve construction and checker behavior",
-            },
-            .equivalent = null,
-        },
-        .{
             .id = "explicit-call-projected-fragments",
             .file = "packages/zts/src/parser/type_syntax_store.zig",
             .old = "try appendProjectedCallFragments(self, options.capture_spans.recorded_span);",

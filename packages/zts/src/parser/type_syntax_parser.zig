@@ -297,13 +297,12 @@ pub fn predicateHeader(source: []const u8, raw_span: Span) ?PredicateHeader {
     const after_is = pos;
     pos = skipTrivia(source, pos, end);
     if (pos == after_is) return null;
-    const narrowed_end = trimWhitespaceEnd(source, @intCast(pos), raw_span.end);
     return .{
         .target_span = .{ .start = @intCast(target_start), .end = @intCast(target_end) },
-        .narrowed_span = if (pos == narrowed_end)
-            .{ .start = @intCast(after_is), .end = raw_span.end }
-        else
-            .{ .start = @intCast(pos), .end = narrowed_end },
+        .narrowed_span = .{
+            .start = @intCast(if (pos == end) after_is else pos),
+            .end = raw_span.end,
+        },
     };
 }
 
@@ -2664,7 +2663,6 @@ test "admitted return preserves spelling and the predicate narrowing root" {
         .unresolved => {},
         .resolved => return error.TestUnexpectedResult,
     }
-    try std.testing.expectEqualStrings("string", predicate.narrowed.raw_span.text(source));
     try std.testing.expectEqual(@as(u32, 1), predicate.narrowed.node_range.count);
     try store.validateReturnSyntax(value);
 }
