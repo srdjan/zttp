@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-T3a` next)
+Current wave: Foundation reset (`FR-T3` design review next)
 
 ## Status
 
@@ -84,8 +84,9 @@ Current wave: Foundation reset (`FR-T3a` next)
 - `T4-4b` is done at `4ee6ab3f`.
 - `T4-5` is done at `5c439402`.
 - `T4-6` is done at `b991ab91`.
-- `T4-7` is done. Its commit hash is recorded at the next commit.
-- `FR-T3a` is next. It measures the types and count of test fixtures.
+- `T4-7` is done at `bdbbca84`.
+- `FR-T3a` is done. The plan records fixture measurements and the typed pilot.
+- `FR-T3` is next. The lead reviews the analyzer migration design before dispatch.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -137,7 +138,7 @@ Current wave: Foundation reset (`FR-T3a` next)
 | 0 | FR-F1 | Done: F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 1 | FR-F5 | F5 remove the 13 members that ZTS629 refuses | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/runtime/src/handler_instance.zig` |
 | 2 | FR-T4 | Done: T4 frontend tests assert verdicts | 400 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
-| 1 | FR-T3a | T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
+| 1 | FR-T3a | Done: T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 2 | FR-T3 | T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/` |
 | 4 | FR-S2 | S2 one driver for check and compile | design | yes | FR-T1b, FR-T1c, FR-S1, FR-F1 | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/build_command.zig` |
 | 1 | FR-S3a | S3a specialization measurement | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |

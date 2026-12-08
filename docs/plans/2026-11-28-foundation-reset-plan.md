@@ -682,31 +682,149 @@ an empty cache. The implementer used about 60 calls against a budget of 30.
 
 ### T3. Analyzer tests through the production analysis (Opus measure, then Sonnet per file)
 
-The in-file tests of the analyzers run a standalone mode with no type checker. M2 showed the
-effect. The untyped handler form `function handler(req)` occurs 991 times in 31 files under
-`packages/zts/src` and `packages/tools/src`, and 1,221 times in 47 files across all tracked Zig
-files. These are text occurrences, not a count of distinct fixtures. The largest:
-`flow_checker_tests.zig` 307, `flow_interp.zig` 165, `path_generator.zig` 98,
-`handler_verifier.zig` 89, `fault_coverage.zig` 62, `strict_checker.zig` 49, `proof_ir.zig`
-43, `pipeline_tests.zig` 34, `contract_builder.zig` 31, `effect_inference.zig` 30.
+T3 moves source-driven analyzer tests through the same typed analysis as production. F1 removed
+the production caller of the untyped serve path. T3 changes tests and the mutants that check
+them. Each file unit owns the source fixtures in its named file, including those built by a
+helper. Each unit records those fixtures as moved, already covered by an exact public assertion,
+or kept as a focused test of an independent API. Keep allocation sweeps, codec tests, censuses,
+and tests of pure helpers with their current owners. A language rule that refuses a fixture
+before the target analyzer runs needs two cases. Assert the exact refusal. Use a different valid
+fixture to reach the analyzer if the rule still applies to admitted source.
 
-T3 runs after F1, because before F1 the untyped mode has a production caller (`serve -e`).
-T3 converts tests only. F1 deletes the untyped mode when it removes its last production caller.
+#### T3a. Fixture measurement and pilot
 
-The harness is `ModuleAnalysisSession.initFull` in `pipeline.zig`, on an
-`initAdmission(.compile)` parse with `.strict = true`. `packages/zts` cannot call the tools
-entry `runCheckOnlyFromSourceWithOptions`. The five `zts` test roots restrict each root to
-lower-tier imports (`build/packages.zig`), so an analyzer file cannot import `pipeline.zig` in
-its own tests. Converted tests live in a test file of the pipeline tier, registered in the root
-that owns `pipeline.zig`.
+Base `bdbbca84`, Zig 0.17.1. The unfiltered `zig build test-zts --summary all` baseline ran
+3,952 tests and passed all 3,952, with an empty worktree cache. The exact text
+`function handler(req)` occurs 991 times in 31 files under `packages/zts/src` and
+`packages/tools/src`. It occurs 1,027 times in 41 tracked Zig files. The 13 source suites below
+contain 888 of those headers. The block count includes tests with that literal in the body.
+Fixtures supplied by a helper or built at run time need a separate inventory during each move.
 
-T3a (Opus): in a worktree, add `req: Request` and `: Response` to the fixtures by one
-mechanical edit, move one file's tests to the harness, and count the failing tests per file.
-Name the test owner file and the build wiring. Confirm the arrangement with the unfiltered
-step. Then write each file unit in this plan: its fixtures, its exact assertions under the
-oracle rule, its T2 rows, its budget, and its end condition. `pipeline_tests.zig` asserts
-`owned_facts` state; T3a says how that test changes. The 11 `strict_checker.zig` absence-only
-lines from T1a join the `strict_checker.zig` file unit.
+In the detached worktree, replace `function handler(req)` before the opening brace with
+`function handler(req: Request): Response`. Change no other text. Run the same unfiltered
+step and group the failed test names by file. The column "Failed" counts test failures in
+this experiment. It does not measure refusals that production typed analysis would report.
+
+| File in `packages/zts/src/` | Test blocks | Blocks with the text | Headers changed | Failed |
+|---|---:|---:|---:|---:|
+| `flow_checker_tests.zig` | 184 | 168 | 307 | 0 |
+| `flow_interp.zig` | 223 | 59 | 165 | 0 |
+| `path_generator.zig` | 105 | 86 | 98 | 0 |
+| `handler_verifier.zig` | 100 | 38 | 89 | 0 |
+| `fault_coverage.zig` | 32 | 20 | 62 | 0 |
+| `strict_checker.zig` | 113 | 46 | 49 | 1 |
+| `proof_ir.zig` | 32 | 19 | 43 | 1 |
+| `contract_builder.zig` | 37 | 24 | 31 | 0 |
+| `effect_inference.zig` | 90 | 21 | 30 | 0 |
+| `flow_evidence.zig` | 14 | 7 | 7 | 0 |
+| `proof_trace.zig` | 19 | 3 | 5 | 0 |
+| `property_diagnostics.zig` | 9 | 1 | 1 | 0 |
+| `function_specs.zig` | 5 | 1 | 1 | 0 |
+| Total | 963 | 493 | 888 | 2 |
+
+The header run exited 1 in 494 s. The compiler root ran 2,631 tests and failed two.
+The umbrella root passed 18. Zig reused the unchanged base, contracts, and engine roots.
+The unfiltered summary counted 2,647 passes and 2 failures in the roots that ran.
+
+Both failures still report ZTS071. The new header moves the nested function from column 25
+to 44. The two tests are `a function declaration inside a function body is refused with
+ZTS071` in `strict_checker.zig` and `a function declaration in a handler body or block is
+refused with ZTS071` in `proof_ir.zig`. The header edit leaves their old column assertions.
+The typed CLI probe gives ZTS071 at 1:44 for the direct declaration. For declarations in
+both branches it gives ZTS071 at 1:72 and 1:125. Keep the direct and branch cases.
+
+This experiment measures fixture text changes at the existing analysis entries.
+Each file unit still measures the fixtures it moves through typed analysis.
+
+The lead selected `function_specs.zig` for the pilot because it is a complete five-test file
+with one case that needs file imports. The pilot restored the header edit before it moved
+those tests to `pipeline_tests.zig`. The unfiltered run exited 0 in 435 s. It passed 2,631
+compiler-root tests and 18 umbrella tests. The other three roots reused 1,303 cached passes. The five moved
+tests use typed fixtures. The imported case uses the real dependency's signatures and effects.
+
+The six admitted recursive cases fail the `total` proof. Two function-value declarations
+give ZTS217 at 2:1. The imported case asserts the three declared
+capsules and the single `read_only` diagnostic for `tally`. A separate CLI probe with a
+narrow handler capsule gives ZTS500 at `handler.ts` 2:1 for that helper and the ZTS310
+warning at `b.ts` 3:9 for the dependency's write.
+
+`pipeline_tests.zig` owns the converted tests. `zig build test-zts` already reaches them.
+`build/packages.zig` registers `compiler_root.zig`, which imports `pipeline.zig`.
+The test block in `pipeline.zig` imports `pipeline_tests.zig`. This uses the existing build
+steps. The tier rules constrain import direction. A compiler-tier test can import the
+pipeline, as `flow_checker_tests.zig` already does. A lower-tier analyzer does not gain a
+dependency on that pipeline.
+
+Use `DirectCheckSource.initCompileInPlace` for a production `.compile` parse. Pass the
+accepted types, atoms, and scopes to `ModuleAnalysisSession.initFull`. Set `.source_types`
+to `.direct` and `.strict` to `true`. Select the passes needed for the case and complete
+the session. Pass `session.facts()` to `prepareChecked` for verifier and flow cases.
+An accept case asserts the complete list of diagnostics from the stages it invokes.
+A refusal case asserts the code, location, and relevant message. Use public contract fields,
+diagnostics, or structured evidence for the property. Keep the type and scope data alive
+until the session ends. Use real imported modules for cases that depend on their facts.
+If an existing production entry already returns the needed result, use that entry.
+
+#### T3 file units
+
+The budgets below limit tool calls per turn. Execute one file unit at a time in table order.
+The lead reviews each unit before the next one starts. Each unit keeps a fixture inventory in its handback. The inventory maps each case to
+its new test, unchanged independent test, or existing exact oracle. An old block leaves only
+when that mapping holds.
+
+Each proposed T2 row below names a branch and the first case it should distinguish. A T2
+row is an entry in `packages/tools/src/analyzer_mutants.zon` that changes one production
+branch and names the tests that must fail. The candidates below have no measured kill
+result yet. Add a row for each strengthened oracle as the standing constraints require. Run each candidate before replacing the old oracle. If an old test already
+kills it, keep that coverage and select a missed branch for the stronger assertion. Run the
+same mutant after the move and record the exact failed test names. Update existing
+`killed_by` entries when their named tests move. Record a justified equivalent row when the
+oracle rule gives no public means to distinguish a candidate. If a case exposes a difference
+from the rules, report the defect for a separate unit.
+
+Each unit ends when its inventory closes and the unfiltered `test-zts`,
+`test-analyzer-mutants`, and empty-cache `bash scripts/verify.sh` pass offline. Run
+`test-zts-layering` for an import change and `test-flow-census` for a flow unit. The plan
+keeps D-012's offline `test-expert-app` gate. Only the lead writes each result in this plan.
+
+| File and budget | Fixtures, exact assertions, and rule | T2 row and file end condition |
+|---|---|---|
+| `function_specs.zig`, 15 calls | Move all five pilot tests. Assert exactly two capsules in the clean and clock case, with `clean.total = true`, `clean.pure = true`, and `nowMs.deterministic = false`. Assert `total = false` for a possible fallthrough and the six admitted recursive calls. Assert ZTS217 at 2:1 for both function-value declarations. Assert `total = true` for the four closed helpers. The dependency case has exactly one `read_only` violation from `tally`. Apply [proof-carrying functions](../verification.md#9-proof-carrying-functions) and the function-value restriction. | Try omitting the helper's declared proof names when resolving the typed return signature. Assert the exact names on the tally, quiet, and local capsules. Require a separate refusal or total assertion for all eight recursion fixtures and a real dependency write. |
+| `handler_verifier.zig`, 50 calls | Move Result guards, optional reads, return paths, route roots, and state writes through `runVerifier`. Assert diagnostic kind, severity, source location, and route owner. For the new optional case, a read through an array element that can be absent produces exactly one `unchecked_optional_access` at the read. An explicit undefined guard removes it. Apply [checks 1 to 7](../verification.md#checks). | Own the open `handler-verifier-report-typed-absent-reads-entry` row. Choose a read that the typed receiver scan alone reports. The variant with the early return must lose that report. Keep the existing allocation probes. |
+| `strict_checker.zig`, 45 calls | Move source fixtures for reassignment, iteration, operators, spreads, and callbacks. Replace the eleven absence-only assertions from T1a with the full literal diagnostic list. The accepted reassigned let, comparison, pure ternary, plain assignment, leading spread, positional arguments, and narrowed match cases should have empty strict lists under their named [profile rules](../ts-restrictions.md). Keep the case that explicitly supplies no type data only as a boundary test. | Update `strict-checker-check-entry` for any moved killer. Try making the pure ternary branch report impurity to distinguish a clean case. Account for each of the eleven assertions and each advanced refusal that moves to parsing. |
+| `flow_checker_tests.zig`, 90 calls | Move source and sink cases, scoped callbacks, persistent reads, env policy, and the bounded declassifier to `runFlow` and contract extraction. Assert the exact property verdict and the complete source and sink list for the case. The same unmodified value gives `no_secret_leakage = true` at literal bound 4 and `false` at 5 under [D-015](../decisions.md#d-015-mask-declassifies-only-an-integer-literal-bound-of-4-or-less-on-an-unmodified-source-value). A persistent read keeps unknown provenance under [D-007](../decisions.md#d-007-persistent-reads-carry-unknown-provenance). | Own the open `pipeline-checked-module-flow-scopes` row. Use shadowed bindings in a callback with a captured outer value, and require the published result to change with the missing scopes. Keep each distinct source, sink, and label case. |
+| `flow_interp.zig`, 60 calls | Move authored source for aliasing, callback capture, and join behavior from the standalone interpreter. Assert the public flow result after a shadow or a reassignment, with exact source and sink rows when the property fails. Public names from the policy give an empty secret-flow list. Other literal env names retain that label under [D-014](../decisions.md#d-014-a-literal-env-name-is-secret-unless-the-policy-lists-it-in-envpublic). Keep direct transfer and allocation tests for non-source inputs. | Try omitting a captured binding in the capture-table path. Demand a public witness with the captured source location and actual response sink. Keep this row separate from the missing pipeline scope injection. |
+| `path_generator.zig`, 60 calls | Move helper calls, request aliases, match callbacks, short circuits, and loops through `pathEffectFacts` and the production path generator. Assert the full behavior path rows, including method, status, constraints, and ordered calls. A callback alias of a request still projects the same method and path constraints. The two cache call keys are `lit:ns\|lit:one` and `lit:ns\|lit:z` in that order. Apply [Path Generator](../verification.md#path-generator). | Try dropping the adopted constraint when the callback parameter aliases the request. Require an exact path row to fail. Inventory the scalar, serialization, and loop-limit tests that retain independent inputs. |
+| `fault_coverage.zig`, 35 calls | Move critical failures, upstream fallback, and guarded Result cases through the same typed path generator and the production fault checker. Compare the literal site list, severity, failure-path status, and counts. A proven upstream 2xx fallback contributes one upstream fallback site. The same status on a critical failure gives zero upstream fallback sites and a warning. Apply [Fault Coverage Analysis](../verification.md#fault-coverage-analysis). | Try dropping the site location when the generator records an unseen failable call. Require the exact unseen site and source location. Preserve the difference between an absent failure path and a failure path that replies with a fallback. |
+| `proof_ir.zig`, 35 calls | Move source cases that lower Result uses through the real typed entry. Assert the emitted proof verdict for guarded, escaped, and unguarded Results, including one dependency with an unguarded read. Check `deriveResults = true` for a guarded Result. Check `false` for an escaped Result or an unguarded read in the folded dependency. Apply [Result Checking](../verification.md#2-result-checking) and the [executable graph](../verification.md#the-executable-graph). Keep direct malformed-region and capacity tests with their codec. | Try erasing the distinction between an escaped Result and a checked Result at lowering. Require an exact result obligation verdict to change. Keep graph and codec coverage separate from authored source. |
+| `contract_builder.zig`, 35 calls | Move route, env, schema, egress, and rate-limit fixtures through `extractContract`. Assert exact serialized fields. The routes `POST /orders` and `POST /orders/:id` give `post_only = true`. Change the second method to GET and assert `false`. The known rate key gives namespace `login-attempts` and `dynamic = false`. A computed key gives an empty namespace and `dynamic = true`. Apply the route and rate-limit binding contracts and [behavioral properties](../verification.md#8-author-declared-proof-discharge). | Try removing the non-POST arm that clears `post_only`. Require a literal mixed-method contract to fail. Keep the pure literal serialization sweep. |
+| `effect_inference.zig`, 40 calls | Move file imports, declared callbacks, and closed call paths through produced contract and helper capsule facts. Assert exact helper properties by name. A fetch helper does not prove `read_only`. A clean local helper does. An unresolved call can make an effect summary incomplete. Apply [proof-carrying functions](../verification.md#9-proof-carrying-functions) and [capability capsules](../verification.md#10-capability-capsules). | Try omitting the egress effect from a resolved builtin dispatch in effect inference. Require the helper's published `read_only` verdict to change. Preserve synthetic effect algebra and bound tests. |
+| `flow_evidence.zig`, 20 calls | Move authored branch conditions and supported or unsupported witnesses through flow analysis and its proof output. For the supported conjunction, assert method `POST`, path `/leak`, and both positive predicates. For the negation, assert one method predicate excluding POST. An unsupported witness produces no constructive request. Apply the evidence limits in [The residual boundary](../verification.md#the-residual-boundary-in-full). | Try ignoring one supported method constraint during witness construction. Require the published witness method to fail. Keep synthetic evidence decoder tests with their current owner. |
+| `proof_trace.zig`, 20 calls | Use the strict session for source-driven traces, then assert the serialized proof fields. The supported credential sink gives `no_credential_leakage.holds = false` and `hasAuthHeader = true`. The unsupported witness still gives `holds = false` with no counterexample. Assert the full message and witness request fields under [proof discharge](../verification.md#8-author-declared-proof-discharge). Keep the constructed branch, clock, and export cause tests with the other writer tests. | Try replacing the solved path with `/` when the trace publishes the witness. Require a typed constrained-path fixture to report its literal path. Keep each independent rendering input. |
+| `property_diagnostics.zig`, 15 calls | Move the routed Result read through the typed verifier and the published violation list. Assert one `result_unsafe` row at that read, with an absent counterexample and absent stub source. Assert the route-root flag on the verifier diagnostic. The handler's guarded call supplies no witness for the routed read. Apply [Result Checking](../verification.md#2-result-checking) and the path scope under [Cost and purity](../verification.md#cost-and-purity). Keep direct JSONL encoding and allocation tests. | Try allowing the route-root case to use handler path evidence by retaining the module and function in `collectVerifierViolations`. Require the exact routed row to fail. Keep a distinct case that does have a valid handler witness. |
+
+The `handler_verifier.zig` file unit also owns the two index tests in `pipeline_tests.zig`.
+Replace the `owned_facts` and pointer assertions with a typed pair. Import `escapeHtml`
+and `urlEncode`. Build `rows: { label: string }[]` from the request method. At the return,
+read `rows[0].label` in the first case. In the second case bind `row = rows[0]`, guard
+against `undefined`, then read `row.label`. Use the same fixture for the open typed read row.
+
+The CLI probe with those two imports on lines 1 and 2 gave ZTS309 at 5:48 in the unguarded
+case. The narrow `result_safe` declaration also gave ZTS500 at 3:24. The guarded case
+exited 0 with an empty diagnostic list. In the verifier pass the assertion is one diagnostic
+with kind `unchecked_optional_access`, severity error, and receiver read location 5:48.
+The guarded variant has an empty verifier list. Use [Exhaustive Optional Handling](../verification.md#6-exhaustive-optional-handling).
+
+The current tests also protect the shared index from C2, the index reuse change. They check
+the fallback for a caller that supplies no index. For the fallback, assert the same literal diagnostics through the supported
+public analysis entry that builds its own index. A matching report establishes behavior.
+For the cost check, trace the calls into `ModuleFacts.build` in the full session and its
+three consumers. Measure the builds of the index on the typed fixture with a temporary
+counter. The normal typed session must build one shared index. Check a control with one
+consumer forced to build its own index and require the count to rise to two. Record the
+count and the control before replacing the old reuse test. A temporary counter does not
+enter production. The design review must decide what repeatable cost gate retains this
+guarantee before the old assertion leaves.
 
 ## Phase B: one definition for each fact
 
@@ -1762,7 +1880,8 @@ Dropped from revision 1, with reasons:
 | F1d4 | done: `validateSourceAuthority`, `printParseRefusal`, `renderParseRefusal`, and `refuseRetiredSourceImports` are gone from `runtime_cli.zig`, with the serve call and the `zts` import; `extractPreparedEvalContract` and its one test are gone; two helpers lost their last caller and are gone: `DirectCheckSource.initPreparedEvalInPlace` and `retired_authority.isRetiredModule` with its test; the lead also removed the `prepared_eval` parameter of `extractMultiModuleContractWithEntry` and the wrapper `extractMultiModuleContract`, because the one remaining caller passed `false`; the test "source startup reports a parse refusal ..." is now "serve refuses an -e source with a parse error" through `serveCommand`, and the test "source startup reports a sound-mode violation before a retired module" is gone, because the census and the `smoke-v1` table cover both classes; the new `smoke-v1` step "serve -e refuses a parse error and prints its code and location" expects exit 1, ZTS047, `<eval>:1:77`, and no pool; `docs/cli.md` now says that serve runs the check of `zttp check`, and `docs/user-guide.md` says that serve and dev refuse a handler that does not prove `requiredProperties`; D-022 is in `docs/decisions.md` under the new section Serve, because the spine requires ascending ids; the CHANGELOG entry states the lost sentence "Source uses retired runtime authority"; the two `validateSourceAuthority` anchors in the 2026-11-15 plan are now `v0.27.2` tag URLs; no allowlist row changed; lead probe: `zttp serve` of a handler that imports `zttp:durable` exits 1 with "import error: unknown module 'zttp:durable'"; the implementer used about 30 of 50 calls and handed back before its gates finished; `zig fmt --check`, `check-spine`, `test-proof-swallow`, `test-module-boundary`, and `test-cli` pass; `verify.sh` exit 0 (1,457 s) | `a987929e` |
 | T4-5 | done. Public verdicts replace eight tests of private state for declarations and brands. Four new cases raise the diagnostic corpus floor to 232. The expert tool check agrees with the production checker on all 232 cases, including 187 with diagnostics. It reports 177 help plans. The bytecode gate matches all 69 inputs. The tests kill both new mutations, R7 and R10. The full mutation gate passes with 41 killed and two recorded open rows. `test-zts`, `test-diagnostic-corpus`, `test-bytecode-identity`, and `test-analyzer-mutants` exit 0. The empty-cache `verify.sh` run exits 0 in 1,723 s. | this commit |
 | T4-6 | done. Eleven tests of private state leave the suite. Public checks cover type-only imports, type lowering, and the arrow header. A retained exact-span test detects the raw-span mutation. Two new corpus cases bring the count to 234. Both handlers return the expected HTTP status and body. The bytecode gate matches 71 inputs. The expert tool check reports zero differences from production. All nine new mutations fail their named tests. The full mutation gate passes with 50 detected mutations and two recorded open rows. `test-zts`, `test-diagnostic-corpus`, `test-bytecode-identity`, and `test-analyzer-mutants` exit 0. The empty-cache `verify.sh` run exits 0 in 1,061 s. | this commit |
-| T4-7 | done. The predicate header uses the end of its source span for the narrowed type. Four other parser paths still use the trim helper. Three tests lose five assertions about the trimmed span. The mutation row for the deleted trim leaves the table. Three CLI cases match their earlier exit codes and JSON bytes. The valid guard returns HTTP 200 with body `x`. All 234 corpus cases and 71 bytecode inputs match. The full mutation gate detects 49 mutations and records two open rows. The empty-cache `verify.sh` run exits 0 in 2,102 s. This closes all 16 frontend units. | this commit |
+| T4-7 | done. The predicate header uses the end of its source span for the narrowed type. Four other parser paths still use the trim helper. Three tests lose five assertions about the trimmed span. The mutation row for the deleted trim leaves the table. Three CLI cases match their earlier exit codes and JSON bytes. The valid guard returns HTTP 200 with body `x`. All 234 corpus cases and 71 bytecode inputs match. The full mutation gate detects 49 mutations and records two open rows. The empty-cache `verify.sh` run exits 0 in 2,102 s. This closes all 16 frontend units. | `bdbbca84` |
+| T3a | done. An unfiltered baseline passed all 3,952 analyzer tests. The edit of 888 headers in 13 files failed two ZTS071 column assertions. The five-test typed pilot passed all 2,649 tests that ran, with 1,303 cached passes. The design gives 13 migration units and assigns the two open mutation rows. The empty-cache `verify.sh` run exited 0 in 3,777 s. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.
