@@ -2385,12 +2385,6 @@ test "missing_public_annotation fires once for an exported function" {
     try testing.expectEqual(@as(usize, 1), countKind(&checker, .missing_public_annotation));
 }
 
-test "mutable_live_iteration fires when the loop pushes to the collection it reads" {
-    var checker = try checkSource("function handler(req) { const xs = [1,2]; for (const x of xs) { xs.push(x); } return Response.json({}); }");
-    defer checker.deinit();
-    try testing.expectEqual(@as(usize, 1), countKind(&checker, .mutable_live_iteration));
-}
-
 test "mutable_live_iteration fires on an indexed write to the iterated collection" {
     var checker = try checkSource("function handler(req) { const xs = [1,2]; for (const x of xs) { xs[0] = x; } return Response.json({}); }");
     defer checker.deinit();
@@ -2415,76 +2409,15 @@ test "mutable_live_iteration does not fire on a read of the iterated collection"
     try testing.expectEqual(@as(usize, 0), countKind(&checker, .mutable_live_iteration));
 }
 
-test "a static literal key declared inside a callback is not a dynamic computed access" {
-    // The literal collector once walked statements only, so a const inside a
-    // callback argument was never recorded and its key read was refused.
-    var callback = try checkSource("function handler(req) { const o = { a: 1 }; const r = [1].map((x) => { const k = \"a\"; return o[k]; }); return Response.text(\"ok\"); }");
-    defer callback.deinit();
-    try testing.expectEqual(@as(usize, 0), countKind(&callback, .computed_property_access));
-    var top = try checkSource("function handler(req) { const o = { a: 1 }; const k = \"a\"; const v = o[k]; return Response.text(\"ok\"); }");
-    defer top.deinit();
-    try testing.expectEqual(@as(usize, 0), countKind(&top, .computed_property_access));
-    var dynamic = try checkSource("function handler(req) { const o = { a: 1 }; const r = [1].map((x) => { const k = req.url; return o[k]; }); return Response.text(\"ok\"); }");
-    defer dynamic.deinit();
-    try testing.expectEqual(@as(usize, 1), countKind(&dynamic, .computed_property_access));
-}
-
 test "missing_public_annotation count is the same exported and not" {
     var plain = try checkSource("function handler(req) { return Response.json({ok: true}); }");
     defer plain.deinit();
     try testing.expectEqual(@as(usize, 1), countKind(&plain, .missing_public_annotation));
 }
 
-test "strict checker flags avoidable let" {
-    const source = "function handler(req) { let x = 1; return Response.json({ x: x }); }";
-    var parser = try @import("zts-engine").parser.JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
-    defer parser.deinit();
-    const root = try parser.parse();
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    var checker = StrictChecker.init(testing.allocator, view, null, null, null);
-    defer checker.deinit();
-    const errors = try checker.check(root);
-    try testing.expect(errors > 0);
-    try expectKind(&checker, .avoidable_let);
-}
-
-test "strict checker accepts reassigned let" {
-    const source = "function handler(req) { let x = 1; x = 2; return Response.json({ x: x }); }";
-    var parser = try @import("zts-engine").parser.JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
-    defer parser.deinit();
-    const root = try parser.parse();
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    var checker = StrictChecker.init(testing.allocator, view, null, null, null);
-    defer checker.deinit();
-    _ = try checker.check(root);
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .avoidable_let);
-    }
-}
-
-test "strict checker accepts reassigned let inside an exported function" {
-    // The test above passes with a bare `function handler`, and every handler
-    // a user writes is `export function handler`. `collectAssignments` had no
-    // `export_decl` arm - `walkStmt` did - so no assignment inside an exported
-    // function was ever recorded and every `let` there read as never
-    // reassigned, at error severity. `let` is an advertised admitted form with
-    // no legal spelling until this descends.
-    const source = "export function handler(req) { let x = 1; x = 2; return Response.json({ x: x }); }";
-    var parser = try @import("zts-engine").parser.JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
-    defer parser.deinit();
-    const root = try parser.parse();
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    var checker = StrictChecker.init(testing.allocator, view, null, null, null);
-    defer checker.deinit();
-    _ = try checker.check(root);
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .avoidable_let);
-    }
-}
-
 test "an exported function's let that is never reassigned is still flagged" {
-    // The floor under the fix above: descending through `export_decl` must not
-    // turn the rule off, only stop it firing on a binding that is assigned.
+    // Descending through `export_decl` must not disable the rule. It must only
+    // suppress the diagnostic for a binding that receives an assignment.
     const source = "export function handler(req) { let x = 1; return Response.json({ x: x }); }";
     var parser = try @import("zts-engine").parser.JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
     defer parser.deinit();
@@ -3055,54 +2988,36 @@ test "canonical_redundant_bool_compare fires for a let-bound literal boolean" {
     try expectKind(&h.checker, .canonical_redundant_bool_compare);
 }
 
-test "canonical_redundant_bool_compare does not fire on a non-boolean comparison" {
-    // `n === 1` compares a number against a number literal, not a boolean
-    // against a boolean literal: leave it alone.
-    var h = try checkSourceTyped(
-        "function handler(req) { const n = 1; if (n === 1) { return Response.text(\"a\"); } return Response.text(\"b\"); }",
-    );
-    defer h.deinit();
-    for (h.checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_redundant_bool_compare);
-    }
-}
-
 test "canonical_redundant_bool_compare does not fire without type info" {
     // The null-type-checker harness cannot prove the operand is boolean, so
     // the soundness guard suppresses the rule rather than risk a non-boolean
     // identity comparison.
-    var checker = try checkSource(
-        "function handler(req) { const ready = req.method === \"GET\"; if (ready === true) { return Response.text(\"a\"); } return Response.text(\"b\"); }",
+    const source = "function handler(req) { const ready = req.method === \"GET\"; if (ready === true) { return Response.text(\"a\"); } return Response.text(\"b\"); }";
+    var parser = try @import("zts-engine").parser.JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
+    defer parser.deinit();
+    const root = try parser.parse();
+    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
+    var checker = StrictChecker.init(testing.allocator, view, null, null, null);
+    defer checker.deinit();
+    _ = try checker.check(root);
+    const diagnostics = checker.getDiagnostics();
+    try testing.expectEqual(@as(usize, 1), diagnostics.len);
+    const projected = diagnostic_projection.project(.strict, diagnostics[0], view) orelse
+        return error.NoLocation;
+    try testing.expectEqualStrings("ZTS601", projected.code);
+    try testing.expectEqual(diagnostic_projection.Severity.err, projected.severity);
+    try testing.expectEqualStrings(
+        "strict ZigTS requires explicit function parameter and return types",
+        projected.message,
     );
-    defer checker.deinit();
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_redundant_bool_compare);
-    }
-}
-
-test "pure ternary is admitted" {
-    var checker = try checkSource("function handler(req) { const x = req.method === 'GET' ? 200 : 500; return Response.json({ x: x }); }");
-    defer checker.deinit();
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_ternary_impure);
-        try testing.expect(diag.kind != .canonical_ternary_chain);
-    }
+    try testing.expectEqual(@as(u32, 1), projected.line);
+    try testing.expectEqual(@as(u32, 17), projected.column);
 }
 
 test "ternary with a call arm fires impure diagnostic" {
     var checker = try checkSource("function handler(req) { const x = req.method === 'GET' ? load(req) : 500; return Response.json({ x: x }); }");
     defer checker.deinit();
     try expectKind(&checker, .canonical_ternary_impure);
-}
-
-test "ternary over pure composite arms is admitted" {
-    // Array, object, and template arms are pure when every part is pure, so
-    // the recursion must reach into them rather than defaulting to pure.
-    var checker = try checkSource("function handler(req) { const x = req.method === 'GET' ? [req.url, 1] : [req.url, 2]; return Response.json({ x: x }); }");
-    defer checker.deinit();
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_ternary_impure);
-    }
 }
 
 test "ternary with a call nested inside a composite arm fires impure diagnostic" {
@@ -3227,20 +3142,6 @@ test "chained ternary in the then branch fires chain diagnostic" {
     try expectKind(&checker, .canonical_ternary_chain);
 }
 
-test "canonical_compound_assignment fires on +=" {
-    var checker = try checkSource("function handler(req) { let n = 0; n += 1; return Response.json({ n: n }); }");
-    defer checker.deinit();
-    try expectKind(&checker, .canonical_compound_assignment);
-}
-
-test "canonical_compound_assignment does not fire on plain =" {
-    var checker = try checkSource("function handler(req) { let n = 0; n = n + 1; return Response.json({ n: n }); }");
-    defer checker.deinit();
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_compound_assignment);
-    }
-}
-
 test "canonical_non_leading_spread fires when spread follows explicit keys" {
     var checker = try checkSource("function handler(req) { const base = {a: 1}; const next = {b: 2, ...base}; return Response.json(next); }");
     defer checker.deinit();
@@ -3272,22 +3173,6 @@ test "literal spread collision has no repair intent" {
         if (diag.kind == .canonical_non_leading_spread) {
             try testing.expectEqual(@as(?RepairIntent, null), diag.repair_intent);
         }
-    }
-}
-
-test "canonical_non_leading_spread accepts leading spread" {
-    var checker = try checkSource("function handler(req) { const base = {a: 1}; const next = {...base, b: 2}; return Response.json(next); }");
-    defer checker.deinit();
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_non_leading_spread);
-    }
-}
-
-test "canonical_call_spread accepts positional args" {
-    var checker = try checkSource("function send(a, b) { return a + b; } function handler(req) { return Response.json({n: send(1, 2)}); }");
-    defer checker.deinit();
-    for (checker.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .canonical_call_spread);
     }
 }
 
@@ -3686,45 +3571,7 @@ test "the six arms cover it" {
     try expectNoKind(&h.checker, .non_exhaustive_profile_match);
 }
 
-const narrowed_match_head =
-    "import { match } from \"zttp:core\";\n" ++
-    "type C = { kind: \"a\"; n: number } | { kind: \"b\" };\n" ++
-    "function f(c: C): string {\n" ++
-    "  if (c.kind === \"a\") {\n" ++
-    "    return \"o\";\n" ++
-    "  }\n" ++
-    "  return match(c)\n";
-
 const handler_tail = "function handler(req: Request): Response {\n  return Response.json({ k: f({ kind: \"b\" }) });\n}\n";
-
-fn expectNoMatchDiagnostic(h: *DirectHarness) !void {
-    try expectNoKind(&h.checker, .non_exhaustive_profile_match);
-    for (h.tc.getDiagnostics()) |diag| {
-        try testing.expect(diag.kind != .redundant_match_arm);
-    }
-}
-
-test "a match that covers the type narrowed by an early return passes both checks" {
-    var h = try checkDirect(narrowed_match_head ++
-        "    .with({ kind: \"b\" }, () => \"b\")\n" ++
-        "    .exhaustive();\n}\n" ++ handler_tail);
-    defer h.deinit();
-    try expectNoMatchDiagnostic(h);
-}
-
-test "an arm for the case an early return removed is unreachable and nothing else" {
-    var h = try checkDirect(narrowed_match_head ++
-        "    .with({ kind: \"a\" }, () => \"a\")\n" ++
-        "    .with({ kind: \"b\" }, () => \"b\")\n" ++
-        "    .exhaustive();\n}\n" ++ handler_tail);
-    defer h.deinit();
-    try expectNoKind(&h.checker, .non_exhaustive_profile_match);
-    var redundant: usize = 0;
-    for (h.tc.getDiagnostics()) |diag| {
-        if (diag.kind == .redundant_match_arm) redundant += 1;
-    }
-    try testing.expectEqual(@as(usize, 1), redundant);
-}
 
 test "without the early return the strict match error names the case the arms omit" {
     var h = try checkDirect(
@@ -3750,16 +3597,6 @@ test "without the early return the strict match error names the case the arms om
 }
 
 // D12: spread operands, closures, and the default descent of the strict walks.
-
-test "a ternary in an array spread operand is checked for purity" {
-    // The spread operand is payload word `a`. The walk read word `b`, so a
-    // refused ternary inside `[...x]` was never reached.
-    var checker = try checkSource(
-        "function pick(n) { return [n]; } function handler(req) { const a = [...(req.method === \"GET\" ? pick(1) : [])]; return Response.json({ a: a }); }",
-    );
-    defer checker.deinit();
-    try expectKind(&checker, .canonical_ternary_impure);
-}
 
 test "a pure ternary in an array spread operand is admitted" {
     var checker = try checkSource(
@@ -3833,26 +3670,6 @@ test "mutable_live_iteration does not fire on a spread of a different collection
     );
     defer checker.deinit();
     try expectNoKind(&checker, .mutable_live_iteration);
-}
-
-test "a function declaration inside a function body is refused with ZTS071" {
-    const source = "function handler(req) { function g() { return 1; } return Response.text(String(g())); }";
-    var parser = try @import("zts-engine").parser.JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
-    defer parser.deinit();
-    try testing.expectError(error.ParseError, parser.parse());
-    const errors = parser.getProjectedErrors();
-    try testing.expectEqual(@as(usize, 1), errors.len);
-    try testing.expectEqualStrings("ZTS071", @import("diagnostic_catalog.zig").parserCode(errors[0].kind));
-    try testing.expectEqual(@as(u32, 1), errors[0].location.line);
-    try testing.expectEqual(@as(u32, 25), errors[0].location.column);
-}
-
-test "canonical_redundant_bool_compare fires inside an arrow callback" {
-    var h = try checkSourceTyped(
-        "function thunk(f) { return f(); } function handler(req) { const r = thunk(() => { const ready = req.method === \"GET\"; if (ready === false) { return \"no\"; } return \"yes\"; }); return Response.text(r); }",
-    );
-    defer h.deinit();
-    try expectKind(&h.checker, .canonical_redundant_bool_compare);
 }
 
 test "canonical_redundant_bool_compare fires inside an assert condition" {

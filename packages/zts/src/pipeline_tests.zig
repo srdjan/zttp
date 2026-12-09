@@ -24,6 +24,7 @@ const source_frontend_mod = @import("zts-engine").source_frontend;
 const string_mod = @import("zts-engine").string;
 const effect_inference = @import("effect_inference.zig");
 const diagnostic_catalog_mod = @import("diagnostic_catalog.zig");
+const diagnostic_projection_mod = @import("diagnostic_projection.zig");
 const function_specs_mod = @import("function_specs.zig");
 const import_signatures_mod = @import("import_signatures.zig");
 const NodeIndex = ir_mod.NodeIndex;
@@ -8979,24 +8980,25 @@ test "generic constraint: any as a constraint is ZTS041 at the any" {
     try std.testing.expectEqual(@as(u32, 22), mapped.column);
 }
 
-fn prepareStrictHelperSession(
+fn prepareStrictSourceSession(
     source: []const u8,
+    path: []const u8,
     frontend: *source_frontend_mod.DirectCheckSource,
     session: *ModuleAnalysisSession,
 ) !void {
     const allocator = testing.allocator;
-    try frontend.initCompileInPlace(allocator, allocator, source, "helper-capsule.ts");
+    try frontend.initCompileInPlace(allocator, allocator, source, path);
     errdefer frontend.deinit();
     const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
     var parsed = ParsedModule.fromAdmittedParser(
         &frontend.parser,
         accepted.root,
         accepted.atoms,
-        "helper-capsule.ts",
+        path,
     );
     parsed.scopes = &frontend.parser.scopes;
     try session.initFull(allocator, parsed, .{
-        .source_types = .{ .direct = "helper-capsule.ts" },
+        .source_types = .{ .direct = path },
         .strict = true,
     });
     errdefer session.deinit();
@@ -9014,7 +9016,7 @@ fn expectCleanHelperResolution(session: *ModuleAnalysisSession) !void {
 fn strictHelperCapsules(source: []const u8) !function_specs_mod.CapsuleTable {
     var frontend: source_frontend_mod.DirectCheckSource = undefined;
     var session: ModuleAnalysisSession = .{};
-    try prepareStrictHelperSession(source, &frontend, &session);
+    try prepareStrictSourceSession(source, "helper-capsule.ts", &frontend, &session);
     defer frontend.deinit();
     defer session.deinit();
     try expectCleanHelperResolution(&session);
@@ -9024,7 +9026,7 @@ fn strictHelperCapsules(source: []const u8) !function_specs_mod.CapsuleTable {
 fn expectFunctionValueRefusal(source: []const u8) !void {
     var frontend: source_frontend_mod.DirectCheckSource = undefined;
     var session: ModuleAnalysisSession = .{};
-    try prepareStrictHelperSession(source, &frontend, &session);
+    try prepareStrictSourceSession(source, "helper-capsule.ts", &frontend, &session);
     defer frontend.deinit();
     defer session.deinit();
     const resolved = try session.resolvedForReport();
@@ -9150,6 +9152,261 @@ test "typed imported helper capsules preserve declared proof names" {
     try testing.expectEqualStrings("read_only", tally.diagnostics.items[0].spec_name);
     try testing.expectEqual(@as(usize, 0), table.capsules.items[1].diagnostics.items.len);
     try testing.expectEqual(@as(usize, 0), table.capsules.items[2].diagnostics.items.len);
+}
+
+// ---------------------------------------------------------------------------
+// Strict profile through the production analysis session
+// ---------------------------------------------------------------------------
+
+const ExpectedStrictDiagnostic = struct {
+    code: []const u8,
+    severity: diagnostic_projection_mod.Severity,
+    message: []const u8,
+    line: u32,
+    column: u32,
+};
+
+fn expectStrictReport(source: []const u8, expected: []const ExpectedStrictDiagnostic) !void {
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    var session: ModuleAnalysisSession = .{};
+    try prepareStrictSourceSession(source, "strict-checker.ts", &frontend, &session);
+    defer frontend.deinit();
+    defer session.deinit();
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+
+    const diagnostics = resolved.strictDiagnostics();
+    try testing.expectEqual(expected.len, diagnostics.len);
+    for (diagnostics, expected) |diagnostic, wanted| {
+        const projected = diagnostic_projection_mod.project(.strict, diagnostic, resolved.parsed.ir_view) orelse
+            return error.NoLocation;
+        try testing.expectEqualStrings(wanted.code, projected.code);
+        try testing.expectEqual(wanted.severity, projected.severity);
+        try testing.expectEqualStrings(wanted.message, projected.message);
+        try testing.expectEqual(wanted.line, projected.line);
+        try testing.expectEqual(wanted.column, projected.column);
+    }
+}
+
+test "typed strict report accepts a pure ternary initializer" {
+    try expectStrictReport(
+        \\function handler(req: Request): Response {
+        \\  const x = req.method === "GET" ? 200 : 500;
+        \\  return Response.json({ x: x });
+        \\}
+    , &.{});
+}
+
+test "typed strict report accepts reassigned let bindings" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { let x = 1; x = 2; return Response.json({ x: x }); }",
+        &.{},
+    );
+    try expectStrictReport(
+        "export function handler(req: Request): Response { let x = 1; x = 2; return Response.json({ x: x }); }",
+        &.{},
+    );
+}
+
+test "typed strict report accepts a non-boolean comparison" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { const n = 1; if (n === 1) { return Response.text(\"a\"); } return Response.text(\"b\"); }",
+        &.{},
+    );
+}
+
+test "typed strict report accepts pure composite ternary arms" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { const x = req.method === \"GET\" ? [req.url, 1] : [req.url, 2]; return Response.json({ x: x }); }",
+        &.{},
+    );
+}
+
+test "typed strict report accepts plain assignment" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { let n = 0; n = n + 1; return Response.json({ n: n }); }",
+        &.{},
+    );
+}
+
+test "typed strict report accepts one leading object spread" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { const base = { a: 1 }; const next = { ...base, b: 2 }; return Response.json(next); }",
+        &.{},
+    );
+}
+
+test "typed strict report accepts positional arguments" {
+    try expectStrictReport(
+        "function send(a: number, b: number): number { return a + b; } function handler(req: Request): Response { return Response.json({ n: send(1, 2) }); }",
+        &.{},
+    );
+}
+
+test "typed strict report accepts a match over the narrowed remainder" {
+    try expectStrictReport(
+        \\import { match } from "zttp:core";
+        \\type C = { kind: "a"; n: number } | { kind: "b" };
+        \\function f(c: C): string {
+        \\  if (c.kind === "a") { return "a"; }
+        \\  return match(c).with({ kind: "b" }, () => "b").exhaustive();
+        \\}
+        \\function handler(req: Request): Response { return Response.text(f({ kind: "b" })); }
+    , &.{});
+}
+
+test "typed narrowed match reports only the unreachable removed case" {
+    const source =
+        \\import { match } from "zttp:core";
+        \\type C = { kind: "a"; n: number } | { kind: "b" };
+        \\function f(c: C): string {
+        \\  if (c.kind === "a") { return "a"; }
+        \\  return match(c)
+        \\    .with({ kind: "a" }, () => "a")
+        \\    .with({ kind: "b" }, () => "b")
+        \\    .exhaustive();
+        \\}
+        \\function handler(req: Request): Response { return Response.text(f({ kind: "b" })); }
+    ;
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    var session: ModuleAnalysisSession = .{};
+    try prepareStrictSourceSession(source, "strict-checker.ts", &frontend, &session);
+    defer frontend.deinit();
+    defer session.deinit();
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+    const diagnostics = resolved.typeDiagnostics();
+    try testing.expectEqual(@as(usize, 1), diagnostics.len);
+    const projected = diagnostic_projection_mod.project(.type, diagnostics[0], resolved.parsed.ir_view) orelse
+        return error.NoLocation;
+    try testing.expectEqualStrings("ZTS216", projected.code);
+    try testing.expectEqual(diagnostic_projection_mod.Severity.err, projected.severity);
+    try testing.expectEqualStrings("match arm is unreachable", projected.message);
+    try testing.expectEqual(@as(u32, 6), projected.line);
+    try testing.expectEqual(@as(u32, 10), projected.column);
+}
+
+test "typed strict report rejects an unchanged let binding" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { let x = 1; return Response.json({ x: x }); }",
+        &.{.{
+            .code = "ZTS604",
+            .severity = .err,
+            .message = "let binding is never reassigned",
+            .line = 1,
+            .column = 44,
+        }},
+    );
+}
+
+test "typed strict report rejects mutation of the iterated collection" {
+    try expectStrictReport(
+        \\function handler(req: Request): Response {
+        \\  const xs = [1, 2];
+        \\  for (const x of xs) { xs.push(x); }
+        \\  return Response.json({ n: xs.length });
+        \\}
+    , &.{.{
+        .code = "ZTS622",
+        .severity = .err,
+        .message = "the collection being iterated is mutated inside the loop",
+        .line = 3,
+        .column = 3,
+    }});
+}
+
+test "typed strict report rejects compound assignment" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { let n = 0; n += 1; return Response.json({ n: n }); }",
+        &.{.{
+            .code = "ZTS613",
+            .severity = .err,
+            .message = "compound assignment is not part of canonical ZigTS",
+            .line = 1,
+            .column = 57,
+        }},
+    );
+}
+
+test "typed strict report rejects a non-leading object spread" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { const base = { a: 1 }; const next = { b: 2, ...base }; return Response.json(next); }",
+        &.{.{
+            .code = "ZTS614",
+            .severity = .err,
+            .message = "object spread must appear before any explicit keys",
+            .line = 1,
+            .column = 88,
+        }},
+    );
+}
+
+test "typed strict report checks a ternary in an array spread operand" {
+    try expectStrictReport(
+        "function pick(n: number): number[] { return [n]; } function handler(req: Request): Response { const a = [...(req.method === \"GET\" ? pick(1) : [])]; return Response.json({ a: a }); }",
+        &.{.{
+            .code = "ZTS612",
+            .severity = .err,
+            .message = "a ?: arm must be a pure value; effectful selection uses match or if",
+            .line = 1,
+            .column = 131,
+        }},
+    );
+}
+
+test "typed strict report accepts a static callback key" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { const o = { a: 1 }; const r = [1].map((x: number): number => { const k = \"a\"; return o[k]; }); return Response.text(String(r[0])); }",
+        &.{},
+    );
+    try expectStrictReport(
+        "function handler(req: Request): Response { const o = { a: 1 }; const k = \"a\"; const value = o[k]; return Response.text(String(value)); }",
+        &.{},
+    );
+}
+
+test "typed strict report rejects a dynamic callback key" {
+    try expectStrictReport(
+        "function handler(req: Request): Response { const o = { a: 1 }; const r = [1].map((x) => { const k = req.url; return o[k]; }); return Response.text(\"ok\"); }",
+        &.{.{
+            .code = "ZTS605",
+            .severity = .err,
+            .message = "dynamic computed property access is not part of strict ZigTS",
+            .line = 1,
+            .column = 118,
+        }},
+    );
+}
+
+test "typed strict report checks a boolean comparison inside a callback" {
+    try expectStrictReport(
+        "function thunk(f: () => string): string { return f(); } function handler(req: Request): Response { const r = thunk((): string => { const ready = req.method === \"GET\"; if (ready === false) { return \"no\"; } return \"yes\"; }); return Response.text(r); }",
+        &.{.{
+            .code = "ZTS620",
+            .severity = .err,
+            .message = "comparing a boolean against a boolean literal is not canonical ZigTS",
+            .line = 1,
+            .column = 178,
+        }},
+    );
+}
+
+test "typed parser refuses a nested function declaration at the typed column" {
+    const source = "function handler(req: Request): Response { function g() { return 1; } return Response.text(String(g())); }";
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(testing.allocator, testing.allocator, source, "strict-checker.ts");
+    defer frontend.deinit();
+    const errors = frontend.parserErrors();
+    try testing.expectEqual(@as(usize, 1), errors.len);
+    try testing.expectEqualStrings("ZTS071", diagnostic_catalog_mod.parserCode(errors[0].kind));
+    try testing.expectEqualStrings("a function declaration must be at module level", errors[0].message);
+    try testing.expectEqual(@as(u32, 1), errors[0].location.line);
+    try testing.expectEqual(@as(u32, 44), errors[0].location.column);
+    try testing.expect(frontend.acceptedCapabilities() == null);
 }
 
 // ---------------------------------------------------------------------------
