@@ -65,8 +65,8 @@
             .file = "packages/zts/src/pipeline.zig",
             .old = "        flow.scopes = resolved.parsed.scopes;\n",
             .new = "",
-            .killed_by = .{},
-            .equivalent = "OPEN: no test fails when CheckedModule.init leaves flow.scopes unset; T1 or T3 must add the test",
+            .killed_by = .{"flow_checker_tests.test.typed flow proves a captured literal safe"},
+            .equivalent = null,
         },
         .{
             .id = "strict-checker-check-entry",
