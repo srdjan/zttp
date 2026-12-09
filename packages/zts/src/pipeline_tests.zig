@@ -2068,66 +2068,77 @@ test "extractContract resolves a file imported only for exported types" {
     try testing.expectEqual(@as(usize, 0), contract.modules.items.len);
 }
 
-test "the three index consumers reuse an injected index" {
-    // The half of C2's gate that cannot pass vacuously. C1 made injection
-    // behavior-neutral by construction - an analyzer with no index builds an
-    // identical private one - so identical output proves nothing about whether
-    // the work is shared. `owned_facts == null` proves it directly.
-    // The flow interpreter resolves bindings directly from its retained IR.
-    const allocator = std.testing.allocator;
+test "typed analysis shares one import index through verification" {
+    const allocator = testing.allocator;
+    const path = "shared-import-index.ts";
     const source =
-        \\import { env } from "zttp:env";
-        \\import { jwtVerify } from "zttp:auth";
-        \\function handler(req) { return Response.json({ok: true}); }
+        \\import { escapeHtml } from "zttp:text";
+        \\import { urlEncode } from "zttp:url";
+        \\function handler(req: Request): Response {
+        \\  return Response.text(urlEncode(escapeHtml(req.method)));
+        \\}
     ;
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(allocator, allocator, source, path);
+    defer frontend.deinit();
+    const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var parsed = ParsedModule.fromAdmittedParser(&frontend.parser, accepted.root, accepted.atoms, path);
+    parsed.scopes = &frontend.parser.scopes;
+    const handler = handler_function_mod.findHandlerFunction(parsed.ir_view, parsed.root) orelse
+        return error.TestUnexpectedResult;
 
-    var parsed_state = try parseSourceForTest(allocator, source);
-    defer parsed_state.js_parser.deinit();
-    const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
-    const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
-
-    var facts = try buildModuleFacts(allocator, parsed, null);
-    defer facts.deinit();
-    // The index must be non-trivial, or the assertions below would hold for an
-    // empty one and say nothing.
-    try std.testing.expect(facts.imports.items.len >= 2);
-
-    var resolved = try resolve(allocator, parsed, .{ .type_env = null, .module_facts = &facts });
-    defer resolved.deinit();
-
-    try std.testing.expectEqual(&facts, resolved.bool_checker.facts.?);
-    try std.testing.expect(resolved.bool_checker.owned_facts == null);
-    try std.testing.expect(resolved.strict_checker != null);
-    try std.testing.expectEqual(&facts, resolved.strict_checker.?.facts.?);
-    try std.testing.expect(resolved.strict_checker.?.owned_facts == null);
-
-    const handler_func = handler_function_mod.findHandlerFunction(view, parsed_state.root).?;
-    var checked = try CheckedModule.init(allocator, &resolved, .{ .module_facts = &facts });
-    defer checked.deinit();
-    _ = try checked.runVerifier(handler_func);
-    _ = try checked.runFlow(handler_func);
-
-    try std.testing.expectEqual(&facts, checked.verifier.facts.?);
-    try std.testing.expect(checked.verifier.owned_facts == null);
+    // Keep the count independent of the test allocator's bucket size.
+    var buffer: [256 * 1024]u8 align(64) = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&buffer);
+    var measured = testing.FailingAllocator.init(fixed.allocator(), .{});
+    var session: ModuleAnalysisSession = .{};
+    try session.initFull(measured.allocator(), parsed, .{
+        .source_types = .{ .direct = path },
+        .strict = true,
+        .select_verifier = true,
+    });
+    defer session.deinit();
+    try session.complete();
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+    try session.prepareChecked(handler, .{ .module_facts = try session.facts() });
+    try testing.expectEqual(@as(u32, 0), try session.runVerifier(handler));
+    const checked = session.checkedModule() orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(usize, 0), checked.verifierDiagnostics().len);
+    try testing.expectEqual(@as(usize, 169_540), measured.allocated_bytes);
 }
 
-test "with no injected index each analyzer still builds its own" {
-    // The fallback C1 relies on and C3 still needs, since precompile has sites
-    // C3 has not reached. Asserted so a future change cannot quietly make
-    // injection mandatory.
-    const allocator = std.testing.allocator;
-    const source = "import { env } from \"zttp:env\";\n";
-
+test "untyped resolution recognizes an imported Result with or without a shared index" {
+    const allocator = testing.allocator;
+    const source =
+        \\import { jwtVerify as verify } from "zttp:auth";
+        \\function check() {
+        \\  const result = verify("token", "secret", "opts");
+        \\  if (result.ok) { return true; }
+        \\  return false;
+        \\}
+    ;
     var parsed_state = try parseSourceForTest(allocator, source);
     defer parsed_state.js_parser.deinit();
     const view = IrView.fromIRStore(&parsed_state.js_parser.nodes, &parsed_state.js_parser.constants);
     const parsed = ParsedModule.fromExisting(view, parsed_state.root, null);
 
-    var resolved = try resolve(allocator, parsed, .{ .type_env = null });
-    defer resolved.deinit();
+    var fallback = try resolve(allocator, parsed, .{ .type_env = null, .strict = false });
+    defer fallback.deinit();
+    var facts = try buildModuleFacts(allocator, parsed, null);
+    defer facts.deinit();
+    var injected = try resolve(allocator, parsed, .{
+        .type_env = null,
+        .strict = false,
+        .module_facts = &facts,
+    });
+    defer injected.deinit();
 
-    try std.testing.expect(resolved.bool_checker.facts == null);
-    try std.testing.expect(resolved.bool_checker.owned_facts != null);
+    try testing.expectEqual(@as(usize, 0), injected.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), fallback.boolDiagnostics().len);
 }
 
 /// Parse, resolve, check, and extract a contract, releasing everything it
@@ -9139,4 +9150,539 @@ test "typed imported helper capsules preserve declared proof names" {
     try testing.expectEqualStrings("read_only", tally.diagnostics.items[0].spec_name);
     try testing.expectEqual(@as(usize, 0), table.capsules.items[1].diagnostics.items.len);
     try testing.expectEqual(@as(usize, 0), table.capsules.items[2].diagnostics.items.len);
+}
+
+// ---------------------------------------------------------------------------
+// Handler verifier through the strict production session
+// ---------------------------------------------------------------------------
+
+const StrictVerifierFixture = struct {
+    frontend: source_frontend_mod.DirectCheckSource = undefined,
+    session: ModuleAnalysisSession = .{},
+
+    fn init(self: *StrictVerifierFixture, source: []const u8) !void {
+        const allocator = testing.allocator;
+        try self.frontend.initCompileInPlace(allocator, allocator, source, "handler-verifier.ts");
+        errdefer self.frontend.deinit();
+        const accepted = self.frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+        var parsed = ParsedModule.fromAdmittedParser(
+            &self.frontend.parser,
+            accepted.root,
+            accepted.atoms,
+            "handler-verifier.ts",
+        );
+        parsed.scopes = &self.frontend.parser.scopes;
+        try self.session.initFull(allocator, parsed, .{
+            .source_types = .{ .direct = "handler-verifier.ts" },
+            .strict = true,
+            .select_verifier = true,
+        });
+        errdefer self.session.deinit();
+        try self.session.complete();
+
+        const resolved = try self.session.resolvedForReport();
+        resolved.dropRepeatsOfTypeErrors();
+        try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+        try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+        try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+
+        const handler = handler_function_mod.findHandlerFunction(
+            resolved.parsed.ir_view,
+            resolved.parsed.root,
+        ) orelse return error.HandlerNotFound;
+        try self.session.prepareChecked(handler, .{ .module_facts = try self.session.facts() });
+        _ = try self.session.runVerifier(handler);
+    }
+
+    fn deinit(self: *StrictVerifierFixture) void {
+        self.session.deinit();
+        self.frontend.deinit();
+    }
+
+    fn diagnostics(self: *StrictVerifierFixture) ![]const handler_verifier_mod.Diagnostic {
+        const checked = self.session.checkedModule() orelse return error.AnalysisPassUnavailable;
+        return checked.verifierDiagnostics();
+    }
+
+    fn hasModuleMutation(self: *StrictVerifierFixture) !bool {
+        const checked = self.session.checkedModule() orelse return error.AnalysisPassUnavailable;
+        return checked.verifier.has_module_mutation;
+    }
+
+    fn hasUnresolvedDispatch(self: *StrictVerifierFixture) !bool {
+        const checked = self.session.checkedModule() orelse return error.AnalysisPassUnavailable;
+        return checked.verifier.unresolved_route_dispatch;
+    }
+};
+
+const ExpectedVerifierDiagnostic = struct {
+    kind: handler_verifier_mod.DiagnosticKind,
+    severity: handler_verifier_mod.Severity,
+    line: u32,
+    column: u32,
+    route_root: bool,
+};
+
+fn expectVerifierDiagnostics(
+    fixture: *StrictVerifierFixture,
+    expected: []const ExpectedVerifierDiagnostic,
+) !void {
+    const diagnostics = try fixture.diagnostics();
+    try testing.expectEqual(expected.len, diagnostics.len);
+    const resolved = try fixture.session.resolvedForReport();
+    for (diagnostics, expected) |diagnostic, wanted| {
+        try testing.expectEqual(wanted.kind, diagnostic.kind);
+        try testing.expectEqual(wanted.severity, diagnostic.severity);
+        try testing.expectEqual(wanted.route_root, diagnostic.route_root);
+        const location = resolved.parsed.ir_view.getLoc(diagnostic.node) orelse return error.NoLocation;
+        try testing.expectEqual(wanted.line, location.line);
+        try testing.expectEqual(wanted.column, location.column);
+    }
+}
+
+fn expectStrictVerifierSource(
+    source: []const u8,
+    expected: []const ExpectedVerifierDiagnostic,
+) !void {
+    var fixture: StrictVerifierFixture = .{};
+    try fixture.init(source);
+    defer fixture.deinit();
+    try expectVerifierDiagnostics(&fixture, expected);
+}
+
+test "typed handler verifier reports an unchecked Result and accepts its guard" {
+    var unsafe: StrictVerifierFixture = .{};
+    try unsafe.init(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  return Response.text(String(result.value));
+        \\}
+    );
+    defer unsafe.deinit();
+    try expectVerifierDiagnostics(&unsafe, &.{.{
+        .kind = .unchecked_result_value,
+        .severity = .err,
+        .line = 4,
+        .column = 37,
+        .route_root = false,
+    }});
+
+    var guarded: StrictVerifierFixture = .{};
+    try guarded.init(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  if (!result.ok) { return Response.text("unauthorized", { status: 401 }); }
+        \\  return Response.text(String(result.value));
+        \\}
+    );
+    defer guarded.deinit();
+    try expectVerifierDiagnostics(&guarded, &.{});
+}
+
+test "typed handler verifier reports only the unguarded array element read" {
+    var unsafe: StrictVerifierFixture = .{};
+    try unsafe.init(
+        \\import { escapeHtml } from "zttp:text";
+        \\import { urlEncode } from "zttp:url";
+        \\export function handler(req: Request): Proof<Response, "result_safe"> {
+        \\  const rows: { label: string }[] = [{ label: escapeHtml(req.method) }];
+        \\  return Response.text(urlEncode(String(rows[0].label)));
+        \\}
+    );
+    defer unsafe.deinit();
+    try expectVerifierDiagnostics(&unsafe, &.{.{
+        .kind = .unchecked_optional_access,
+        .severity = .err,
+        .line = 5,
+        .column = 48,
+        .route_root = false,
+    }});
+
+    var guarded: StrictVerifierFixture = .{};
+    try guarded.init(
+        \\import { escapeHtml } from "zttp:text";
+        \\import { urlEncode } from "zttp:url";
+        \\export function handler(req: Request): Proof<Response, "result_safe"> {
+        \\  const rows: { label: string }[] = [{ label: escapeHtml(req.method) }];
+        \\  const row = rows[0];
+        \\  if (row === undefined) { return Response.text(""); }
+        \\  return Response.text(urlEncode(row.label));
+        \\}
+    );
+    defer guarded.deinit();
+    try expectVerifierDiagnostics(&guarded, &.{});
+}
+
+test "typed handler verifier checks a direct optional module read and its guard" {
+    try expectStrictVerifierSource(
+        \\import { env } from "zttp:env";
+        \\export function handler(req: Request): Response {
+        \\  const value = env("HOME");
+        \\  return Response.json({ length: value.length });
+        \\}
+    , &.{.{
+        .kind = .unchecked_optional_access,
+        .severity = .err,
+        .line = 4,
+        .column = 39,
+        .route_root = false,
+    }});
+    try expectStrictVerifierSource(
+        \\import { env } from "zttp:env";
+        \\export function handler(req: Request): Response {
+        \\  const value = env("HOME");
+        \\  if (value === undefined) { return Response.text("missing"); }
+        \\  return Response.json({ length: value.length });
+        \\}
+    , &.{});
+}
+
+test "typed handler verifier keeps Result guards inside their control-flow scope" {
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  const flag = req.method === "GET";
+        \\  if (flag) {
+        \\    if (!result.ok) { return Response.text("no"); }
+        \\  }
+        \\  return Response.text(String(result.value));
+        \\}
+    , &.{.{
+        .kind = .unchecked_result_value,
+        .severity = .err,
+        .line = 8,
+        .column = 37,
+        .route_root = false,
+    }});
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  if (req.method === "GET") { if (!result.ok) { return Response.text("no"); } }
+        \\  return Response.text(String(result.value));
+        \\}
+    , &.{.{
+        .kind = .unchecked_result_value,
+        .severity = .err,
+        .line = 5,
+        .column = 37,
+        .route_root = false,
+    }});
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  if (!result.ok) { return Response.text("no"); }
+        \\  return Response.text(String(result.value));
+        \\}
+    , &.{});
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  if (req.method === "GET") {
+        \\    if (!result.ok) { return Response.text("no"); }
+        \\    return Response.text(String(result.value));
+        \\  }
+        \\  return Response.text("other");
+        \\}
+    , &.{});
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  if (result.ok) { return Response.text(String(result.value)); }
+        \\  return Response.text("no");
+        \\}
+    , &.{});
+}
+
+test "typed handler verifier keeps optional guards inside their control-flow scope" {
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\export function handler(req: Request): Response {
+        \\  const value = cacheGet("items", "key");
+        \\  if (value === undefined) { return Response.text("none"); }
+        \\  return Response.text(String(value.length));
+        \\}
+    , &.{});
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\export function handler(req: Request): Response {
+        \\  const value = cacheGet("items", "key");
+        \\  if (req.method === "GET") {
+        \\    if (value === undefined) { return Response.text("none"); }
+        \\  }
+        \\  return Response.text(String(value.length));
+        \\}
+    , &.{.{
+        .kind = .unchecked_optional_access,
+        .severity = .err,
+        .line = 7,
+        .column = 36,
+        .route_root = false,
+    }});
+}
+
+test "typed handler verifier reports both Result reassignment errors" {
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  let result = jwtVerify("token", "key");
+        \\  if (!result.ok) { return Response.text("no"); }
+        \\  result = jwtVerify("other", "key");
+        \\  return Response.text(String(result.value));
+        \\}
+    , &.{
+        .{ .kind = .unchecked_result_value, .severity = .err, .line = 5, .column = 3, .route_root = false },
+        .{ .kind = .unchecked_result_value, .severity = .err, .line = 5, .column = 21, .route_root = false },
+    });
+    try expectStrictVerifierSource(
+        \\import { jwtVerify } from "zttp:auth";
+        \\export function handler(req: Request): Response {
+        \\  let result = jwtVerify("token", "key");
+        \\  if (!result.ok) { return Response.text("no"); }
+        \\  if (req.method === "GET") { result = jwtVerify("other", "key"); }
+        \\  return Response.text(String(result.value));
+        \\}
+    , &.{
+        .{ .kind = .unchecked_result_value, .severity = .err, .line = 5, .column = 31, .route_root = false },
+        .{ .kind = .unchecked_result_value, .severity = .err, .line = 5, .column = 49, .route_root = false },
+    });
+}
+
+test "typed handler verifier tracks an optional binding across assignments" {
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\export function handler(req: Request): Response {
+        \\  let value = cacheGet("items", "key");
+        \\  value = "x";
+        \\  value = cacheGet("items", "other");
+        \\  return Response.text(String(value.length));
+        \\}
+    , &.{.{ .kind = .unchecked_optional_access, .severity = .err, .line = 6, .column = 36, .route_root = false }});
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\export function handler(req: Request): Response {
+        \\  let value = cacheGet("items", "key");
+        \\  value = "x";
+        \\  return Response.text(String(value.length));
+        \\}
+    , &.{});
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\export function handler(req: Request): Response {
+        \\  let value = cacheGet("items", "key");
+        \\  if (req.method === "GET") { value = "x"; }
+        \\  return Response.text(String(value.length));
+        \\}
+    , &.{.{ .kind = .unchecked_optional_access, .severity = .err, .line = 5, .column = 36, .route_root = false }});
+}
+
+test "typed handler verifier marks direct handler return and state diagnostics" {
+    var missing_return: StrictVerifierFixture = .{};
+    try missing_return.init(
+        \\export function handler(req: Request): Response {
+        \\  if (req.method === "GET") { return Response.text("ok"); }
+        \\}
+    );
+    defer missing_return.deinit();
+    try expectVerifierDiagnostics(&missing_return, &.{.{
+        .kind = .missing_return_path,
+        .severity = .err,
+        .line = 1,
+        .column = 24,
+        .route_root = false,
+    }});
+
+    var state_write: StrictVerifierFixture = .{};
+    try state_write.init(
+        \\let counter = 0;
+        \\export function handler(req: Request): Response {
+        \\  counter = counter + 1;
+        \\  return Response.json({ counter: counter });
+        \\}
+    );
+    defer state_write.deinit();
+    try expectVerifierDiagnostics(&state_write, &.{.{
+        .kind = .module_scope_mutation,
+        .severity = .err,
+        .line = 3,
+        .column = 11,
+        .route_root = false,
+    }});
+    try testing.expect(try state_write.hasModuleMutation());
+}
+
+test "typed handler verifier accepts an exhaustive literal match" {
+    var fixture: StrictVerifierFixture = .{};
+    try fixture.init(
+        \\import { match } from "zttp:core";
+        \\const value: "a" | "b" = "a";
+        \\export function handler(req: Request): Response {
+        \\  const out = match(value)
+        \\    .with("a", () => 1)
+        \\    .with("b", () => 2)
+        \\    .exhaustive();
+        \\  return Response.json({ out: out });
+        \\}
+    );
+    defer fixture.deinit();
+    try expectVerifierDiagnostics(&fixture, &.{});
+}
+
+test "typed handler verifier marks diagnostics from route roots" {
+    var missing_return: StrictVerifierFixture = .{};
+    try missing_return.init(
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response {
+        \\  if (req.method === "GET") { return Response.text("ok"); }
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer missing_return.deinit();
+    try expectVerifierDiagnostics(&missing_return, &.{.{
+        .kind = .missing_return_path,
+        .severity = .err,
+        .line = 2,
+        .column = 15,
+        .route_root = true,
+    }});
+
+    var result_read: StrictVerifierFixture = .{};
+    try result_read.init(
+        \\import { jwtVerify } from "zttp:auth";
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  return Response.json({ value: result.value });
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer result_read.deinit();
+    try expectVerifierDiagnostics(&result_read, &.{.{
+        .kind = .unchecked_result_value,
+        .severity = .err,
+        .line = 5,
+        .column = 39,
+        .route_root = true,
+    }});
+
+    var guarded_result: StrictVerifierFixture = .{};
+    try guarded_result.init(
+        \\import { jwtVerify } from "zttp:auth";
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response {
+        \\  const result = jwtVerify("token", "key");
+        \\  if (!result.ok) { return Response.text("unauthorized", { status: 401 }); }
+        \\  return Response.json({ value: result.value });
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer guarded_result.deinit();
+    try expectVerifierDiagnostics(&guarded_result, &.{});
+    try testing.expect(!try guarded_result.hasUnresolvedDispatch());
+
+    var optional_read: StrictVerifierFixture = .{};
+    try optional_read.init(
+        \\import { env } from "zttp:env";
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response {
+        \\  const value = env("HOME");
+        \\  return Response.json({ length: value.length });
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer optional_read.deinit();
+    try expectVerifierDiagnostics(&optional_read, &.{.{
+        .kind = .unchecked_optional_access,
+        .severity = .err,
+        .line = 5,
+        .column = 39,
+        .route_root = true,
+    }});
+
+    var guarded_optional: StrictVerifierFixture = .{};
+    try guarded_optional.init(
+        \\import { env } from "zttp:env";
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response {
+        \\  const value = env("HOME");
+        \\  if (value === undefined) { return Response.text("missing"); }
+        \\  return Response.json({ length: value.length });
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer guarded_optional.deinit();
+    try expectVerifierDiagnostics(&guarded_optional, &.{});
+    try testing.expect(!try guarded_optional.hasUnresolvedDispatch());
+
+    var state_write: StrictVerifierFixture = .{};
+    try state_write.init(
+        \\import { routerMatch } from "zttp:router";
+        \\let counter = 0;
+        \\function route(req: Request): Response {
+        \\  counter = counter + 1;
+        \\  return Response.json({ counter: counter });
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer state_write.deinit();
+    try expectVerifierDiagnostics(&state_write, &.{.{
+        .kind = .module_scope_mutation,
+        .severity = .err,
+        .line = 4,
+        .column = 11,
+        .route_root = true,
+    }});
+    try testing.expect(try state_write.hasModuleMutation());
+
+    var clean: StrictVerifierFixture = .{};
+    try clean.init(
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response { return Response.text("ok"); }
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer clean.deinit();
+    try expectVerifierDiagnostics(&clean, &.{});
+    try testing.expect(!try clean.hasModuleMutation());
+    try testing.expect(!try clean.hasUnresolvedDispatch());
 }
