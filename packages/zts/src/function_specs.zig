@@ -336,67 +336,6 @@ fn collectDeclared(
 const context = @import("zts-engine").context;
 const JsParser = @import("zts-engine").parser.JsParser;
 
-test "discharge records proven facts and skips the handler" {
-    const allocator = std.testing.allocator;
-    var atoms = context.AtomTable.init(allocator);
-    defer atoms.deinit();
-    const source =
-        \\function clean(s) { return s; }
-        \\function nowMs() { return Date.now(); }
-        \\function handler(req) { return clean(req); }
-    ;
-    var parser = try JsParser.initAdmission(allocator, allocator, source, .compile);
-    parser.setAtomTable(&atoms);
-    defer parser.deinit();
-    const root = try parser.parse();
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    var effects = try effect_inference.buildEffectFacts(allocator, view, &atoms, root, .{});
-    defer effects.deinit(allocator);
-
-    var table = try dischargeWithStateWriters(allocator, &effects, .omitted, view, .{});
-    defer table.deinit(allocator);
-
-    // The handler is discharged via Proof<...> elsewhere; capsule discharge
-    // skips it. Helpers each get a capsule entry.
-    try std.testing.expect(table.byName("handler") == null);
-
-    const clean = table.byName("clean") orelse return error.MissingCapsule;
-    try std.testing.expect(clean.proven.pure);
-    try std.testing.expect(clean.proven.total);
-    try std.testing.expect(clean.proven.deterministic);
-    try std.testing.expect(clean.proven.read_only);
-
-    const now = table.byName("nowMs") orelse return error.MissingCapsule;
-    try std.testing.expect(!now.proven.deterministic);
-    try std.testing.expect(!now.proven.pure);
-    try std.testing.expect(now.proven.total);
-
-    // No declared capsules means no discharge diagnostics.
-    try std.testing.expectEqual(@as(usize, 0), clean.diagnostics.items.len);
-    try std.testing.expectEqual(@as(usize, 0), now.diagnostics.items.len);
-}
-
-test "discharge records non-total facts for a helper that may not return" {
-    const allocator = std.testing.allocator;
-    var atoms = context.AtomTable.init(allocator);
-    defer atoms.deinit();
-    // The `if` has no else, so one path falls through without returning.
-    const source = "function maybe(n) { if (n) { return n; } }";
-    var parser = try JsParser.initAdmission(allocator, allocator, source, .compile);
-    parser.setAtomTable(&atoms);
-    defer parser.deinit();
-    const root = try parser.parse();
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    var effects = try effect_inference.buildEffectFacts(allocator, view, &atoms, root, .{});
-    defer effects.deinit(allocator);
-
-    var table = try dischargeWithStateWriters(allocator, &effects, .omitted, view, .{});
-    defer table.deinit(allocator);
-
-    const maybe = table.byName("maybe") orelse return error.MissingCapsule;
-    try std.testing.expect(!maybe.proven.total);
-}
-
 fn totalHolds(source: []const u8, name: []const u8) !bool {
     const allocator = std.testing.allocator;
     var atoms = context.AtomTable.init(allocator);
@@ -415,93 +354,21 @@ fn totalHolds(source: []const u8, name: []const u8) !bool {
     return capsule.proven.holds(.total);
 }
 
-test "total is refused for a function that recurses through a function value" {
-    // Each source recurses without end through a value, and each one proved
-    // `total` before function values were tracked as a class. The first name
-    // in a pair is the helper whose capsule is read.
-    const cases = [_]struct { name: []const u8, source: []const u8 }{
-        .{ .name = "p2g", .source =
-        \\function wrap(o) { return o; }
-        \\function down(n) { const o = { a: down }; return wrap(o).a(n); }
-        },
-        .{ .name = "q1", .source = "function down(n) { return [down][0](n); }" },
-        .{ .name = "r1", .source =
-        \\function apply(f, n) { return f(n); }
-        \\function down(n) { return apply(down, n); }
-        },
-        .{ .name = "r4", .source = "function down(n) { return [n].map(down)[0]; }" },
-        .{ .name = "g1", .source =
+test "lower-level discharge denies total for recursive function values rejected by typed analysis" {
+    const cases = [_][]const u8{
         \\function same(n) { return n; }
         \\let slot = same;
         \\function down(items, n) { return items.map(slot)[0] ?? n; }
         \\function viaDown(x) { return down([x], x); }
         \\function arm(n) { slot = viaDown; return n; }
-        },
-        .{ .name = "fc1", .source =
+        ,
         \\function same(n) { return n; }
         \\let slot = same;
         \\function down(n) { return slot(n); }
         \\function arm(n) { slot = down; return n; }
-        },
-        .{ .name = "h4", .source = "function down(n) { return [n].reduce((acc, x) => acc, down)(n); }" },
-        .{ .name = "p2r", .source = "function down(n) { return down(n); }" },
+        ,
     };
-    for (cases) |case| {
-        const holds = try totalHolds(case.source, "down");
-        if (holds) std.debug.print("total was proven for {s}\n", .{case.name});
-        try std.testing.expect(!holds);
+    for (cases) |source| {
+        try std.testing.expect(!try totalHolds(source, "down"));
     }
-}
-
-test "total holds for helpers when no function value escapes" {
-    const source =
-        \\function fmt(x) { return String(x); }
-        \\function norm(s) { return s.trim().toLowerCase(); }
-        \\function all(items) { return items.map(fmt); }
-        \\function pick(items) { return items.filter((x) => x > 1); }
-    ;
-    try std.testing.expect(try totalHolds(source, "fmt"));
-    try std.testing.expect(try totalHolds(source, "norm"));
-    try std.testing.expect(try totalHolds(source, "all"));
-    try std.testing.expect(try totalHolds(source, "pick"));
-}
-
-test "an imported row that writes module state removes read_only, pure, and deterministic from a helper" {
-    const allocator = std.testing.allocator;
-    var atoms = context.AtomTable.init(allocator);
-    defer atoms.deinit();
-    const source =
-        \\import { bump, peek } from "./b.ts";
-        \\function tally() { return bump(); }
-        \\function quiet() { return peek(); }
-        \\function local() { return 1; }
-    ;
-    var parser = try JsParser.initAdmission(allocator, allocator, source, .compile);
-    parser.setAtomTable(&atoms);
-    defer parser.deinit();
-    const root = try parser.parse();
-    const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-    var module_facts = try @import("module_facts.zig").ModuleFacts.build(allocator, view, &atoms, null);
-    defer module_facts.deinit();
-    var supplied: [2]effect_inference.ImportedEffect = undefined;
-    for (module_facts.imports.items, 0..) |record, index| {
-        const writes_state = std.mem.eql(u8, record.imported_name, "bump");
-        supplied[index] = .{ .slot = record.slot, .effect = .{ .callable = .{ .writes_module_state = writes_state } } };
-    }
-    try std.testing.expectEqual(@as(usize, 2), module_facts.imports.items.len);
-    var effects = try effect_inference.buildEffectFacts(allocator, view, &atoms, root, .{
-        .module_facts = &module_facts,
-        .imported_effects = &supplied,
-    });
-    defer effects.deinit(allocator);
-
-    var table = try dischargeWithStateWriters(allocator, &effects, .omitted, view, .{});
-    defer table.deinit(allocator);
-
-    const tally = table.byName("tally") orelse return error.MissingCapsule;
-    try std.testing.expect(!tally.proven.read_only);
-    const quiet = table.byName("quiet") orelse return error.MissingCapsule;
-    try std.testing.expect(quiet.proven.read_only);
-    const local = table.byName("local") orelse return error.MissingCapsule;
-    try std.testing.expect(local.proven.read_only);
 }

@@ -515,5 +515,15 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "helper-capsule-skips-proof-declaration",
+            .file = "packages/zts/src/function_specs.zig",
+            .old = "        _ = try collectDeclared(allocator, env, signature, &declared, false);",
+            .new = "        if (false) _ = try collectDeclared(allocator, env, signature, &declared, false);",
+            .killed_by = .{
+                "pipeline_tests.test.typed imported helper capsules preserve declared proof names",
+            },
+            .equivalent = null,
+        },
     },
 }

@@ -23,6 +23,9 @@ const handler_analyzer_mod = @import("zts-engine").handler_analyzer;
 const source_frontend_mod = @import("zts-engine").source_frontend;
 const string_mod = @import("zts-engine").string;
 const effect_inference = @import("effect_inference.zig");
+const diagnostic_catalog_mod = @import("diagnostic_catalog.zig");
+const function_specs_mod = @import("function_specs.zig");
+const import_signatures_mod = @import("import_signatures.zig");
 const NodeIndex = ir_mod.NodeIndex;
 const IrView = ir_mod.IrView;
 const TypeChecker = type_checker_mod.TypeChecker;
@@ -7458,64 +7461,7 @@ fn analyzeAcrossFile(
     entry: []const u8,
     view: DependencyView,
 ) ![]HelperRow {
-    var dep_frontend: source_frontend_mod.DirectCheckSource = undefined;
-    try dep_frontend.initCompileInPlace(allocator, allocator, dependency, "b.ts");
-    defer dep_frontend.deinit();
-    const dep_accepted = dep_frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
-    var dep: ModuleAnalysisSession = .{};
-    try dep.initFull(allocator, ParsedModule.fromTypedExisting(
-        dep_accepted.ir_view,
-        dep_accepted.root,
-        dep_accepted.atoms,
-        dep_accepted.type_store,
-    ), .{
-        .source_types = .{ .direct = "b.ts" },
-        .strict = false,
-        .select_verifier = true,
-        .allow_raw_exported_boundary = true,
-    });
-    defer dep.deinit();
-    try dep.complete();
-    _ = try dep.runModuleVerifier(.{});
-    var write_nodes: std.ArrayList(NodeIndex) = .empty;
-    defer write_nodes.deinit(allocator);
-    const checked = dep.checkedModule() orelse return error.TestUnexpectedResult;
-    for (checked.verifierDiagnostics()) |diagnostic| {
-        if (diagnostic.kind != .module_scope_mutation) continue;
-        try write_nodes.append(allocator, diagnostic.node);
-    }
-    if (view == .with_writes) try dep.setStateWriteNodes(write_nodes.items);
-    dep.extraction_opts.capture_export_effects = true;
-    var dep_contract = try dep.extractContract("b.ts");
-    defer dep_contract.deinit(allocator);
-    var exports = dep.takeExportEffects() orelse return error.ExportEffectsMissing;
-    defer exports.deinit(allocator);
-
-    var entry_frontend: source_frontend_mod.DirectCheckSource = undefined;
-    try entry_frontend.initCompileInPlace(allocator, allocator, entry, "handler.ts");
-    defer entry_frontend.deinit();
-    const entry_accepted = entry_frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
-    var session: ModuleAnalysisSession = .{};
-    try session.initFull(allocator, ParsedModule.fromTypedExisting(
-        entry_accepted.ir_view,
-        entry_accepted.root,
-        entry_accepted.atoms,
-        entry_accepted.type_store,
-    ), .{
-        .source_types = .{ .direct = "handler.ts" },
-        .strict = false,
-        .allow_raw_exported_boundary = true,
-    });
-    defer session.deinit();
-    try session.complete();
-    var imported: std.ArrayList(ImportedEffect) = .empty;
-    defer imported.deinit(allocator);
-    for ((try session.facts()).imports.items) |record| {
-        const effect: ExportEffect = if (view == .blocked) .blocked else exports.lookup(record.imported_name);
-        try imported.append(allocator, .{ .slot = record.slot, .effect = effect });
-    }
-    try session.setImportedEffects(imported.items);
-    var table = try session.dischargeHelperCapsules(.{});
+    var table = try analyzeAcrossFileCapsules(allocator, dependency, entry, view, null);
     defer table.deinit(allocator);
 
     var rows: std.ArrayList(HelperRow) = .empty;
@@ -7539,6 +7485,101 @@ fn analyzeAcrossFile(
         }
     }
     return rows.toOwnedSlice(allocator);
+}
+
+fn analyzeAcrossFileCapsules(
+    allocator: std.mem.Allocator,
+    dependency: []const u8,
+    entry: []const u8,
+    view: DependencyView,
+    comptime typed_imports: ?[]const []const u8,
+) !function_specs_mod.CapsuleTable {
+    const strict = typed_imports != null;
+    var dep_frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try dep_frontend.initCompileInPlace(allocator, allocator, dependency, "b.ts");
+    defer dep_frontend.deinit();
+    const dep_accepted = dep_frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var dep_parsed = if (strict)
+        ParsedModule.fromAdmittedParser(&dep_frontend.parser, dep_accepted.root, dep_accepted.atoms, "b.ts")
+    else
+        ParsedModule.fromTypedExisting(
+            dep_accepted.ir_view,
+            dep_accepted.root,
+            dep_accepted.atoms,
+            dep_accepted.type_store,
+        );
+    if (strict) dep_parsed.scopes = &dep_frontend.parser.scopes;
+    var dep: ModuleAnalysisSession = .{};
+    try dep.initFull(allocator, dep_parsed, .{
+        .source_types = .{ .direct = "b.ts" },
+        .strict = strict,
+        .select_verifier = true,
+        .allow_raw_exported_boundary = true,
+    });
+    defer dep.deinit();
+    try dep.complete();
+    if (strict) try expectCleanHelperResolution(&dep);
+    _ = try dep.runModuleVerifier(.{ .module_facts = if (strict) try dep.facts() else null });
+    var write_nodes: std.ArrayList(NodeIndex) = .empty;
+    defer write_nodes.deinit(allocator);
+    const checked = dep.checkedModule() orelse return error.TestUnexpectedResult;
+    for (checked.verifierDiagnostics()) |diagnostic| {
+        if (diagnostic.kind != .module_scope_mutation) continue;
+        try write_nodes.append(allocator, diagnostic.node);
+    }
+    if (view == .with_writes) try dep.setStateWriteNodes(write_nodes.items);
+    dep.extraction_opts.capture_export_effects = true;
+    var dep_contract = try dep.extractContract("b.ts");
+    defer dep_contract.deinit(allocator);
+    var exports = dep.takeExportEffects() orelse return error.ExportEffectsMissing;
+    defer exports.deinit(allocator);
+
+    var entry_frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try entry_frontend.initCompileInPlace(allocator, allocator, entry, "handler.ts");
+    defer entry_frontend.deinit();
+    const entry_accepted = entry_frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var signature_rows: [if (typed_imports) |names| names.len else 0]import_signatures_mod.FileImportSignatures.Row = undefined;
+    var file_signatures: import_signatures_mod.FileImportSignatures = undefined;
+    if (typed_imports) |names| {
+        const dep_resolved = try dep.resolvedForReport();
+        const checker = if (dep_resolved.type_checker) |*typed| typed else return error.TestUnexpectedResult;
+        for (names, &signature_rows) |name, *row| {
+            row.* = .{
+                .specifier = "./b.ts",
+                .imported = name,
+                .sig = checker.env.getSourceFnSigByName(name) orelse return error.TestUnexpectedResult,
+            };
+        }
+        file_signatures = .{ .source = checker.env.pool, .rows = &signature_rows };
+    }
+    var entry_parsed = if (strict)
+        ParsedModule.fromAdmittedParser(&entry_frontend.parser, entry_accepted.root, entry_accepted.atoms, "handler.ts")
+    else
+        ParsedModule.fromTypedExisting(
+            entry_accepted.ir_view,
+            entry_accepted.root,
+            entry_accepted.atoms,
+            entry_accepted.type_store,
+        );
+    if (strict) entry_parsed.scopes = &entry_frontend.parser.scopes;
+    var session: ModuleAnalysisSession = .{};
+    try session.initFull(allocator, entry_parsed, .{
+        .source_types = .{ .direct = "handler.ts" },
+        .strict = strict,
+        .allow_raw_exported_boundary = true,
+        .file_import_signatures = if (strict) &file_signatures else null,
+    });
+    defer session.deinit();
+    try session.complete();
+    if (strict) try expectCleanHelperResolution(&session);
+    var imported: std.ArrayList(ImportedEffect) = .empty;
+    defer imported.deinit(allocator);
+    for ((try session.facts()).imports.items) |record| {
+        const effect: ExportEffect = if (view == .blocked) .blocked else exports.lookup(record.imported_name);
+        try imported.append(allocator, .{ .slot = record.slot, .effect = effect });
+    }
+    try session.setImportedEffects(imported.items);
+    return session.dischargeHelperCapsules(.{});
 }
 
 /// The export row that `source` gives the export `name`, with the verifier
@@ -8925,4 +8966,177 @@ test "generic constraint: any as a constraint is ZTS041 at the any" {
     try std.testing.expectEqual(@as(@TypeOf(mapped.kind), .any_type), mapped.kind);
     try std.testing.expectEqual(@as(u32, 1), mapped.line);
     try std.testing.expectEqual(@as(u32, 22), mapped.column);
+}
+
+fn prepareStrictHelperSession(
+    source: []const u8,
+    frontend: *source_frontend_mod.DirectCheckSource,
+    session: *ModuleAnalysisSession,
+) !void {
+    const allocator = testing.allocator;
+    try frontend.initCompileInPlace(allocator, allocator, source, "helper-capsule.ts");
+    errdefer frontend.deinit();
+    const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var parsed = ParsedModule.fromAdmittedParser(
+        &frontend.parser,
+        accepted.root,
+        accepted.atoms,
+        "helper-capsule.ts",
+    );
+    parsed.scopes = &frontend.parser.scopes;
+    try session.initFull(allocator, parsed, .{
+        .source_types = .{ .direct = "helper-capsule.ts" },
+        .strict = true,
+    });
+    errdefer session.deinit();
+    try session.complete();
+}
+
+fn expectCleanHelperResolution(session: *ModuleAnalysisSession) !void {
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+}
+
+fn strictHelperCapsules(source: []const u8) !function_specs_mod.CapsuleTable {
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    var session: ModuleAnalysisSession = .{};
+    try prepareStrictHelperSession(source, &frontend, &session);
+    defer frontend.deinit();
+    defer session.deinit();
+    try expectCleanHelperResolution(&session);
+    return session.dischargeHelperCapsules(.{});
+}
+
+fn expectFunctionValueRefusal(source: []const u8) !void {
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    var session: ModuleAnalysisSession = .{};
+    try prepareStrictHelperSession(source, &frontend, &session);
+    defer frontend.deinit();
+    defer session.deinit();
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+    const diagnostics = resolved.typeDiagnostics();
+    try testing.expectEqual(@as(usize, 1), diagnostics.len);
+    try testing.expectEqualStrings("ZTS217", diagnostic_catalog_mod.typeCode(diagnostics[0].kind));
+    try testing.expectEqual(type_checker_mod.DiagnosticKind.function_value_binding, diagnostics[0].kind);
+    try testing.expectEqualStrings("a declaration cannot hold a function value", diagnostics[0].message);
+    const location = resolved.parsed.ir_view.getLoc(diagnostics[0].node) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(u32, 2), location.line);
+    try testing.expectEqual(@as(u32, 1), location.column);
+}
+
+test "typed helper discharge proves clean and clock properties" {
+    const allocator = testing.allocator;
+    var table = try strictHelperCapsules(
+        \\function clean(value: string): string { return value; }
+        \\function nowMs(): number { return Date.now(); }
+        \\function handler(req: Request): Response { return Response.text(clean(req.method)); }
+    );
+    defer table.deinit(allocator);
+    try testing.expectEqual(@as(usize, 2), table.capsules.items.len);
+    try testing.expectEqualStrings("clean", table.capsules.items[0].name);
+    try testing.expectEqualStrings("nowMs", table.capsules.items[1].name);
+    try testing.expect(table.byName("handler") == null);
+    const clean = table.byName("clean") orelse return error.MissingCapsule;
+    try testing.expect(clean.proven.pure);
+    try testing.expect(clean.proven.total);
+    try testing.expect(clean.proven.deterministic);
+    try testing.expect(clean.proven.read_only);
+    try testing.expectEqual(@as(usize, 0), clean.diagnostics.items.len);
+    const clock = table.byName("nowMs") orelse return error.MissingCapsule;
+    try testing.expect(!clock.proven.pure);
+    try testing.expect(clock.proven.total);
+    try testing.expect(!clock.proven.deterministic);
+    try testing.expectEqual(@as(usize, 0), clock.diagnostics.items.len);
+}
+
+test "typed helper discharge denies total for a possible fallthrough" {
+    const allocator = testing.allocator;
+    var table = try strictHelperCapsules(
+        "function maybe(flag: boolean): number { if (flag) { return 1; } }",
+    );
+    defer table.deinit(allocator);
+    const maybe = table.byName("maybe") orelse return error.MissingCapsule;
+    try testing.expect(!maybe.proven.total);
+}
+
+test "typed helper discharge denies total for admitted recursion and refuses function values" {
+    const allocator = testing.allocator;
+    const sources = [_][]const u8{
+        "type Callback = (value: number) => number;\nfunction wrap(o: { a: Callback }): { a: Callback } { return o; }\nfunction down(n: number): number { const o = { a: down }; return wrap(o).a(n); }",
+        "function down(n: number): number { return [down][0](n); }",
+        "type Callback = (value: number) => number;\nfunction apply(f: Callback, n: number): number { return f(n); }\nfunction down(n: number): number { return apply(down, n); }",
+        "function down(n: number): number { return [n].map(down)[0] ?? n; }",
+        "type Callback = (value: number) => number;\nfunction down(n: number): number { return [n].reduce((acc: Callback, x: number): Callback => acc, down)(n); }",
+        "function down(n: number): number { return down(n); }",
+    };
+    for (sources) |source| {
+        var table = try strictHelperCapsules(source);
+        defer table.deinit(allocator);
+        const down = table.byName("down") orelse return error.MissingCapsule;
+        try testing.expect(!down.proven.holds(.total));
+    }
+    try expectFunctionValueRefusal(
+        \\function same(n: number): number { return n; }
+        \\let slot = same;
+        \\function down(items: number[], n: number): number { return items.map(slot)[0] ?? n; }
+        \\function viaDown(x: number): number { return down([x], x); }
+        \\function arm(n: number): number { slot = viaDown; return n; }
+    );
+    try expectFunctionValueRefusal(
+        \\function same(n: number): number { return n; }
+        \\let slot = same;
+        \\function down(n: number): number { return slot(n); }
+        \\function arm(n: number): number { slot = down; return n; }
+    );
+}
+
+test "typed helper discharge proves total for closed helpers" {
+    const allocator = testing.allocator;
+    var table = try strictHelperCapsules(
+        \\function fmt(x: number): string { return String(x); }
+        \\function norm(s: string): string { return s.trim().toLowerCase(); }
+        \\function all(items: number[]): string[] { return items.map(fmt); }
+        \\function pick(items: number[]): number[] { return items.filter((x) => x > 1); }
+    );
+    defer table.deinit(allocator);
+    try testing.expectEqual(@as(usize, 4), table.capsules.items.len);
+    try testing.expect((table.byName("fmt") orelse return error.MissingCapsule).proven.holds(.total));
+    try testing.expect((table.byName("norm") orelse return error.MissingCapsule).proven.holds(.total));
+    try testing.expect((table.byName("all") orelse return error.MissingCapsule).proven.holds(.total));
+    try testing.expect((table.byName("pick") orelse return error.MissingCapsule).proven.holds(.total));
+}
+
+test "typed imported helper capsules preserve declared proof names" {
+    const allocator = testing.allocator;
+    var table = try analyzeAcrossFileCapsules(allocator, counter_dependency,
+        \\import { bump, peek } from "./b.ts";
+        \\function tally(): Proof<number, "read_only"> { return bump(); }
+        \\function quiet(): Proof<number, "read_only"> { return peek(); }
+        \\function local(): Proof<number, "read_only"> { return 1; }
+    , .with_writes, &.{ "bump", "peek" });
+    defer table.deinit(allocator);
+    try testing.expectEqual(@as(usize, 3), table.capsules.items.len);
+    const cases = [_]struct { name: []const u8, read_only: bool }{
+        .{ .name = "tally", .read_only = false },
+        .{ .name = "quiet", .read_only = true },
+        .{ .name = "local", .read_only = true },
+    };
+    for (table.capsules.items, cases) |capsule, case| {
+        try testing.expectEqualStrings(case.name, capsule.name);
+        try testing.expectEqual(@as(usize, 1), capsule.declared.items.len);
+        try testing.expectEqualStrings("read_only", capsule.declared.items[0]);
+        try testing.expectEqual(case.read_only, capsule.proven.read_only);
+    }
+    const tally = table.capsules.items[0];
+    try testing.expectEqual(@as(usize, 1), tally.diagnostics.items.len);
+    try testing.expectEqual(.not_discharged, tally.diagnostics.items[0].kind);
+    try testing.expectEqualStrings("read_only", tally.diagnostics.items[0].spec_name);
+    try testing.expectEqual(@as(usize, 0), table.capsules.items[1].diagnostics.items.len);
+    try testing.expectEqual(@as(usize, 0), table.capsules.items[2].diagnostics.items.len);
 }

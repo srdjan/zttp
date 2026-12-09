@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-T3`, helper capsule tests next)
+Current wave: Foundation reset (`FR-T3`, handler verifier tests next)
 
 ## Status
 
@@ -87,7 +87,8 @@ Current wave: Foundation reset (`FR-T3`, helper capsule tests next)
 - `T4-7` is done at `bdbbca84`.
 - `FR-T3a` is done. The plan records fixture measurements and the typed pilot.
 - Fable and Codex Astra reviewed the `FR-T3` design. The plan records the corrections.
-- `FR-T3` is next. The first file unit moves the helper capsule tests in `function_specs.zig`.
+- The `FR-T3` helper capsule test unit is done. The next file unit moves the
+  `handler_verifier.zig` tests.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
