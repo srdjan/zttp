@@ -4085,12 +4085,12 @@ const PathGeneratorFixture = struct {
     }
 };
 
-const TypedPathGeneratorFixture = struct {
+pub const TypedPathGeneratorFixture = struct {
     frontend: source_frontend_mod.DirectCheckSource = undefined,
     session: pipeline_mod.ModuleAnalysisSession = .{},
     generator: PathGenerator = undefined,
 
-    fn init(
+    pub fn init(
         self: *TypedPathGeneratorFixture,
         allocator: std.mem.Allocator,
         source: []const u8,
@@ -4135,7 +4135,7 @@ const TypedPathGeneratorFixture = struct {
         try self.generator.generate(handler_fn);
     }
 
-    fn deinit(self: *TypedPathGeneratorFixture) void {
+    pub fn deinit(self: *TypedPathGeneratorFixture) void {
         self.generator.deinit();
         self.session.deinit();
         self.frontend.deinit();

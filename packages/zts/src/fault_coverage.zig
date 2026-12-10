@@ -433,6 +433,172 @@ const SourceFaultCoverage = struct {
     warning_count: u32,
 };
 
+const TypedFaultCoverageFixture = struct {
+    paths: path_gen.TypedPathGeneratorFixture = .{},
+    checker: FaultCoverageChecker = undefined,
+
+    fn init(self: *TypedFaultCoverageFixture, allocator: std.mem.Allocator, source: []const u8) !void {
+        try self.paths.init(allocator, source);
+        errdefer self.paths.deinit();
+        self.checker = FaultCoverageChecker.init(allocator, self.paths.generator.getTests());
+        errdefer self.checker.deinit();
+        try self.checker.analyze();
+    }
+
+    fn deinit(self: *TypedFaultCoverageFixture) void {
+        self.checker.deinit();
+        self.paths.deinit();
+    }
+
+    fn report(self: *const TypedFaultCoverageFixture) FaultCoverageReport {
+        return self.checker.getReport();
+    }
+};
+
+test "typed critical 2xx and upstream fallback keep distinct fault reports" {
+    const critical_source =
+        \\import { decodeQuery } from "zttp:decode";
+        \\export function handler(req: Request): Response {
+        \\  const decoded = decodeQuery("fixture.query", {});
+        \\  if (!decoded.ok) { return Response.text("fixture unavailable", { status: 202 }); }
+        \\  return Response.text("valid");
+        \\}
+    ;
+    const upstream_source =
+        \\import { fetch } from "zttp:fetch";
+        \\export function handler(req: Request): Response {
+        \\  const response = fetch("https://example.invalid/fixture");
+        \\  if (!response.ok) { return Response.text("fixture unavailable", { status: 202 }); }
+        \\  return Response.text("live");
+        \\}
+    ;
+
+    var critical: TypedFaultCoverageFixture = .{};
+    try critical.init(std.testing.allocator, critical_source);
+    defer critical.deinit();
+    const critical_report = critical.report();
+    try std.testing.expectEqualDeep(FaultCoverageReport{
+        .entries = &.{.{
+            .func = "decodeQuery",
+            .module = "decode",
+            .severity = .critical,
+            .has_failure_path = true,
+            .failure_status = .{ .known = 202 },
+            .flagged = true,
+        }},
+        .diagnostics = &.{.{
+            .severity = .warning,
+            .kind = .success_on_critical_failure,
+            .func_name = "decodeQuery",
+            .module_name = "decode",
+            .path_name = "path 1 !result.ok",
+            .status = .{ .known = 202 },
+            .message = "handler returns 2xx when auth/validation fails",
+        }},
+        .total_failable = 1,
+        .covered = 1,
+        .warning_count = 1,
+        .upstream_fallback_sites = 0,
+    }, critical_report);
+    try std.testing.expect(!critical_report.isClean());
+    try std.testing.expect(critical.paths.generator.faultAnalysisComplete());
+
+    var upstream: TypedFaultCoverageFixture = .{};
+    try upstream.init(std.testing.allocator, upstream_source);
+    defer upstream.deinit();
+    const upstream_report = upstream.report();
+    try std.testing.expectEqualDeep(FaultCoverageReport{
+        .entries = &.{.{
+            .func = "fetch",
+            .module = "fetch",
+            .severity = .upstream,
+            .has_failure_path = true,
+            .failure_status = .{ .known = 202 },
+            .flagged = false,
+            .upstream_fallback = true,
+        }},
+        .diagnostics = &.{.{
+            .severity = .info,
+            .kind = .success_on_upstream_failure,
+            .func_name = "fetch",
+            .module_name = "fetch",
+            .path_name = "path 1 !result.ok",
+            .status = .{ .known = 202 },
+            .message = "handler returns 2xx on upstream failure (graceful degradation?)",
+        }},
+        .total_failable = 1,
+        .covered = 1,
+        .warning_count = 0,
+        .upstream_fallback_sites = 1,
+    }, upstream_report);
+    try std.testing.expect(upstream_report.isClean());
+    try std.testing.expect(upstream.paths.generator.faultAnalysisComplete());
+}
+
+test "typed Result guard records a covered critical failure" {
+    const source =
+        \\import { decodeQuery } from "zttp:decode";
+        \\export function handler(req: Request): Response {
+        \\  const decoded = decodeQuery("fixture.query", {});
+        \\  if (!decoded.ok) { return Response.text("invalid", { status: 422 }); }
+        \\  return Response.text("valid");
+        \\}
+    ;
+
+    var fixture: TypedFaultCoverageFixture = .{};
+    try fixture.init(std.testing.allocator, source);
+    defer fixture.deinit();
+    const report = fixture.report();
+    try std.testing.expectEqualDeep(FaultCoverageReport{
+        .entries = &.{.{
+            .func = "decodeQuery",
+            .module = "decode",
+            .severity = .critical,
+            .has_failure_path = true,
+            .failure_status = .{ .known = 422 },
+            .flagged = false,
+        }},
+        .diagnostics = &.{},
+        .total_failable = 1,
+        .covered = 1,
+        .warning_count = 0,
+        .upstream_fallback_sites = 0,
+    }, report);
+    try std.testing.expect(report.isClean());
+    try std.testing.expect(fixture.paths.generator.faultAnalysisComplete());
+}
+
+test "typed module initializer reports the exact unseen benign call" {
+    const source =
+        \\import { parseIso } from "zttp:time";
+        \\const parsed = parseIso("2000-01-01T00:00:00.000Z");
+        \\export function handler(req: Request): Response { return Response.text(String(parsed)); }
+    ;
+
+    var fixture: TypedFaultCoverageFixture = .{};
+    try fixture.init(std.testing.allocator, source);
+    defer fixture.deinit();
+    const report = fixture.report();
+    const unseen = fixture.paths.generator.unseenFailableCalls();
+    try std.testing.expectEqual(@as(usize, 1), unseen.len);
+    try std.testing.expectEqualStrings("time", unseen[0].module);
+    try std.testing.expectEqualStrings("parseIso", unseen[0].func);
+    try std.testing.expect(unseen[0].imported == null);
+    const location = fixture.paths.generator.ir_view.getLoc(unseen[0].node) orelse
+        return error.MissingUnseenCallLocation;
+    try std.testing.expectEqual(@as(u32, 2), location.line);
+    try std.testing.expectEqual(@as(u32, 24), location.column);
+    try std.testing.expect(!fixture.paths.generator.faultAnalysisComplete());
+    try std.testing.expect(fixture.paths.generator.pathsExhaustive());
+    try std.testing.expectEqual(@as(usize, 1), fixture.paths.generator.getTests().len);
+    try std.testing.expectEqual(@as(usize, 0), report.entries.len);
+    try std.testing.expectEqual(@as(u32, 0), report.total_failable);
+    try std.testing.expectEqual(@as(u32, 0), report.covered);
+    try std.testing.expectEqual(@as(u32, 0), report.warning_count);
+    try std.testing.expectEqual(@as(u32, 0), report.upstream_fallback_sites);
+    try std.testing.expectEqual(@as(usize, 0), report.diagnostics.len);
+}
+
 fn analyzeSourceFaultCoverage(allocator: std.mem.Allocator, source: []const u8) !SourceFaultCoverage {
     var parser = try parser_mod.JsParser.initAdmission(allocator, allocator, source, .compile);
     defer parser.deinit();
