@@ -4064,6 +4064,8 @@ const parser_mod = @import("zts-engine").parser;
 const handler_function_mod = @import("handler_function.zig");
 const module_manifest_mod = @import("zts-engine").module_manifest;
 const manifest_registry_mod = @import("manifest_registry.zig");
+const pipeline_mod = @import("pipeline.zig");
+const source_frontend_mod = @import("zts-engine").source_frontend;
 
 const PathGeneratorFixture = struct {
     parser: parser_mod.JsParser,
@@ -4080,6 +4082,63 @@ const PathGeneratorFixture = struct {
         std.testing.allocator.destroy(self.effect_facts);
         self.parser.deinit();
         self.atoms.deinit();
+    }
+};
+
+const TypedPathGeneratorFixture = struct {
+    frontend: source_frontend_mod.DirectCheckSource = undefined,
+    session: pipeline_mod.ModuleAnalysisSession = .{},
+    generator: PathGenerator = undefined,
+
+    fn init(
+        self: *TypedPathGeneratorFixture,
+        allocator: std.mem.Allocator,
+        source: []const u8,
+    ) !void {
+        const path = "/app/path-generator.ts";
+        try self.frontend.initCompileInPlace(allocator, allocator, source, path);
+        errdefer self.frontend.deinit();
+        const accepted = self.frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+
+        var parsed = pipeline_mod.ParsedModule.fromAdmittedParser(
+            &self.frontend.parser,
+            accepted.root,
+            accepted.atoms,
+            path,
+        );
+        parsed.scopes = accepted.scopes;
+        try self.session.initFull(allocator, parsed, .{
+            .source_types = .{ .direct = path },
+            .strict = true,
+        });
+        errdefer self.session.deinit();
+        try self.session.complete();
+
+        const resolved = try self.session.resolvedForReport();
+        resolved.dropRepeatsOfTypeErrors();
+        try std.testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+        try std.testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+        try std.testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+
+        const handler_fn = handler_function_mod.findHandlerFunction(
+            resolved.parsed.ir_view,
+            resolved.parsed.root,
+        ) orelse return error.HandlerNotFound;
+        self.generator = PathGenerator.init(
+            allocator,
+            resolved.parsed.ir_view,
+            resolved.parsed.atoms,
+            try self.session.pathEffectFacts(),
+        );
+        errdefer self.generator.deinit();
+        self.generator.facts = try self.session.facts();
+        try self.generator.generate(handler_fn);
+    }
+
+    fn deinit(self: *TypedPathGeneratorFixture) void {
+        self.generator.deinit();
+        self.session.deinit();
+        self.frontend.deinit();
     }
 };
 
@@ -4901,7 +4960,7 @@ test "for...of over array literal discharges to constant" {
     const allocator = std.testing.allocator;
     const source =
         \\import { sqlOne } from "zttp:sql";
-        \\export function handler(req) {
+        \\export function handler(req: Request): Response {
         \\  for (const id of [1, 2, 3]) {
         \\    sqlOne("row");
         \\  }
@@ -4909,9 +4968,14 @@ test "for...of over array literal discharges to constant" {
         \\}
     ;
 
-    var fixture = try generateFixture(allocator, source);
+    var fixture: TypedPathGeneratorFixture = .{};
+    try fixture.init(allocator, source);
     defer fixture.deinit();
 
+    const tests = fixture.generator.getTests();
+    try std.testing.expectEqual(@as(usize, 1), tests.len);
+    try std.testing.expect(tests[0].expected_status.isKnown(200));
+    try std.testing.expectEqualStrings("GET", tests[0].method);
     var envelope = try fixture.generator.buildCostEnvelope(allocator);
     defer envelope.deinit(allocator);
 
@@ -5658,14 +5722,15 @@ test "an && of two checks enumerates each short-circuit case" {
     const allocator = std.testing.allocator;
     const source =
         \\import { jwtVerify } from "zttp:auth";
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const a = jwtVerify("t1", "secret");
         \\  const b = jwtVerify("t2", "secret");
         \\  if (!a.ok && !b.ok) { return Response.text("both failed", { status: 401 }); }
         \\  return Response.text("ok");
         \\}
     ;
-    var fixture = try generateFixture(allocator, source);
+    var fixture: TypedPathGeneratorFixture = .{};
+    try fixture.init(allocator, source);
     defer fixture.deinit();
 
     // Both fail; a passes; a passes and b fails; a fails and b passes.
@@ -6134,23 +6199,30 @@ test "a direct req.method comparison constrains the request method" {
 test "a method read into a const constrains the request method" {
     const allocator = std.testing.allocator;
     const source =
-        \\function handler(req) {
+        \\function handler(req: Request): Response {
         \\  const m = req.method;
         \\  if (m === "DELETE") { return Response.text("gone", { status: 204 }); }
         \\  return Response.text("ok");
         \\}
     ;
-    var fixture = try generateFixture(allocator, source);
+    var fixture: TypedPathGeneratorFixture = .{};
+    try fixture.init(allocator, source);
     defer fixture.deinit();
 
-    var saw_delete = false;
-    for (fixture.generator.getTests()) |t| {
-        if (t.expected_status.isKnown(204)) {
-            try std.testing.expectEqualStrings("DELETE", t.method);
-            saw_delete = true;
-        }
-    }
-    try std.testing.expect(saw_delete);
+    const tests = fixture.generator.getTests();
+    try std.testing.expectEqual(@as(usize, 2), tests.len);
+    try std.testing.expect(tests[0].expected_status.isKnown(204));
+    try std.testing.expectEqualStrings("DELETE", tests[0].method);
+    try std.testing.expectEqualDeep(
+        @as([]const Constraint, &.{.{ .req_method = "DELETE" }}),
+        tests[0].constraints,
+    );
+    try std.testing.expect(tests[1].expected_status.isKnown(200));
+    try std.testing.expectEqualStrings("GET", tests[1].method);
+    try std.testing.expectEqualDeep(
+        @as([]const Constraint, &.{.{ .req_method_not = "DELETE" }}),
+        tests[1].constraints,
+    );
 }
 
 test "a failed check behind a method conjunct sends that method on its failure path" {
@@ -6711,6 +6783,48 @@ test "a callback request alias retains nested match constraints" {
     try std.testing.expectEqualStrings("/created", tests[0].url);
 }
 
+test "a callback request alias retains exact record constraints" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\import { match } from "zttp:core";
+        \\function handler(req: Request): Response {
+        \\  return match(req)
+        \\    .with({ method: "POST" }, (selected: Request): Response =>
+        \\      match(selected)
+        \\        .with({ url: "/created" }, (): Response => Response.text("created", { status: 201 }))
+        \\        .otherwise((): Response => Response.text("post", { status: 202 })))
+        \\    .otherwise((): Response => Response.text("method", { status: 405 }));
+        \\}
+    ;
+    var fixture: TypedPathGeneratorFixture = .{};
+    try fixture.init(allocator, source);
+    defer fixture.deinit();
+
+    const tests = fixture.generator.getTests();
+    try std.testing.expectEqual(@as(usize, 3), tests.len);
+    try std.testing.expect(tests[0].expected_status.isKnown(201));
+    try std.testing.expectEqualDeep(
+        @as([]const Constraint, &.{ .{ .req_method = "POST" }, .{ .req_url = "/created" } }),
+        tests[0].constraints,
+    );
+    try std.testing.expectEqualStrings("POST", tests[0].method);
+    try std.testing.expectEqualStrings("/created", tests[0].url);
+    try std.testing.expect(tests[1].expected_status.isKnown(202));
+    try std.testing.expectEqualDeep(
+        @as([]const Constraint, &.{ .{ .req_method = "POST" }, .{ .req_url_not = "/created" } }),
+        tests[1].constraints,
+    );
+    try std.testing.expectEqualStrings("POST", tests[1].method);
+    try std.testing.expectEqualStrings("/", tests[1].url);
+    try std.testing.expect(tests[2].expected_status.isKnown(405));
+    try std.testing.expectEqualDeep(
+        @as([]const Constraint, &.{.{ .req_method_not = "POST" }}),
+        tests[2].constraints,
+    );
+    try std.testing.expectEqualStrings("GET", tests[2].method);
+    try std.testing.expectEqualStrings("/", tests[2].url);
+}
+
 test "a callback result alias retains result constraints" {
     const allocator = std.testing.allocator;
     const source =
@@ -6799,22 +6913,37 @@ test "a helper's module call precedes the handler's later calls on the path" {
     const allocator = std.testing.allocator;
     const source =
         \\import { cacheGet } from "zttp:cache";
-        \\function load() { return cacheGet("ns", "one"); }
-        \\function handler(req) {
+        \\function load(): string | undefined { return cacheGet("ns", "one"); }
+        \\function handler(req: Request): Response {
         \\  const a = load();
         \\  const b = cacheGet("ns", "z");
         \\  return Response.json({ ok: true });
         \\}
     ;
-    var fixture = try generateFixture(allocator, source);
+    var fixture: TypedPathGeneratorFixture = .{};
+    try fixture.init(allocator, source);
     defer fixture.deinit();
 
     const tests = fixture.generator.getTests();
     try std.testing.expectEqual(@as(usize, 1), tests.len);
+    try std.testing.expect(tests[0].expected_status.isKnown(200));
+    try std.testing.expectEqualStrings("GET", tests[0].method);
     const stubs = tests[0].io_stubs.items;
     try std.testing.expectEqual(@as(usize, 2), stubs.len);
-    try std.testing.expectEqualStrings("lit:ns|lit:one", stubs[0].arg_signature.?);
-    try std.testing.expectEqualStrings("lit:ns|lit:z", stubs[1].arg_signature.?);
+    try std.testing.expectEqual(@as(u32, 0), stubs[0].seq);
+    try std.testing.expectEqualStrings("cache", stubs[0].module);
+    try std.testing.expectEqualStrings("cacheGet", stubs[0].func);
+    try std.testing.expectEqualStrings(
+        "lit:ns|lit:one",
+        stubs[0].arg_signature orelse return error.ExpectedArgumentSignature,
+    );
+    try std.testing.expectEqual(@as(u32, 1), stubs[1].seq);
+    try std.testing.expectEqualStrings("cache", stubs[1].module);
+    try std.testing.expectEqualStrings("cacheGet", stubs[1].func);
+    try std.testing.expectEqualStrings(
+        "lit:ns|lit:z",
+        stubs[1].arg_signature orelse return error.ExpectedArgumentSignature,
+    );
 }
 
 test "a module call in an if branch that does not return stays on the path that took it" {

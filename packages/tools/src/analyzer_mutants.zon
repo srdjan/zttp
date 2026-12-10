@@ -77,6 +77,14 @@
             .equivalent = null,
         },
         .{
+            .id = "path-generator-callback-record-constraint",
+            .file = "packages/zts/src/path_generator.zig",
+            .old = "                if (!self.isRequestParam(discriminant)) return out.append(self.allocator, null);\n",
+            .new = "                if (self.callback_return != null or !self.isRequestParam(discriminant)) return out.append(self.allocator, null);\n",
+            .killed_by = .{"path_generator.test.a callback request alias retains exact record constraints"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",
