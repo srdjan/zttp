@@ -4277,6 +4277,8 @@ fn sinkDiagnostic(event: SinkEvent, label: DiagnosticLabel) report_types.Diagnos
 
 const testing = std.testing;
 const JsParser = engine.parser.JsParser;
+const pipeline_test = @import("pipeline.zig");
+const diagnostic_projection_test = @import("diagnostic_projection.zig");
 
 const secret: LabelSet = .{ .secret = true };
 
@@ -4528,6 +4530,27 @@ test "an array literal carries its element and the key that selects it" {
     try expectSecret("function f(i) { return [\"a\", \"b\"][i]; }", &.{secret_value}, true);
     try expectSecret("function f(i) { return [\"a\", \"b\"][i]; }", &.{Value.clean}, false);
     try expectSecret("function f(s) { return [\"a\", \"b\"][0]; }", &.{secret_value}, false);
+}
+
+test "typed alias write is visible through the original name" {
+    try expectTypedFlowReport(
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  const original: { value: string } = { value: "public" };
+        \\  const alias = original;
+        \\  const value = env("FIXTURE_ALIAS");
+        \\  if (value === undefined) { return Response.text("absent"); }
+        \\  alias.value = value;
+        \\  return Response.text(original.value);
+        \\}
+    , &.{}, .{ .no_secret_leakage = false }, .{
+        .kind = .secret_in_response,
+        .code = "ZTS400",
+        .message = "secret data flows into response body",
+        .line = 8,
+        .column = 23,
+        .witness = .env_present,
+    });
 }
 
 test "a write through an alias is visible through the other name" {
@@ -5202,6 +5225,25 @@ test "nested call sites keep allocated results distinct" {
         &.{secret_value},
         false,
     );
+}
+
+test "typed branch join retains an env source" {
+    try expectTypedFlowReport(
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  const value = env("FIXTURE_JOIN");
+        \\  if (value === undefined) { return Response.text("absent"); }
+        \\  let output = "public";
+        \\  if (req.method === "POST") { output = value; }
+        \\  return Response.text(output);
+        \\}
+    , &.{}, .{ .no_secret_leakage = false }, .{
+        .kind = .secret_in_response,
+        .code = "ZTS400",
+        .message = "secret data flows into response body",
+        .line = 7,
+        .column = 23,
+    });
 }
 
 test "a call joins every return of the callee" {
@@ -6309,6 +6351,26 @@ test "mask declassifies under a literal bound and an argument that holds no obje
 }
 
 // P5 specification test 30, as rewritten by D-014.
+test "typed env policy lists only the exact public name" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  const value = env("PORT");
+        \\  if (value === undefined) { return Response.text("absent"); }
+        \\  return Response.text(value);
+        \\}
+    ;
+    try expectTypedFlowReport(source, &.{"PORT"}, .{}, null);
+    try expectTypedFlowReport(source, &.{"port"}, .{ .no_secret_leakage = false }, .{
+        .kind = .secret_in_response,
+        .code = "ZTS400",
+        .message = "secret data flows into response body",
+        .line = 5,
+        .column = 23,
+        .witness = .env_present,
+    });
+}
+
 test "env gives config only for a name the policy lists in env.public" {
     const env = "import { env } from \"zttp:env\"; ";
     const public_names = [_][]const u8{ "PORT", "api_key" };
@@ -8070,6 +8132,123 @@ const ReportProbe = struct {
     events: usize,
     first_kind: ?report_types.DiagnosticKind,
 };
+
+const ExpectedTypedFlowDiagnostic = struct {
+    const Witness = enum { none, env_present };
+
+    kind: report_types.DiagnosticKind,
+    code: []const u8,
+    severity: diagnostic_projection_test.Severity = .err,
+    message: []const u8,
+    line: u32,
+    column: u32,
+    witness: Witness = .none,
+};
+
+fn expectTypedFlowReport(
+    source: []const u8,
+    env_public: []const []const u8,
+    expected_properties: report_types.FlowProperties,
+    expected_diagnostic: ?ExpectedTypedFlowDiagnostic,
+) !void {
+    const allocator = testing.allocator;
+    const path = "/app/flow-interp-typed.ts";
+    var frontend: engine.source_frontend.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(allocator, allocator, source, path);
+    defer frontend.deinit();
+    const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var parsed = pipeline_test.ParsedModule.fromAdmittedParser(
+        &frontend.parser,
+        accepted.root,
+        accepted.atoms,
+        path,
+    );
+    parsed.scopes = &frontend.parser.scopes;
+
+    var captures = try CaptureTable.init(allocator, &frontend.parser.scopes);
+    defer captures.deinit();
+
+    var session: pipeline_test.ModuleAnalysisSession = .{};
+    try session.initFull(allocator, parsed, .{
+        .source_types = .{ .direct = path },
+        .strict = true,
+        .select_flow = true,
+    });
+    defer session.deinit();
+    try session.complete();
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+
+    const modules = [_]ModuleView{.{
+        .id = 0,
+        .path = path,
+        .revision = @splat(0),
+        .root = resolved.parsed.root,
+        .ir_view = resolved.parsed.ir_view,
+        .atoms = resolved.parsed.atoms orelse return error.MissingAtoms,
+        .captures = &captures,
+        .imports = &.{},
+    }};
+    const handler = @import("handler_function.zig").findHandlerFunction(
+        resolved.parsed.ir_view,
+        resolved.parsed.root,
+    ) orelse return error.HandlerNotFound;
+    try session.prepareChecked(handler, .{
+        .module_facts = try session.facts(),
+        .flow_modules = &modules,
+        .flow_initialization_order = &.{0},
+        .env_public = env_public,
+    });
+    _ = try session.runFlow(handler);
+
+    const flow = try session.completedFlow();
+    try testing.expectEqual(expected_properties, flow.getProperties());
+    const diagnostics = flow.getDiagnostics();
+    try testing.expectEqual(@as(usize, if (expected_diagnostic == null) 0 else 1), diagnostics.len);
+    if (expected_diagnostic) |expected| {
+        const diagnostic = diagnostics[0];
+        try testing.expectEqual(expected.kind, diagnostic.kind);
+        const projected = diagnostic_projection_test.project(
+            .flow,
+            diagnostic,
+            resolved.parsed.ir_view,
+        ) orelse return error.NoLocation;
+        try testing.expectEqualStrings(expected.code, projected.code);
+        try testing.expectEqual(expected.severity, projected.severity);
+        try testing.expectEqualStrings(expected.message, projected.message);
+        try testing.expectEqual(expected.line, projected.line);
+        try testing.expectEqual(expected.column, projected.column);
+        switch (expected.witness) {
+            .none => try testing.expect(diagnostic.witness == null),
+            .env_present => {
+                const witness = diagnostic.witness orelse return error.MissingWitness;
+                try testing.expectEqual(@as(usize, 1), witness.path_constraints.len);
+                try testing.expect(witness.path_constraints[0] == .stub_present);
+                const constraint = witness.path_constraints[0].stub_present;
+                try testing.expectEqualStrings("env", constraint.module);
+                try testing.expectEqualStrings("env", constraint.func);
+                try testing.expectEqual(mb.ReturnKind.optional_string, constraint.returns);
+                try testing.expectEqual(@as(usize, 1), witness.io_calls.len);
+                try testing.expectEqualStrings("env", witness.io_calls[0].module);
+                try testing.expectEqualStrings("env", witness.io_calls[0].func);
+                try testing.expectEqual(mb.ReturnKind.optional_string, witness.io_calls[0].returns);
+            },
+        }
+    }
+}
+
+test "typed module capture proves a captured literal safe" {
+    try expectTypedFlowReport(
+        \\function readLabel(read: () => string): string { return read(); }
+        \\function handler(req: Request): Response {
+        \\  const label = "fixture";
+        \\  return Response.text(readLabel(() => label));
+        \\}
+    , &.{}, .{}, null);
+}
 
 fn probeReport(source: []const u8) !ReportProbe {
     const h = try Harness.create(testing.allocator, source);

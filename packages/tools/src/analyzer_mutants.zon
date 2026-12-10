@@ -69,6 +69,14 @@
             .equivalent = null,
         },
         .{
+            .id = "flow-interp-module-capture-table",
+            .file = "packages/zts/src/flow_interp.zig",
+            .old = "        self.captures = source.captures;\n",
+            .new = "        self.captures = null;\n",
+            .killed_by = .{"flow_interp.test.typed module capture proves a captured literal safe"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",
