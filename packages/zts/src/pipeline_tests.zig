@@ -164,6 +164,12 @@ fn serializeContractForTest(allocator: std.mem.Allocator, contract: *const Handl
     return output.toOwnedSlice();
 }
 
+fn expectSerializedContractFragment(contract: *const HandlerContract, expected: []const u8) !void {
+    const json = try serializeContractForTest(testing.allocator, contract);
+    defer testing.allocator.free(json);
+    try testing.expect(std.mem.find(u8, json, expected) != null);
+}
+
 fn extractSessionContractForTest(
     allocator: std.mem.Allocator,
     source: []const u8,
@@ -1408,6 +1414,169 @@ test "extractContract accepts authored TypeScript and honors strict opt out" {
     defer contract.deinit(testing.allocator);
 
     try testing.expectEqualStrings("handler.ts", contract.handler.path);
+}
+
+test "extractContract serializes a literal env name exactly" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  const token = env("API_TOKEN");
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "env.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "env": {
+        \\    "literal": ["API_TOKEN"],
+        \\    "dynamic": false
+        \\  },
+    );
+}
+
+test "extractContract serializes a literal schema exactly" {
+    const source =
+        \\import { schemaCompile } from "zttp:validate";
+        \\schemaCompile("Input", "{\"type\":\"string\"}");
+        \\function handler(req: Request): Response {
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "schema.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\    "schemas": [
+        \\      {
+        \\        "name": "Input",
+        \\        "schema": {"type":"string"}
+        \\      }
+        \\    ],
+    );
+}
+
+test "extractContract serializes a literal egress destination exactly" {
+    const source =
+        \\import { fetch } from "zttp:fetch";
+        \\function handler(req: Request): Response {
+        \\  const result = fetch("https://weather.example/v1/forecast");
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "egress.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "egress": {
+        \\    "endpoints": ["https://weather.example:443"],
+        \\    "dynamic": false
+        \\  },
+    );
+}
+
+test "extractContract serializes literal rate limiting exactly" {
+    const source =
+        \\import { rateCheck } from "zttp:ratelimit";
+        \\function handler(req: Request): Response {
+        \\  const allowed = rateCheck("login-attempts", 5, 60);
+        \\  if (!allowed.ok) { return Response.text("slow down", { status: 429 }); }
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "literal-rate.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "rateLimiting": {
+        \\    "namespace": "login-attempts",
+        \\    "dynamic": false
+        \\  },
+    );
+}
+
+test "extractContract serializes computed rate limiting exactly" {
+    const source =
+        \\import { rateCheck } from "zttp:ratelimit";
+        \\function handler(req: Request): Response {
+        \\  const key = req.headers["x-forwarded-for"] ?? "anon";
+        \\  const allowed = rateCheck(key, 5, 60);
+        \\  if (!allowed.ok) { return Response.text("slow down", { status: 429 }); }
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "computed-rate.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "rateLimiting": {
+        \\    "namespace": "",
+        \\    "dynamic": true
+        \\  },
+    );
+}
+
+test "extractContract proves static POST-only routes and records their order" {
+    const source =
+        \\import { routerMatch } from "zttp:router";
+        \\function create(req: Request): Response { return Response.text("ok"); }
+        \\const routes = {
+        \\  "POST /orders": create,
+        \\  "POST /orders/:id": create,
+        \\};
+        \\function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "post-routes.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    const properties = contract.properties orelse return error.PropertiesMissing;
+    try testing.expectEqual(true, properties.post_only);
+    try testing.expectEqual(@as(usize, 2), contract.api.routes.items.len);
+    try testing.expectEqualStrings("POST", contract.api.routes.items[0].method);
+    try testing.expectEqualStrings("/orders", contract.api.routes.items[0].path);
+    try testing.expectEqualStrings("POST", contract.api.routes.items[1].method);
+    try testing.expectEqualStrings("/orders/:id", contract.api.routes.items[1].path);
+    try expectSerializedContractFragment(&contract,
+        \\        "method": "POST",
+        \\        "path": "/orders/:id",
+    );
+}
+
+test "typed mixed route contract preserves every ordered route" {
+    const source =
+        \\import { routerMatch } from "zttp:router";
+        \\function create(req: Request): Response { return Response.text("ok"); }
+        \\const routes = {
+        \\  "POST /orders": create,
+        \\  "GET /orders/:id": create,
+        \\  "POST /orders/archive": create,
+        \\};
+        \\function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "mixed-routes.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    const properties = contract.properties orelse return error.PropertiesMissing;
+    try testing.expectEqual(false, properties.post_only);
+    try testing.expectEqual(@as(usize, 3), contract.api.routes.items.len);
+    try testing.expectEqualStrings("POST", contract.api.routes.items[0].method);
+    try testing.expectEqualStrings("/orders", contract.api.routes.items[0].path);
+    try testing.expectEqualStrings("GET", contract.api.routes.items[1].method);
+    try testing.expectEqualStrings("/orders/:id", contract.api.routes.items[1].path);
+    try testing.expectEqualStrings("POST", contract.api.routes.items[2].method);
+    try testing.expectEqualStrings("/orders/archive", contract.api.routes.items[2].path);
+    try expectSerializedContractFragment(&contract,
+        \\        "method": "POST",
+        \\        "path": "/orders/archive",
+    );
 }
 
 test "extractContract validates an admitted nominal constructor" {

@@ -101,6 +101,14 @@
             .equivalent = null,
         },
         .{
+            .id = "contract-route-skips-third-post",
+            .file = "packages/zts/src/contract_builder.zig",
+            .old = "            if (self.hasApiRoute(parsed.method, parsed.path)) continue;",
+            .new = "            if ((i == 2 and std.ascii.eqlIgnoreCase(parsed.method, \"POST\")) or self.hasApiRoute(parsed.method, parsed.path)) continue;",
+            .killed_by = .{"pipeline_tests.test.typed mixed route contract preserves every ordered route"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",
