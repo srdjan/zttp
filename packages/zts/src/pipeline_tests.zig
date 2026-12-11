@@ -9323,6 +9323,126 @@ test "typed imported helper capsules preserve declared proof names" {
     try testing.expectEqual(@as(usize, 0), table.capsules.items[2].diagnostics.items.len);
 }
 
+const typed_effect_helpers_source =
+    \\import { fetch } from "zttp:fetch";
+    \\export function fetchData(): Effects<string, "network"> {
+    \\  fetch("https://effects.example/");
+    \\  return "queued";
+    \\}
+    \\export function clean(value: string): Proof<string, "read_only"> {
+    \\  return value.trim();
+    \\}
+;
+
+const typed_clean_helpers_source =
+    \\function clean(value: string): Proof<string, "read_only"> { return value.trim(); }
+    \\function relay(value: string): Proof<string, "read_only"> { return clean(value); }
+;
+
+test "typed exported helper facts preserve discarded fetch egress" {
+    const allocator = testing.allocator;
+    const fetch_data = try exportRowForTest(allocator, typed_effect_helpers_source, "fetchData");
+    try testing.expect(fetch_data.writes);
+    try testing.expect(!fetch_data.readOnly());
+    try testing.expect(fetch_data.has_egress);
+    try testing.expect(fetch_data.capabilities.contains(.network));
+
+    const clean_row = try exportRowForTest(allocator, typed_effect_helpers_source, "clean");
+    try testing.expect(clean_row.readOnly());
+    try testing.expect(!clean_row.has_egress);
+
+    var table = try strictHelperCapsules(typed_clean_helpers_source);
+    defer table.deinit(allocator);
+    const clean_capsule = table.byName("clean") orelse return error.MissingCapsule;
+    try testing.expect(clean_capsule.proven.holds(.read_only));
+    try testing.expectEqual(@as(usize, 1), clean_capsule.declared.items.len);
+    try testing.expectEqualStrings("read_only", clean_capsule.declared.items[0]);
+    const relay_capsule = table.byName("relay") orelse return error.MissingCapsule;
+    try testing.expect(relay_capsule.proven.holds(.read_only));
+}
+
+test "typed declared callback capsules preserve exact effect ceilings" {
+    const allocator = testing.allocator;
+    const source =
+        \\type NetworkValue = Effects<string, "network">;
+        \\type CryptoValue = Effects<string, "crypto">;
+        \\export function runNetwork(callback: () => NetworkValue): Effects<string, "network"> {
+        \\  return callback();
+        \\}
+        \\export function runCrypto(callback: () => CryptoValue): Effects<string, "crypto"> {
+        \\  return callback();
+        \\}
+    ;
+    const network = try exportRowForTest(allocator, source, "runNetwork");
+    try testing.expect(network.writes);
+    try testing.expect(!network.readOnly());
+    try testing.expect(network.has_egress);
+    try testing.expect(network.capabilities.contains(.network));
+    const crypto = try exportRowForTest(allocator, source, "runCrypto");
+    try testing.expect(!crypto.writes);
+    try testing.expect(crypto.readOnly());
+    try testing.expect(!crypto.has_egress);
+    try testing.expect(crypto.capabilities.contains(.crypto));
+
+    var table = try strictHelperCapsules(source);
+    defer table.deinit(allocator);
+    const network_capsule = table.byName("runNetwork") orelse return error.MissingCapsule;
+    try testing.expectEqual(@as(usize, 1), network_capsule.effect_declared.items.len);
+    try testing.expectEqualStrings("network", network_capsule.effect_declared.items[0]);
+    try testing.expectEqual(@as(usize, 1), network_capsule.inferred_caps.count());
+    try testing.expect(network_capsule.inferred_caps.contains(.network));
+    try testing.expect(!network_capsule.proven.holds(.read_only));
+    try testing.expect(network_capsule.effectDischarged());
+    const crypto_capsule = table.byName("runCrypto") orelse return error.MissingCapsule;
+    try testing.expectEqual(@as(usize, 1), crypto_capsule.effect_declared.items.len);
+    try testing.expectEqualStrings("crypto", crypto_capsule.effect_declared.items[0]);
+    try testing.expectEqual(@as(usize, 1), crypto_capsule.inferred_caps.count());
+    try testing.expect(crypto_capsule.inferred_caps.contains(.crypto));
+    try testing.expect(crypto_capsule.proven.holds(.read_only));
+    try testing.expect(crypto_capsule.effectDischarged());
+}
+
+test "typed file import capsules preserve read_only verdicts" {
+    const allocator = testing.allocator;
+    const dependency =
+        \\import { fetch } from "zttp:fetch";
+        \\export function fetchData(): Effects<string, "network" | "runtime_callback"> {
+        \\  const response = fetch("https://dependency.effects.example/");
+        \\  return "queued";
+        \\}
+        \\export function clean(value: string): Proof<string, "read_only"> {
+        \\  return value.trim();
+        \\}
+    ;
+    const entry =
+        \\import { clean, fetchData } from "./b.ts";
+        \\function viaImport(): Effects<string, "network" | "runtime_callback"> { return fetchData(); }
+        \\function viaClean(value: string): Proof<string, "read_only"> { return clean(value); }
+    ;
+    var table = try analyzeAcrossFileCapsules(
+        allocator,
+        dependency,
+        entry,
+        .with_writes,
+        &.{ "clean", "fetchData" },
+    );
+    defer table.deinit(allocator);
+    const via_import = table.byName("viaImport") orelse return error.MissingCapsule;
+    try testing.expect(!via_import.proven.holds(.read_only));
+    try testing.expectEqual(@as(usize, 2), via_import.effect_declared.items.len);
+    try testing.expectEqualStrings("network", via_import.effect_declared.items[0]);
+    try testing.expectEqualStrings("runtime_callback", via_import.effect_declared.items[1]);
+    // A relative import keeps the conservative full capability set.
+    // Its supplied export row still determines read_only.
+    try testing.expect(via_import.inferred_caps.eql(effect_inference.CapabilitySet.full));
+    try testing.expect(!via_import.effectDischarged());
+    const via_clean = table.byName("viaClean") orelse return error.MissingCapsule;
+    try testing.expect(via_clean.proven.holds(.read_only));
+    try testing.expectEqual(@as(usize, 1), via_clean.declared.items.len);
+    try testing.expectEqualStrings("read_only", via_clean.declared.items[0]);
+    try testing.expectEqual(@as(usize, 0), via_clean.diagnostics.items.len);
+}
+
 // ---------------------------------------------------------------------------
 // Strict profile through the production analysis session
 // ---------------------------------------------------------------------------

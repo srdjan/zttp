@@ -109,6 +109,14 @@
             .equivalent = null,
         },
         .{
+            .id = "effect-inference-drops-discarded-fetch-egress",
+            .file = "packages/zts/src/effect_inference.zig",
+            .old = "            if (effect == .write) row.writes = true;\n            if ((!isRelativeModule(imported.module) and reached.capabilities.contains(.network)) or\n                isFetchExport(imported.module, imported.name))\n",
+            .new = "            if (effect == .write) row.writes = true;\n            if (!sinks_the_read and ((!isRelativeModule(imported.module) and reached.capabilities.contains(.network)) or\n                isFetchExport(imported.module, imported.name)))\n",
+            .killed_by = .{"pipeline_tests.test.typed exported helper facts preserve discarded fetch egress"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",
