@@ -93,6 +93,14 @@
             .equivalent = null,
         },
         .{
+            .id = "proof-ir-optional-result-read-as-escape",
+            .file = "packages/zts/src/proof_ir.zig",
+            .old = "                .value => try out.append(self.allocator, event(.result_read_ok, ordinal)),\n",
+            .new = "                .value => try out.append(self.allocator, event(if (tag == .optional_chain) .result_escape else .result_read_ok, ordinal)),\n",
+            .killed_by = .{"proof_ir.test.typed guarded optional Result read emits exact events and derives a proof"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",

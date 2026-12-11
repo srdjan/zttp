@@ -1804,6 +1804,8 @@ pub fn foldEvidence(
 
 const testing = std.testing;
 const JsParser = @import("zts-engine").parser.JsParser;
+const pipeline_mod = @import("pipeline.zig");
+const source_frontend_mod = @import("zts-engine").source_frontend;
 
 const Lowered = struct {
     allocator: std.mem.Allocator,
@@ -1891,7 +1893,7 @@ test "an if without an else does not establish totality" {
     try testing.expect(!total[function_id]);
 }
 
-fn expectLocalFunctionRefused(source: []const u8, count: usize, column: u32) !void {
+fn expectLocalFunctionRefused(source: []const u8, first_column: u32, second_column: ?u32) !void {
     var atoms = engine_context.AtomTable.init(testing.allocator);
     defer atoms.deinit();
     var parser = try JsParser.initAdmission(testing.allocator, testing.allocator, source, .compile);
@@ -1899,15 +1901,20 @@ fn expectLocalFunctionRefused(source: []const u8, count: usize, column: u32) !vo
     parser.setAtomTable(&atoms);
     try testing.expectError(error.ParseError, parser.parse());
     const errors = parser.getProjectedErrors();
-    try testing.expectEqual(count, errors.len);
+    try testing.expectEqual(if (second_column == null) @as(usize, 1) else 2, errors.len);
     try testing.expectEqualStrings("ZTS071", diagnostic_catalog.parserCode(errors[0].kind));
     try testing.expectEqual(@as(u32, 1), errors[0].location.line);
-    try testing.expectEqual(column, errors[0].location.column);
+    try testing.expectEqual(first_column, errors[0].location.column);
+    if (second_column) |column| {
+        try testing.expectEqualStrings("ZTS071", diagnostic_catalog.parserCode(errors[1].kind));
+        try testing.expectEqual(@as(u32, 1), errors[1].location.line);
+        try testing.expectEqual(column, errors[1].location.column);
+    }
 }
 
 test "a function declaration in a handler body or block is refused with ZTS071" {
-    try expectLocalFunctionRefused("function handler(req) { function helper() { return Response.text(\"helper\"); } }", 1, 25);
-    try expectLocalFunctionRefused("function handler(req) { if (req.method === \"GET\") { function a() { return Response.text(\"a\"); } } else { function b() { return Response.text(\"b\"); } } }", 2, 53);
+    try expectLocalFunctionRefused("function handler(req: Request): Response { function helper() { return Response.text(\"helper\"); } }", 44, null);
+    try expectLocalFunctionRefused("function handler(req: Request): Response { if (req.method === \"GET\") { function a() { return Response.text(\"a\"); } } else { function b() { return Response.text(\"b\"); } } }", 72, 125);
 }
 
 test "an if with both arms returning is total" {
@@ -2424,6 +2431,131 @@ test "an event node has no parser source, so no witness attaches to it" {
     defer lowered.deinit();
 
     try testing.expectEqual(@as(?u32, null), lowered.proof.nodeFor(null_node));
+}
+
+const ResultEvent = struct {
+    tag: Tag,
+    ordinal: u32,
+};
+
+fn expectTypedResult(source: []const u8, expected_events: []const ResultEvent, expected_proof: bool) !void {
+    const allocator = testing.allocator;
+    const path = "/app/proof-ir-result-fixture.ts";
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(allocator, allocator, source, path);
+    defer frontend.deinit();
+    const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var parsed = pipeline_mod.ParsedModule.fromAdmittedParser(
+        &frontend.parser,
+        accepted.root,
+        accepted.atoms,
+        path,
+    );
+    parsed.scopes = accepted.scopes;
+    var session: pipeline_mod.ModuleAnalysisSession = .{};
+    try session.initFull(allocator, parsed, .{
+        .source_types = .{ .direct = path },
+        .strict = true,
+    });
+    defer session.deinit();
+    try session.complete();
+
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+
+    const handler_source = handler_function_mod.findHandlerFunction(
+        resolved.parsed.ir_view,
+        resolved.parsed.root,
+    ) orelse return error.HandlerNotFound;
+    var never = NeverResolver{};
+    var resolver = never.resolver();
+    resolver.atoms = resolved.parsed.atoms;
+    var proof = try lower(
+        allocator,
+        resolved.parsed.ir_view,
+        resolved.parsed.root,
+        handler_source,
+        resolver,
+    );
+    defer proof.deinit();
+    try testing.expect(proof.results_classified);
+    try testing.expectEqual(@as(u32, 1), proof.result_binding_count);
+
+    var actual_events: std.ArrayList(ResultEvent) = .empty;
+    defer actual_events.deinit(allocator);
+    for (proof.nodes) |node| {
+        switch (node.tag) {
+            .result_def,
+            .result_guard_ok,
+            .result_guard_err,
+            .result_read_ok,
+            .result_read_err,
+            .result_escape,
+            => try actual_events.append(allocator, .{ .tag = node.tag, .ordinal = node.aux }),
+            .function, .sequence, .branch, .loop_node, .return_node, .plain, .capability_call => {},
+        }
+    }
+    try testing.expectEqualDeep(expected_events, actual_events.items);
+    try testing.expectEqual(expected_proof, try deriveResults(allocator, proof));
+}
+
+const typed_result_import = "import { validateJson } from \"zttp:validate\";\n";
+
+test "typed guarded optional Result read emits exact events and derives a proof" {
+    try expectTypedResult(typed_result_import ++
+        \\export function handler(req: Request): Response {
+        \\  const result = validateJson("fixture", "{}");
+        \\  if (!result.ok) {
+        \\    return Response.text("invalid", { status: 422 });
+        \\  }
+        \\  return Response.json({ value: result?.value });
+        \\}
+    , &.{
+        .{ .tag = .result_def, .ordinal = 0 },
+        .{ .tag = .result_guard_err, .ordinal = 0 },
+        .{ .tag = .result_read_ok, .ordinal = 0 },
+    }, true);
+}
+
+test "typed local Result alias emits an exact escape and derives no proof" {
+    try expectTypedResult(typed_result_import ++
+        \\export function handler(req: Request): Response {
+        \\  const result = validateJson("fixture", "{}");
+        \\  const alias = result;
+        \\  return Response.text(String(alias.ok));
+        \\}
+    , &.{
+        .{ .tag = .result_def, .ordinal = 0 },
+        .{ .tag = .result_escape, .ordinal = 0 },
+    }, false);
+}
+
+test "typed Result container emits an exact escape and derives no proof" {
+    try expectTypedResult(typed_result_import ++
+        \\export function handler(req: Request): Response {
+        \\  const result = validateJson("fixture", "{}");
+        \\  const box = { result: result };
+        \\  return Response.text(String(box.result.ok));
+        \\}
+    , &.{
+        .{ .tag = .result_def, .ordinal = 0 },
+        .{ .tag = .result_escape, .ordinal = 0 },
+    }, false);
+}
+
+test "typed unguarded Result read emits an exact read and derives no proof" {
+    try expectTypedResult(typed_result_import ++
+        \\export function handler(req: Request): Response {
+        \\  const result = validateJson("fixture", "{}");
+        \\  return Response.json({ value: result.value });
+        \\}
+    , &.{
+        .{ .tag = .result_def, .ordinal = 0 },
+        .{ .tag = .result_read_ok, .ordinal = 0 },
+    }, false);
 }
 
 test "a guarded read with an early return derives as proved" {
