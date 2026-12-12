@@ -7,6 +7,8 @@ const type_checker_mod = @import("type_checker.zig");
 const strict_checker_mod = @import("strict_checker.zig");
 const handler_verifier_mod = @import("handler_verifier.zig");
 const handler_function_mod = @import("handler_function.zig");
+const path_generator_mod = @import("path_generator.zig");
+const property_diagnostics_mod = @import("property_diagnostics.zig");
 const flow_checker_mod = @import("flow_checker.zig");
 const context_mod = @import("zts-engine").context;
 const type_env_mod = @import("type_env.zig");
@@ -10162,6 +10164,68 @@ test "typed handler verifier accepts an exhaustive literal match" {
     );
     defer fixture.deinit();
     try expectVerifierDiagnostics(&fixture, &.{});
+}
+
+test "property diagnostics omit handler witnesses for a route Result read" {
+    const allocator = testing.allocator;
+    var fixture: StrictVerifierFixture = .{};
+    try fixture.init(
+        \\import { jwtVerify } from "zttp:auth";
+        \\import { routerMatch } from "zttp:router";
+        \\function route(req: Request): Response {
+        \\  const result = jwtVerify("route-token", "test-key");
+        \\  return Response.json({ value: result.value });
+        \\}
+        \\const routes = { "GET /": route };
+        \\export function handler(req: Request): Response {
+        \\  const own = jwtVerify("handler-token", "test-key");
+        \\  if (!own.ok) { return Response.text("unauthorized", { status: 401 }); }
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.text("not found", { status: 404 });
+        \\}
+    );
+    defer fixture.deinit();
+    try expectVerifierDiagnostics(&fixture, &.{.{
+        .kind = .unchecked_result_value,
+        .severity = .err,
+        .line = 5,
+        .column = 39,
+        .route_root = true,
+    }});
+
+    const diagnostics = try fixture.diagnostics();
+    try testing.expectEqualStrings("zttp:auth", diagnostics[0].source_module orelse return error.NoStubSource);
+    try testing.expectEqualStrings("jwtVerify", diagnostics[0].source_func orelse return error.NoStubSource);
+    const parsed = (try fixture.session.resolvedForReport()).parsed;
+    var violations: std.ArrayList(property_diagnostics_mod.PropertyViolation) = .empty;
+    defer violations.deinit(allocator);
+    try property_diagnostics_mod.collectVerifierViolations(allocator, &violations, diagnostics, parsed.ir_view);
+
+    const handler = handler_function_mod.findHandlerFunction(parsed.ir_view, parsed.root) orelse return error.HandlerNotFound;
+    var generator = path_generator_mod.PathGenerator.init(allocator, parsed.ir_view, parsed.atoms, try fixture.session.pathEffectFacts());
+    defer generator.deinit();
+    try generator.generate(handler);
+    const handler_tests = generator.getHandlerTests();
+    try testing.expect(handler_tests.len > 0);
+    try testing.expectEqual(@as(?u16, 401), handler_tests[0].expected_status.knownValue());
+    try testing.expectEqual(@as(usize, 1), handler_tests[0].io_stubs.items.len);
+    const failure = handler_tests[0].io_stubs.items[0];
+    try testing.expectEqualStrings("auth", failure.module);
+    try testing.expectEqualStrings("jwtVerify", failure.func);
+    try testing.expectEqualStrings("{\"ok\":false,\"error\":\"test-error\"}", failure.result_json);
+    try testing.expectEqualStrings("lit:handler-token|lit:test-key", failure.arg_signature orelse return error.NoStubArguments);
+    property_diagnostics_mod.fillVerifierCounterexamples(violations.items, handler_tests);
+
+    try testing.expectEqual(@as(usize, 1), violations.items.len);
+    const violation = violations.items[0];
+    try testing.expectEqual(.result_unsafe, violation.kind);
+    try testing.expectEqual(@as(u32, 5), violation.loc_line);
+    try testing.expectEqual(@as(u32, 39), violation.loc_col);
+    try testing.expectEqual(@as(?usize, null), violation.counterexample_index);
+    try testing.expectEqual(@as(?[]const u8, null), violation.counterexample_name);
+    try testing.expectEqual(@as(?[]const u8, null), violation.source_module);
+    try testing.expectEqual(@as(?[]const u8, null), violation.source_func);
 }
 
 test "typed handler verifier marks diagnostics from route roots" {

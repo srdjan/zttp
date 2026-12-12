@@ -133,6 +133,17 @@
             .equivalent = null,
         },
         .{
+            .id = "routed-result-borrows-handler-witness",
+            .file = "packages/zts/src/property_diagnostics.zig",
+            .old = "            .source_module = if (kind == .result_unsafe and !diag.route_root) diag.source_module else null,\n            .source_func = if (kind == .result_unsafe and !diag.route_root) diag.source_func else null,",
+            .new = "            .source_module = if (kind == .result_unsafe) diag.source_module else null,\n            .source_func = if (kind == .result_unsafe) diag.source_func else null,",
+            .killed_by = .{
+                "property_diagnostics.test.routed Result violation cannot borrow a handler counterexample",
+                "pipeline_tests.test.property diagnostics omit handler witnesses for a route Result read",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",

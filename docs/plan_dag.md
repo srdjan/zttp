@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-T3`, property diagnostics tests next)
+Current wave: Foundation reset (`FR-S2`, one driver for check and compile next)
 
 ## Status
 
@@ -87,8 +87,8 @@ Current wave: Foundation reset (`FR-T3`, property diagnostics tests next)
 - `T4-7` is done at `bdbbca84`.
 - `FR-T3a` is done. The plan records fixture measurements and the typed pilot.
 - Fable and Codex Astra reviewed the `FR-T3` design. The plan records the corrections.
-- The `FR-T3` proof trace test unit is done. The next file unit moves the
-  `property_diagnostics.zig` tests.
+- `FR-T3` is done. The plan records the result for each typed analyzer test unit.
+- The next unit is `FR-S2`, the design for one driver for check and compile.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -143,7 +143,7 @@ Current wave: Foundation reset (`FR-T3`, property diagnostics tests next)
 | 1 | FR-F5 | F5 remove the 13 members that ZTS629 refuses | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/runtime/src/handler_instance.zig` |
 | 2 | FR-T4 | Done: T4 frontend tests assert verdicts | 400 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | 1 | FR-T3a | Done: T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
-| 2 | FR-T3 | T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/`, `packages/tools/src/analyzer_mutants.zon` |
+| 2 | FR-T3 | Done: T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/`, `packages/tools/src/analyzer_mutants.zon` |
 | 4 | FR-S2 | S2 one driver for check and compile | design | yes | FR-T1b, FR-T1c, FR-S1, FR-F1 | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/build_command.zig` |
 | 1 | FR-S3a | S3a specialization measurement | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 5 | FR-S3b | S3b one specialization rule | design | yes | FR-S3a, FR-S2 | `packages/zts/src/parser/root.zig`, `packages/zts/src/modules/internal/compiler.zig`, `packages/tools/src/precompile.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
