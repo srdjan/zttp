@@ -522,19 +522,19 @@ fresh cache is not optional.
 `zig build test-analyzer-mutants` does the same for the analyzers in
 `packages/zts`, which `zig test` cannot build alone because its roots take
 build-time imports. The runner (`packages/tools/src/analyzer_mutants.zig`)
-copies the tracked repository files once, applies each row of
-`analyzer_mutants.zon` in the copy, runs the table's `zig build` steps, and
-reads the failed test names from the output. A row is `{id, file, old, new,
+copies the tracked repository files into a snapshot for the baseline. Each
+worker gets a private copy of that snapshot. It applies each row of
+`analyzer_mutants.zon` in its own copy, runs the build steps, and records the
+observed test failures. A row is `{id, file, old, new,
 killed_by, equivalent}`. `killed_by` lists the exact test names that must fail,
 and the row is killed only when all of them failed. A step that fails with no
 failed test name is `NOCOMPILE`, and a timeout is an error. A survivor fails
 the gate unless the row carries an `equivalent` reason, and a killed equivalent
 row fails it. A reason that starts with `OPEN:` records a survivor that a later
 unit must kill: the row passes only while it survives. The step is manual.
-Each build in the copy gets a fresh cache, as in the runner above: a cached
+Each build in the copy gets a fresh local cache. A cached
 step runs no test, so the unmutated build must run cold to show the count
-that the floor checks. A row recompiles the analyzers in any case, and one
-row takes about 3 minutes (measured 162 to 194 s). The runners' own parser tests run in
+that the floor checks. The runners' own parser tests run in
 `zig build test`. The copy holds only tracked files, so stage a new file with
 `git add` before a run.
 
@@ -553,6 +553,29 @@ reads each failed name from a `test-cli: FAIL [i/n] <name>: <error>` line. A
 table that names `test-cli` fails the floor when that line is absent. One
 runtime row builds all three steps and takes about 1 to 1.5 minutes
 (measured 65 to 82 s).
+
+**Parallel mutation runs.** The analyzer table defaults to one worker per
+four logical CPUs, with a minimum of one and a maximum of four. Use
+`zig build test-analyzer-mutants -Danalyzer-mutant-workers=1` for a serial
+run. Each child build uses `-j4`. The precompile and runtime tables run
+serially after the analyzer table.
+
+To reduce the analyzer mutation gate time, start
+with parallel rows in the analyzer table. Give each worker a private source
+copy from the same snapshot. Apply one mutation per build and give each row a
+fresh local Zig cache. Restore the source before the worker takes another row.
+If restoration fails, fail the run. A build with several mutations can hide a
+survivor behind a failure caused by another mutation.
+
+First, time the same small set of rows with one, two, and four workers. Limit
+the jobs in each child Zig build. Record wall time and peak memory. Then
+compare full serial and parallel runs on the same snapshot. Require a clean
+baseline that meets the test floor for each table. Require exactly one result
+per row, the same verdict and named test failures, and the same gate exit
+status. Report rows in table order. A trial with selected rows measures speed
+only. Run the full gate at each checkpoint that requires it. If the plan
+permits a shared checkpoint, run each unit's unfiltered affected suites when
+the unit is ready. Then run the full mutation gate on the combined revision.
 
 `zig build test-proof-ratchet` compiles a corpus of real handlers, builds real
 certificates, runs the real acceptance kernel over them, and asserts the exact

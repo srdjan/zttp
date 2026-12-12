@@ -2,12 +2,13 @@
 //!
 //! `packages/zts` has build roots with build-time imports, so one package copy
 //! and `zig test` cannot build it. This runner copies the tracked repository
-//! files once, applies one substitution at a time in the copy, runs the table's
-//! `zig build` steps there, and reads the failed test names from the output.
+//! files into one snapshot. Each worker takes a private copy of that snapshot,
+//! applies one substitution at a time, runs the table's `zig build` steps,
+//! and reads the failed test names from the output.
 //! A row is killed only when every name in its `killed_by` list failed.
 //!
-//! The copy stays in place for the whole run and each row restores its file.
-//! Rows run one at a time. Each build gets a fresh Zig cache: a reused cache
+//! Each row restores its file before the worker takes another row.
+//! Each build gets a fresh local Zig cache: a reused cache
 //! gave stale verdicts in the proof-checker runner, and a cached step runs no
 //! test, so the unmutated build could not show its test count. A row
 //! recompiles the analyzers in any case, so a warm cache saves no time.
@@ -39,6 +40,7 @@ const Table = struct {
 
 // Read at run time, not @import-ed, for the reason recorded in proof_checker_mutants.zig.
 const open_prefix = "OPEN:";
+const max_workers = 4;
 const output_limit: std.Io.Limit = .limited(64 * 1024 * 1024);
 const run_timeout_seconds: i64 = 900;
 const run_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(run_timeout_seconds), .clock = .awake } };
@@ -57,9 +59,25 @@ const Outcome = enum {
 const Result = struct {
     outcome: Outcome = .pending,
     detail: []u8 = &.{},
+    failed_names: []u8 = &.{},
     match_count: usize = 0,
     failed_count: usize = 0,
     seconds: u64 = 0,
+
+    fn deinit(result: Result, allocator: std.mem.Allocator) void {
+        allocator.free(result.detail);
+        allocator.free(result.failed_names);
+    }
+};
+
+const Work = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    argv: []const []const u8,
+    cache_root: []const u8,
+    rows: []const Mutant,
+    results: []Result,
+    next: std.atomic.Value(usize) = .init(0),
 };
 
 pub fn main(init: std.process.Init) void {
@@ -81,6 +99,11 @@ fn run(init: std.process.Init) !void {
     const zig_arg = args.next() orelse return usage();
     const repo_arg = args.next() orelse return usage();
     const list_arg = args.next() orelse return usage();
+    const requested_workers = if (args.next()) |count|
+        std.fmt.parseUnsigned(usize, count, 10) catch return usage()
+    else
+        1;
+    if (requested_workers == 0 or requested_workers > max_workers) return usage();
     if (args.next() != null) return usage();
 
     var table_arena = std.heap.ArenaAllocator.init(allocator);
@@ -99,24 +122,49 @@ fn run(init: std.process.Init) !void {
         std.debug.print("analyzer mutants: could not remove {s}: {s}\n", .{ temp_path, @errorName(err) });
     };
 
-    const copy_path = try std.fs.path.join(allocator, &.{ temp_path, "repo" });
-    defer allocator.free(copy_path);
-    const copied = copyTrackedFiles(allocator, io, repo_path, copy_path) catch |err| {
+    const listing = try std.process.run(allocator, io, .{
+        .argv = &.{ "git", "ls-files", "-z" },
+        .cwd = .{ .path = repo_path },
+        .stdout_limit = output_limit,
+        .stderr_limit = output_limit,
+    });
+    defer allocator.free(listing.stdout);
+    defer allocator.free(listing.stderr);
+    if (!termSucceeded(listing.term)) return error.GitListFailed;
+
+    const snapshot_path = try std.fs.path.join(allocator, &.{ temp_path, "snapshot" });
+    defer allocator.free(snapshot_path);
+    const copied = copyTrackedFiles(io, listing.stdout, repo_path, snapshot_path) catch |err| {
         std.debug.print("analyzer mutants: could not copy the tracked files: {s}\n", .{@errorName(err)});
         return error.GateFailed;
     };
     std.debug.print("analyzer mutants: copied {d} tracked files\n", .{copied});
 
+    const worker_count = @min(requested_workers, table.rows.len);
+    var paths: [max_workers][]u8 = @splat(&.{});
+    const worker_paths = paths[0..worker_count];
+    defer for (worker_paths) |path| allocator.free(path);
+    // Make every worker copy before the baseline build can write to the snapshot.
+    for (worker_paths, 0..) |*path, index| {
+        path.* = try allocator.print("{s}/worker-{d}", .{ temp_path, index });
+        if (try copyTrackedFiles(io, listing.stdout, snapshot_path, path.*) != copied) {
+            return error.IncompleteWorkerCopy;
+        }
+    }
+
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(allocator);
     try argv.append(allocator, zig_exe);
-    try argv.append(allocator, "build");
-    for (table.steps) |step| try argv.append(allocator, step);
+    try argv.appendSlice(allocator, &.{ "build", "-j4" });
+    try argv.appendSlice(allocator, table.steps);
     try argv.append(allocator, "--cache-dir");
 
-    const floor_cache = try freshCache(allocator, io, temp_path, "cache-floor");
+    const cache_root = try std.fs.path.join(allocator, &.{ temp_path, "caches" });
+    defer allocator.free(cache_root);
+    try std.Io.Dir.cwd().createDir(io, cache_root, std.Io.File.Permissions.fromMode(0o700));
+    const floor_cache = try freshCache(allocator, io, cache_root, "cache-floor");
     defer allocator.free(floor_cache);
-    const floor_ok = runFloor(allocator, io, argv.items, floor_cache, copy_path, table.minimum_tests, contains(table.steps, "test-cli")) catch |err| {
+    const floor_ok = runFloor(allocator, io, argv.items, floor_cache, snapshot_path, table.minimum_tests, contains(table.steps, "test-cli")) catch |err| {
         std.debug.print("analyzer mutants: floor could not run: {s}\n", .{@errorName(err)});
         return error.GateFailed;
     };
@@ -126,26 +174,32 @@ fn run(init: std.process.Init) !void {
     const results = try allocator.alloc(Result, table.rows.len);
     defer allocator.free(results);
     @memset(results, .{});
-    defer for (results) |result| allocator.free(result.detail);
+    defer for (results) |result| result.deinit(std.heap.smp_allocator);
 
-    for (table.rows, results, 0..) |mutant, *result, index| {
-        std.debug.print("analyzer mutants: row {d}/{d} {s}\n", .{ index + 1, table.rows.len, mutant.id });
-        const start = std.Io.Clock.awake.now(io);
-        const row_cache = try freshCache(allocator, io, temp_path, mutant.id);
-        defer allocator.free(row_cache);
-        result.* = runMutant(allocator, io, argv.items, row_cache, copy_path, mutant) catch |err| .{
-            .outcome = .harness_error,
-            .detail = allocator.dupe(u8, @errorName(err)) catch &.{},
-        };
-        result.seconds = @intCast(@divTrunc(start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds(), std.time.ns_per_s));
-        try std.Io.Dir.cwd().deleteTree(io, row_cache);
+    var work = Work{
+        .allocator = std.heap.smp_allocator,
+        .io = io,
+        .argv = argv.items,
+        .cache_root = cache_root,
+        .rows = table.rows,
+        .results = results,
+    };
+    std.debug.print("analyzer mutants: running {d} rows with {d} workers\n", .{ table.rows.len, worker_count });
+    {
+        var threads: [max_workers]std.Thread = undefined;
+        var started: usize = 0;
+        defer for (threads[0..started]) |thread| thread.join();
+        for (worker_paths) |path| {
+            threads[started] = try std.Thread.spawn(.{}, worker, .{ &work, path });
+            started += 1;
+        }
     }
 
     if (printReport(table.rows, results)) return error.GateFailed;
 }
 
 fn usage() error{InvalidArguments} {
-    std.debug.print("usage: analyzer-mutants <zig-exe> <repository-root> <mutant-table.zon>\n", .{});
+    std.debug.print("usage: analyzer-mutants <zig-exe> <repository-root> <mutant-table.zon> [workers: 1-{d}]\n", .{max_workers});
     return error.InvalidArguments;
 }
 
@@ -180,23 +234,13 @@ fn createPrivateTemp(
 fn freshCache(allocator: std.mem.Allocator, io: std.Io, temp_path: []const u8, name: []const u8) ![:0]u8 {
     const path = try std.fs.path.join(allocator, &.{ temp_path, name });
     defer allocator.free(path);
-    try std.Io.Dir.cwd().createDirPath(io, path);
+    try std.Io.Dir.cwd().createDir(io, path, std.Io.File.Permissions.fromMode(0o700));
     return std.Io.Dir.cwd().realPathFileAlloc(io, path, allocator);
 }
 
 /// Copies the files that `git ls-files` lists. A listed file that the working
 /// tree deleted is skipped.
-fn copyTrackedFiles(allocator: std.mem.Allocator, io: std.Io, repo_path: []const u8, copy_path: []const u8) !usize {
-    const listing = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "ls-files", "-z" },
-        .cwd = .{ .path = repo_path },
-        .stdout_limit = output_limit,
-        .stderr_limit = output_limit,
-    });
-    defer allocator.free(listing.stdout);
-    defer allocator.free(listing.stderr);
-    if (!termSucceeded(listing.term)) return error.GitListFailed;
-
+fn copyTrackedFiles(io: std.Io, manifest: []const u8, repo_path: []const u8, copy_path: []const u8) !usize {
     try std.Io.Dir.cwd().createDirPath(io, copy_path);
     var source = try std.Io.Dir.cwd().openDir(io, repo_path, .{});
     defer source.close(io);
@@ -204,7 +248,7 @@ fn copyTrackedFiles(allocator: std.mem.Allocator, io: std.Io, repo_path: []const
     defer dest.close(io);
 
     var copied: usize = 0;
-    var names = std.mem.splitScalar(u8, listing.stdout, 0);
+    var names = std.mem.splitScalar(u8, manifest, 0);
     while (names.next()) |name| {
         if (name.len == 0) continue;
         source.copyFile(name, dest, name, io, .{ .make_path = true }) catch |err| switch (err) {
@@ -364,7 +408,7 @@ fn parseSkippedCount(tail_text: []const u8) usize {
 /// Collects each name from a line of the form `error: '<name>' failed:` or
 /// `test-cli: FAIL [i/n] <name>: <error>`. A test name may hold `: `, and a
 /// Zig error name does not, so the name ends at the last `: `.
-fn parseFailedTests(allocator: std.mem.Allocator, output: []const u8) ![]const []const u8 {
+fn parseFailedTests(allocator: std.mem.Allocator, output: []const u8) ![][]const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     errdefer names.deinit(allocator);
     const head = "error: '";
@@ -394,6 +438,41 @@ fn contains(names: []const []const u8, wanted: []const u8) bool {
     return false;
 }
 
+fn worker(work: *Work, copy_path: []const u8) void {
+    const allocator = work.allocator;
+    const io = work.io;
+    while (true) {
+        const index = work.next.fetchAdd(1, .monotonic);
+        if (index >= work.rows.len) return;
+        const mutant = work.rows[index];
+        const result = &work.results[index];
+        std.debug.print("analyzer mutants: row {d}/{d} {s}\n", .{ index + 1, work.rows.len, mutant.id });
+        const start = std.Io.Clock.awake.now(io);
+        const row_cache = freshCache(allocator, io, work.cache_root, mutant.id) catch |err| {
+            result.* = harnessError(allocator, err);
+            return;
+        };
+        defer allocator.free(row_cache);
+
+        result.* = runMutant(allocator, io, work.argv, row_cache, copy_path, mutant) catch |err| harnessError(allocator, err);
+        const elapsed = start.durationTo(std.Io.Clock.awake.now(io));
+        result.seconds = @intCast(@divTrunc(elapsed.toNanoseconds(), std.time.ns_per_s));
+        std.Io.Dir.cwd().deleteTree(io, row_cache) catch |err| {
+            std.debug.print("analyzer mutants: could not remove cache for {s}: {s}\n", .{ mutant.id, @errorName(err) });
+            result.outcome = .harness_error;
+            return;
+        };
+        if (result.outcome == .harness_error or result.outcome == .timeout) return;
+    }
+}
+
+fn harnessError(allocator: std.mem.Allocator, err: anyerror) Result {
+    return .{
+        .outcome = .harness_error,
+        .detail = allocator.dupe(u8, @errorName(err)) catch &.{},
+    };
+}
+
 fn runMutant(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -416,26 +495,30 @@ fn runMutant(
 
     const changed = try std.mem.replaceOwned(u8, allocator, source, mutant.old, mutant.new);
     defer allocator.free(changed);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = changed });
-    defer std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = source }) catch |err| {
-        std.debug.print("analyzer mutants: could not restore {s}: {s}\n", .{ mutant.file, @errorName(err) });
-    };
 
-    const run_result = std.process.run(allocator, io, .{
+    const applied = std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = changed });
+    const build: anyerror!std.process.RunResult = if (applied) |_| std.process.run(allocator, io, .{
         .argv = argv.items,
         .cwd = .{ .path = copy_path },
         .stdout_limit = output_limit,
         .stderr_limit = output_limit,
         .timeout = run_timeout,
-    }) catch |err| switch (err) {
-        error.Timeout => return .{ .outcome = .timeout },
-        else => return .{
-            .outcome = .harness_error,
-            .detail = try allocator.dupe(u8, @errorName(err)),
-        },
+    }) else |err| err;
+    defer if (build) |child| {
+        allocator.free(child.stdout);
+        allocator.free(child.stderr);
+    } else |_| {};
+
+    // A failed write can still change the file.
+    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = source }) catch |err| {
+        std.debug.print("analyzer mutants: could not restore {s}: {s}\n", .{ mutant.file, @errorName(err) });
+        return error.RestoreFailed;
     };
-    defer allocator.free(run_result.stdout);
-    defer allocator.free(run_result.stderr);
+    try applied;
+    const run_result = build catch |err| switch (err) {
+        error.Timeout => return .{ .outcome = .timeout },
+        else => return err,
+    };
     if (termSucceeded(run_result.term)) return .{ .outcome = .survived };
 
     const failed = try parseFailedTests(allocator, run_result.stderr);
@@ -447,6 +530,9 @@ fn runMutant(
         };
     }
 
+    std.mem.sortUnstable([]const u8, failed, {}, nameLessThan);
+    const failed_names = try std.mem.join(allocator, "\n    ", failed);
+    errdefer allocator.free(failed_names);
     var missing: std.ArrayList(u8) = .empty;
     defer missing.deinit(allocator);
     for (mutant.killed_by) |name| {
@@ -454,16 +540,16 @@ fn runMutant(
         try missing.appendSlice(allocator, "\n    did not fail: ");
         try missing.appendSlice(allocator, name);
     }
-    if (missing.items.len == 0) return .{ .outcome = .killed, .failed_count = failed.len };
-    for (failed) |name| {
-        try missing.appendSlice(allocator, "\n    failed: ");
-        try missing.appendSlice(allocator, name);
-    }
     return .{
-        .outcome = .unmatched,
+        .outcome = if (missing.items.len == 0) .killed else .unmatched,
+        .failed_names = failed_names,
         .failed_count = failed.len,
-        .detail = try allocator.dupe(u8, missing.items),
+        .detail = try missing.toOwnedSlice(allocator),
     };
+}
+
+fn nameLessThan(_: void, left: []const u8, right: []const u8) bool {
+    return std.mem.lessThan(u8, left, right);
 }
 
 fn termSucceeded(term: std.process.Child.Term) bool {
@@ -609,6 +695,15 @@ fn printReport(rows: []const Mutant, results: []const Result) bool {
         }
     }
     if (invalid == 0) std.debug.print("  none\n", .{});
+
+    std.debug.print("\nobserved test failures:\n", .{});
+    var any_failed = false;
+    for (rows, results) |mutant, result| {
+        if (result.failed_count == 0) continue;
+        any_failed = true;
+        std.debug.print("  {s}:\n    {s}\n", .{ mutant.id, result.failed_names });
+    }
+    if (!any_failed) std.debug.print("  none\n", .{});
 
     std.debug.print("\nopen survivors (recorded for later units):\n", .{});
     var any_open = false;

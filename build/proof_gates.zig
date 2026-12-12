@@ -44,9 +44,14 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     const proof_checker_mutants_step = b.step("test-proof-checker-mutants", "Run the committed mutants against the acceptance kernel suite");
     proof_checker_mutants_step.dependOn(&proof_checker_mutants_cmd.step);
 
-    // The analyzer table runs `zig build` steps in a copy of the tracked files,
-    // because packages/zts has build roots with build-time imports. One table
-    // run takes minutes, so the step is manual like the one above.
+    // The analyzer table runs each mutation in a private source copy.
+    const cpu_count = std.Thread.getCpuCount() catch 1;
+    const default_workers = @max(1, @min(cpu_count / 4, 4));
+    const analyzer_workers = b.option(
+        usize,
+        "analyzer-mutant-workers",
+        "Number of workers for the analyzer mutation table (1 to 4)",
+    ) orelse default_workers;
     const analyzer_mutants_mod = b.createModule(.{
         .root_source_file = tools_dep.path("src/analyzer_mutants.zig"),
         .target = b.graph.host,
@@ -61,6 +66,7 @@ pub fn add(ctx: Context, tools: tooling.Result) Result {
     analyzer_mutants_cmd.addArg(b.graph.zig_exe);
     analyzer_mutants_cmd.addDirectoryArg(b.path("."));
     analyzer_mutants_cmd.addFileArg(tools_dep.path("src/analyzer_mutants.zon"));
+    analyzer_mutants_cmd.addArg(b.fmt("{d}", .{analyzer_workers}));
     analyzer_mutants_cmd.has_side_effects = true;
     const analyzer_mutants_step = b.step("test-analyzer-mutants", "Run the committed mutants against the analyzer, precompile, runtime, and expert-app test suites");
     analyzer_mutants_step.dependOn(&analyzer_mutants_cmd.step);
