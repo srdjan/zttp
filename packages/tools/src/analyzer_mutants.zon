@@ -117,6 +117,14 @@
             .equivalent = null,
         },
         .{
+            .id = "witness-path-resets-request-method",
+            .file = "packages/zts/src/counterexample.zig",
+            .old = "            .req_path => |value| path = value,",
+            .new = "            .req_path => |value| {\n                path = value;\n                method = \"GET\";\n            },",
+            .killed_by = .{"flow_checker_tests.test.typed flow witness keeps the method and path of a conjunction"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",

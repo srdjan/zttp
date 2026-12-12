@@ -178,6 +178,101 @@ test "typed flow proves a captured literal safe" {
     try std.testing.expectEqual(@as(usize, 0), flow.getDiagnostics().len);
 }
 
+fn expectTypedSecretResponse(flow: *const FlowChecker) !flow_checker_mod.Diagnostic {
+    try std.testing.expectEqual(false, flow.getProperties().no_secret_leakage);
+    const diagnostics = flow.getDiagnostics();
+    try std.testing.expectEqual(@as(usize, 1), diagnostics.len);
+    try std.testing.expectEqual(DiagnosticKind.secret_in_response, diagnostics[0].kind);
+    try std.testing.expectEqual(Severity.err, diagnostics[0].severity);
+    return diagnostics[0];
+}
+
+test "typed flow witness keeps the method and path of a conjunction" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  if (req.method === "POST" && req.path === "/leak") {
+        \\    const fixture = env("FIXTURE_SECRET");
+        \\    if (fixture !== undefined) { return Response.text(fixture); }
+        \\  }
+        \\  return Response.text("public");
+        \\}
+    ;
+    var fixture: TypedFlowFixture = .{};
+    try fixture.init(allocator, source, &.{});
+    defer fixture.deinit();
+    const diagnostic = try expectTypedSecretResponse(try fixture.checker());
+    const witness = diagnostic.witness orelse return error.MissingWitness;
+
+    try std.testing.expectEqual(@as(usize, 3), witness.path_constraints.len);
+    try std.testing.expect(witness.path_constraints[0] == .req_method);
+    try std.testing.expectEqualStrings("POST", witness.path_constraints[0].req_method);
+    try std.testing.expect(witness.path_constraints[1] == .req_path);
+    try std.testing.expectEqualStrings("/leak", witness.path_constraints[1].req_path);
+    try std.testing.expect(witness.path_constraints[2] == .stub_present);
+    try std.testing.expectEqualStrings("env", witness.path_constraints[2].stub_present.func);
+
+    const resolved = try fixture.session.resolvedForReport();
+    const loc = resolved.parsed.ir_view.getLoc(diagnostic.node) orelse return error.NoLocation;
+    const position: counterexample.SourceSpan = .{ .line = loc.line, .column = loc.column };
+    var solved = try counterexample.solve(allocator, .{
+        .property = .no_secret_leakage,
+        .origin = position,
+        .sink = position,
+        .summary = diagnostic.message,
+        .constraints = witness.path_constraints,
+        .io_calls = witness.io_calls,
+    });
+    defer solved.deinit(allocator);
+    try std.testing.expectEqualStrings("POST", solved.request.method);
+    try std.testing.expectEqualStrings("/leak", solved.request.url);
+}
+
+test "typed flow witness keeps the POST exclusion of a negative conjunction" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  if (req.method === "POST" && req.path === "/leak") {
+        \\    return Response.text("public");
+        \\  } else {
+        \\    const fixture = env("FIXTURE_SECRET");
+        \\    if (fixture !== undefined) { return Response.text(fixture); }
+        \\  }
+        \\  return Response.text("public");
+        \\}
+    ;
+    var fixture: TypedFlowFixture = .{};
+    try fixture.init(std.testing.allocator, source, &.{});
+    defer fixture.deinit();
+    const diagnostic = try expectTypedSecretResponse(try fixture.checker());
+    const witness = diagnostic.witness orelse return error.MissingWitness;
+
+    try std.testing.expectEqual(@as(usize, 2), witness.path_constraints.len);
+    try std.testing.expect(witness.path_constraints[0] == .req_method_not);
+    try std.testing.expectEqualStrings("POST", witness.path_constraints[0].req_method_not);
+    try std.testing.expect(witness.path_constraints[1] == .stub_present);
+    try std.testing.expectEqualStrings("env", witness.path_constraints[1].stub_present.func);
+}
+
+test "typed flow retains a refusal when a branch has no constructive request" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\function handler(req: Request): Response {
+        \\  if (req.path.length > 1) {
+        \\    const fixture = env("FIXTURE_SECRET");
+        \\    if (fixture !== undefined) { return Response.text(fixture); }
+        \\  }
+        \\  return Response.text("public");
+        \\}
+    ;
+    var fixture: TypedFlowFixture = .{};
+    try fixture.init(std.testing.allocator, source, &.{});
+    defer fixture.deinit();
+    const diagnostic = try expectTypedSecretResponse(try fixture.checker());
+    try std.testing.expectEqual(null, diagnostic.witness);
+}
+
 test "FlowChecker fails closed when taint state cannot allocate" {
     const allocator = std.testing.allocator;
     const source = "function handler(req) { return Response.json(req); }";
