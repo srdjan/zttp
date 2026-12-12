@@ -125,6 +125,14 @@
             .equivalent = null,
         },
         .{
+            .id = "proof-trace-resets-witness-url",
+            .file = "packages/zts/src/proof_trace.zig",
+            .old = "        .request_url = witness.request.url,",
+            .new = "        .request_url = \"/\",",
+            .killed_by = .{"pipeline_tests.test.typed proof trace publishes the constrained credential witness"},
+            .equivalent = null,
+        },
+        .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
             .old = "        self.scanImports();\n",

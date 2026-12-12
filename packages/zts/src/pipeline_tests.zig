@@ -27,6 +27,7 @@ const diagnostic_catalog_mod = @import("diagnostic_catalog.zig");
 const diagnostic_projection_mod = @import("diagnostic_projection.zig");
 const function_specs_mod = @import("function_specs.zig");
 const import_signatures_mod = @import("import_signatures.zig");
+const proof_trace_mod = @import("proof_trace.zig");
 const NodeIndex = ir_mod.NodeIndex;
 const IrView = ir_mod.IrView;
 const TypeChecker = type_checker_mod.TypeChecker;
@@ -4393,6 +4394,89 @@ test "public source contract extraction projects actual flow sinks" {
         try testing.expectEqual(case.secret_safe, contract.properties.?.no_secret_leakage);
         try testing.expectEqual(case.injection_safe, contract.properties.?.injection_safe);
     }
+}
+
+fn credentialProofTrace(arena: std.mem.Allocator, source: []const u8) !std.json.ObjectMap {
+    const allocator = testing.allocator;
+    const path = "proof-trace-fixture.ts";
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(allocator, allocator, source, path);
+    defer frontend.deinit();
+    const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var parsed = ParsedModule.fromAdmittedParser(&frontend.parser, accepted.root, accepted.atoms, path);
+    parsed.scopes = accepted.scopes;
+    var session: ModuleAnalysisSession = .{};
+    try session.initFull(allocator, parsed, .{
+        .source_types = .{ .direct = path },
+        .strict = true,
+        .select_flow = true,
+    });
+    defer session.deinit();
+    try session.complete();
+    const resolved = try session.resolvedForReport();
+    resolved.dropRepeatsOfTypeErrors();
+    try testing.expectEqual(@as(usize, 0), resolved.boolDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.typeDiagnostics().len);
+    try testing.expectEqual(@as(usize, 0), resolved.strictDiagnostics().len);
+
+    const handler = handler_function_mod.findHandlerFunction(parsed.ir_view, parsed.root) orelse
+        return error.HandlerNotFound;
+    try session.prepareChecked(handler, .{ .module_facts = try session.facts() });
+    var contract = try session.extractContract(path);
+    defer contract.deinit(allocator);
+    const checked = session.checkedModule() orelse return error.AnalysisPassUnavailable;
+    const traces = try proof_trace_mod.collect(
+        arena,
+        &contract,
+        checked.flowDiagnostics(),
+        checked.defendedPaths(),
+        parsed.ir_view,
+        0,
+        false,
+    );
+    var writer: std.Io.Writer.Allocating = .init(allocator);
+    defer writer.deinit();
+    try proof_trace_mod.writeJson(&writer.writer, traces);
+    const json = try std.json.parseFromSliceLeaky(std.json.Value, arena, writer.written(), .{ .allocate = .alloc_always });
+    const trace = json.object.get("no_credential_leakage") orelse return error.MissingTrace;
+    try testing.expectEqualDeep(@as(?std.json.Value, .{ .bool = false }), trace.object.get("holds"));
+    try testing.expectEqualDeep(
+        @as(?std.json.Value, .{ .string = "credential data flows into response body" }),
+        trace.object.get("summary"),
+    );
+    return trace.object;
+}
+
+test "typed proof trace publishes the constrained credential witness" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const trace = try credentialProofTrace(arena.allocator(),
+        \\function handler(req: Request): Response {
+        \\  if (req.method === "POST" && req.path === "/proof-fixture") {
+        \\    return Response.text(String(req.headers.authorization));
+        \\  }
+        \\  return Response.text("ok");
+        \\}
+    );
+    const example = trace.get("counterexample") orelse return error.MissingWitness;
+    const request = example.object.get("request") orelse return error.MissingWitnessRequest;
+    try testing.expectEqualDeep(@as(?std.json.Value, .{ .string = "POST" }), request.object.get("method"));
+    try testing.expectEqualDeep(@as(?std.json.Value, .{ .string = "/proof-fixture" }), request.object.get("url"));
+    try testing.expectEqualDeep(@as(?std.json.Value, .{ .bool = true }), request.object.get("hasAuthHeader"));
+}
+
+test "typed proof trace retains credential refusal without a constructive witness" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const trace = try credentialProofTrace(arena.allocator(),
+        \\function handler(req: Request): Response {
+        \\  if (req.path.length > 1) {
+        \\    return Response.text(String(req.headers.authorization));
+        \\  }
+        \\  return Response.text("ok");
+        \\}
+    );
+    try testing.expectEqual(@as(?std.json.Value, null), trace.get("counterexample"));
 }
 
 fn readFlowProjectionDependency(allocator: std.mem.Allocator, path: []const u8) modules_mod.module_graph.ReadFileError![]const u8 {
