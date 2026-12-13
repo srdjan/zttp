@@ -4,12 +4,14 @@
 //! function detection.
 
 const std = @import("std");
+const lexical = @import("lexical.zig");
 const token = @import("token.zig");
 
 pub const Token = token.Token;
 pub const TokenType = token.TokenType;
 pub const SourceLocation = token.SourceLocation;
 pub const lookupKeyword = token.lookupKeyword;
+pub const isNameText = lexical.isNameText;
 
 pub const TriviaObservation = union(enum) {
     unterminated_comment: struct {
@@ -41,7 +43,7 @@ pub const Tokenizer = struct {
     /// Brace nesting depth within each template substitution level.
     /// subst_brace_depths[d] counts unmatched '{' seen after the '${' that
     /// opened substitution depth d+1. A '}' only closes the substitution
-    /// (routing to scanTemplateMiddleOrTail) when the depth for that level is 0.
+    /// (continuing the template) when the depth for that level is 0.
     /// A u16 counts exactly past the parser's nesting limit of 512. The count
     /// saturates at 65535 instead of overflowing, because a u8 panicked in safe
     /// builds on 256 unmatched braces and the parser refuses that nesting anyway.
@@ -157,7 +159,7 @@ pub const Tokenizer = struct {
                     // The '}' closes the '${' substitution. Reset the depth entry
                     // and scan the template middle or tail.
                     if (depth_idx < 16) self.subst_brace_depths[depth_idx] = 0;
-                    break :blk self.scanTemplateMiddleOrTail(start, start_col, start_line);
+                    break :blk self.scanTemplateChunk(start, start_col, start_line, true);
                 }
                 break :blk self.tok1(start, start_col, start_line, .rbrace);
             },
@@ -178,13 +180,13 @@ pub const Tokenizer = struct {
             '.' => self.scanDot(start, start_col, start_line),
 
             '"', '\'' => self.scanString(c, start, start_col, start_line),
-            '`' => self.scanTemplateLiteral(start, start_col, start_line),
+            '`' => self.scanTemplateChunk(start, start_col, start_line, false),
             '0'...'9' => self.scanNumber(start, start_col, start_line),
 
             '@' => self.tok1(start, start_col, start_line, .at_sign),
 
             else => blk: {
-                if (isIdentifierStart(c)) {
+                if (lexical.isIdentifierStart(c)) {
                     break :blk self.scanIdentifier(start, start_col, start_line);
                 }
                 // A byte above ASCII is one token, not one per byte. One
@@ -195,7 +197,7 @@ pub const Tokenizer = struct {
                 // one token rather than an identifier followed by a fault.
                 if (c >= 0x80) {
                     while (self.pos < self.source.len and
-                        (self.source[self.pos] >= 0x80 or isIdentifierChar(self.source[self.pos])))
+                        (self.source[self.pos] >= 0x80 or lexical.isIdentifierContinue(self.source[self.pos])))
                     {
                         self.pos += 1;
                     }
@@ -462,63 +464,19 @@ pub const Tokenizer = struct {
         return byte;
     }
 
-    fn scanTemplateLiteral(self: *Tokenizer, start: u32, col: u32, line: u32) Token {
-        var has_escape = false;
-        while (self.pos < self.source.len) {
-            const c = self.source[self.pos];
-            if (c == '`') {
-                self.pos += 1;
-                return self.stringToken(start, col, line, .template_literal, has_escape);
-            } else if (c == '$' and self.pos + 1 < self.source.len and self.source[self.pos + 1] == '{') {
-                self.pos += 2;
-                self.template_depth +|= 1;
-                return self.stringToken(start, col, line, .template_head, has_escape);
-            } else if (c == '\\' and self.pos + 1 < self.source.len) {
-                has_escape = true;
-                if (self.source[self.pos + 1] == '\n') {
-                    self.line += 1;
-                    self.line_start = self.pos + 2;
-                }
-                self.pos += 2;
-            } else {
-                if (c == '\n') {
-                    self.line += 1;
-                    self.line_start = self.pos + 1;
-                }
-                self.pos += 1;
-            }
+    fn scanTemplateChunk(self: *Tokenizer, start: u32, col: u32, line: u32, comptime continuation: bool) Token {
+        const chunk = lexical.scanQuotedText(self.source, self.pos, '`', .template);
+        self.pos = @intCast(chunk.after());
+        if (chunk.line_breaks != 0) {
+            self.line += @intCast(chunk.line_breaks);
+            self.line_start = @intCast(chunk.line_start);
         }
-        return self.stringToken(start, col, line, .template_literal, has_escape);
-    }
-
-    fn scanTemplateMiddleOrTail(self: *Tokenizer, start: u32, col: u32, line: u32) Token {
-        var has_escape = false;
-        while (self.pos < self.source.len) {
-            const c = self.source[self.pos];
-            if (c == '`') {
-                self.pos += 1;
-                self.template_depth -|= 1;
-                return self.stringToken(start, col, line, .template_tail, has_escape);
-            } else if (c == '$' and self.pos + 1 < self.source.len and self.source[self.pos + 1] == '{') {
-                self.pos += 2;
-                return self.stringToken(start, col, line, .template_middle, has_escape);
-            } else if (c == '\\' and self.pos + 1 < self.source.len) {
-                has_escape = true;
-                if (self.source[self.pos + 1] == '\n') {
-                    self.line += 1;
-                    self.line_start = self.pos + 2;
-                }
-                self.pos += 2;
-            } else {
-                if (c == '\n') {
-                    self.line += 1;
-                    self.line_start = self.pos + 1;
-                }
-                self.pos += 1;
-            }
+        if (chunk.kind == .interpolation) {
+            if (!continuation) self.template_depth +|= 1;
+            return self.stringToken(start, col, line, if (continuation) .template_middle else .template_head, chunk.has_escape);
         }
-        self.template_depth -|= 1;
-        return self.stringToken(start, col, line, .template_tail, has_escape);
+        if (continuation) self.template_depth -|= 1;
+        return self.stringToken(start, col, line, if (continuation) .template_tail else .template_literal, chunk.has_escape);
     }
 
     /// Advance over a run of digits accepted by `accept`, treating `_` as a
@@ -588,7 +546,7 @@ pub const Tokenizer = struct {
     }
 
     fn scanIdentifier(self: *Tokenizer, start: u32, col: u32, line: u32) Token {
-        while (self.pos < self.source.len and isIdentifierChar(self.source[self.pos])) self.pos += 1;
+        while (self.pos < self.source.len and lexical.isIdentifierContinue(self.source[self.pos])) self.pos += 1;
 
         // A byte above ASCII where the identifier ends belongs to the same
         // name a reader sees: `café` is one identifier on the page, so it is
@@ -597,7 +555,7 @@ pub const Tokenizer = struct {
         // wrong instead of reporting that `=` was expected.
         if (self.pos < self.source.len and self.source[self.pos] >= 0x80) {
             while (self.pos < self.source.len and
-                (self.source[self.pos] >= 0x80 or isIdentifierChar(self.source[self.pos])))
+                (self.source[self.pos] >= 0x80 or lexical.isIdentifierContinue(self.source[self.pos])))
             {
                 self.pos += 1;
             }
@@ -639,57 +597,25 @@ pub const Tokenizer = struct {
         observation: ?*?TriviaObservation,
     ) bool {
         while (self.pos < self.source.len) {
-            const c = self.source[self.pos];
-            switch (c) {
-                ' ', '\t', '\r' => self.pos += 1,
-                '\n' => {
-                    self.pos += 1;
-                    self.line += 1;
-                    self.line_start = self.pos;
+            if (lexical.isTypeWhitespace(self.source[self.pos])) {
+                self.advanceRawPosition(self.pos + 1);
+                continue;
+            }
+            const opener = self.pos;
+            switch (lexical.scanComment(self.source, opener) orelse return false) {
+                .line => |end| self.pos = @intCast(end),
+                .block => |end| self.advanceRawPosition(@intCast(end)),
+                .unterminated_block => |resume_at| {
+                    if (observation) |output| {
+                        self.advanceRawPosition(@intCast(resume_at));
+                        output.* = .{ .unterminated_comment = .{
+                            .opener = opener,
+                            .@"resume" = self.pos,
+                        } };
+                        return true;
+                    }
+                    self.advanceRawPosition(@intCast(self.source.len));
                 },
-                '/' => {
-                    if (self.pos + 1 < self.source.len) {
-                        if (self.source[self.pos + 1] == '/') {
-                            self.pos += 2;
-                            while (self.pos < self.source.len and self.source[self.pos] != '\n') self.pos += 1;
-                        } else if (self.source[self.pos + 1] == '*') {
-                            const opener = self.pos;
-                            self.pos += 2;
-                            var terminated = false;
-                            while (self.pos + 1 < self.source.len) {
-                                if (self.source[self.pos] == '*' and self.source[self.pos + 1] == '/') {
-                                    self.pos += 2;
-                                    terminated = true;
-                                    break;
-                                }
-                                if (self.source[self.pos] == '\n') {
-                                    self.line += 1;
-                                    self.line_start = self.pos + 1;
-                                }
-                                self.pos += 1;
-                            }
-                            if (!terminated) {
-                                if (observation) |output| {
-                                    output.* = .{ .unterminated_comment = .{
-                                        .opener = opener,
-                                        .@"resume" = self.pos,
-                                    } };
-                                    return true;
-                                }
-                                // Without an observer, consume the final byte
-                                // too so it never leaks out as a token.
-                                if (self.pos < self.source.len) {
-                                    if (self.source[self.pos] == '\n') {
-                                        self.line += 1;
-                                        self.line_start = self.pos + 1;
-                                    }
-                                    self.pos = @intCast(self.source.len);
-                                }
-                            }
-                        } else return false;
-                    } else return false;
-                },
-                else => return false,
             }
         }
         return false;
@@ -882,23 +808,6 @@ fn isBinaryDigit(c: u8) bool {
 
 fn isOctalDigit(c: u8) bool {
     return c >= '0' and c <= '7';
-}
-
-fn isIdentifierStart(c: u8) bool {
-    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or c == '$';
-}
-
-fn isIdentifierChar(c: u8) bool {
-    return isIdentifierStart(c) or isDigit(c);
-}
-
-/// Whether `text` is one name, so a quoted key holding it could drop its quotes.
-pub fn isNameText(text: []const u8) bool {
-    if (text.len == 0 or !isIdentifierStart(text[0])) return false;
-    for (text[1..]) |c| {
-        if (!isIdentifierChar(c)) return false;
-    }
-    return true;
 }
 
 // --- Tests ---

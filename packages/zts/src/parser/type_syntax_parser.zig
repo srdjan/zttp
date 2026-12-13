@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const ir = @import("ir.zig");
+const lexical = @import("lexical.zig");
 const token_mod = @import("token.zig");
 const BindingRef = ir.BindingRef;
 const Token = token_mod.Token;
@@ -15,14 +16,16 @@ const TypeRefusal = store_mod.TypeRefusal;
 const TypeRefusalKind = store_mod.TypeRefusalKind;
 const scan_mod = @import("type_syntax_scan.zig");
 const Cursor = scan_mod.Cursor;
-const skipTypeWhitespace = scan_mod.skipTypeWhitespace;
+const skipTypeWhitespace = lexical.skipTypeWhitespace;
 const looksLikeTypeStart = scan_mod.looksLikeTypeStart;
 const tokenAtOffset = scan_mod.tokenAtOffset;
 const scanAdmissionEnd = scan_mod.scanAdmissionEnd;
-const trimWhitespaceEnd = scan_mod.trimWhitespaceEnd;
+const trimWhitespaceEnd = lexical.trimWhitespaceEnd;
 const advanceCursorTo = scan_mod.advanceCursorTo;
-const containsOnlyTypeWhitespace = scan_mod.containsOnlyTypeWhitespace;
-const isTypeWhitespace = scan_mod.isTypeWhitespace;
+const containsOnlyTypeWhitespace = lexical.containsOnlyTypeWhitespace;
+const isTypeWhitespace = lexical.isTypeWhitespace;
+const isIdentifierStart = lexical.isIdentifierStart;
+const isIdentifierContinue = lexical.isIdentifierContinue;
 const skipTrivia = scan_mod.skipTrivia;
 const Annotation = store_mod.Annotation;
 const SemanticFragment = store_mod.SemanticFragment;
@@ -655,27 +658,11 @@ fn eachGenericPiece(source: []const u8, list_span: Span, context: anytype, compt
             });
             break;
         }
-        const byte = source[pos];
-        if (byte == '"' or byte == '\'' or byte == '`') {
-            switch (scanTypeQuoted(source, pos, byte)) {
-                .end => |end| pos = @min(end, @as(usize, body_end)),
-                else => pos = body_end,
-            }
+        if (skipLiteralOrComment(source, pos, body_end)) |after| {
+            pos = after;
             continue;
         }
-        if (byte == '/' and pos + 1 < body_end) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < body_end and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < body_end and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                pos = @min(pos + 2, @as(usize, body_end));
-                continue;
-            }
-        }
+        const byte = source[pos];
         const outside_groups = paren_depth == 0 and bracket_depth == 0 and brace_depth == 0;
         switch (byte) {
             '<' => if (outside_groups) {
@@ -739,27 +726,11 @@ pub fn appendAuthoredCallArguments(store: *Store, list_span: Span) !void {
             });
             break;
         }
-        const byte = store.source[pos];
-        if (byte == '"' or byte == '\'' or byte == '`') {
-            switch (scanTypeQuoted(store.source, pos, byte)) {
-                .end => |end| pos = @min(end, @as(usize, body_end)),
-                else => pos = body_end,
-            }
+        if (skipLiteralOrComment(store.source, pos, body_end)) |after| {
+            pos = after;
             continue;
         }
-        if (byte == '/' and pos + 1 < body_end) {
-            if (store.source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < body_end and store.source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (store.source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < body_end and !(store.source[pos] == '*' and store.source[pos + 1] == '/')) pos += 1;
-                pos = @min(pos + 2, @as(usize, body_end));
-                continue;
-            }
-        }
+        const byte = store.source[pos];
         const outside_groups = paren_depth == 0 and bracket_depth == 0 and brace_depth == 0;
         switch (byte) {
             '<' => if (outside_groups) {
@@ -803,15 +774,11 @@ fn skipLiteralOrComment(source: []const u8, pos: usize, end: u32) ?usize {
             else => end,
         };
     }
-    if (byte != '/' or pos + 1 >= end) return null;
-    var after = pos + 2;
-    if (source[pos + 1] == '/') {
-        while (after < end and source[after] != '\n') after += 1;
-        return after;
-    }
-    if (source[pos + 1] != '*') return null;
-    while (after + 1 < end and !(source[after] == '*' and source[after + 1] == '/')) after += 1;
-    return @min(after + 2, @as(usize, end));
+    if (byte != '/') return null;
+    return switch (lexical.scanComment(source[0..end], pos) orelse return null) {
+        .line, .block => |after| after,
+        .unterminated_block => end,
+    };
 }
 
 pub fn appendProjectedCallFragments(store: *Store, projected_span: Span) !void {
@@ -1014,16 +981,12 @@ fn findTopLevelEquals(source: []const u8, start: u32, end: u32) ?u32 {
             }
             continue;
         }
-        if (byte == '/' and pos + 1 < limit) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < limit and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < limit and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                pos = @min(pos + 2, limit);
+        if (byte == '/') {
+            if (lexical.scanComment(source[0..limit], pos)) |comment| {
+                pos = switch (comment) {
+                    .line, .block => |after| after,
+                    .unterminated_block => limit,
+                };
                 continue;
             }
         }
@@ -1107,11 +1070,9 @@ fn leadingWord(source: []const u8, start: u32, end: u32, word: []const u8) bool 
 }
 
 pub fn trimSpan(source: []const u8, span: Span) Span {
-    var start: usize = span.start;
-    var end: usize = span.end;
-    while (start < end and isTypeWhitespace(source[start])) start += 1;
-    while (end > start and isTypeWhitespace(source[end - 1])) end -= 1;
-    return .{ .start = @intCast(start), .end = @intCast(end) };
+    if (span.start >= span.end) return span;
+    const start = skipTypeWhitespace(source[0..span.end], span.start);
+    return .{ .start = start, .end = trimWhitespaceEnd(source, start, span.end) };
 }
 
 /// Parse one declaration after its keyword. The caller supplies a copied
@@ -2318,14 +2279,10 @@ const SyntaxParser = struct {
     }
 
     fn parseStringLiteral(self: *SyntaxParser, quote: u8, start: u32) !ParsedChild {
-        self.pos += 1;
-        const value_start = self.pos;
-        while (self.pos < self.end and self.source[self.pos] != quote) {
-            if (self.source[self.pos] == '\\' and self.pos + 1 < self.end) self.pos += 1;
-            self.pos += 1;
-        }
-        const value_end = self.pos;
-        _ = self.matchByte(quote);
+        const value_start = self.pos + 1;
+        const quoted = lexical.scanQuotedText(self.source[0..self.end], value_start, quote, .raw);
+        const value_end: u32 = @intCast(quoted.offset);
+        self.pos = @intCast(quoted.after());
         try self.checkLiteralEscapes(value_start, value_end, start);
         return self.makeNode(start, self.pos, .literal_string, .{
             .literal_string = .{ .start = value_start, .end = value_end },
@@ -2479,14 +2436,6 @@ fn primitiveForIdentifier(text: []const u8) ?Primitive {
     if (std.mem.eql(u8, text, "string")) return .string;
     if (std.mem.eql(u8, text, "Bytes")) return .bytes;
     return null;
-}
-
-pub fn isIdentifierStart(byte: u8) bool {
-    return std.ascii.isAlphabetic(byte) or byte == '_' or byte == '$';
-}
-
-pub fn isIdentifierContinue(byte: u8) bool {
-    return isIdentifierStart(byte) or std.ascii.isDigit(byte);
 }
 
 test "application base plan requires one owner for every semantic fragment" {

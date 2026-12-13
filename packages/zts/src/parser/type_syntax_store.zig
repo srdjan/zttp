@@ -2,12 +2,12 @@
 
 const std = @import("std");
 const ir = @import("ir.zig");
+const lexical = @import("lexical.zig");
 const token_mod = @import("token.zig");
 const BindingRef = ir.BindingRef;
 const Token = token_mod.Token;
 const Tokenizer = @import("tokenizer.zig").Tokenizer;
 const scan_mod = @import("type_syntax_scan.zig");
-const isTypeWhitespace = scan_mod.isTypeWhitespace;
 const parser_mod = @import("type_syntax_parser.zig");
 const appendAuthoredGenericParameters = parser_mod.appendAuthoredGenericParameters;
 const appendProjectedParametersWithBounds = parser_mod.appendProjectedParametersWithBounds;
@@ -17,9 +17,9 @@ const appendProjectedCallFragments = parser_mod.appendProjectedCallFragments;
 const scanRawTypeOnlyModule = scan_mod.scanRawTypeOnlyModule;
 const predicateHeader = parser_mod.predicateHeader;
 const spanContainsOnlyTypeWhitespace = scan_mod.spanContainsOnlyTypeWhitespace;
-const isIdentifierStart = parser_mod.isIdentifierStart;
-const isIdentifierContinue = parser_mod.isIdentifierContinue;
-const containsOnlyTypeWhitespace = scan_mod.containsOnlyTypeWhitespace;
+const isIdentifierStart = lexical.isIdentifierStart;
+const isIdentifierContinue = lexical.isIdentifierContinue;
+const containsOnlyTypeWhitespace = lexical.containsOnlyTypeWhitespace;
 const Cursor = scan_mod.Cursor;
 const support_mod = @import("type_syntax_support.zig");
 const TestRuntime = support_mod.TestRuntime;
@@ -352,35 +352,26 @@ fn isNamedFunctionHorizontalWhitespace(byte: u8) bool {
 
 pub fn classifyNamedFunctionGap(source: []const u8, span: Span) NamedFunctionGap {
     if (span.start > span.end or @as(usize, span.end) > source.len) return .forbidden;
-    var pos: usize = span.start;
     const end: usize = span.end;
-    while (pos < end and isTypeWhitespace(source[pos])) pos += 1;
-    if (pos == end) return .whitespace;
-    pos = span.start;
+    if (containsOnlyTypeWhitespace(source, span.start, span.end)) return .whitespace;
+    var pos: usize = span.start;
     while (pos < end and isNamedFunctionHorizontalWhitespace(source[pos])) pos += 1;
-    if (pos + 1 >= end or source[pos] != '/') return .forbidden;
 
-    if (source[pos + 1] == '*') {
-        pos += 2;
-        while (pos + 1 < end and !(source[pos] == '*' and source[pos + 1] == '/')) : (pos += 1) {
-            if (source[pos] == '\n' or source[pos] == '\r') return .forbidden;
-        }
-        if (pos + 1 >= end) return .forbidden;
-        pos += 2;
-        while (pos < end and isNamedFunctionHorizontalWhitespace(source[pos])) pos += 1;
-        return if (pos == end) .block_comment else .forbidden;
-    }
-    if (source[pos + 1] == '/') {
-        pos += 2;
-        while (pos < end and source[pos] != '\n') : (pos += 1) {
-            if (source[pos] == '\r') return .forbidden;
-        }
-        if (pos == end) return .forbidden;
-        pos += 1;
-        while (pos < end and isNamedFunctionHorizontalWhitespace(source[pos])) pos += 1;
-        return if (pos == end) .line_comment else .forbidden;
-    }
-    return .forbidden;
+    const kind: NamedFunctionGap = switch (lexical.scanComment(source[0..end], pos) orelse return .forbidden) {
+        .block => |after| blk: {
+            if (std.mem.findAny(u8, source[pos + 2 .. after - 2], "\r\n") != null) return .forbidden;
+            pos = after;
+            break :blk .block_comment;
+        },
+        .line => |after| blk: {
+            if (after == end or std.mem.findScalar(u8, source[pos + 2 .. after], '\r') != null) return .forbidden;
+            pos = after + 1;
+            break :blk .line_comment;
+        },
+        .unterminated_block => return .forbidden,
+    };
+    while (pos < end and isNamedFunctionHorizontalWhitespace(source[pos])) pos += 1;
+    return if (pos == end) kind else .forbidden;
 }
 
 pub fn hasDedicatedAssignmentArrowWindow(

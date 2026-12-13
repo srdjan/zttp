@@ -103,6 +103,7 @@ zts parser/error.zig
 zts parser/ir.zig
 zts parser/ir_children_tests.zig
 zts parser/ir_opt.zig
+zts parser/lexical.zig
 zts parser/parse.zig
 zts parser/root.zig
 zts parser/scope.zig

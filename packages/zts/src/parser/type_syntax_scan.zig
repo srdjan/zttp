@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const retired_types_module = @import("zts-base").module_specifier.retired_types_module;
+const lexical = @import("lexical.zig");
 const token_mod = @import("token.zig");
 const TokenType = token_mod.TokenType;
 const tokenizer_mod = @import("tokenizer.zig");
@@ -14,7 +15,7 @@ const TypeOnlyModuleScan = store_mod.TypeOnlyModuleScan;
 const TypeOnlyModuleKind = store_mod.TypeOnlyModuleKind;
 const TypeOnlyModuleDiagnostic = store_mod.TypeOnlyModuleDiagnostic;
 const parser_mod = @import("type_syntax_parser.zig");
-const isIdentifierContinue = parser_mod.isIdentifierContinue;
+const isIdentifierContinue = lexical.isIdentifierContinue;
 const max_template_levels = parser_mod.max_template_levels;
 const TypeOnlyModuleDiagnosticKind = store_mod.TypeOnlyModuleDiagnosticKind;
 const max_type_depth = parser_mod.max_type_depth;
@@ -24,7 +25,7 @@ const AdmissionPosition = store_mod.AdmissionPosition;
 const AdmissionPresentation = store_mod.AdmissionPresentation;
 const AdmissionSink = store_mod.AdmissionSink;
 const AdmissionTypePolicy = store_mod.AdmissionTypePolicy;
-const isIdentifierStart = parser_mod.isIdentifierStart;
+const isIdentifierStart = lexical.isIdentifierStart;
 const AdmissionTypeSpanOptions = store_mod.AdmissionTypeSpanOptions;
 const AdmissionKind = store_mod.AdmissionKind;
 const AdmissionCollector = store_mod.AdmissionCollector;
@@ -32,6 +33,10 @@ const AdmissionObservationHistory = store_mod.AdmissionObservationHistory;
 const TypeOnlyModuleRefusalReason = store_mod.TypeOnlyModuleRefusalReason;
 const Store = store_mod.Store;
 const AdmissionMode = store_mod.AdmissionMode;
+
+pub const isTypeWhitespace = lexical.isTypeWhitespace;
+pub const skipTypeWhitespace = lexical.skipTypeWhitespace;
+pub const containsOnlyTypeWhitespace = lexical.containsOnlyTypeWhitespace;
 
 const RawTypeOnlyModuleScan = struct {
     module: TypeOnlyModule,
@@ -330,11 +335,11 @@ const RawModuleScanner = struct {
                     if (brace_depth == 0) saw_specifier = true;
                 },
                 '`' => pos = try self.scanTemplate(pos),
-                '/' => if (pos + 1 < self.source.len and self.source[pos + 1] == '/') {
-                    pos = std.mem.findScalarPos(u8, self.source, pos + 2, '\n') orelse self.source.len;
-                } else if (pos + 1 < self.source.len and self.source[pos + 1] == '*') {
-                    const close = std.mem.findPos(u8, self.source, pos + 2, "*/") orelse return self.source.len;
-                    pos = close + 2;
+                '/' => if (lexical.scanComment(self.source, pos)) |comment| {
+                    switch (comment) {
+                        .line, .block => |after| pos = after,
+                        .unterminated_block => return self.source.len,
+                    }
                 } else {
                     pos += 1;
                 },
@@ -362,18 +367,13 @@ const RawModuleScanner = struct {
         while (pos < self.source.len and self.frames.len > 0) {
             const depth = self.frames.top();
             if (depth.* == 0) {
-                if (self.source[pos] == '\\' and pos + 1 < self.source.len) {
-                    pos += 2;
-                } else if (self.source[pos] == '`') {
-                    self.frames.pop();
-                    pos += 1;
-                } else if (self.source[pos] == '$' and pos + 1 < self.source.len and
-                    self.source[pos + 1] == '{')
-                {
-                    depth.* = 1;
-                    pos += 2;
-                } else {
-                    pos += 1;
+                const text = lexical.scanQuotedText(self.source, pos, '`', .template);
+                pos = text.after();
+                switch (text.kind) {
+                    .delimiter => self.frames.pop(),
+                    .interpolation => depth.* = 1,
+                    .bound => {},
+                    .line_feed => unreachable,
                 }
                 continue;
             }
@@ -657,17 +657,8 @@ fn scanPlainQuoted(source: []const u8, start: usize, quote: u8) struct {
     end: usize,
     unterminated_line: bool,
 } {
-    var pos = start + 1;
-    while (pos < source.len) {
-        if (source[pos] == quote) return .{ .end = pos + 1, .unterminated_line = false };
-        if (source[pos] == '\\' and pos + 1 < source.len) {
-            pos += 2;
-            continue;
-        }
-        if (source[pos] == '\n') return .{ .end = pos, .unterminated_line = true };
-        pos += 1;
-    }
-    return .{ .end = source.len, .unterminated_line = false };
+    const text = lexical.scanQuotedText(source, start + 1, quote, .single_line);
+    return .{ .end = @min(text.after(), source.len), .unterminated_line = text.kind == .line_feed };
 }
 
 fn scanGenericQuoted(
@@ -724,21 +715,14 @@ fn scanGenericQuotedCore(
     while (pos < source.len and frames.items.len > 0) {
         const frame = &frames.items[frames.items.len - 1];
         if (frame.interpolation_depth == 0) {
-            if (source[pos] == '`') {
-                _ = frames.pop();
-                pos += 1;
-                continue;
+            const text = lexical.scanQuotedText(source, pos, '`', .template);
+            pos = text.after();
+            switch (text.kind) {
+                .delimiter => _ = frames.pop(),
+                .interpolation => frame.interpolation_depth = 1,
+                .bound => {},
+                .line_feed => unreachable,
             }
-            if (source[pos] == '\\' and pos + 1 < source.len) {
-                pos += 2;
-                continue;
-            }
-            if (source[pos] == '$' and pos + 1 < source.len and source[pos + 1] == '{') {
-                frame.interpolation_depth = 1;
-                pos += 2;
-                continue;
-            }
-            pos += 1;
             continue;
         }
 
@@ -893,20 +877,12 @@ fn scanObservedMatchingBracket(
     var pos = start + 1;
     while (pos < source.len and depth > 0) {
         const byte = source[pos];
-        if (byte == '/' and pos + 1 < source.len) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < source.len and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) {
-                    pos += 1;
-                }
-                pos = if (pos + 1 < source.len) pos + 2 else source.len;
-                continue;
-            }
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => source.len,
+            };
+            continue;
         }
         if (byte == '"' or byte == '\'' or byte == '`') {
             if (probe_position) |position| {
@@ -979,18 +955,12 @@ fn scanBalancedGenericListCore(
             };
             continue;
         }
-        if (byte == '/' and pos + 1 < source.len) {
-            if (source[pos + 1] == '/') {
-                while (pos < source.len and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                if (pos + 1 >= source.len) return .lexical_nonmatch;
-                pos += 2;
-                continue;
-            }
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => return .lexical_nonmatch,
+            };
+            continue;
         }
         switch (byte) {
             '<' => {
@@ -1066,18 +1036,12 @@ fn hasRegexShapedGenericSource(source: []const u8, span: Span) bool {
             continue;
         }
         if (byte == '/') {
-            if (pos + 1 < end and source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < end and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (pos + 1 < end and source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < end and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                pos = @min(pos + 2, end);
-                continue;
-            }
-            return true;
+            const comment = lexical.scanComment(source[0..end], pos) orelse return true;
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => end,
+            };
+            continue;
         }
         pos += 1;
     }
@@ -1131,18 +1095,12 @@ fn scanExplicitCallTypeArgumentsCore(
             };
             continue;
         }
-        if (byte == '/' and pos + 1 < source.len) {
-            if (source[pos + 1] == '/') {
-                while (pos < source.len and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                if (pos + 1 >= source.len) return .lexical_nonmatch;
-                pos += 2;
-                continue;
-            }
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => return .lexical_nonmatch,
+            };
+            continue;
         }
 
         switch (byte) {
@@ -1298,25 +1256,15 @@ pub fn scanAdmissionEnd(source: []const u8, raw_start: u32) AdmissionScan {
             }
             continue;
         }
-        if (byte == '/' and pos + 1 < source.len) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < source.len and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                const comment_start = pos;
-                pos += 2;
-                while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                if (pos + 1 >= source.len) {
-                    return .{ .malformed = .{
-                        .start = @intCast(comment_start),
-                        .end = @intCast(source.len),
-                    } };
-                }
-                pos += 2;
-                continue;
-            }
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => return .{ .malformed = .{
+                    .start = @intCast(pos),
+                    .end = @intCast(source.len),
+                } },
+            };
+            continue;
         }
 
         const at_top = paren_depth == 0 and bracket_depth == 0 and angle_depth == 0 and brace_depth == 0;
@@ -1389,25 +1337,15 @@ pub fn scanDeclarationEnd(source: []const u8, raw_start: u32) AdmissionScan {
             }
             continue;
         }
-        if (byte == '/' and pos + 1 < source.len) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < source.len and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                const comment_start = pos;
-                pos += 2;
-                while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                if (pos + 1 >= source.len) {
-                    return .{ .malformed = .{
-                        .start = @intCast(comment_start),
-                        .end = @intCast(source.len),
-                    } };
-                }
-                pos += 2;
-                continue;
-            }
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => return .{ .malformed = .{
+                    .start = @intCast(pos),
+                    .end = @intCast(source.len),
+                } },
+            };
+            continue;
         }
 
         const at_top = paren_depth == 0 and bracket_depth == 0 and angle_depth == 0 and brace_depth == 0;
@@ -1574,25 +1512,15 @@ pub fn scanAdmissionEndpointCore(
             }
             continue;
         }
-        if (byte == '/' and pos + 1 < source.len) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < source.len and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                const comment_start = pos;
-                pos += 2;
-                while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-                if (pos + 1 >= source.len) {
-                    return .{ .unterminated_comment = .{
-                        .opener = @intCast(comment_start),
-                        .@"resume" = @intCast(pos),
-                    } };
-                }
-                pos += 2;
-                continue;
-            }
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => |resume_offset| return .{ .unterminated_comment = .{
+                    .opener = @intCast(pos),
+                    .@"resume" = @intCast(resume_offset),
+                } },
+            };
+            continue;
         }
 
         const all_top = paren_depth == 0 and bracket_depth == 0 and
@@ -1728,24 +1656,23 @@ pub fn scanTypeQuoted(source: []const u8, start: usize, quote: u8) QuotedScan {
     var template_level: usize = 1;
     var pos = start + 1;
     while (pos < source.len) {
-        if (source[pos] == '\\' and pos + 1 < source.len) {
-            pos += 2;
-            continue;
-        }
         const level: usize = template_level - 1;
         if (interpolation_depths[level] == 0) {
-            if (source[pos] == '`') {
-                template_level -= 1;
-                pos += 1;
-                if (template_level == 0) return .{ .end = pos };
-                continue;
+            const text = lexical.scanQuotedText(source, pos, '`', .template);
+            pos = text.after();
+            switch (text.kind) {
+                .delimiter => {
+                    template_level -= 1;
+                    if (template_level == 0) return .{ .end = pos };
+                },
+                .interpolation => interpolation_depths[level] = 1,
+                .bound => {},
+                .line_feed => unreachable,
             }
-            if (source[pos] == '$' and pos + 1 < source.len and source[pos + 1] == '{') {
-                interpolation_depths[level] = 1;
-                pos += 2;
-                continue;
-            }
-            pos += 1;
+            continue;
+        }
+        if (source[pos] == '\\' and pos + 1 < source.len) {
+            pos += 2;
             continue;
         }
 
@@ -1768,19 +1695,14 @@ pub fn scanTypeQuoted(source: []const u8, start: usize, quote: u8) QuotedScan {
             pos += 1;
             continue;
         }
-        if (source[pos] == '/' and pos + 1 < source.len and source[pos + 1] == '/') {
-            pos += 2;
-            while (pos < source.len and source[pos] != '\n') pos += 1;
-            continue;
-        }
-        if (source[pos] == '/' and pos + 1 < source.len and source[pos + 1] == '*') {
-            const comment_start = pos;
-            pos += 2;
-            while (pos + 1 < source.len and !(source[pos] == '*' and source[pos + 1] == '/')) pos += 1;
-            if (pos + 1 >= source.len) {
-                return .{ .malformed = .{ .start = @intCast(comment_start), .end = @intCast(source.len) } };
-            }
-            pos += 2;
+        if (lexical.scanComment(source, pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => return .{ .malformed = .{
+                    .start = @intCast(pos),
+                    .end = @intCast(source.len),
+                } },
+            };
             continue;
         }
         if (source[pos] == '{') {
@@ -1797,17 +1719,9 @@ pub fn scanTypeQuoted(source: []const u8, start: usize, quote: u8) QuotedScan {
 }
 
 fn scanPlainTypeQuoted(source: []const u8, start: usize, quote: u8) QuotedScan {
-    var pos = start + 1;
-    while (pos < source.len) {
-        if (source[pos] == '\\' and pos + 1 < source.len) {
-            pos += 2;
-            continue;
-        }
-        if (source[pos] == quote) return .{ .end = pos + 1 };
-        if (source[pos] == '\n') break;
-        pos += 1;
-    }
-    return .{ .malformed = .{ .start = @intCast(start), .end = @intCast(pos) } };
+    const text = lexical.scanQuotedText(source, start + 1, quote, .single_line);
+    if (text.kind == .delimiter) return .{ .end = text.after() };
+    return .{ .malformed = .{ .start = @intCast(start), .end = @intCast(text.offset) } };
 }
 
 fn increaseAdmissionDepth(
@@ -1819,20 +1733,6 @@ fn increaseAdmissionDepth(
     const total = @as(u32, depth.*) + other_a + other_b + other_c;
     if (total >= max_type_depth) return false;
     depth.* += 1;
-    return true;
-}
-
-pub fn skipTypeWhitespace(source: []const u8, start: u32) u32 {
-    var pos: usize = @min(@as(usize, start), source.len);
-    while (pos < source.len and isTypeWhitespace(source[pos])) pos += 1;
-    return @intCast(pos);
-}
-
-pub fn containsOnlyTypeWhitespace(source: []const u8, start: u32, end: u32) bool {
-    const first = @min(@as(usize, start), source.len);
-    const last = @min(@as(usize, end), source.len);
-    if (first > last) return false;
-    for (source[first..last]) |byte| if (!isTypeWhitespace(byte)) return false;
     return true;
 }
 
@@ -1942,49 +1842,18 @@ pub fn tokenSpan(token: Token) Span {
 }
 
 pub fn tokenIsDeclarationName(token: Token, source: []const u8) bool {
-    const text = token.text(source);
-    if (text.len == 0 or !isIdentifierStart(text[0])) return false;
-    for (text[1..]) |byte| if (!isIdentifierContinue(byte)) return false;
-    return true;
-}
-
-pub fn trimWhitespaceEnd(source: []const u8, start: u32, end: u32) u32 {
-    var result = @min(@as(usize, end), source.len);
-    const first = @min(@as(usize, start), result);
-    while (result > first and isTypeWhitespace(source[result - 1])) result -= 1;
-    return @intCast(result);
+    return lexical.isNameText(token.text(source));
 }
 
 pub fn spanContainsOnlyTypeWhitespace(source: []const u8, span: Span) bool {
     if (span.start >= span.end or @as(usize, span.end) > source.len) return false;
-    for (source[span.start..span.end]) |byte| {
-        if (!isTypeWhitespace(byte)) return false;
-    }
-    return true;
-}
-
-pub fn isTypeWhitespace(byte: u8) bool {
-    return byte == ' ' or byte == '\t' or byte == '\r' or byte == '\n';
+    return containsOnlyTypeWhitespace(source, span.start, span.end);
 }
 
 /// Skips whitespace, `//` line comments, and `/* */` block comments in `source[start..end]`.
 /// An unterminated block comment is not skipped.
 pub fn skipTrivia(source: []const u8, start: usize, end: usize) usize {
-    var pos = start;
-    while (pos < end) {
-        if (isTypeWhitespace(source[pos])) {
-            pos += 1;
-        } else if (source[pos] == '/' and pos + 1 < end and source[pos + 1] == '/') {
-            pos += 2;
-            while (pos < end and source[pos] != '\n') pos += 1;
-        } else if (source[pos] == '/' and pos + 1 < end and source[pos + 1] == '*') {
-            var close = pos + 2;
-            while (close + 1 < end and !(source[close] == '*' and source[close + 1] == '/')) close += 1;
-            if (close + 1 >= end) break;
-            pos = close + 2;
-        } else break;
-    }
-    return pos;
+    return lexical.skipTrivia(source, start, end, .type_syntax);
 }
 
 pub fn classifyTypeSpan(
@@ -2112,20 +1981,12 @@ fn classifyAnyInTypeSpan(
             );
             continue;
         }
-        if (byte == '/' and pos + 1 < end) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < end and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < end and !(source[pos] == '*' and source[pos + 1] == '/')) {
-                    pos += 1;
-                }
-                pos = if (pos + 1 < end) pos + 2 else end;
-                continue;
-            }
+        if (lexical.scanComment(source[0..end], pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => end,
+            };
+            continue;
         }
         if (byte == '{') {
             brace_depth += 1;
@@ -2194,20 +2055,12 @@ fn classifyFirstRemovedTypeInSpan(
             pos = skipAdmissionRemovedQuoted(source, pos, end, byte);
             continue;
         }
-        if (byte == '/' and pos + 1 < end) {
-            if (source[pos + 1] == '/') {
-                pos += 2;
-                while (pos < end and source[pos] != '\n') pos += 1;
-                continue;
-            }
-            if (source[pos + 1] == '*') {
-                pos += 2;
-                while (pos + 1 < end and !(source[pos] == '*' and source[pos + 1] == '/')) {
-                    pos += 1;
-                }
-                pos = if (pos + 1 < end) pos + 2 else end;
-                continue;
-            }
+        if (lexical.scanComment(source[0..end], pos)) |comment| {
+            pos = switch (comment) {
+                .line, .block => |after| after,
+                .unterminated_block => end,
+            };
+            continue;
         }
         switch (byte) {
             '(' => {
@@ -2260,7 +2113,7 @@ fn classifyFirstRemovedTypeInSpan(
         } else if (std.mem.eql(u8, identifier, "Array") or
             std.mem.eql(u8, identifier, "ReadonlyArray"))
         {
-            const after = skipAdmissionTypeTrivia(source, pos, end);
+            const after = lexical.skipTrivia(source, pos, end, .admission);
             if (after < end and source[after] == '<') {
                 kind = if (identifier.len == "Array".len)
                     .array_type_alias
@@ -2313,41 +2166,7 @@ fn skipAdmissionAnyQuoted(
 }
 
 fn skipAdmissionRemovedQuoted(source: []const u8, start: usize, end: usize, quote: u8) usize {
-    var pos = start + 1;
-    while (pos < end) {
-        if (source[pos] == '\\' and pos + 1 < end) {
-            pos += 2;
-            continue;
-        }
-        if (source[pos] == quote) return pos + 1;
-        pos += 1;
-    }
-    return end;
-}
-
-fn skipAdmissionTypeTrivia(source: []const u8, start: usize, end: usize) usize {
-    var pos = start;
-    while (pos < end) {
-        if (std.ascii.isWhitespace(source[pos])) {
-            pos += 1;
-            continue;
-        }
-        if (source[pos] == '/' and pos + 1 < end and source[pos + 1] == '/') {
-            pos += 2;
-            while (pos < end and source[pos] != '\n') pos += 1;
-            continue;
-        }
-        if (source[pos] == '/' and pos + 1 < end and source[pos + 1] == '*') {
-            pos += 2;
-            while (pos + 1 < end and !(source[pos] == '*' and source[pos + 1] == '/')) {
-                pos += 1;
-            }
-            pos = if (pos + 1 < end) pos + 2 else end;
-            continue;
-        }
-        break;
-    }
-    return pos;
+    return lexical.scanQuotedText(source[0..end], start + 1, quote, .raw).after();
 }
 
 fn isAdmissionObjectMemberKey(source: []const u8, identifier_end: usize, end: usize) bool {

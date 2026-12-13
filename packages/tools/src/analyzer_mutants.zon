@@ -307,8 +307,8 @@
         .{
             .id = "type-only-module-block-comment-end",
             .file = "packages/zts/src/parser/type_syntax_scan.zig",
-            .old = "                    const close = std.mem.findPos(u8, self.source, pos + 2, \"*/\") orelse return self.source.len;\n                    pos = close + 2;",
-            .new = "                    const close = std.mem.findPos(u8, self.source, pos + 2, \"*/\") orelse return self.source.len;\n                    pos += 2;\n                    _ = close;",
+            .old = "                        .line, .block => |after| pos = after,\n                        .unterminated_block => return self.source.len,",
+            .new = "                        .line => |after| pos = after,\n                        .block => pos += 2,\n                        .unterminated_block => return self.source.len,",
             .killed_by = .{
                 "pipeline_tests.test.extractContract resolves a file imported only for exported types",
             },

@@ -1873,6 +1873,25 @@ not in this plan, because type positions decide the columns of admission codes Z
 Gates: `zig build test-zts`, `zig build test-diagnostic-corpus`,
 `zig build test-ts-restrictions`, and the frontend fuzz test. Budget: 60 tool calls.
 
+#### S7 result
+
+`parser/lexical.zig` supplies the shared rules for ASCII identifiers, type
+whitespace, comments, and quoted text. The callers keep their source bounds,
+diagnostic offsets, and recovery rules. The tokenizer keeps its logical
+erasure scan for strings and uses the shared scan for template text.
+
+The unfiltered analyzer suite passed, including the frontend fuzz tests.
+All 234 diagnostic cases, 812 restriction probes, and 814 CLI comparison
+rows matched their expected results. The layer check passed. Offline expert
+replay matched all 13 cases. The empty-cache `verify.sh` run exited 0 in
+1,415 seconds.
+
+The full mutation gate caught all 66 variants and exited 0 in 4,126 seconds.
+All baseline counts, row verdicts, and observed test names matched the parent
+run. `type-only-module-block-comment-end` now injects the same fault at the
+call site. It still trips the contract extraction test for a type-only import
+and the type-only module matrix.
+
 ## Phase C: approved feature removals
 
 ### F4. CLI features (Sonnet, four units)
@@ -2364,6 +2383,7 @@ Dropped from revision 1, with reasons:
 | S3a | done. [Ten paired benchmark runs](#s3a-result) select the S3b design that stops emitting the specialized opcodes. All fixture checks pass. The empty-cache `verify.sh` run exits 0 in 1,140 s. | this commit |
 | S3b | done. The precompile and codegen paths use generic emission for the eight numeric operations. The arithmetic control changes `sub_num` to `sub` and changes only the artifact SHA-256 in the contract. Both cached encodings return status 200 and body `"11"`. The old runtime table passes under the subtraction mutation. With the new test, the same mutation returns `"23"` and the named test detects it. All 71 bytecode identity rows and 814 CLI parity rows match, and the semantics hash matches. The required correctness suites pass. The mutation gate catches all 66 variants in 5,808 s. The empty-cache `verify.sh` run exits 0 in 1,641 s. The advisory `bench-check` still misses the stored `intArithmetic` threshold by 8.35% on the candidate and 9.80% on the parent. The immediate candidate retry misses on `jsonOps`. Ten alternating pairs after the full gates give candidate median throughput 0.75% above the parent on `intArithmetic` and 0.23% above it on `jsonOps`. The stored benchmark baseline retains its original bytes. | this commit |
 | S4 proof card | done. The card prints plain `OK`, the reporting map is gone, and the four approved CLI fields match the comparison. The embedding controls, offline replay, clean-cache verifier, and full mutation gate pass. | this commit |
+| S7 | done. The shared lexical scan preserves diagnostics, CLI parity, and expert replay. The clean-cache verifier passes. The full mutation gate catches all 66 variants and matches the parent report. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

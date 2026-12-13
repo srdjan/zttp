@@ -6,6 +6,7 @@
 const std = @import("std");
 const retired_types_module = @import("zts-base").module_specifier.retired_types_module;
 const ir = @import("ir.zig");
+const lexical = @import("lexical.zig");
 const token_mod = @import("token.zig");
 const TokenType = token_mod.TokenType;
 const tokenizer_mod = @import("tokenizer.zig");
@@ -148,7 +149,7 @@ pub const scanAdmissionTemplate = type_syntax_scan_mod.scanAdmissionTemplate;
 pub const AdmissionEndpointProgress = type_syntax_scan_mod.AdmissionEndpointProgress;
 pub const scanAdmissionEndpointWithPresentation = type_syntax_scan_mod.scanAdmissionEndpointWithPresentation;
 const scanAdmissionEndpointCore = type_syntax_scan_mod.scanAdmissionEndpointCore;
-const skipTypeWhitespace = type_syntax_scan_mod.skipTypeWhitespace;
+const skipTypeWhitespace = lexical.skipTypeWhitespace;
 const advanceCursorTo = type_syntax_scan_mod.advanceCursorTo;
 pub const tokenIsDeclarationName = type_syntax_scan_mod.tokenIsDeclarationName;
 pub const classifyTypeSpan = type_syntax_scan_mod.classifyTypeSpan;
