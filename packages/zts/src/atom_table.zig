@@ -64,6 +64,18 @@ pub const AtomTable = struct {
         return atom;
     }
 
+    /// Discard atoms added since a checkpoint taken before an append-only phase.
+    pub fn discardAppended(self: *AtomTable, checkpoint: u32) void {
+        std.debug.assert(checkpoint >= object.Atom.FIRST_DYNAMIC and checkpoint <= self.next_id);
+        while (self.next_id > checkpoint) {
+            self.next_id -= 1;
+            const atom: object.Atom = @fromBackingInt(@intCast(self.next_id));
+            const entry = self.reverse.fetchRemove(atom) orelse unreachable;
+            _ = self.strings.remove(entry.value);
+            self.allocator.free(entry.value);
+        }
+    }
+
     /// Prune unused atoms during major GC
     /// Takes a set of atoms that are still in use (referenced by live objects)
     pub fn pruneUnused(self: *AtomTable, used_atoms: *const std.AutoHashMap(object.Atom, void)) void {

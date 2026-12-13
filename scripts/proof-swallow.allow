@@ -475,7 +475,7 @@ packages/tools/src/precompile_check_run.zig appendFlowWriteFindings catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnlyWithOptions catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnlyWithOptions catch-block@2
 packages/tools/src/precompile_check_run.zig runCheckOnlyWithOptions catch-block@3
-packages/tools/src/precompile_check_run.zig runCheckOnlyFromSourceWithPathAllocator catch-switch
+packages/tools/src/precompile_check_run.zig runCheckFromSource catch-switch
 packages/tools/src/precompile_contract.zig enforcePolicyForContract catch-block
 
 # `mergeDependencyContracts` formats the message of an API schema conflict into

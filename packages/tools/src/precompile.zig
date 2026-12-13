@@ -239,11 +239,106 @@ pub fn compileHandler(
     filename: []const u8,
     opts: CompileOptions,
 ) !CompiledHandler {
+    return compileWithBuildCheck(allocator, source, filename, opts, null);
+}
+
+pub const BuildAnalysisOptions = struct {
+    sql_schema_path: ?[]const u8 = null,
+    policy: ?HandlerPolicy = null,
+    policy_source: ?[]const u8 = null,
+};
+
+pub const BuildAnalysisOutcome = union(enum) {
+    compile_error: anyerror,
+    /// The caller owns the summary when present.
+    verification_failed: ?[]const u8,
+    no_bytecode,
+    check_error: anyerror,
+    /// The caller owns each result independently.
+    ready: struct { compiled: CompiledHandler, check: CheckResult },
+};
+
+const BuildCheck = struct {
+    opts: CheckOptions,
+    result: ?anyerror!CheckResult = null,
+};
+
+pub fn compileAndCheckBuild(
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    filename: []const u8,
+    opts: BuildAnalysisOptions,
+) BuildAnalysisOutcome {
+    var build_check: BuildCheck = .{ .opts = .{
+        .sql_schema_path = opts.sql_schema_path,
+        .policy_source = opts.policy_source,
+        .json_mode = true,
+    } };
+    var compiled = compileWithBuildCheck(allocator, source, filename, .{
+        .emit_verify = true,
+        .emit_contract = true,
+        .emit_proof_evidence = true,
+        .sql_schema_path = opts.sql_schema_path,
+        .policy = opts.policy,
+    }, &build_check) catch |err| return .{ .compile_error = err };
+    if (compiled.verify_failed) {
+        const summary = compiled.violations_summary;
+        compiled.violations_summary = null;
+        compiled.deinit(allocator);
+        return .{ .verification_failed = summary };
+    }
+    if (compiled.bytecode.len == 0) {
+        compiled.deinit(allocator);
+        return .no_bytecode;
+    }
+    // Graph builds leave this slot empty. CHECK still owns its graph and its
+    // separate dependency and fault reads.
+    const checked = (build_check.result orelse runCheckOnlyFromSourceWithOptions(
+        allocator,
+        source,
+        filename,
+        build_check.opts,
+    )) catch |err| {
+        compiled.deinit(allocator);
+        return .{ .check_error = err };
+    };
+    return .{ .ready = .{ .compiled = compiled, .check = checked } };
+}
+
+test "combined build returns independently owned compile and check results" {
+    const allocator = std.testing.allocator;
+    const source = "export function handler(req: Request): Proof<Response, \"deterministic\"> { return Response.text(\"ok\"); }\n";
+    const ready = switch (compileAndCheckBuild(allocator, source, "handler.ts", .{})) {
+        .ready => |result| result,
+        else => return error.TestUnexpectedResult,
+    };
+    var check = ready.check;
+    defer check.deinit(allocator);
+    {
+        var compiled = ready.compiled;
+        defer compiled.deinit(allocator);
+        const contract = compiled.contract orelse return error.TestUnexpectedResult;
+        const verification = contract.verification orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(true, verification.bytecode_verified);
+    }
+    try std.testing.expectEqual(@as(u32, 0), check.totalErrors());
+    const contract = check.contract orelse return error.TestUnexpectedResult;
+    const verification = contract.verification orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(false, verification.bytecode_verified);
+    try std.testing.expectEqualStrings("handler.ts", contract.handler.path);
+}
+
+fn compileWithBuildCheck(
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    filename: []const u8,
+    opts: CompileOptions,
+    build_check: ?*BuildCheck,
+) !CompiledHandler {
     const emit_verify = opts.emit_verify;
     const emit_contract = opts.emit_contract;
     const policy = opts.policy;
     const sql_schema_path = opts.sql_schema_path;
-    const generate_tests = opts.generate_tests;
     const manifest_registry = opts.manifest_registry;
 
     if (zts.classifySourcePath(filename) != .typescript) return error.UnsupportedSourceExtension;
@@ -339,6 +434,48 @@ pub fn compileHandler(
     );
     defer analysis.deinit();
     try analysis.complete();
+
+    const before_compile = if (build_check != null) analysis.directResolutionStamp() else null;
+    const compiled = try compileResolvedHandler(allocator, source, filename, opts, &strings, &analysis);
+    if (build_check) |check| {
+        if (!compiled.verify_failed and compiled.bytecode.len != 0) {
+            if (before_compile) |stamp| {
+                check.result = precompile_check_run_mod.runBuildCheckWithResolution(
+                    allocator,
+                    source,
+                    filename,
+                    check.opts,
+                    &analysis,
+                    stamp,
+                );
+            }
+        }
+    }
+    return compiled;
+}
+
+fn compileResolvedHandler(
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    filename: []const u8,
+    opts: CompileOptions,
+    strings: *zts.StringTable,
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+) !CompiledHandler {
+    const parsed = analysis.parsed;
+    const admitted = parsed.intrinsic_source orelse unreachable;
+    const js_parser = admitted.parser;
+    const atoms = parsed.atoms orelse unreachable;
+    const root = parsed.root;
+    const ir_view_check = parsed.ir_view;
+    const emit_verify = opts.emit_verify;
+    const emit_contract = opts.emit_contract;
+    const policy = opts.policy;
+    const sql_schema_path = opts.sql_schema_path;
+    const generate_tests = opts.generate_tests;
+    var diag_view = zts.SourceView.of(source);
+    diag_view.name = filename;
+    diag_view.normalize_positions = true;
     const resolved = try analysis.resolvedForReport();
 
     {
@@ -447,7 +584,7 @@ pub fn compileHandler(
                 // Run PathGenerator to fill counterexample refs for result_unsafe violations
                 // before returning the failure result.
                 const path_effects = try analysis.pathEffectFacts();
-                var gen = zts.PathGenerator.init(allocator, ir_view_check, &atoms, path_effects);
+                var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
                 defer gen.deinit();
                 gen.generate(hf) catch {};
                 const handler_tests = gen.getHandlerTests();
@@ -513,8 +650,8 @@ pub fn compileHandler(
         &js_parser.nodes,
         &js_parser.constants,
         &js_parser.scopes,
-        &strings,
-        &atoms,
+        strings,
+        atoms,
     );
     defer code_gen.deinit();
 
@@ -571,7 +708,7 @@ pub fn compileHandler(
         var guard_resolver = GuardResolver{
             .checker = if (resolved.strict_checker) |*checker| checker else null,
             .view = proof_view,
-            .atoms = &atoms,
+            .atoms = atoms,
         };
         proof_evidence = try zts.buildProofEvidence(
             allocator,
@@ -591,7 +728,7 @@ pub fn compileHandler(
     var bytecode_aw = BytecodeAllocWriter.init(allocator);
     defer bytecode_aw.deinit();
 
-    zts.bytecode_cache.serializeBytecodeWithAtomsAndShapes(&func, &atoms, shapes, &bytecode_aw, allocator) catch |err| {
+    zts.bytecode_cache.serializeBytecodeWithAtomsAndShapes(&func, atoms, shapes, &bytecode_aw, allocator) catch |err| {
         debugPrint("Serialization error: {}\n", .{err});
         return err;
     };
@@ -604,11 +741,11 @@ pub fn compileHandler(
     var contract: ?HandlerContract = null;
     errdefer if (contract) |*built| built.deinit(allocator);
     {
-        const route_analysis = try analyzeRoutes(allocator, &js_parser, &atoms, root);
+        const route_analysis = try analyzeRoutes(allocator, js_parser, atoms, root);
         defer if (route_analysis) |routes| destroyRoutes(allocator, routes);
 
         contract = try extractContractFromAnalysis(
-            &analysis,
+            analysis,
             filename,
             .{ .routes = route_analysis, .verification = verify_info },
         );
@@ -684,7 +821,7 @@ pub fn compileHandler(
             );
             defer if (imported_scan) |*scan| scan.deinit(allocator);
             const path_effects = try analysis.pathEffectFacts();
-            var gen = zts.PathGenerator.init(allocator, ir_view_check, &atoms, path_effects);
+            var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
             defer gen.deinit();
             gen.facts = &path_module_facts;
             gen.setImportedScan(if (imported_scan) |scan| scan.entries.items else null);

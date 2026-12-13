@@ -742,10 +742,7 @@ pub const BuildReceipt = struct {
 pub const BuildCapabilities = struct {
     context: ?*anyopaque = null,
     read_source: *const fn (?*anyopaque, std.mem.Allocator, []const u8) anyerror![]u8 = readSourceCapability,
-    compile: *const fn (?*anyopaque, std.mem.Allocator, BuildCompileInput) anyerror!precompile.CompiledHandler = compileCapability,
-    /// Runs the same analysis as `zttp check` and returns its count of spec
-    /// errors, so that a build refuses what `zttp check` and `zttp test` refuse.
-    check: *const fn (?*anyopaque, std.mem.Allocator, BuildCompileInput) anyerror!u32 = checkCapability,
+    analyze: *const fn (?*anyopaque, std.mem.Allocator, BuildCompileInput) BuildAnalysisOutcome = analyzeCapability,
     resolve_runtime_binary: *const fn (?*anyopaque, std.mem.Allocator) anyerror![]const u8 = resolveRuntimeBinaryCapability,
     write_tail: *const fn (?*anyopaque, std.mem.Allocator, ArtifactTailInput) anyerror!void = writeTailCapability,
     codesign: *const fn (?*anyopaque, std.mem.Allocator, []const u8) void = codesignCapability,
@@ -763,6 +760,72 @@ const BuildCompileInput = struct {
     policy: ?*const zts.HandlerPolicy,
     policy_source: ?[]const u8 = null,
 };
+
+const BuildAnalysisOutcome = union(enum) {
+    compile_error: anyerror,
+    /// The caller owns the verification summary, when present.
+    verification_failed: ?[]const u8,
+    no_bytecode,
+    check_error: anyerror,
+    /// The caller owns the compiled handler.
+    ready: struct {
+        compiled: precompile.CompiledHandler,
+        spec_errors: u32,
+    },
+};
+
+fn analyzeCapability(
+    _: ?*anyopaque,
+    allocator: std.mem.Allocator,
+    input: BuildCompileInput,
+) BuildAnalysisOutcome {
+    return switch (precompile.compileAndCheckBuild(allocator, input.source, input.handler_path, .{
+        .sql_schema_path = input.sql_schema_path,
+        .policy = if (input.policy) |policy| policy.* else null,
+        .policy_source = input.policy_source,
+    })) {
+        .compile_error => |err| .{ .compile_error = err },
+        .verification_failed => |summary| .{ .verification_failed = summary },
+        .no_bytecode => .no_bytecode,
+        .check_error => |err| .{ .check_error = err },
+        .ready => |ready| ready: {
+            var check = ready.check;
+            defer check.deinit(allocator);
+            break :ready .{ .ready = .{
+                .compiled = ready.compiled,
+                .spec_errors = reportBuildCheck(allocator, &check, input.handler_path),
+            } };
+        },
+    };
+}
+
+fn analyzeStages(
+    context: ?*anyopaque,
+    allocator: std.mem.Allocator,
+    input: BuildCompileInput,
+    comptime compile: @TypeOf(compileCapability),
+    comptime check: @TypeOf(checkCapability),
+) BuildAnalysisOutcome {
+    var compiled = compile(context, allocator, input) catch |err| return .{ .compile_error = err };
+    if (compiled.verify_failed) {
+        const summary = compiled.violations_summary;
+        compiled.violations_summary = null;
+        compiled.deinit(allocator);
+        return .{ .verification_failed = summary };
+    }
+    if (compiled.bytecode.len == 0) {
+        compiled.deinit(allocator);
+        return .no_bytecode;
+    }
+
+    // Run check only after compile succeeds. Compile prints its diagnostics
+    // and derives its own contract, but does not gate on spec diagnostics.
+    const spec_errors = check(context, allocator, input) catch |err| {
+        compiled.deinit(allocator);
+        return .{ .check_error = err };
+    };
+    return .{ .ready = .{ .compiled = compiled, .spec_errors = spec_errors } };
+}
 
 fn compileCapability(
     _: ?*anyopaque,
@@ -792,10 +855,14 @@ fn checkCapability(
         .json_mode = true,
     });
     defer check.deinit(allocator);
+    return reportBuildCheck(allocator, &check, input.handler_path);
+}
+
+fn reportBuildCheck(allocator: std.mem.Allocator, check: *const precompile.CheckResult, handler_path: []const u8) u32 {
     const spec_errors = check.specErrors();
     if (spec_errors > 0 and !builtin.is_test) {
-        cli_doctor.printCheckStageFailures(&check, "  ");
-        cli_doctor.printCheckFailureSections(allocator, &check, input.handler_path);
+        cli_doctor.printCheckStageFailures(check, "  ");
+        cli_doctor.printCheckFailureSections(allocator, check, handler_path);
     }
     return spec_errors;
 }
@@ -866,34 +933,35 @@ fn runBuild(
     std.log.info("Compiling {s}...", .{handler_path});
     shared.step("Compiling handler...");
 
-    var compiled = caps.compile(caps.context, allocator, compile_input) catch |err| {
-        // precompile already prints per-error lines to stderr; only surface
-        // the remediation hint so the dev knows where to look.
-        std.debug.print(
-            \\
-            \\Aborted: handler did not compile. Run `zttp check` to inspect.
-            \\
-        , .{});
-        return err;
+    const analysis = switch (caps.analyze(caps.context, allocator, compile_input)) {
+        .compile_error => |err| {
+            // Precompile already printed the errors.
+            std.debug.print(
+                \\
+                \\Aborted: handler did not compile. Run `zttp check` to inspect.
+                \\
+            , .{});
+            return err;
+        },
+        .verification_failed => |maybe_summary| {
+            std.log.err("Verification failed - binary not created", .{});
+            if (maybe_summary) |summary| {
+                defer allocator.free(summary);
+                _ = std.c.write(std.c.STDERR_FILENO, summary.ptr, summary.len);
+            }
+            return error.VerificationFailed;
+        },
+        .no_bytecode => {
+            std.log.err("No bytecode generated", .{});
+            return error.NoBytecode;
+        },
+        .check_error => |err| return err,
+        .ready => |ready| ready,
     };
+    var compiled = analysis.compiled;
     defer compiled.deinit(allocator);
 
-    if (compiled.verify_failed) {
-        std.log.err("Verification failed - binary not created", .{});
-        if (compiled.violations_summary) |summary| {
-            _ = std.c.write(std.c.STDERR_FILENO, summary.ptr, summary.len);
-        }
-        return error.VerificationFailed;
-    }
-
-    if (compiled.bytecode.len == 0) {
-        std.log.err("No bytecode generated", .{});
-        return error.NoBytecode;
-    }
-
-    // After the compile, so that a parse or type error prints once. The compile
-    // path derives its own contract and never gates on spec diagnostics.
-    const spec_errors = try caps.check(caps.context, allocator, compile_input);
+    const spec_errors = analysis.spec_errors;
     if (spec_errors > 0) {
         std.debug.print(
             \\
@@ -2973,6 +3041,7 @@ const BuildProbe = struct {
     with_contract: bool = true,
     retired_module: ?[]const u8 = null,
     compile_error: ?anyerror = null,
+    verification_summary: ?[]const u8 = null,
 
     read_calls: usize = 0,
     compile_calls: usize = 0,
@@ -3030,10 +3099,24 @@ const BuildProbe = struct {
             errdefer allocator.free(owned_module);
             try contract.?.modules.append(allocator, owned_module);
         }
+        const verification_summary = if (self.verification_summary) |summary|
+            try allocator.dupe(u8, summary)
+        else
+            null;
         return .{
             .bytecode = bytecode,
             .contract = contract,
+            .verify_failed = verification_summary != null,
+            .violations_summary = verification_summary,
         };
+    }
+
+    fn analyze(context: ?*anyopaque, allocator: std.mem.Allocator, input: BuildCompileInput) BuildAnalysisOutcome {
+        return analyzeStages(context, allocator, input, compile, check);
+    }
+
+    fn analyzeWithRealCheck(context: ?*anyopaque, allocator: std.mem.Allocator, input: BuildCompileInput) BuildAnalysisOutcome {
+        return analyzeStages(context, allocator, input, compile, checkCapability);
     }
 
     fn resolveRuntime(context: ?*anyopaque, allocator: std.mem.Allocator) anyerror![]const u8 {
@@ -3072,8 +3155,7 @@ const BuildProbe = struct {
         return .{
             .context = self,
             .read_source = readSource,
-            .compile = compile,
-            .check = check,
+            .analyze = analyze,
             .resolve_runtime_binary = resolveRuntime,
             .write_tail = writeTail,
             .codesign = codesign,
@@ -3215,7 +3297,7 @@ test "a build refuses a handler that breaks its own declared capsule" {
         ,
     };
     var caps = probe.capabilities();
-    caps.check = checkCapability;
+    caps.analyze = BuildProbe.analyzeWithRealCheck;
     try std.testing.expectError(error.ProofAcceptanceFailed, runBuild(std.testing.allocator, .{
         .handler_path = "handler.ts",
         .output_path = "out",
@@ -3239,7 +3321,7 @@ test "a build accepts the handler with no I/O and no capsule" {
         ,
     };
     var caps = probe.capabilities();
-    caps.check = checkCapability;
+    caps.analyze = BuildProbe.analyzeWithRealCheck;
     _ = try runBuild(std.testing.allocator, .{
         .handler_path = "handler.ts",
         .output_path = "out",
@@ -3266,8 +3348,7 @@ fn buildAppNameHandler(policy_text: []const u8) !usize {
     defer policy.deinit(allocator);
     var probe = BuildProbe{ .source = app_name_source };
     var caps = probe.capabilities();
-    caps.compile = compileCapability;
-    caps.check = checkCapability;
+    caps.analyze = analyzeCapability;
     _ = try runBuild(allocator, .{
         .handler_path = "handler.ts",
         .output_path = "out",
@@ -3310,8 +3391,8 @@ test "two policies that differ only in env.public serialize the same runtime pol
     try std.testing.expectEqualSlices(u8, first_bytes, second_bytes);
 }
 
-test "a compile failure stops before the artifact is written" {
-    var probe = BuildProbe{ .compile_error = error.ParseError };
+test "a compile failure takes priority over a spec error and stops the build" {
+    var probe = BuildProbe{ .compile_error = error.ParseError, .spec_errors = 1 };
     try std.testing.expectError(error.ParseError, runBuild(std.testing.allocator, .{
         .handler_path = "handler.ts",
         .output_path = "out",
@@ -3321,6 +3402,28 @@ test "a compile failure stops before the artifact is written" {
     try std.testing.expectEqual(@as(usize, 0), probe.tail_calls);
     try std.testing.expectEqual(@as(usize, 0), probe.codesign_calls);
     try std.testing.expectEqual(@as(usize, 0), probe.ledger_calls);
+}
+
+test "the build analysis reports verification failure before missing bytecode or spec errors" {
+    const allocator = std.testing.allocator;
+    var probe = BuildProbe{
+        .bytecode = &.{},
+        .verification_summary = "Result read without a guard\n",
+        .spec_errors = 1,
+    };
+    const caps = probe.capabilities();
+    const outcome = caps.analyze(caps.context, allocator, .{
+        .source = probe.source,
+        .handler_path = "handler.ts",
+        .sql_schema_path = null,
+        .policy = null,
+    });
+    const summary = switch (outcome) {
+        .verification_failed => |maybe_summary| maybe_summary orelse return error.TestUnexpectedResult,
+        else => return error.TestUnexpectedResult,
+    };
+    defer allocator.free(summary);
+    try std.testing.expectEqualStrings("Result read without a guard\n", summary);
 }
 
 test "explicit compile discovers and enforces project capability policy" {
@@ -3960,8 +4063,7 @@ test "zttp check, build, and deploy enforce zttp.json requiredProperties and pre
     var build_refused_probe = BuildProbe{};
     var build_refused_caps = build_refused_probe.capabilities();
     build_refused_caps.read_source = readSourceCapability;
-    build_refused_caps.compile = compileCapability;
-    build_refused_caps.check = checkCapability;
+    build_refused_caps.analyze = analyzeCapability;
     try std.testing.expectError(error.ProofAcceptanceFailed, runBuild(allocator, .{
         .handler_path = build_artifact.handler_path,
         .output_path = build_artifact.output_path,
@@ -3993,8 +4095,7 @@ test "zttp check, build, and deploy enforce zttp.json requiredProperties and pre
     var build_ok_probe = BuildProbe{};
     var build_ok_caps = build_ok_probe.capabilities();
     build_ok_caps.read_source = readSourceCapability;
-    build_ok_caps.compile = compileCapability;
-    build_ok_caps.check = checkCapability;
+    build_ok_caps.analyze = analyzeCapability;
     const build_receipt = try runBuild(allocator, .{
         .handler_path = build_artifact.handler_path,
         .output_path = build_artifact.output_path,
@@ -4013,8 +4114,7 @@ test "zttp check, build, and deploy enforce zttp.json requiredProperties and pre
     var deploy_ok_probe = BuildProbe{};
     var deploy_ok_caps = deploy_ok_probe.capabilities();
     deploy_ok_caps.read_source = readSourceCapability;
-    deploy_ok_caps.compile = compileCapability;
-    deploy_ok_caps.check = checkCapability;
+    deploy_ok_caps.analyze = analyzeCapability;
     const deploy_receipt = try runBuild(allocator, .{
         .handler_path = deploy_artifact.handler_path,
         .output_path = deploy_artifact.output_path,
@@ -4053,8 +4153,7 @@ test "zttp check, build, and deploy enforce zttp.json requiredProperties and pre
     var unconfigured_probe = BuildProbe{};
     var unconfigured_caps = unconfigured_probe.capabilities();
     unconfigured_caps.read_source = readSourceCapability;
-    unconfigured_caps.compile = compileCapability;
-    unconfigured_caps.check = checkCapability;
+    unconfigured_caps.analyze = analyzeCapability;
     _ = try runBuild(allocator, .{
         .handler_path = unconfigured_artifact.handler_path,
         .output_path = unconfigured_artifact.output_path,

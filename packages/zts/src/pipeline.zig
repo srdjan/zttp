@@ -1339,17 +1339,9 @@ pub const ModuleAnalysisSession = struct {
     pub fn deinit(self: *ModuleAnalysisSession) void {
         if (self.state == .uninitialized) return;
 
-        switch (self.path_effect_state) {
-            .complete => |*owned_effects| owned_effects.deinit(self.allocator),
-            .unattempted, .unavailable => {},
-        }
-        self.path_effect_state = .unattempted;
+        self.clearProjection();
         self.intrinsic_issues.deinit(self.allocator);
         self.intrinsic_issues = .empty;
-        if (self.exported_effects) |*effects| effects.deinit(self.allocator);
-        self.exported_effects = null;
-        if (self.checked) |*checked| checked.deinit();
-        self.checked = null;
         if (self.standalone_flow_checker) |*flow| flow.deinit();
         self.standalone_flow_checker = null;
         if (self.contract_checker) |*checker| checker.deinit();
@@ -1359,11 +1351,108 @@ pub const ModuleAnalysisSession = struct {
         self.type_env_storage.deinit(self.allocator);
         if (self.contract_facts) |*owned_contract| owned_contract.deinit();
         self.contract_facts = null;
-        if (self.contract_effect_facts) |*owned_effects| owned_effects.deinit(self.allocator);
-        self.contract_effect_facts = null;
         if (self.resolution_facts) |*owned_resolution| owned_resolution.deinit();
         self.resolution_facts = null;
         self.state = .uninitialized;
+    }
+
+    fn clearProjection(self: *ModuleAnalysisSession) void {
+        if (self.path_effect_state == .complete) self.path_effect_state.complete.deinit(self.allocator);
+        self.path_effect_state = .unattempted;
+        if (self.exported_effects) |*effects| effects.deinit(self.allocator);
+        self.exported_effects = null;
+        if (self.checked) |*checked| checked.deinit();
+        self.checked = null;
+        if (self.contract_effect_facts) |*effects| effects.deinit(self.allocator);
+        self.contract_effect_facts = null;
+        self.contract_context = .{};
+        self.state_write_nodes = &.{};
+        self.flow_error_count = 0;
+    }
+
+    const DirectTypeState = struct {
+        secondary_inference_count: usize,
+        node_count: usize,
+        member_count: usize,
+        pool_failure: ?type_pool_mod.TypePoolError,
+    };
+
+    pub const DirectResolutionStamp = struct {
+        next_atom_id: u32,
+        types: DirectTypeState,
+    };
+
+    /// Record the state that compile can change after resolution.
+    pub fn directResolutionStamp(self: *const ModuleAnalysisSession) ?DirectResolutionStamp {
+        const resolved = if (self.resolved) |*value| value else return null;
+        const checker = if (resolved.type_checker) |*value| value else return null;
+        const atoms = self.parsed.atoms orelse return null;
+        return .{
+            .next_atom_id = atoms.next_id,
+            .types = .{
+                .secondary_inference_count = checker.secondary_inference_count,
+                .node_count = checker.env.pool.nodes.items.len,
+                .member_count = checker.env.pool.members.items.len,
+                .pool_failure = checker.env.pool.failure,
+            },
+        };
+    }
+
+    /// Keep a successful direct compilation's resolution in place for CHECK.
+    /// The caller has admitted the same source. CHECK prepares its own verifier,
+    /// flow and contract passes because their inputs can differ from compile.
+    pub fn prepareNextDirectCheck(
+        self: *ModuleAnalysisSession,
+        before_compile: DirectResolutionStamp,
+        source: []const u8,
+        path: []const u8,
+        policy_sections: guard_catalog.SectionSet,
+        env_public: []const []const u8,
+    ) bool {
+        if (self.profile != .full or self.state != .completed or self.resolution_state != .completed or
+            self.extraction_state != .completed or self.contract_type_state != .completed or
+            self.verifier_state != .completed or self.flow_state != .completed or
+            self.extraction_opts.manifest_registry != null or self.file_import_signatures != null or
+            !self.extraction_opts.strict or self.allow_raw_exported_boundary or
+            !std.meta.eql(self.policy_sections, policy_sections))
+        {
+            return false;
+        }
+        const after_compile = self.directResolutionStamp() orelse return false;
+        if (!std.meta.eql(before_compile.types, after_compile.types) or
+            before_compile.next_atom_id > after_compile.next_atom_id)
+        {
+            return false;
+        }
+        const admitted = self.parsed.intrinsic_source orelse return false;
+        if (self.source_types != .direct or !std.mem.eql(u8, self.source_types.direct, path) or
+            !std.mem.eql(u8, admitted.module_path, path) or !std.mem.eql(u8, admitted.parser.source, source))
+        {
+            return false;
+        }
+        const checked = self.checkedModule() orelse return false;
+        const previous_public = checked.flow_checker.env_public;
+        if (previous_public.len != env_public.len) return false;
+        for (previous_public, env_public) |previous, current| {
+            if (!std.mem.eql(u8, previous, current)) return false;
+        }
+
+        self.clearProjection();
+        // Compile only appends atoms. The serialized artifact already owns its names.
+        const atoms = self.parsed.atoms orelse unreachable;
+        atoms.discardAppended(before_compile.next_atom_id);
+        self.verifier_state = .ready;
+        self.flow_state = .ready;
+        self.extraction_state = .ready;
+        return true;
+    }
+
+    /// Release CHECK's projection while its flow views and policy are live.
+    pub fn releaseDirectCheckProjection(self: *ModuleAnalysisSession) void {
+        self.clearProjection();
+        self.verifier_state = .skipped;
+        self.flow_state = .skipped;
+        self.extraction_state = .skipped;
     }
 
     pub fn complete(self: *ModuleAnalysisSession) !void {

@@ -314,6 +314,9 @@ pub const TypeChecker = struct {
     /// live narrowing context. Those queries must not create compiler
     /// diagnostics, although allocation failures remain sticky.
     report_inference_diagnostics: bool = true,
+    /// A secondary query can extend the pool or update a binding even when
+    /// it reports no diagnostic. A later projection can detect those queries.
+    secondary_inference_count: usize = 0,
     /// Set by the pipeline before `check` when the strict checker runs after
     /// this one. The strict checker reports a match that is not exhaustive as
     /// ZTS603, so `check` removes ZTS205 when it found no type error: one
@@ -653,6 +656,7 @@ pub const TypeChecker = struct {
     /// absent, so a read of its `error` may see `undefined`.
     pub fn resultMayFillErrors(self: *TypeChecker, node: NodeIndex) bool {
         if (node == null_node) return false;
+        self.secondary_inference_count += 1;
         const previous = self.report_inference_diagnostics;
         self.report_inference_diagnostics = false;
         defer self.report_inference_diagnostics = previous;
@@ -666,6 +670,7 @@ pub const TypeChecker = struct {
     /// `ok` check proves nothing about a read of that value.
     pub fn resultValueMayBeAbsent(self: *TypeChecker, node: NodeIndex) bool {
         if (node == null_node) return false;
+        self.secondary_inference_count += 1;
         const previous = self.report_inference_diagnostics;
         self.report_inference_diagnostics = false;
         defer self.report_inference_diagnostics = previous;
@@ -1059,6 +1064,7 @@ pub const TypeChecker = struct {
     /// narrowing context. Operational failures remain sticky and are checked
     /// by the owning pipeline after the secondary analyzer returns.
     pub fn inferTypeWithoutDiagnostics(self: *TypeChecker, node: NodeIndex) TypeIndex {
+        self.secondary_inference_count += 1;
         const previous = self.report_inference_diagnostics;
         self.report_inference_diagnostics = false;
         defer self.report_inference_diagnostics = previous;
@@ -6458,6 +6464,7 @@ pub const TypeChecker = struct {
         // The statement walk already reported anything inference found wrong
         // with the discriminant, so this query reports nothing.
         const mutable = @constCast(self);
+        mutable.secondary_inference_count += 1;
         const previous = mutable.report_inference_diagnostics;
         mutable.report_inference_diagnostics = false;
         var disc_type = self.inferType(me.discriminant);

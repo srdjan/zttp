@@ -686,6 +686,37 @@ pub fn runCheckOnlyFromSourceWithPathAllocator(
     handler_path: []const u8,
     opts: CheckOptions,
 ) !CheckResult {
+    return runCheckFromSource(allocator, path_allocator, source, handler_path, opts, null);
+}
+
+/// Run build's quiet CHECK, borrowing compile's resolution if its inputs match.
+pub fn runBuildCheckWithResolution(
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    handler_path: []const u8,
+    opts: CheckOptions,
+    resolved_analysis: *zts.pipeline.ModuleAnalysisSession,
+    before_compile: zts.pipeline.ModuleAnalysisSession.DirectResolutionStamp,
+) !CheckResult {
+    return runCheckFromSource(allocator, allocator, source, handler_path, opts, .{
+        .analysis = resolved_analysis,
+        .before_compile = before_compile,
+    });
+}
+
+const BuildCheckResolution = struct {
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    before_compile: zts.pipeline.ModuleAnalysisSession.DirectResolutionStamp,
+};
+
+fn runCheckFromSource(
+    allocator: std.mem.Allocator,
+    path_allocator: std.mem.Allocator,
+    source: []const u8,
+    handler_path: []const u8,
+    opts: CheckOptions,
+    resolved_analysis: ?BuildCheckResolution,
+) !CheckResult {
     var already_mapped: usize = 0;
 
     var result = runCheckOnParsedSource(
@@ -695,6 +726,7 @@ pub fn runCheckOnlyFromSourceWithPathAllocator(
         handler_path,
         opts,
         &already_mapped,
+        resolved_analysis,
     ) catch |err| switch (err) {
         error.OutOfMemory, error.MissingSqlSchema => return err,
         else => {
@@ -828,6 +860,7 @@ fn runCheckOnParsedSource(
     handler_path: []const u8,
     opts: CheckOptions,
     already_mapped: *usize,
+    resolved_analysis: ?BuildCheckResolution,
 ) !CheckResult {
     const sql_schema_path = opts.sql_schema_path;
     const json_mode = opts.json_mode;
@@ -924,8 +957,10 @@ fn runCheckOnParsedSource(
     defer if (graph_check) |graph| graph.destroy();
     var entry_imports: ?*const zts.FileImportSignatures = null;
     var analysis_path = handler_path;
+    const has_file_imports = (builtin.target.os.tag != .freestanding or resolved_analysis != null) and
+        precompile_mod.hasFileImports(ir_view, &js_parser.type_store);
     if (comptime builtin.target.os.tag != .freestanding) {
-        if (precompile_mod.hasFileImports(ir_view, &js_parser.type_store)) {
+        if (has_file_imports) {
             const graph = try GraphCheck.create(allocator);
             graph_check = graph;
             const graph_opts: graph_check_mod.RunOptions = .{
@@ -965,50 +1000,70 @@ fn runCheckOnParsedSource(
         }
     }
 
-    var analysis: zts.pipeline.ModuleAnalysisSession = .{};
-    try analysis.initFull(
-        allocator,
-        parsed,
-        .{
-            .source_types = .{ .direct = analysis_path },
-            .strict = true,
-            .manifest_registry = null,
-            // Which sections the project's policy declares, so a computed
-            // capability resource gets the diagnostic that matches what the
-            // author has actually written.
-            .policy_sections = if (live_policy) |*policy| policy.declaredSections() else .{},
-            .select_verifier = !skip_contract,
-            .select_flow = !skip_contract,
-            .file_import_signatures = entry_imports,
-        },
-    );
-    defer analysis.deinit();
-    analysis.complete() catch |err| {
-        if (err != error.OutOfMemory) {
-            if (analysis.sourceTypeFailure()) |failure| {
-                var diagnostic = try json_diag.fromSourceTypeFailure(
-                    allocator,
+    const analysis_options: zts.pipeline.ModuleAnalysisSession.FullOptions = .{
+        .source_types = .{ .direct = analysis_path },
+        .strict = true,
+        .manifest_registry = null,
+        // A computed capability resource needs the diagnostic that matches
+        // the sections the author declared.
+        .policy_sections = if (live_policy) |*policy| policy.declaredSections() else .{},
+        .select_verifier = !skip_contract,
+        .select_flow = !skip_contract,
+        .file_import_signatures = entry_imports,
+    };
+    var standalone_analysis: zts.pipeline.ModuleAnalysisSession = .{};
+    defer standalone_analysis.deinit();
+    const analysis = session: {
+        if (resolved_analysis) |candidate| {
+            if (source_kind == .typescript and graph_check == null and !has_file_imports and
+                !skip_contract and json_mode and opts.import_reader == null and
+                opts.observer == null and opts.analysis_observer == null and
+                candidate.analysis.prepareNextDirectCheck(
+                    candidate.before_compile,
                     source,
-                    failure,
                     handler_path,
-                );
-                errdefer diagnostic.deinit(allocator);
-                try result.json_diagnostics.append(allocator, diagnostic);
-                if (!json_mode and !builtin.is_test) {
-                    debugPrint("{s}:{d}:{d}: {s} {s}\n", .{
-                        handler_path,
-                        diagnostic.line,
-                        diagnostic.column,
-                        diagnostic.code,
-                        diagnostic.message,
-                    });
-                }
-                result.type_errors += 1;
-                result.stages_run.insert(.types);
-                return result;
+                    analysis_options.policy_sections,
+                    env_public,
+                ))
+            {
+                parsed = candidate.analysis.parsed;
+                ir_view = parsed.ir_view;
+                atoms = parsed.atoms orelse return error.AnalysisPassIncomplete;
+                handler_fn = zts.findHandlerFunction(ir_view, parsed.root);
+                result.has_handler = handler_fn != null;
+                break :session candidate.analysis;
             }
         }
-        return err;
+
+        try standalone_analysis.initFull(allocator, parsed, analysis_options);
+        standalone_analysis.complete() catch |err| {
+            if (err != error.OutOfMemory) {
+                if (standalone_analysis.sourceTypeFailure()) |failure| {
+                    var diagnostic = try json_diag.fromSourceTypeFailure(
+                        allocator,
+                        source,
+                        failure,
+                        handler_path,
+                    );
+                    errdefer diagnostic.deinit(allocator);
+                    try result.json_diagnostics.append(allocator, diagnostic);
+                    if (!json_mode and !builtin.is_test) {
+                        debugPrint("{s}:{d}:{d}: {s} {s}\n", .{
+                            handler_path,
+                            diagnostic.line,
+                            diagnostic.column,
+                            diagnostic.code,
+                            diagnostic.message,
+                        });
+                    }
+                    result.type_errors += 1;
+                    result.stages_run.insert(.types);
+                    return result;
+                }
+            }
+            return err;
+        };
+        break :session &standalone_analysis;
     };
     const resolved = try analysis.resolvedForReport();
     if (opts.analysis_observer) |observer| {
@@ -1142,6 +1197,7 @@ fn runCheckOnParsedSource(
 
     var imported_graph: ?FlowModuleGraph = null;
     defer if (imported_graph) |*graph| graph.deinit();
+    defer if (analysis != &standalone_analysis) analysis.releaseDirectCheckProjection();
     var verify_info: ?VerificationInfo = null;
     // True only when the verifier ran and found a shared-state write.
     var shares_state = false;
@@ -1293,7 +1349,7 @@ fn runCheckOnParsedSource(
         entry_effects = try gc.entryImportedEffects(try analysis.facts());
     }
     result.contract = try extractContractFromAnalysis(
-        &analysis,
+        analysis,
         handler_path,
         .{
             .verification = verify_info,
@@ -1368,7 +1424,7 @@ fn runCheckOnParsedSource(
                 ir_view,
                 atoms,
                 try analysis.facts(),
-                &analysis,
+                analysis,
                 hf,
                 handler_path,
                 result.contract != null,

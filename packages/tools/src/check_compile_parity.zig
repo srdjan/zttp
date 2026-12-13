@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const self_extract = @import("self_extract");
+const admission = @import("check_compile_parity_admission.zig");
 const artifact = @import("check_compile_parity_artifact.zig");
 
 const Allocator = std.mem.Allocator;
@@ -9,7 +10,10 @@ const Io = std.Io;
 const Dir = Io.Dir;
 const golden_path = "packages/tools/src/check_compile_parity_golden.jsonl";
 const minimum_inputs = 267;
+const minimum_clean_admissions = 78;
+const minimum_admissions_with_check_errors = 32;
 const max_record_bytes = 16 * 1024 * 1024;
+const source_limit: Io.Limit = .limited(10 * 1024 * 1024);
 const output_limit: Io.Limit = .limited(4 * 1024 * 1024);
 const FileSet = std.StringHashMapUnmanaged(void);
 
@@ -31,6 +35,72 @@ const Row = struct {
     stderr: []const u8,
     outputs: []const Output,
 };
+
+const AdmissionCensus = struct {
+    clean_checks: usize = 0,
+    refused_checks: usize = 0,
+    compile_refusals: usize = 0,
+    helpers: usize = 0,
+    graphs: usize = 0,
+
+    fn add(census: *AdmissionCensus, allocator: Allocator, runner: Runner, path: []const u8, check: Row, compile: Row) !void {
+        if (compile.status != 0) {
+            census.compile_refusals += 1;
+            return;
+        }
+        errdefer std.debug.print("check/compile parity: admission comparison failed for {s}\n", .{path});
+        const source = try runner.corpus.readFileAlloc(runner.io, path, allocator, source_limit);
+        defer allocator.free(source);
+        switch (try admission.compare(allocator, source, path)) {
+            .handler => {
+                if (try checkSucceeded(allocator, check)) {
+                    census.clean_checks += 1;
+                } else {
+                    census.refused_checks += 1;
+                }
+            },
+            .helper => census.helpers += 1,
+            .graph => census.graphs += 1,
+        }
+    }
+
+    fn finish(census: AdmissionCensus) !void {
+        std.debug.print("check/compile parity: admission matches for {d} direct handlers ({d} clean checks, {d} later check refusals)\n", .{
+            census.clean_checks + census.refused_checks, census.clean_checks, census.refused_checks,
+        });
+        std.debug.print("check/compile parity: exclusions by count: compile refusals {d}, helper files {d}, module graphs {d}\n", .{
+            census.compile_refusals, census.helpers, census.graphs,
+        });
+        if (census.clean_checks < minimum_clean_admissions or
+            census.refused_checks < minimum_admissions_with_check_errors)
+        {
+            return error.IncompleteAdmissionInventory;
+        }
+    }
+};
+
+fn checkSucceeded(allocator: Allocator, check: Row) !bool {
+    const Severity = enum { advisory, warning, @"error" };
+    const Diagnostic = struct { severity: Severity };
+    const CheckOutput = struct {
+        success: bool,
+        diagnostics: []const Diagnostic,
+        proof: ?struct { spec_diagnostics: []const Diagnostic } = null,
+    };
+    const output = try std.json.parseFromSlice(CheckOutput, allocator, check.stdout, .{ .ignore_unknown_fields = true });
+    defer output.deinit();
+    if (output.value.success != (check.status == 0)) return error.CheckStatusDisagreesWithJson;
+    if (!output.value.success) return false;
+    for (output.value.diagnostics) |diagnostic| {
+        if (diagnostic.severity == .@"error") return error.SuccessWithCheckError;
+    }
+    if (output.value.proof) |proof| {
+        for (proof.spec_diagnostics) |diagnostic| {
+            if (diagnostic.severity == .@"error") return error.SuccessWithCheckError;
+        }
+    }
+    return true;
+}
 
 const Record = union(enum) {
     write: struct { path: []const u8, bytes: std.ArrayList(u8) = .empty },
@@ -389,15 +459,20 @@ fn run(init: std.process.Init) !void {
     }
     if (inputs.items.len < minimum_inputs) return error.IncompleteInventory;
     const corpus_path = try std.fs.path.join(a, &.{ scratch, "corpus" });
+    var census: AdmissionCensus = .{};
     for (inputs.items) |path| {
         var local = std.heap.ArenaAllocator.init(init.gpa);
         defer local.deinit();
         const row_allocator = local.allocator();
-        for ([_]Command{ .check, .check_json, .compile }) |command| {
-            try record.add(a, row_allocator, try runner.capture(row_allocator, corpus_path, path, path, command, source_files));
-        }
+        try record.add(a, row_allocator, try runner.capture(row_allocator, corpus_path, path, path, .check, source_files));
+        const check = try runner.capture(row_allocator, corpus_path, path, path, .check_json, source_files);
+        try record.add(a, row_allocator, check);
+        const compile = try runner.capture(row_allocator, corpus_path, path, path, .compile, source_files);
+        try record.add(a, row_allocator, compile);
+        try census.add(row_allocator, runner, path, check, compile);
     }
     for (projects) |case| try runner.project(init.gpa, &record, case);
+    try census.finish();
     switch (record) {
         .write => |capture| {
             if (capture.bytes.items.len > max_record_bytes) return error.RecordTooLarge;
