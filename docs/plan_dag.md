@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-S4`, proof-card decision)
+Current wave: Foundation reset (`FR-S4`, embedding compatibility decision)
 
 ## Status
 
@@ -96,9 +96,10 @@ Current wave: Foundation reset (`FR-S4`, proof-card decision)
   operations and the runtime test verifies a cached specialized instruction.
 - The plan records the `FR-S4` design, the measured diagnostic baseline,
   and the Fable and Astra reviews.
-- The next decision is S4-1. The owner decides whether the Boolean lattice
-  deletion may also delete the specialization count on the human proof card
-  and change the four matching CLI parity fields.
+- The owner chose option (a) of S4-1 on 2026-12-13. The specialization count
+  can leave the human proof card with the four matching CLI parity changes.
+- The `FR-S4` pilot changed five existing verdicts. The next action is
+  the owner's decision S4-2 on embedding compatibility.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -160,7 +161,7 @@ Current wave: Foundation reset (`FR-S4`, proof-card decision)
 | 4 | FR-S2 | Done: S2 one driver for check and compile | design | yes | FR-T1b, FR-T1c, FR-S1, FR-F1 | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/build_command.zig` |
 | 1 | FR-S3a | Done: S3a specialization measurement | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 5 | FR-S3b | Done: S3b generic numeric emission | design | yes | FR-S3a, FR-S2 | `packages/tools/src/precompile.zig`, `packages/zts/src/parser/codegen.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig`, `packages/tools/src/runtime_mutants.zon`, `docs/performance.md`, `docs/typescript.md`, `CHANGELOG.md` |
-| 6 | FR-S4 | S4 fold the boolean lattice into the type checker | design | yes | FR-T3, FR-S3b | `packages/zts/src/pipeline.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/engine_root.zig`, `packages/tools/src/precompile_check.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/check_compile_parity_golden.jsonl`, `scripts/zts-tiers.allow`, `scripts/proof-swallow.allow`, `docs/internals/architecture.md`, `CHANGELOG.md` |
+| 6 | FR-S4 | Blocked [S4-2]: S4 fold the boolean lattice into the type checker | design | yes | FR-T3, FR-S3b | `packages/zts/src/pipeline.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/engine_root.zig`, `packages/tools/src/precompile_check.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/check_compile_parity_golden.jsonl`, `scripts/zts-tiers.allow`, `scripts/proof-swallow.allow`, `docs/internals/architecture.md`, `CHANGELOG.md` |
 | 3 | FR-S7 | S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax.zig`, `scripts/zts-tiers.allow` |
 | 7 | FR-V1 | V1 adversarial review of the combined diff | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |

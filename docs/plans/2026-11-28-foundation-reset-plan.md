@@ -1752,6 +1752,8 @@ golden.
   parity record unchanged. Revisit the deletion when the owner accepts a
   change to the proof card.
 
+The owner chose option (a) on 2026-12-13.
+
 The four `check` inputs are `sugar.ts`, `module_scope_mutation.ts`,
 `number_assigned_to_string.ts`, and `nested_member_through_record_parameter.ts`.
 Each has `OK (1 specializations)` on stderr. The baseline
@@ -1780,8 +1782,8 @@ Use the full analyzer mutation table and the bounded-worker procedure in
 Run the canonical gate with an empty private cache and the DeepSeek key
 unset before the implementation commit. Update the architecture's analysis
 pass description from the checked implementation. The lead records the
-parity evidence and reports the design before dispatch. Decision S4-1 is
-required before the proof-card and golden edits.
+parity evidence before deleting the lattice and updating the proof card
+and golden.
 
 #### Design reviews
 
@@ -1794,7 +1796,53 @@ diagnostic census. Fable approved the revised design for a scratch pilot
 and required the public resolution and graph controls recorded above.
 Astra approved the revised design for the same pilot. The reviews used
 source only. The probes establish base results. Deletion still requires
-candidate parity and Decision S4-1.
+candidate parity.
+
+#### Type authority pilot at `c117f60e`
+
+The owner approved the proof-card change in S4-1(a). The scratch pilot
+then compared public resolution, graph compilation, and one-shot
+contract extraction. In both runs, `zig build test-zts` ran without a
+filter and had a fresh local cache. The control passed 3,990 tests. The
+candidate gave the existing condition check a completed TypeChecker on
+paths that previously used only the Boolean lattice. The arithmetic
+and strict checks kept their old inputs. The candidate passed 3,985
+tests and failed these five.
+
+| Public call and input | Control | TypeChecker candidate |
+| --- | --- | --- |
+| `resolve` with no type environment checks `if (items.includes(1))` | One Boolean diagnostic | Zero Boolean diagnostics |
+| Graph compiler with `check_booleans=true` and `check_types=false` checks the same condition | `SoundModeViolation` | Success |
+| Same graph flags check a local `flag` initialized by `items.includes(1)` | `SoundModeViolation` | Success |
+| One-shot contract extraction loads an omitted-source dependency that contains the same condition | `SoundModeViolation` | Success |
+| `resolve` with no type environment checks an imported `Result.ok` condition with a shared module index | Zero Boolean diagnostics | One Boolean diagnostic |
+
+The graph control also checks `if (flag)` when `flag` comes from a
+comparison. It succeeds with either value of `check_types`. The
+untyped graph control distinguishes the initializers even though
+both conditions read a local `flag`. The arithmetic control holds
+its refusal with strict checks enabled and its acceptance with
+strict checks disabled.
+
+A second candidate consulted the Boolean lattice when the type checker
+had no type. Its fresh unfiltered run passed 3,986 of 3,990 tests. The
+imported `Result.ok` case passed. All four acceptance changes remained.
+
+The authority change fails the parity check. The lead stopped before
+deleting the lattice or updating the proof card.
+S4-1(a) still authorizes the count and four stderr changes under its
+stated gates. It gives no authority to change embedding verdicts.
+
+#### Decision S4-2. Embedding compatibility
+
+- Option (a), recommended. Keep the current embedding verdicts. Run the
+  approved proof-card change as a separate checkpoint with its parity
+  and offline replay checks. Hold lattice deletion until a design can
+  preserve the existing public decisions.
+- Option (b). Continue the fold with approval to change the four
+  measured refusals to acceptance. Preserve the existing `Result.ok`
+  acceptance and all other verdicts. Run the full differential checks,
+  and report further changes for a separate decision.
 
 ### S7. One copy of each lexical rule (Sonnet)
 
