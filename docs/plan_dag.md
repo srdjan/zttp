@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-S3b`, design how to stop emitting specialized opcodes)
+Current wave: Foundation reset (`FR-S3b`, implement the reviewed opcode emission design next)
 
 ## Status
 
@@ -91,7 +91,8 @@ Current wave: Foundation reset (`FR-S3b`, design how to stop emitting specialize
 - `S2a` is done. The plan records the two matching CLI captures and the refusal probes.
 - `FR-S2` is done. The plan records admission equivalence and public build parity.
 - `FR-S3a` is done. Each workload fell short of the 5% specialization threshold.
-- The next unit is `FR-S3b`, the design to stop emitting the eight specialized opcodes.
+- The plan records the `FR-S3b` design reviews and the legacy bytecode probe.
+- The next unit is `FR-S3b` implementation.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -152,7 +153,7 @@ Current wave: Foundation reset (`FR-S3b`, design how to stop emitting specialize
 | 2 | FR-T3 | Done: T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/`, `packages/tools/src/analyzer_mutants.zon` |
 | 4 | FR-S2 | Done: S2 one driver for check and compile | design | yes | FR-T1b, FR-T1c, FR-S1, FR-F1 | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/build_command.zig` |
 | 1 | FR-S3a | Done: S3a specialization measurement | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
-| 5 | FR-S3b | S3b one specialization rule | design | yes | FR-S3a, FR-S2 | `packages/zts/src/parser/root.zig`, `packages/zts/src/modules/internal/compiler.zig`, `packages/tools/src/precompile.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
+| 5 | FR-S3b | S3b one specialization rule | design | yes | FR-S3a, FR-S2 | `packages/tools/src/precompile.zig`, `packages/zts/src/parser/codegen.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/tools/src/runtime_mutants.zon`, `docs/performance.md`, `docs/typescript.md`, `CHANGELOG.md` |
 | 6 | FR-S4 | S4 fold the boolean lattice into the type checker | design | yes | FR-T3, FR-S3b | `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/tools/src/precompile_check_run.zig`, `scripts/zts-tiers.allow` |
 | 3 | FR-S7 | S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax.zig`, `scripts/zts-tiers.allow` |
 | 7 | FR-V1 | V1 adversarial review of the combined diff | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
