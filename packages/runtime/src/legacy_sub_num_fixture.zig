@@ -2,11 +2,11 @@
 //! Generated at b4393b6d with `zts compile --verify --contract handler.ts out/handler.zig`.
 //! Bytecode SHA-256: 14ce63d54d9175d35a0ca1a27247c85c1f319e364e2bb0417322583c0465727e
 //!
-//! If the cache format or predefined atom IDs change before F5, compile the same
+//! If the cache format or predefined atom IDs change, compile the same
 //! control with the current compiler. Decode the handler at opcode boundaries.
 //! Require one generic sub instruction and replace it with sub_num. Run the
-//! cached response test and its mutation on the new fixture. Remove this fixture
-//! with its test and mutation when F5 removes the opcode.
+//! cached response test and its mutation on the new fixture. A7 keeps this
+//! fixture and its test with the legacy reader.
 
 pub const bytecode = [_]u8{
     0x05, 0x00, 0x00, 0x85, 0x00, 0x00, 0x00, 0x00, 0x9f, 0x00, 0x00, 0x00,

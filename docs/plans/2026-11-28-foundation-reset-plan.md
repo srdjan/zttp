@@ -1260,7 +1260,7 @@ group. The first group covers the two number globals, `Fragment`, and the five e
 constructors. The second covers `Result`. The third covers the two runtime HTTP globals.
 The fourth covers `console.log` and `performance`. Preserve the imported Result ABI, the
 shared native error constructors, replay rows for supported fetch, and predefined atom
-numbers. Review opcode removal separately under A7 in the [plan DAG](../plan_dag.md).
+numbers. See the [opcode compatibility decision](#f5-opcode-compatibility-decision) for A7.
 
 The detached pilot removed the bare `isFinite` implementation, registration, runtime-only
 name, and refusal entry. The patch changed four files, with 18 deletions and three added
@@ -1285,7 +1285,7 @@ proves a diagnostic change outside the recorded cases.
 The owner chose F5-2(a). Runtime removal keeps the existing module-name reservations.
 The `console.log` and `fetchSync` flow rows still support diagnostics before strict admission
 refuses the source. The supported `zttp:fetch` reader and writer keep the existing trace
-row names. Opcode removal has its own dependency finding in A7.
+row names.
 
 #### F5 registration removal result
 
@@ -1300,7 +1300,22 @@ tests passed. `test-zruntime` passed 383 tests and skipped two. One skip came fr
 unanswered-connect probe because the host listen queue did not fill. The supported `zttp:fetch`
 tests cover the shared transport and replay behavior. Check and compile parity passed, and all
 13 offline Expert cases replayed. `bash scripts/verify.sh` passed with an empty private cache
-in 1,258 seconds. The opcode removal still requires owner approval under A7.
+in 1,258 seconds.
+
+#### F5 opcode compatibility decision
+
+The owner chose A7 option 1. F5 keeps the eight legacy numeric opcode readers,
+their semantics entries, and the saved-bytecode regression test. S3b already
+stopped emitting the specialized opcodes in new bytecode. The runtime still reads
+the saved `sub_num` fixture and returns HTTP 200 with body `"11"`.
+
+The isolated A7 probe omitted the eight opcode dispositions from the hash input.
+The public canonicalization response changed `bound.semantics_hash` from
+`6f6f17bc48a511f2ca4376829f4b2b2c11560b63d75299d00e7811e31d2a09f6` to
+`6146a49abc043d6536973a57c21b106585430ba72d6fc6731a84c5896443121e`.
+All other fields in that response matched. All 13 recorded Expert cases still
+replayed. The production hash keeps the first value. Any future retirement needs
+its own stored-bytecode compatibility plan and D-012 review.
 
 Review record (2026-12-01). Fable reviewed the reasoning, and Codex astra checked the facts.
 The lead checked each load-bearing claim against the source.
@@ -1508,7 +1523,8 @@ otherwise stop emitting it. Record the medians in this plan.
 S3b (design), if the specialization goes: codegen stops emitting the eight opcodes, and the
 `setNodeTypes` path goes. The opcode declarations, their interpreter handlers, and their
 entries in `semantics.zig` stay, because `semanticsHash()` reaches model-visible
-canonicalization output (D-012). Their removal joins F5, with `docs/spec/semantics.spec.ts`.
+canonicalization output (D-012). The [F5 opcode compatibility decision](#f5-opcode-compatibility-decision)
+keeps those declarations, handlers, and spec entries in the Foundation reset.
 
 S3b, if the specialization stays: all three routes take it from
 `TypeChecker.inferTypeWithoutDiagnostics`. A differential test then checks that each source of
@@ -1561,7 +1577,7 @@ Correct the map comments in `packages/zts/src/node_types.zig` and
 declarations, metadata, and interpreter handlers so the runtime can load
 existing bytecode. Preserve the bytecode and artifact formats. The opcode
 inventory and semantics entries also feed `semanticsHash()`, which D-012
-covers. The later removal of those readers is the F5 work recorded in A7.
+covers. See the [F5 opcode compatibility decision](#f5-opcode-compatibility-decision).
 
 Use this arithmetic handler as the positive control. Its loop has a typed
 subtraction whose right operand is an expression.
@@ -1588,12 +1604,12 @@ candidate `HandlerInstance.loadFromCachedBytecode`. Call `executeHandler` with
 
 Commit the baseline bytecode array as `packages/runtime/src/legacy_sub_num_fixture.zig`
 with its source revision and bytecode SHA-256. Put the regeneration procedure
-in its comment. If the cache format or predefined atom IDs change before F5,
+in its comment. If the cache format or predefined atom IDs change,
 compile the same control with the current compiler. Decode instruction
 boundaries in the handler and require one generic `sub` instruction. Replace
 that instruction with `sub_num`. Run the cached response test and its mutation
-on the regenerated fixture. F5 removes the fixture, its test, and its mutation
-row with the opcode.
+on the regenerated fixture. Keep the fixture, its test, and its mutation row
+with the legacy reader.
 
 In `packages/runtime/src/zruntime_tests.zig`, add
 `cached legacy numeric subtraction returns eleven`. Load the fixture through
@@ -2456,7 +2472,8 @@ Dropped from revision 1, with reasons:
 | S4 proof card | done. The card prints plain `OK`, the reporting map is gone, and the four approved CLI fields match the comparison. The embedding controls, offline replay, clean-cache verifier, and full mutation gate pass. | this commit |
 | S7 | done. The shared lexical scan preserves diagnostics, CLI parity, and expert replay. The clean-cache verifier passes. The full mutation gate catches all 66 variants and matches the parent report. | this commit |
 | F5 measurement | done. The inventory covers all 13 members. The `isFinite` pilot matches all 13 offline Expert cases. It also removes ZTS063 for a dependency's own binding. `verify.sh` passes on local main. The admission change led to Decision F5-2. | `d82084a7` |
-| F5 registration removal | done. All 13 runtime registrations are absent. The 26 CLI control results match the baseline. Offline replay and empty-cache verification pass. | this commit |
+| F5 registration removal | done. All 13 runtime registrations are absent. The 26 CLI control results match the baseline. Offline replay and empty-cache verification pass. | `a2b7e22d` |
+| F5 | done. The owner chose A7 option 1. The legacy readers, saved-bytecode regression test, and production semantics hash stay. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

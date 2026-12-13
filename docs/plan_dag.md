@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F5` registrations removed, opcode decision pending)
+Current wave: Foundation reset (`FR-F5` complete, `FR-S4` deferred)
 
 ## Status
 
@@ -107,7 +107,9 @@ Current wave: Foundation reset (`FR-F5` registrations removed, opcode decision p
   Expert cases. It also changed the diagnostic for a module that defines `isFinite`.
   The owner chose F5-2(a) to keep the name reservations.
 - The 13 `FR-F5` registrations are removed. The runtime census and all 26 CLI
-  controls passed. The owner still needs to decide the opcode removal scope under A7.
+  controls passed. The owner chose A7 option 1 to keep the eight legacy numeric
+  opcode readers and the current semantics hash. `FR-F5` is complete.
+- `FR-V1` waits for the deferred `FR-S4` design.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -131,9 +133,9 @@ Current wave: Foundation reset (`FR-F5` registrations removed, opcode decision p
   V1 reviews the combined diff of the reset.
 - A6 (recorded 2026-12-08): `FR-T3` uses the committed mutation runner from `FR-T2`.
   `FR-T2` is already done. The proposed dependency edge awaits owner approval.
-- A7 (recorded 2026-12-13). The opcode removal assigned to `FR-F5` needs the
-  emission change from `FR-S3b` first. The 13 ZTS629 member removals used the
-  existing prerequisite. A dependency change for the opcode removal awaits owner approval.
+- A7 (resolved by owner option 1). The proposed opcode retirement depended on
+  `FR-S3b`. The owner retained the legacy readers and the semantics hash for
+  the Foundation reset. `FR-F5` closes on its existing prerequisite.
 
 ## Rings
 
@@ -162,7 +164,7 @@ Current wave: Foundation reset (`FR-F5` registrations removed, opcode decision p
 | 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
 | 0 | FR-F1 | Done: F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
-| 1 | FR-F5 | Blocked [D-012]: F5 opcode removal awaits owner approval | measure | no | FR-F1 | `packages/zts/src/bytecode.zig`, `packages/zts/src/interpreter.zig`, `packages/zts/src/semantics.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/tools/src/runtime_mutants.zon`, `docs/spec/semantics.spec.ts` |
+| 1 | FR-F5 | Done: F5 remove 13 refused runtime registrations | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/zts/src/known_globals.zig`, `packages/runtime/src/handler_instance.zig`, `packages/runtime/src/runtime_http.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig` |
 | 2 | FR-T4 | Done: T4 frontend tests assert verdicts | 400 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | 1 | FR-T3a | Done: T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 2 | FR-T3 | Done: T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/`, `packages/tools/src/analyzer_mutants.zon` |
