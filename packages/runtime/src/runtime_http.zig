@@ -211,7 +211,7 @@ pub fn createFetchResponse(rt: View, status: u16, status_text: []const u8, body:
 }
 
 pub fn createFetchErrorResponse(rt: View, err_code: []const u8, details: []const u8) !zq.JSValue {
-    const error_body = try httpRequestErrorJsonAlloc(rt.allocator, err_code, details);
+    const error_body = try fetchErrorJsonAlloc(rt.allocator, err_code, details);
     defer rt.allocator.free(error_body);
 
     const created = try createFetchResponse(rt, 599, err_code, error_body, "application/json");
@@ -602,23 +602,6 @@ fn resolvedScopeDecision(
     return .{ .unresolved = failure orelse "name did not resolve" };
 }
 
-pub fn fetchSync(rt: View, args: []const zq.JSValue) !zq.JSValue {
-    return fetchAndRecord(rt, args);
-}
-
-fn fetchAndRecord(rt: View, args: []const zq.JSValue) !zq.JSValue {
-    const result = fetchSyncResult(rt, args) catch |err|
-        return createFetchErrorResponse(rt, "InternalError", @errorName(err));
-
-    // Record fetchSync to trace (it's outside virtual module dispatch)
-    const ctx = rt.ctx;
-    if (ctx.getModuleState(zq.TraceRecorder, zq.TRACE_STATE_SLOT)) |recorder| {
-        recorder.recordIO("http", "fetchSync", ctx, args, result);
-    }
-
-    return result;
-}
-
 /// Parsed fetch arguments: URL, URI, and optional init object.
 /// Parse arguments for the synchronous fetch path.
 const FetchArgs = struct {
@@ -925,10 +908,6 @@ fn fetchInitObject(args: []const zq.JSValue) ?*zq.JSObject {
     return null;
 }
 
-// Shared outbound-fetch plumbing for the two call sites below: synchronous
-// fetchSyncResult and the native HTTP bridge. Both pre-create the connection to apply a
-// connect timeout, so they share the same two std.http.Client quirks.
-
 /// std.http.Client loads the CA bundle and stamps client.now lazily inside
 /// request(); but because we pre-create the connection, Connection.Tls.create
 /// would assert on a null client.now. Bootstrap that TLS state up front. After
@@ -987,9 +966,8 @@ const fetch_deadline = @import("fetch_deadline.zig");
 const FetchDeadline = fetch_deadline.FetchDeadline;
 const OutboundIo = @import("outbound_io.zig").OutboundIo;
 
-/// The public adapters own validation and serialization. This native exchange
-/// owns every transport resource and returns response bytes detached from std's
-/// connection buffers.
+/// The native exchange owns all transport resources. It returns response
+/// bytes detached from the connection buffers.
 const ExchangeInput = struct {
     uri: std.Uri,
     host: std.Io.net.HostName,
@@ -1013,7 +991,6 @@ const OwnedExchange = struct {
     head: OwnedResponseHead,
     body: []u8,
     status: u16,
-    ok: bool,
 
     fn deinit(self: *OwnedExchange, allocator: std.mem.Allocator) void {
         self.head.deinit(allocator);
@@ -1122,10 +1099,10 @@ fn outboundExchange(rt: View, input: ExchangeInput, failure: *ExchangeFailure) !
         return failure.set("TimedOut", "exceeded outbound_timeout_ms");
     }
 
-    return .{ .head = owned_head, .body = response_body, .status = status, .ok = status >= 200 and status < 300 };
+    return .{ .head = owned_head, .body = response_body, .status = status };
 }
 
-fn fetchSyncResult(rt: View, args: []const zq.JSValue) !zq.JSValue {
+fn fetchResult(rt: View, args: []const zq.JSValue) !zq.JSValue {
     if (!rt.config.enabled) {
         return createFetchErrorResponse(rt, "OutboundHttpDisabled", "set runtime outbound_http_enabled=true");
     }
@@ -1181,7 +1158,15 @@ pub fn dispatchFetchModule(rt: View, args: []const zq.JSValue) !zq.JSValue {
         return fetchModuleReplay(rt);
     }
 
-    return fetchAndRecord(rt, args);
+    const result = fetchResult(rt, args) catch |err|
+        return createFetchErrorResponse(rt, "InternalError", @errorName(err));
+
+    // Keep the inner row name so existing traces can replay this response.
+    const ctx = rt.ctx;
+    if (ctx.getModuleState(zq.TraceRecorder, zq.TRACE_STATE_SLOT)) |recorder| {
+        recorder.recordIO("http", "fetchSync", ctx, args, result);
+    }
+    return result;
 }
 
 fn fetchModuleReplay(rt: View) !zq.JSValue {
@@ -1361,150 +1346,6 @@ fn isUrlUnreserved(byte: u8) bool {
         byte == '~';
 }
 
-pub fn httpRequest(rt: View, args: []const zq.JSValue) !zq.JSValue {
-    const out = httpRequestResultJsonAlloc(rt, args) catch |err| {
-        const fallback = try httpRequestErrorJsonAlloc(rt.transport_allocator, "InternalError", @errorName(err));
-        defer rt.transport_allocator.free(fallback);
-        return rt.ctx.createString(fallback);
-    };
-    defer rt.transport_allocator.free(out);
-    return rt.ctx.createString(out);
-}
-
-fn httpRequestResultJsonAlloc(rt: View, args: []const zq.JSValue) ![]u8 {
-    const a = rt.transport_allocator;
-    if (!rt.config.enabled) {
-        return try httpRequestErrorJsonAlloc(a, "OutboundHttpDisabled", "set runtime outbound_http_enabled=true");
-    }
-    const input_json = if (args.len > 0) getStringData(args[0]) else null;
-    if (input_json == null) {
-        return try httpRequestErrorJsonAlloc(a, "InvalidArgs", "expected one JSON string argument");
-    }
-
-    var parsed = std.json.parseFromSlice(std.json.Value, a, input_json.?, .{}) catch {
-        return try httpRequestErrorJsonAlloc(a, "InvalidJson", "failed to parse request JSON");
-    };
-    defer parsed.deinit();
-    if (parsed.value != .object) {
-        return try httpRequestErrorJsonAlloc(a, "InvalidJson", "request JSON must be an object");
-    }
-    const obj = parsed.value.object;
-
-    // The runtime refuses the removed credential option before sending.
-    if (obj.get("credential") != null) {
-        return try httpRequestErrorJsonAlloc(a, "CredentialRefused", "path_unsupported");
-    }
-
-    const url_v = obj.get("url") orelse {
-        return try httpRequestErrorJsonAlloc(a, "InvalidUrl", "missing url field");
-    };
-    if (url_v != .string or url_v.string.len == 0) {
-        return try httpRequestErrorJsonAlloc(a, "InvalidUrl", "url must be a non-empty string");
-    }
-    const uri = std.Uri.parse(url_v.string) catch {
-        return try httpRequestErrorJsonAlloc(a, "InvalidUrl", "url parse failed");
-    };
-
-    var host_buf: [std.Io.net.HostName.max_len]u8 = undefined;
-    const host = resolveHostSafe(uri, &host_buf) catch {
-        return try httpRequestErrorJsonAlloc(a, "InvalidUrl", "url host is required");
-    };
-    if (outboundEndpointViolation(rt, url_v.string, host.bytes)) |details| {
-        return try httpRequestErrorJsonAlloc(a, "HostNotAllowed", details);
-    }
-
-    const method = blk: {
-        if (obj.get("method")) |method_v| {
-            if (method_v != .string) {
-                return try httpRequestErrorJsonAlloc(a, "InvalidMethod", "method must be string");
-            }
-            break :blk parseHttpMethod(method_v.string) orelse {
-                return try httpRequestErrorJsonAlloc(a, "InvalidMethod", method_v.string);
-            };
-        }
-        break :blk std.http.Method.GET;
-    };
-
-    const body: ?[]const u8 = if (obj.get("body")) |body_v| switch (body_v) {
-        .null => null,
-        .string => |s| s,
-        else => return try httpRequestErrorJsonAlloc(a, "InvalidBody", "body must be string|null"),
-    } else null;
-
-    const max_response_bytes = blk: {
-        const cfg_max = @max(@as(usize, 1), rt.config.max_response_bytes);
-        if (obj.get("max_response_bytes")) |max_v| switch (max_v) {
-            .integer => |i| {
-                const req_max = std.math.cast(usize, i) orelse {
-                    return try httpRequestErrorJsonAlloc(a, "InvalidMaxResponseBytes", "max_response_bytes out of range");
-                };
-                break :blk @min(cfg_max, @max(@as(usize, 1), req_max));
-            },
-            else => return try httpRequestErrorJsonAlloc(a, "InvalidMaxResponseBytes", "max_response_bytes must be integer"),
-        };
-        break :blk cfg_max;
-    };
-
-    var headers = std.array_list.Managed(std.http.Header).init(a);
-    defer headers.deinit();
-
-    if (obj.get("headers")) |headers_v| {
-        if (headers_v != .object) {
-            return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "headers must be object<string,string>");
-        }
-        var it = headers_v.object.iterator();
-        while (it.next()) |entry| {
-            if (entry.value_ptr.* != .string) {
-                return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "header values must be strings");
-            }
-            // The parsed JSON outlives the synchronous exchange and request
-            // teardown, so these slices need no second owner.
-            const name = entry.key_ptr.*;
-            const value = entry.value_ptr.string;
-            if (name.len == 0) return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "header name must be non-empty");
-            if (std.mem.findAny(u8, name, "\r\n") != null) return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "header name contains newline");
-            if (!http_parser.isValidHeaderName(name)) return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "header name contains invalid character");
-            if (std.mem.findAny(u8, value, "\r\n") != null) return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "header value contains newline");
-            if (std.mem.findScalar(u8, value, 0) != null) return try httpRequestErrorJsonAlloc(a, "InvalidHeaders", "header value contains NUL byte");
-
-            try headers.append(.{ .name = name, .value = value });
-        }
-    }
-
-    var failure: ExchangeFailure = .{};
-    var exchange = outboundExchange(rt, .{
-        .uri = uri,
-        .host = host,
-        .method = method,
-        .body = body,
-        .headers = headers.items,
-        .max_response_bytes = max_response_bytes,
-    }, &failure) catch |err| switch (err) {
-        error.OutboundExchangeFailed => return httpRequestErrorJsonAlloc(a, failure.code, failure.details),
-        else => return err,
-    };
-    defer exchange.deinit(a);
-
-    var aw: std.Io.Writer.Allocating = .init(a);
-    defer aw.deinit();
-    var stream: std.json.Stringify = .{ .writer = &aw.writer };
-    try stream.beginObject();
-    try stream.objectField("ok");
-    try stream.write(exchange.ok);
-    try stream.objectField("status");
-    try stream.write(exchange.status);
-    try stream.objectField("reason");
-    try stream.write(exchange.head.reason);
-    if (exchange.head.contentType()) |ct| {
-        try stream.objectField("content_type");
-        try stream.write(ct);
-    }
-    try stream.objectField("body");
-    try stream.write(exchange.body);
-    try stream.endObject();
-    return try aw.toOwnedSlice();
-}
-
 fn parseHttpMethod(raw: []const u8) ?std.http.Method {
     if (ascii.eqlIgnoreCase(raw, "GET")) return .GET;
     if (ascii.eqlIgnoreCase(raw, "POST")) return .POST;
@@ -1516,7 +1357,7 @@ fn parseHttpMethod(raw: []const u8) ?std.http.Method {
     return null;
 }
 
-pub fn httpRequestErrorJsonAlloc(a: std.mem.Allocator, err_code: []const u8, details: []const u8) ![]u8 {
+fn fetchErrorJsonAlloc(a: std.mem.Allocator, err_code: []const u8, details: []const u8) ![]u8 {
     var aw: std.Io.Writer.Allocating = .init(a);
     defer aw.deinit();
     var stream: std.json.Stringify = .{ .writer = &aw.writer };
@@ -1535,49 +1376,6 @@ pub fn httpRequestErrorJsonAlloc(a: std.mem.Allocator, err_code: []const u8, det
 // zruntime_tests.zig. These fixtures require no runtime-owner dependency.
 
 const testing = std.testing;
-
-test "JSON HTTP header refusal releases parsed headers under allocation failure" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const fixture_allocator = arena.allocator();
-    var gc = try zq.GC.init(fixture_allocator, .{});
-    defer gc.deinit();
-    const ctx = try zq.Context.init(fixture_allocator, &gc, .{});
-    defer ctx.deinit();
-    var state: HttpState = .{};
-    defer state.deinit(fixture_allocator);
-    const rt = View{ .allocator = fixture_allocator, .transport_allocator = fixture_allocator, .ctx = ctx, .state = &state, .config = .{ .enabled = true }, .backend = null };
-    rt.ctx.capability_policy = .{ .egress = .{ .enabled = true, .values = &.{"http://127.0.0.1:1"} } };
-
-    const Probe = struct {
-        fn run(allocator: std.mem.Allocator, runtime: View, input: zq.JSValue, expected: []const u8) !void {
-            var view = runtime;
-            view.allocator = allocator;
-            view.transport_allocator = allocator;
-            const result = httpRequestResultJsonAlloc(view, &.{input}) catch |err| switch (err) {
-                // JSON serialization exposes allocator exhaustion as a writer
-                // failure; keep the allocation-failure harness informed.
-                error.WriteFailed => return error.OutOfMemory,
-                else => return err,
-            };
-            defer allocator.free(result);
-            var parsed = try std.json.parseFromSlice(std.json.Value, allocator, result, .{});
-            defer parsed.deinit();
-            try testing.expectEqualStrings("InvalidHeaders", parsed.value.object.get("error").?.string);
-            try testing.expectEqualStrings(expected, parsed.value.object.get("details").?.string);
-        }
-    };
-    const cases = .{
-        .{ "{\"x-first\":\"kept\",\"\":\"invalid\"}", "header name must be non-empty" },
-        .{ "{\"x-first\":\"kept\",\"bad\\rname\":\"invalid\"}", "header name contains newline" },
-        .{ "{\"x-first\":\"kept\",\"x-last\":\"bad\\nvalue\"}", "header value contains newline" },
-    };
-    inline for (cases) |case| {
-        const input = try rt.ctx.createString("{\"url\":\"http://127.0.0.1:1\",\"headers\":" ++ case[0] ++ "}");
-        var no_resize = testing.FailingAllocator.init(testing.allocator, .{ .resize_fail_index = 0 });
-        try testing.checkAllAllocationFailures(no_resize.allocator(), Probe.run, .{ rt, input, case[1] });
-    }
-}
 
 test "header splitting copies every pair and reports the count" {
     const Hdr = struct { key: []const u8, value: []const u8 };

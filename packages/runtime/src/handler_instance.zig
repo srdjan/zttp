@@ -61,18 +61,6 @@ fn fetchCredentialOuter(
 pub const HttpRequestView = http_types.HttpRequestView;
 const HttpResponse = http_types.HttpResponse;
 
-fn fetchSyncNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    const rt = HandlerInstance.fromContext(ctx) orelse return error.RuntimeUnavailable;
-    return http.fetchSync(rt.httpView(), args);
-}
-
-fn httpRequestNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    const rt = HandlerInstance.fromContext(ctx) orelse return error.RuntimeUnavailable;
-    return http.httpRequest(rt.httpView(), args);
-}
-
 fn fetchModuleCallback(runtime_ptr: *anyopaque, _: *zq.Context, args: []const zq.JSValue) anyerror!zq.JSValue {
     const rt: *HandlerInstance = @ptrCast(@alignCast(runtime_ptr));
     return http.dispatchFetchModule(rt.httpView(), args);
@@ -453,16 +441,13 @@ pub const HandlerInstance = struct {
         self.allocator.destroy(self);
     }
 
-    /// Install native API bindings (console, etc.)
-    /// Note: Response is already set up by initBuiltins() with constructor and static methods
+    /// Install handler HTTP and virtual module bindings.
     fn installBindings(self: *Self) !void {
         // Use predefined handler atom
         self.handler_atom = zq.Atom.handler;
         self.cached_handler_obj = null;
 
         try self.installHttpConstructors();
-        try self.installHttpRequest();
-        try self.installFetchSync();
 
         // Register all virtual module native functions eagerly.
         // This ensures import bindings resolve correctly whether the handler
@@ -470,9 +455,6 @@ pub const HandlerInstance = struct {
         try self.installVirtualModules();
         try self.installSqlModuleState();
         try self.installFetchModuleState();
-
-        // Note: Response, h(), renderToString(), Fragment are all set up by initBuiltins()
-        // Don't re-register them here as it would overwrite the proper constructor
     }
 
     fn installHttpConstructors(self: *Self) !void {
@@ -588,52 +570,6 @@ pub const HandlerInstance = struct {
     fn addDynamicMethod(self: *Self, obj: *zq.JSObject, name: []const u8, func: zq.NativeFn, arg_count: u8) !void {
         const atom = try self.ctx.atoms.intern(name);
         try self.addMethod(obj, atom, func, arg_count);
-    }
-
-    fn installHttpRequest(self: *Self) !void {
-        const root_class_idx = self.ctx.root_class_idx;
-        const pool = self.ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
-
-        const fn_atom = try self.ctx.atoms.intern("httpRequest");
-        const fn_obj = try zq.JSObject.createNativeFunction(
-            self.allocator,
-            pool,
-            root_class_idx,
-            httpRequestNative,
-            fn_atom,
-            1,
-        );
-        var fn_obj_unowned = true;
-        errdefer if (fn_obj_unowned) fn_obj.destroyBuiltin(self.allocator, pool);
-        try self.ctx.builtin_objects.append(self.allocator, fn_obj);
-        fn_obj_unowned = false;
-        try self.ctx.setGlobal(fn_atom, fn_obj.toValue());
-    }
-
-    fn installFetchSync(self: *Self) !void {
-        const root_class_idx = self.ctx.root_class_idx;
-        const pool = self.ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
-
-        const fn_atom = try self.ctx.atoms.intern("fetchSync");
-        // In replay mode, use a stub that returns recorded fetch responses.
-        const fetch_replay_stub = comptime zq.trace.makeReplayStub("http", "fetchSync");
-        const func: zq.NativeFn = if (self.config.replay_file_path != null)
-            comptime credentialOptionGuard(fetch_replay_stub)
-        else
-            comptime credentialOptionGuard(fetchSyncNative);
-        const fn_obj = try zq.JSObject.createNativeFunction(
-            self.allocator,
-            pool,
-            root_class_idx,
-            func,
-            fn_atom,
-            1,
-        );
-        var fn_obj_unowned = true;
-        errdefer if (fn_obj_unowned) fn_obj.destroyBuiltin(self.allocator, pool);
-        try self.ctx.builtin_objects.append(self.allocator, fn_obj);
-        fn_obj_unowned = false;
-        try self.ctx.setGlobal(fn_atom, fn_obj.toValue());
     }
 
     /// Validate module imports from parsed IR.

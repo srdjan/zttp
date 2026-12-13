@@ -301,7 +301,6 @@ const typed_elsewhere_array = "typed elsewhere: inferArrayMethodType gives the m
 const typed_elsewhere_response = "typed elsewhere: inferResponseConstructorType gives the Response type";
 const typed_elsewhere_signature = "typed elsewhere: a function signature registered by name in abi_types.zig";
 const result_unmodeled = "out of scope: a Result method is not modeled, and a typed Result record has no method members (ZTS201)";
-const refused_in_handler = "a handler cannot reach it: ZTS629 unpublished ambient global";
 
 fn skipsOf(
     comptime scope: []const u8,
@@ -327,12 +326,7 @@ pub const skips =
     skipsOf("global", "out of scope: range returns a lazy iterator, not an array. It has no prototype, and only for...of and .length read it", &.{"range"}) ++
     skipsOf("range", "out of scope: the iterator that range returns is untyped, so its length is too", &.{"length"}) ++
     skipsOf("global", "out of scope: h returns a vnode, a runtime object with no type", &.{"h"}) ++
-    skipsOf("global", "out of scope: a call of the constructor returns a runtime object with no type", &.{"Request"}) ++
-    skipsOf("global", refused_in_handler, &.{
-        "Error",       "Fragment", "RangeError", "ReferenceError", "Result",    "SyntaxError", "TypeError",
-        "httpRequest", "isFinite", "isNaN",      "performance",    "fetchSync",
-    }) ++
-    skipsOf("console", refused_in_handler, &.{"log"});
+    skipsOf("global", "out of scope: a call of the constructor returns a runtime object with no type", &.{"Request"});
 
 /// A registry member that the census requires a row or a skip for.
 const Member = struct { scope: []const u8, name: []const u8 };
@@ -403,9 +397,8 @@ fn addInstalled(
 
 /// Check `table` and `skip_table` against every registry, in both directions.
 /// The registries are `operation_rows`, `runtime_prototype_rows`,
-/// `runtime_global_rows`, the two name lists of `known_globals`, the own
-/// properties that the engine installs on each namespace and prototype, and
-/// `.length` on a string, an array, and a range iterator.
+/// `known_globals.names`, the properties the engine installs on namespaces and
+/// prototypes, and `.length` on strings, arrays, and range iterators.
 fn census(
     allocator: std.mem.Allocator,
     ctx: *engine.context.Context,
@@ -418,13 +411,8 @@ fn census(
 
     for (flow_rules.operation_rows) |row| try addMember(&members, allocator, row.scope, row.name);
     for (flow_rules.runtime_prototype_rows) |row| try addMember(&members, allocator, row.scope, row.name);
-    for (flow_rules.runtime_global_rows) |row| try addMember(&members, allocator, row.scope, row.name);
     // A namespace name is covered by its members. Every other name is a member.
     for (known_globals.names) |name| {
-        if (flow_rules.nameIn(&flow_rules.namespace_names, name)) continue;
-        try addMember(&members, allocator, "global", name);
-    }
-    for (known_globals.runtime_only_names) |name| {
         if (flow_rules.nameIn(&flow_rules.namespace_names, name)) continue;
         try addMember(&members, allocator, "global", name);
     }
@@ -479,8 +467,8 @@ test "census: every installed builtin has a result row or a stated reason" {
     // The former ambient assertion was counted without an installed value.
     // The imported intrinsic is lowered before runtime builtin dispatch.
     try std.testing.expect(ctx.getGlobal(try ctx.atoms.intern("assert")) == null);
-    // A floor on the input: a census that enumerated nothing would pass.
-    try std.testing.expect(counts.members >= 120);
+    // F5 removes 13 registered members from the previous census of 120.
+    try std.testing.expectEqual(@as(usize, 107), counts.members);
     // Each member has a row or a skip, never both.
     try std.testing.expectEqual(counts.members, counts.rows + counts.skips);
 

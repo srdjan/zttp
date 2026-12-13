@@ -1282,10 +1282,25 @@ handler with no diagnostics, and verified compile exited 0. The reservation at
 Expert `zts_check` tool uses the same analyzer entry point as the CLI. This new probe
 proves a diagnostic change outside the recorded cases.
 
-Hold removal for Decision F5-2. Option (a), recommended, keeps the existing module-name
-reservations during runtime removal. Option (b) permits the newly available bindings and
-reviews the resulting diagnostic changes under D-012. Both options require the named gates
-before a removal commit. The temporary deletion is measurement evidence.
+The owner chose F5-2(a). Runtime removal keeps the existing module-name reservations.
+The `console.log` and `fetchSync` flow rows still support diagnostics before strict admission
+refuses the source. The supported `zttp:fetch` reader and writer keep the existing trace
+row names. Opcode removal has its own dependency finding in A7.
+
+#### F5 registration removal result
+
+The runtime removed all 13 registrations. A runtime census confirms that each name is absent
+from the global object and is still reserved in module graphs. All 26 CLI comparisons of
+bare references and module bindings match the baseline byte for byte. The CLI still reports
+ZTS629 for the bare references and ZTS063 for the conflicting bindings. The semantics hash
+also matches the baseline.
+
+The builtin result census found 107 members, 75 result rows, and 32 skips. All 3,984 analyzer
+tests passed. `test-zruntime` passed 383 tests and skipped two. One skip came from the
+unanswered-connect probe because the host listen queue did not fill. The supported `zttp:fetch`
+tests cover the shared transport and replay behavior. Check and compile parity passed, and all
+13 offline Expert cases replayed. `bash scripts/verify.sh` passed with an empty private cache
+in 1,258 seconds. The opcode removal still requires owner approval under A7.
 
 Review record (2026-12-01). Fable reviewed the reasoning, and Codex astra checked the facts.
 The lead checked each load-bearing claim against the source.
@@ -2440,7 +2455,8 @@ Dropped from revision 1, with reasons:
 | S3b | done. The precompile and codegen paths use generic emission for the eight numeric operations. The arithmetic control changes `sub_num` to `sub` and changes only the artifact SHA-256 in the contract. Both cached encodings return status 200 and body `"11"`. The old runtime table passes under the subtraction mutation. With the new test, the same mutation returns `"23"` and the named test detects it. All 71 bytecode identity rows and 814 CLI parity rows match, and the semantics hash matches. The required correctness suites pass. The mutation gate catches all 66 variants in 5,808 s. The empty-cache `verify.sh` run exits 0 in 1,641 s. The advisory `bench-check` still misses the stored `intArithmetic` threshold by 8.35% on the candidate and 9.80% on the parent. The immediate candidate retry misses on `jsonOps`. Ten alternating pairs after the full gates give candidate median throughput 0.75% above the parent on `intArithmetic` and 0.23% above it on `jsonOps`. The stored benchmark baseline retains its original bytes. | this commit |
 | S4 proof card | done. The card prints plain `OK`, the reporting map is gone, and the four approved CLI fields match the comparison. The embedding controls, offline replay, clean-cache verifier, and full mutation gate pass. | this commit |
 | S7 | done. The shared lexical scan preserves diagnostics, CLI parity, and expert replay. The clean-cache verifier passes. The full mutation gate catches all 66 variants and matches the parent report. | this commit |
-| F5 measurement | done. The inventory covers all 13 members. The `isFinite` pilot matches all 13 offline Expert cases. It also removes ZTS063 for a dependency's own binding. `verify.sh` passes on local main. Removal waits for Decision F5-2. | this commit |
+| F5 measurement | done. The inventory covers all 13 members. The `isFinite` pilot matches all 13 offline Expert cases. It also removes ZTS063 for a dependency's own binding. `verify.sh` passes on local main. The admission change led to Decision F5-2. | `d82084a7` |
+| F5 registration removal | done. All 13 runtime registrations are absent. The 26 CLI control results match the baseline. Offline replay and empty-cache verification pass. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

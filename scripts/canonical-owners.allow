@@ -44,7 +44,6 @@ copy	fd-full-write	packages/runtime/src/incident_log.zig	Pooled runtimes write l
 copy	fd-full-write	packages/runtime/src/runtime_cli.zig	One best-effort stderr line for an address in use.
 copy	fd-full-write	packages/runtime/src/verify_cli.zig	One best-effort stderr line when no capture buffer is set.
 copy	fd-full-write	packages/tools/src/module_audit.zig	The text is a forbidden pattern that the module audit searches for, not a write.
-copy	fd-full-write	packages/zts/src/builtins/console.zig	One best-effort write of console output.
 rule	framed-hash	packages/zts/src/framed_hash.zig	writeInt(u64, &length,
 rule	env-override	packages/tools/src/project_config.zig	extern "c" fn setenv(
 copy	env-override	packages/runtime/src/cli_auth.zig	Production code: injectStoredProvidersIntoEnv sets a provider environment variable from the stored provider key. It is not a test override and restores nothing.

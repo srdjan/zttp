@@ -376,7 +376,6 @@ pub const operation_rows =
     rowsOf("Object", .object_entries, .drop_html, "", &.{"entries"}) ++
     rowsOf("Number", .deep_scalar, .keep, "", &.{ "isInteger", "isNaN", "isFinite" }) ++
     rowsOf("Response", .response_static, .keep, "", &.{ "json", "text", "html", "redirect", "rawJson" }) ++
-    rowsOf("console", .log, .keep, "", &.{"log"}) ++
     rowsOf("Date", .nondeterministic, .keep, "", &.{"now"}) ++
     rowsOf("Array", .deep_scalar, .keep, "", &.{"isArray"}) ++
     rowsOf("String", .deep_scalar, .drop_all, "", &.{"fromCharCode"}) ++
@@ -398,10 +397,11 @@ pub const runtime_prototype_rows =
     rowsOf("Headers.prototype", .header_write, .keep, "", &.{ "set", "append" }) ++
     rowsOf("Headers.prototype", .header_delete, .keep, "", &.{"delete"});
 
-// HandlerInstance installs this global separately from engine builtins.
-pub const runtime_global_rows = rowsOf("global", .fetch_sync, .keep, "", &.{"fetchSync"});
+// These rows retain flow diagnostics for source that strict admission refuses.
+pub const refused_rows = rowsOf("global", .fetch_sync, .keep, "", &.{"fetchSync"}) ++
+    rowsOf("console", .log, .keep, "", &.{"log"});
 
-/// The builtin objects whose members are the `Math`-style namespace rows.
+/// The global objects with modeled namespace members.
 pub const namespace_names = [_][]const u8{ "Array", "Date", "JSON", "Math", "Number", "Object", "Response", "String", "console" };
 
 /// The namespaces that are also functions, so a read of the name may be called.

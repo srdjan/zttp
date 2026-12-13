@@ -7,11 +7,6 @@ const string = h.string;
 
 const valueToStringSimple = h.valueToStringSimple;
 
-/// Create a new Error object with message
-pub fn errorConstructor(ctx: *context.Context, this: value.JSValue, args: []const value.JSValue) value.JSValue {
-    return createErrorObject(ctx, this, args, "Error");
-}
-
 /// Create a new TypeError object
 pub fn typeErrorConstructor(ctx: *context.Context, this: value.JSValue, args: []const value.JSValue) value.JSValue {
     return createErrorObject(ctx, this, args, "TypeError");
@@ -20,16 +15,6 @@ pub fn typeErrorConstructor(ctx: *context.Context, this: value.JSValue, args: []
 /// Create a new RangeError object
 pub fn rangeErrorConstructor(ctx: *context.Context, this: value.JSValue, args: []const value.JSValue) value.JSValue {
     return createErrorObject(ctx, this, args, "RangeError");
-}
-
-/// Create a new SyntaxError object
-pub fn syntaxErrorConstructor(ctx: *context.Context, this: value.JSValue, args: []const value.JSValue) value.JSValue {
-    return createErrorObject(ctx, this, args, "SyntaxError");
-}
-
-/// Create a new ReferenceError object
-pub fn referenceErrorConstructor(ctx: *context.Context, this: value.JSValue, args: []const value.JSValue) value.JSValue {
-    return createErrorObject(ctx, this, args, "ReferenceError");
 }
 
 /// Helper to create error objects
@@ -109,7 +94,7 @@ pub fn errorToString(ctx: *context.Context, this: value.JSValue, args: []const v
     return ctx.createString(buffer.items) catch return value.JSValue.undefined_val;
 }
 
-test "createErrorObject attaches error_prototype and resolves toString" {
+test "native TypeError resolves toString" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -122,15 +107,12 @@ test "createErrorObject attaches error_prototype and resolves toString" {
     try @import("root.zig").initBuiltins(ctx);
 
     const msg = try ctx.createString("boom");
-    const err_val = errorConstructor(ctx, value.JSValue.undefined_val, &.{msg});
+    const err_val = typeErrorConstructor(ctx, value.JSValue.undefined_val, &.{msg});
     const err_obj = object.JSObject.fromValue(err_val);
-    try std.testing.expectEqual(ctx.error_prototype.?, err_obj.prototype.?);
-    const to_str_fn = err_obj.getProperty(ctx.hidden_class_pool.?, .toString);
-    try std.testing.expect(to_str_fn != null and to_str_fn.?.isCallable());
+    const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
+    const to_str_fn = err_obj.getProperty(pool, .toString) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(to_str_fn.isCallable());
 
     const rendered = errorToString(ctx, err_val, &.{});
-    try std.testing.expectEqualStrings("Error: boom", rendered.stringBytes().?);
-
-    // Also verify Fragment global is null_val (not undefined_val)
-    try std.testing.expect(ctx.getGlobal(.Fragment).?.isNull());
+    try std.testing.expectEqualStrings("TypeError: boom", rendered.stringBytes() orelse return error.TestUnexpectedResult);
 }

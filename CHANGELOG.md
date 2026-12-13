@@ -237,6 +237,9 @@ For releases prior to v0.16 see git tags and
 
 ### Removed
 
+- The runtime no longer installs the 13 legacy globals that checked source already
+  refuses with `ZTS629`. Module graphs still reserve those names with `ZTS063`.
+  `console.log`, `fetchSync`, and `httpRequest` are among the removed globals.
 - **The convergence and coverage pages, their publishers, and the provenance check were removed.**
   The record `docs/evidence.json` replaces them. The files `docs/convergence.md`,
   `docs/convergence.json`, `docs/coverage.md`, and `docs/coverage.json` are gone.

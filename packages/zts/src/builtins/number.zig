@@ -274,23 +274,6 @@ fn coerceToNumber(ctx: *context.Context, val: value.JSValue) f64 {
     return std.math.nan(f64);
 }
 
-/// Global isNaN - coerces argument to number first (unlike Number.isNaN)
-pub fn globalIsNaN(ctx: *context.Context, _: value.JSValue, args: []const value.JSValue) value.JSValue {
-    if (args.len == 0) return value.JSValue.fromBool(true); // isNaN(undefined) = true
-
-    return value.JSValue.fromBool(std.math.isNan(coerceToNumber(ctx, args[0])));
-}
-
-/// Global isFinite - coerces argument to number first (unlike Number.isFinite)
-pub fn globalIsFinite(ctx: *context.Context, _: value.JSValue, args: []const value.JSValue) value.JSValue {
-    if (args.len == 0) return value.JSValue.fromBool(false); // isFinite(undefined) = false
-
-    // Same ToNumber coercion as globalIsNaN, so isFinite("42") is true and
-    // isFinite("x")/isFinite({}) are false (the prior code returned false for
-    // every string and object, including numeric strings).
-    return value.JSValue.fromBool(std.math.isFinite(coerceToNumber(ctx, args[0])));
-}
-
 /// Global range(end) or range(start, end) or range(start, end, step)
 /// Returns an array of integers for use with for-of iteration
 /// `hole()` - an unfilled expression the author (or the agent) has not written
@@ -400,28 +383,14 @@ pub fn globalRange(ctx: *context.Context, _: value.JSValue, args: []const value.
     return result.toValue();
 }
 
-test "globalIsNaN coerces ToNumber; Number.isNaN does not ENG12" {
-    // ENG-12: global isNaN(x) coerces its argument to a number, so a numeric
-    // string is not NaN while a non-numeric string is. Number.isNaN performs no
-    // coercion: only an actual NaN number is true. ctx is unused by both fns.
+test "Number.isNaN accepts only NaN numbers" {
     const ctx: *context.Context = undefined;
     const undef = value.JSValue.undefined_val;
     const allocator = std.testing.allocator;
 
-    // Numeric scalars: no coercion needed.
-    try std.testing.expect(!globalIsNaN(ctx, undef, &.{value.JSValue.fromInt(42)}).toBoolean());
-    try std.testing.expect(!globalIsNaN(ctx, undef, &.{value.JSValue.fromFloat(3.14)}).toBoolean());
-    try std.testing.expect(globalIsNaN(ctx, undef, &.{value.JSValue.nan_val}).toBoolean());
-
-    // Strings are coerced (ToNumber): "42" -> 42 (not NaN), "x" -> NaN.
-    const numeric_str = try string.createString(allocator, "42");
-    defer string.freeString(allocator, numeric_str);
     const alpha_str = try string.createString(allocator, "x");
     defer string.freeString(allocator, alpha_str);
-    try std.testing.expect(!globalIsNaN(ctx, undef, &.{value.JSValue.fromPtr(numeric_str)}).toBoolean());
-    try std.testing.expect(globalIsNaN(ctx, undef, &.{value.JSValue.fromPtr(alpha_str)}).toBoolean());
 
-    // Number.isNaN performs no coercion: a non-numeric string is NOT NaN.
     try std.testing.expect(!numberIsNaN(ctx, undef, &.{value.JSValue.fromPtr(alpha_str)}).toBoolean());
     try std.testing.expect(!numberIsNaN(ctx, undef, &.{value.JSValue.fromInt(42)}).toBoolean());
     try std.testing.expect(numberIsNaN(ctx, undef, &.{value.JSValue.nan_val}).toBoolean());

@@ -531,6 +531,27 @@ test "every runtime global is reserved from a module top-level binding" {
     }
 }
 
+test "retired globals remain reserved without runtime registrations" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const rt = try HandlerInstance.init(arena.allocator(), .{});
+    defer rt.deinit();
+
+    const global_obj = rt.ctx.global_obj orelse return error.TestUnexpectedResult;
+    const pool = rt.ctx.hidden_class_pool orelse return error.TestUnexpectedResult;
+    const retired = [_][]const u8{
+        "Error",       "Fragment",  "RangeError",  "ReferenceError", "Result",
+        "SyntaxError", "TypeError", "console",     "fetchSync",      "httpRequest",
+        "isFinite",    "isNaN",     "performance",
+    };
+    for (retired) |name| {
+        errdefer std.debug.print("retired global: {s}\n", .{name});
+        try std.testing.expectEqual(true, zq.modules.ModuleGraph.isReservedName(name));
+        const atom = try rt.ctx.atoms.intern(name);
+        try std.testing.expectEqual(@as(?zq.JSValue, null), global_obj.getOwnProperty(pool, atom));
+    }
+}
+
 test "HandlerInstance creation" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1311,87 +1332,6 @@ test "constant-envelope arena overflow fuse fires on pooled runtime" {
     try std.testing.expect(std.mem.find(u8, contents, "cost arena overflow under constant envelope") != null);
 }
 
-// unchecked-bytecode feature: httpRequest
-test "httpRequest native binding reports disabled bridge by default" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    const rt = try HandlerInstance.init(allocator, .{});
-    defer rt.deinit();
-
-    const handler_code =
-        \\function handler(req: Request): Response {
-        \\  const out = httpRequest(JSON.stringify({ url: "http://example.com" }));
-        \\  return Response.json(JSON.parse(out));
-        \\}
-    ;
-    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS600", "ZTS629" });
-
-    var request = HttpRequestOwned{
-        .method = try allocator.dupe(u8, "GET"),
-        .url = try allocator.dupe(u8, "/"),
-        .headers = .empty,
-        .body = null,
-    };
-    defer request.deinit(allocator);
-
-    var response = try rt.executeHandler(request.asView());
-    defer response.deinit();
-
-    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
-    defer parsed.deinit();
-    try std.testing.expect(parsed.value == .object);
-    const obj = parsed.value.object;
-    const ok_v = obj.get("ok") orelse return error.BadGolden;
-    try std.testing.expect(ok_v == .bool and !ok_v.bool);
-    const err_v = obj.get("error") orelse return error.BadGolden;
-    try std.testing.expect(err_v == .string);
-    try std.testing.expectEqualStrings("OutboundHttpDisabled", err_v.string);
-}
-
-// unchecked-bytecode feature: httpRequest
-test "httpRequest native binding enforces allowlisted host before dialing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    const rt = try HandlerInstance.init(allocator, .{
-        .outbound_http_enabled = true,
-        .outbound_allow_host = "localhost",
-    });
-    defer rt.deinit();
-
-    const handler_code =
-        \\function handler(req: Request): Response {
-        \\  const out = httpRequest(JSON.stringify({ url: "http://example.com" }));
-        \\  return Response.json(JSON.parse(out));
-        \\}
-    ;
-    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS600", "ZTS629" });
-
-    var request = HttpRequestOwned{
-        .method = try allocator.dupe(u8, "GET"),
-        .url = try allocator.dupe(u8, "/"),
-        .headers = .empty,
-        .body = null,
-    };
-    defer request.deinit(allocator);
-
-    var response = try rt.executeHandler(request.asView());
-    defer response.deinit();
-
-    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
-    defer parsed.deinit();
-    try std.testing.expect(parsed.value == .object);
-    const obj = parsed.value.object;
-    const ok_v = obj.get("ok") orelse return error.BadGolden;
-    try std.testing.expect(ok_v == .bool and !ok_v.bool);
-    const err_v = obj.get("error") orelse return error.BadGolden;
-    try std.testing.expect(err_v == .string);
-    try std.testing.expectEqualStrings("HostNotAllowed", err_v.string);
-}
-
 test "request helpers expose body parsing and case-insensitive headers" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1701,7 +1641,7 @@ test "HTTP body consumption resets for request reuse and pool release" {
     }
 }
 
-test "fetchSync returns response helpers and direct response objects" {
+test "zttp fetch returns response helpers and direct response objects" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -1752,8 +1692,8 @@ test "fetchSync returns response helpers and direct response objects" {
     try std.testing.expect(std.mem.find(u8, direct_response.body, "\"error\":\"OutboundHttpDisabled\"") != null);
 }
 
-// unchecked-bytecode guard: the checker refuses a number header value in a fetch init (ZTS203); fetchSync still returns structured errors.
-test "fetchSync returns structured errors for invalid init and allowlist failures" {
+// unchecked-bytecode guard: the checker refuses a number header value in a fetch init (ZTS203); zttp:fetch still returns structured errors.
+test "zttp fetch returns structured errors for invalid init and allowlist failures" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -1817,7 +1757,7 @@ test "fetchSync returns structured errors for invalid init and allowlist failure
 // unchecked-bytecode guard: the checker refuses a number body in a fetch init (ZTS203); the runtime still gives InvalidBody.
 test "a Bytes body is accepted where a number is InvalidBody" {
     // The replay path stubs `fetch` before the init is parsed, so a handler
-    // test cannot reach this. `fetchSync` against a host with nothing
+    // test cannot reach this. A fetch against a host with nothing
     // listening does: the init is parsed first, and only then does the
     // connection fail - so `InvalidBody` and everything else are
     // distinguishable at the error string.
@@ -1869,7 +1809,7 @@ test "a Bytes body is accepted where a number is InvalidBody" {
     try std.testing.expect(!std.mem.eql(u8, "InvalidBody", bytes_error));
 }
 
-test "fetchSync respects embedded capability policy host allowlist" {
+test "zttp fetch respects embedded capability policy host allowlist" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -2628,7 +2568,7 @@ test "a read-only handler database still serves reads in rollback mode" {
     try std.testing.expectEqualStrings("delete", try journalMode(allocator, db_path));
 }
 
-test "fetchSync sends request data and exposes response helpers" {
+test "zttp fetch sends request data and exposes response helpers" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -3214,7 +3154,7 @@ test "buildFetchUrl uses & when the literal base already has a query string" {
     try std.testing.expectEqualStrings("https://api.example.com/v1?format=json&latitude=1.5", url);
 }
 
-test "fetchSync enforces response byte limits" {
+test "zttp fetch enforces response byte limits" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -3278,7 +3218,7 @@ test "a runtime refuses a zero outbound timeout instead of running unbounded" {
     );
 }
 
-test "fetchSync times out instead of hanging when upstream accepts and goes silent" {
+test "zttp fetch times out when upstream accepts and goes silent" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -3447,7 +3387,7 @@ test "fetchWithRetry without a credential header is still retried" {
     try std.testing.expectEqual(@as(u32, 3), probe.served);
 }
 
-/// Runs one `fetchSync` of `target_url` on its own thread, under a ceiling. A
+/// Fetches `target_url` on its own thread, under a ceiling. A
 /// fetch that outlives the ceiling is exactly the unbounded wait these tests
 /// exist to catch, and its thread cannot be stopped, so the process exits
 /// instead of hanging the step.
@@ -4245,17 +4185,22 @@ test "loadCodeNoHandler supports imported benchmark-style scripts" {
     try std.testing.expectEqual(@as(i32, 12), result.getInt());
 }
 
-// unchecked-bytecode feature: fetchSync
-test "outbound adapters preserve exchange results and failure stages" {
+test "fetch preserves upstream response metadata and failure stages" {
     const gzip_body = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x33\x30\x34\x32\x36\x31\x35\x33\xb7\xb0\x4c\x4c\x4a\x4e\x49\x4d\x33\x40\xe3\x03\x00\x0e\xb5\x59\x77\x20\x00\x00\x00";
-    const Case = struct { response: []const u8 = "", expected_error: []const u8 = "", silent: bool = false, fail_send: bool = false };
+    const Case = struct {
+        response: []const u8 = "",
+        status: i64 = 599,
+        status_text: []const u8,
+        fetch_error: []const u8 = "",
+        reply: []const u8 = "",
+        fail_send: bool = false,
+    };
     const cases = [_]Case{
-        .{ .response = "HTTP/1.1 201 Origin Supplied\r\nContent-Length: 4\r\nContent-Type: text/plain\r\nX-Reply: seen\r\nConnection: close\r\n\r\nbody" },
-        .{ .response = "HTTP/1.1 200 OK\r\nContent-Length: 32\r\nConnection: close\r\n\r\nshort", .expected_error = "ResponseReadFailed" },
-        .{ .response = "invalid response\r\n\r\n", .expected_error = "ResponseHeadFailed" },
-        .{ .response = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 39\r\nConnection: close\r\n\r\n" ++ gzip_body, .expected_error = "ResponseTooLarge" },
-        .{ .silent = true, .expected_error = "TimedOut" },
-        .{ .silent = true, .fail_send = true, .expected_error = "RequestSendFailed" },
+        .{ .response = "HTTP/1.1 201 Origin Supplied\r\nContent-Length: 4\r\nContent-Type: text/plain\r\nX-Reply: seen\r\nConnection: close\r\n\r\nbody", .status = 201, .status_text = "Origin Supplied", .reply = "seen" },
+        .{ .response = "HTTP/1.1 200 OK\r\nContent-Length: 32\r\nConnection: close\r\n\r\nshort", .status_text = "ResponseReadFailed", .fetch_error = "ResponseReadFailed" },
+        .{ .response = "invalid response\r\n\r\n", .status_text = "ResponseHeadFailed", .fetch_error = "ResponseHeadFailed" },
+        .{ .response = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 39\r\nConnection: close\r\n\r\n" ++ gzip_body, .status_text = "ResponseTooLarge", .fetch_error = "ResponseTooLarge" },
+        .{ .fail_send = true, .status_text = "RequestSendFailed", .fetch_error = "RequestSendFailed" },
     };
     const FailWrite = struct {
         fn operate(userdata: ?*anyopaque, operation: std.Io.Operation) std.Io.Cancelable!std.Io.Operation.Result {
@@ -4269,80 +4214,61 @@ test "outbound adapters preserve exchange results and failure stages" {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         const allocator = arena.allocator();
-        var previous_details: ?[]const u8 = null;
-        for ([_]bool{ false, true }) |json_adapter| {
-            var server = try TestHttpServer.init(std.testing.allocator, if (case.silent) .silent_hold else .raw_response);
-            server.raw_response = case.response;
-            defer server.join() catch {};
-            try server.start();
-            const url = try server.url(allocator, "/exchange");
-            const rt = try HandlerInstance.init(allocator, .{
-                .outbound_http_enabled = true,
-                .outbound_allow_host = "127.0.0.1",
-                .outbound_timeout_ms = 250,
-                .outbound_max_response_bytes = 16,
-                .dev_capability_policy = .{ .egress_scopes = (zq.endpoint.ScopeSet{}).with(.loopback) },
-            });
-            defer rt.deinit();
-            if (case.fail_send) rt.outbound_io_backend.?.vtable.operate = FailWrite.operate;
-            const source = if (json_adapter)
-                try allocator.print(
-                    \\function handler(req: Request): Response {{
-                    \\  const result = JSON.parse(httpRequest(JSON.stringify({{ url: "{s}", method: "POST", body: req.body, headers: {{ "X-Test": "borrowed" }} }})));
-                    \\  return Response.json({{ status: result.status ?? 599, error: result.error ?? "", details: result.details ?? "", body: result.body ?? "", reason: result.reason ?? "", reply: "" }});
-                    \\}}
-                , .{url})
-            else
-                try allocator.print(
-                    \\function handler(req: Request): Response {{
-                    \\  const result = fetchSync("{s}", {{ method: "POST", body: req.body, headers: {{ "X-Test": "borrowed" }} }});
-                    \\  const failure = result.status === 599 ? JSON.parse(result.body) : {{ error: "", details: "" }};
-                    \\  return Response.json({{ status: result.status, error: failure.error, details: failure.details, body: result.body, reason: result.statusText, reply: result.headers.get("x-reply") ?? "" }});
-                    \\}}
-                , .{url});
-            try unchecked.loadUncheckedForTest(rt, source, if (json_adapter) &.{ "ZTS629", "ZTS600" } else &.{ "ZTS201", "ZTS600", "ZTS629", "ZTS612" });
-            var request = try makeTestRequest(allocator, "GET", "/", null);
-            defer request.deinit(allocator);
-            if (case.fail_send) {
-                const body = try allocator.alloc(u8, 64 * 1024);
-                @memset(body, 'x');
-                request.body = body;
-            }
-            var response = try rt.executeHandler(request.asView());
-            defer response.deinit();
-            try server.join();
-            var parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
-            defer parsed.deinit();
-            const result = parsed.value.object;
-            try std.testing.expectEqualStrings(case.expected_error, result.get("error").?.string);
-            try std.testing.expectEqual(@as(i64, if (case.expected_error.len == 0) 201 else 599), result.get("status").?.integer);
-            if (case.expected_error.len == 0) {
-                try std.testing.expectEqualStrings("body", result.get("body").?.string);
-                try std.testing.expectEqualStrings("Origin Supplied", result.get("reason").?.string);
-                if (!json_adapter) try std.testing.expectEqualStrings("seen", result.get("reply").?.string);
-            } else if (previous_details) |expected| {
-                try std.testing.expectEqualStrings(expected, result.get("details").?.string);
-            } else {
-                previous_details = try allocator.dupe(u8, result.get("details").?.string);
-            }
+        var server = try TestHttpServer.init(std.testing.allocator, if (case.fail_send) .silent_hold else .raw_response);
+        server.raw_response = case.response;
+        defer server.join() catch {};
+        try server.start();
+        const url = try server.url(allocator, "/exchange");
+        const rt = try HandlerInstance.init(allocator, .{
+            .outbound_http_enabled = true,
+            .outbound_allow_host = "127.0.0.1",
+            .outbound_timeout_ms = 250,
+            .outbound_max_response_bytes = 16,
+            .dev_capability_policy = .{ .egress_scopes = (zq.endpoint.ScopeSet{}).with(.loopback) },
+        });
+        defer rt.deinit();
+        const source = try allocator.print(
+            \\import {{ fetch }} from "zttp:fetch";
+            \\function handler(req: Request): Response {{
+            \\  const result = fetch("{s}", {{ method: "POST", body: req.body ?? "" }});
+            \\  return Response.json({{ status: result.status, error: result.error ?? "", reason: result.statusText, reply: result.headers.get("x-reply") ?? "" }});
+            \\}}
+        , .{url});
+        try rt.loadCode(source, "<fetch-exchange>");
+        var request = try makeTestRequest(allocator, "GET", "/", null);
+        defer request.deinit(allocator);
+        if (case.fail_send) {
+            rt.outbound_io_backend.?.vtable.operate = FailWrite.operate;
+            const body = try allocator.alloc(u8, 64 * 1024);
+            @memset(body, 'x');
+            request.body = body;
         }
+        var response = try rt.executeHandler(request.asView());
+        defer response.deinit();
+        try server.join();
+        var parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
+        defer parsed.deinit();
+        const result = parsed.value.object;
+        try std.testing.expectEqual(case.status, result.get("status").?.integer);
+        try std.testing.expectEqualStrings(case.fetch_error, result.get("error").?.string);
+        try std.testing.expectEqualStrings(case.status_text, result.get("reason").?.string);
+        try std.testing.expectEqualStrings(case.reply, result.get("reply").?.string);
     }
 }
 
-// unchecked-bytecode feature: fetchSync
-test "a POST with no body is sent with an empty body" {
+test "fetch sends POST and PUT with an empty body when init omits it" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var sync_upstream = try TestHttpServer.init(std.testing.allocator, .echo_request_json);
-    defer sync_upstream.join() catch {};
-    var bridge_upstream = try TestHttpServer.init(std.testing.allocator, .echo_request_json);
-    defer bridge_upstream.join() catch {};
-    try sync_upstream.start();
-    try bridge_upstream.start();
-    const sync_url = try sync_upstream.url(allocator, "/sync");
-    const bridge_url = try bridge_upstream.url(allocator, "/bridge");
+    var post_upstream = try TestHttpServer.init(std.testing.allocator, .echo_request_json);
+    defer post_upstream.join() catch {};
+    var put_upstream = try TestHttpServer.init(std.testing.allocator, .echo_request_json);
+    defer put_upstream.join() catch {};
+    try post_upstream.start();
+    try put_upstream.start();
+    const post_url = try post_upstream.url(allocator, "/post");
+    const put_url = try put_upstream.url(allocator, "/put");
 
     const rt = try HandlerInstance.init(allocator, .{
         .outbound_http_enabled = true,
@@ -4351,25 +4277,26 @@ test "a POST with no body is sent with an empty body" {
     });
     defer rt.deinit();
     const source = try allocator.print(
+        \\import {{ fetch }} from "zttp:fetch";
         \\function handler(req: Request): Response {{
-        \\  const sync = JSON.parse(fetchSync("{s}", {{ method: "POST" }}).body);
-        \\  const bridge = JSON.parse(JSON.parse(httpRequest(JSON.stringify({{ url: "{s}", method: "PUT" }}))).body);
-        \\  return Response.json({{ sync: sync.contentLength, bridge: bridge.contentLength }});
+        \\  const post = fetch("{s}", {{ method: "POST" }}).json();
+        \\  const put = fetch("{s}", {{ method: "PUT" }}).json();
+        \\  return Response.json({{ post: post.contentLength, put: put.contentLength }});
         \\}}
-    , .{ sync_url, bridge_url });
-    try unchecked.loadUncheckedForTest(rt, source, &.{ "ZTS629", "ZTS600" });
+    , .{ post_url, put_url });
+    try rt.loadCode(source, "<fetch-empty-body>");
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);
     var response = try rt.executeHandler(request.asView());
     defer response.deinit();
-    try sync_upstream.join();
-    try bridge_upstream.join();
+    try post_upstream.join();
+    try put_upstream.join();
 
     var parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
     defer parsed.deinit();
-    try std.testing.expectEqualStrings("0", parsed.value.object.get("sync").?.string);
-    try std.testing.expectEqualStrings("0", parsed.value.object.get("bridge").?.string);
+    try std.testing.expectEqualStrings("0", parsed.value.object.get("post").?.string);
+    try std.testing.expectEqualStrings("0", parsed.value.object.get("put").?.string);
 }
 
 test "sseEvents returns events and a tagged framing failure through the JS API" {

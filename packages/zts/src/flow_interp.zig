@@ -128,7 +128,7 @@ const OperationRow = flow_rules.OperationRow;
 const callback_reason = flow_rules.callback_reason;
 const operation_rows = flow_rules.operation_rows;
 const runtime_prototype_rows = flow_rules.runtime_prototype_rows;
-const runtime_global_rows = flow_rules.runtime_global_rows;
+const refused_rows = flow_rules.refused_rows;
 const namespace_names = flow_rules.namespace_names;
 const callable_namespaces = flow_rules.callable_namespaces;
 const nameIn = flow_rules.nameIn;
@@ -1734,7 +1734,7 @@ pub const FlowInterp = struct {
         if (binding.kind != .undeclared_global) return null;
         if (try self.moduleBinds(binding.name_atom)) return null;
         const name = self.nameOfAtom(binding.name_atom) orelse return null;
-        const row = findRow(&operation_rows, "global", name) orelse findRow(&runtime_global_rows, "global", name) orelse return null;
+        const row = findRow(&operation_rows, "global", name) orelse findRow(&refused_rows, "global", name) orelse return null;
         return .{ .row = row, .atom = binding.name_atom };
     }
 
@@ -1749,7 +1749,7 @@ pub const FlowInterp = struct {
             namespace.callables_top = nameIn(&callable_namespaces, name);
             return namespace;
         }
-        if (findRow(&operation_rows, "global", name) != null or findRow(&runtime_global_rows, "global", name) != null) return self.nativeFunction(atom);
+        if (findRow(&operation_rows, "global", name) != null or findRow(&refused_rows, "global", name) != null) return self.nativeFunction(atom);
         // The strict checker accepts the other known globals, and no rule
         // models them. Any other name it refuses.
         const known = nameIn(&known_globals.names, name);
@@ -1855,7 +1855,10 @@ pub const FlowInterp = struct {
                     // Only a namespace has member rows. Any other shared
                     // object has no rule.
                     const scope = self.heapName(@truncate(site.node)) orelse "";
-                    const found = if (nameIn(&namespace_names, scope)) findRow(&operation_rows, scope, text) else null;
+                    const found = if (nameIn(&namespace_names, scope))
+                        findRow(&operation_rows, scope, text) orelse findRow(&refused_rows, scope, text)
+                    else
+                        null;
                     const row = found orelse OperationRow{ .scope = scope, .name = text, .rule = .no_rule, .defense = .keep, .reason = "no member row" };
                     joined = try joinSummary(arena, joined, try self.candidate(node, candidate_entry, row, r, args));
                     candidates += 1;
@@ -6223,8 +6226,8 @@ test "census C1: every registered builtin has a row and every row names a builti
     );
     // A floor on the input: a census that enumerated nothing would pass.
     try testing.expect(counts.globals >= 18);
-    // U4d-4 removed Number.parseInt and Number.parseFloat: 75 callable properties remain.
-    try testing.expect(counts.properties >= 75);
+    // F5 removes console.log. The other callable properties remain.
+    try testing.expectEqual(@as(usize, 74), counts.properties);
     try testing.expectEqual(operation_rows.len, counts.rows);
     // Every property belongs to one row, and a global function has a row of
     // its own, so the rows cover the properties and the global functions.
@@ -9168,7 +9171,7 @@ test "guard cards follow a common guard and decline conflicting guard names" {
     for (joined.defended_paths) |path| if (path.property == .injection_safe) try testing.expect(path.safe_form != .validated);
 }
 
-test "real fetchSync global observes egress and returns an upstream response" {
+test "a refused fetchSync call still reports egress" {
     const h = try Harness.create(testing.allocator, "function handler(req) { const upstream = fetchSync(\"https://example.com\", {body:req.body}); return Response.text(upstream.body); }");
     defer h.destroy();
     const report = try h.interp.analyzeHandlerReport(try h.find("handler"));
@@ -9180,11 +9183,6 @@ test "real fetchSync global observes egress and returns an upstream response" {
         try testing.expect(event.reached.labels.user_input);
     };
     try testing.expect(found);
-    const source = try engine.file_io.readFile(testing.allocator, "packages/runtime/src/handler_instance.zig", 1 << 20);
-    defer testing.allocator.free(source);
-    try testing.expect(std.mem.find(u8, source, "intern(\"fetchSync\")") != null);
-    try testing.expect(std.mem.find(u8, source, "makeReplayStub(\"http\", \"fetchSync\")") != null);
-    try testing.expectEqual(@as(usize, 1), runtime_global_rows.len);
 }
 
 test "ambiguous callable selection never witnesses an unselected internal sink" {

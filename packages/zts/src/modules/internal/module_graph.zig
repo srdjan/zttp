@@ -161,8 +161,8 @@ pub const ModuleGraph = struct {
     /// Detail of the last refusal that `build` returned.
     import_refusal: ?ImportRefusal = null,
 
-    /// Whether a top-level binding would overwrite a global that the runtime installs.
-    pub const isReservedName = known_globals.isRuntimeGlobal;
+    /// Whether the module graph reserves a name from top-level bindings.
+    pub const isReservedName = known_globals.isReservedName;
 
     pub fn init(allocator: std.mem.Allocator) ModuleGraph {
         return .{
@@ -535,7 +535,7 @@ pub const ModuleGraph = struct {
             for (global_scope.bindings.items) |binding| {
                 if (isTypeOnlyBrand(&parser.type_store, binding.name)) continue;
                 const name = try arena.dupe(u8, binding.name);
-                if (known_globals.isRuntimeGlobal(name) and !hasExactIntrinsicImport(imports, name)) {
+                if (isReservedName(name) and !hasExactIntrinsicImport(imports, name)) {
                     return self.refuse(.reserved, name, module.path, "");
                 }
                 if (module_index != entry_index and std.mem.eql(u8, name, "handler")) {

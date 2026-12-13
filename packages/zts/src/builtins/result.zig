@@ -70,18 +70,6 @@ fn invokeResultCallback(
     return try invokeCallback(ctx, call_fn, callback, &call_args);
 }
 
-/// Create a Result.ok(value)
-pub fn resultOk(ctx: *context.Context, _: value.JSValue, args: []const value.JSValue) value.JSValue {
-    const val = if (args.len > 0) args[0] else value.JSValue.undefined_val;
-    return createResultOk(ctx, val);
-}
-
-/// Create a Result.err(error)
-pub fn resultErr(ctx: *context.Context, _: value.JSValue, args: []const value.JSValue) value.JSValue {
-    const err_val = if (args.len > 0) args[0] else value.JSValue.undefined_val;
-    return createResultErr(ctx, err_val);
-}
-
 /// Result.prototype.isOk() - returns true if result is ok
 pub fn resultIsOk(_: *context.Context, this: value.JSValue, _: []const value.JSValue) value.JSValue {
     const obj = getNativeResult(this) orelse return value.JSValue.false_val;

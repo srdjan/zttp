@@ -17,7 +17,6 @@ pub const number = @import("number.zig");
 pub const array = @import("array.zig");
 pub const string_builtins = @import("string_builtins.zig");
 pub const math = @import("math.zig");
-pub const console = @import("console.zig");
 pub const result = @import("result.zig");
 
 // Re-export shared types from helpers
@@ -45,16 +44,12 @@ pub const createResultOk = helpers.createResultOk;
 pub const createResultErr = helpers.createResultErr;
 pub const valueToStringSimple = helpers.valueToStringSimple;
 pub const dateNow = date.dateNow;
-pub const performanceNow = date.performanceNow;
 pub const math_constants = math.math_constants;
 pub const allocFloat = helpers.allocFloat;
 pub const getStringData = helpers.getStringData;
 pub const errorToString = err.errorToString;
 pub const typeErrorConstructor = err.typeErrorConstructor;
-pub const errorConstructor = err.errorConstructor;
 pub const rangeErrorConstructor = err.rangeErrorConstructor;
-pub const syntaxErrorConstructor = err.syntaxErrorConstructor;
-pub const referenceErrorConstructor = err.referenceErrorConstructor;
 
 // Math functions used by interpreter fast paths
 pub const mathFloor = math.mathFloor;
@@ -114,11 +109,6 @@ pub fn initBuiltins(ctx: *context.Context) !void {
     const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
     const root_class_idx = ctx.root_class_idx;
 
-    // Create console object
-    const console_obj = try createBuiltinObject(ctx, pool, root_class_idx);
-    try addMethod(ctx, allocator, pool, console_obj, root_class_idx, .log, wrap(console.consoleLog), 0);
-    try ctx.setGlobal(.console, console_obj.toValue());
-
     // Create Math object - hot methods use fast dispatch IDs
     const math_obj = try createBuiltinObject(ctx, pool, root_class_idx);
     try addMethodWithId(ctx, allocator, pool, math_obj, root_class_idx, .abs, wrap(math.mathAbs), 1, .math_abs);
@@ -161,27 +151,6 @@ pub fn initBuiltins(ctx: *context.Context) !void {
     try addMethodDynamic(ctx, error_proto, "toString", wrap(err.errorToString), 0);
     ctx.error_prototype = error_proto;
 
-    // Error constructors
-    const error_ctor_func = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(err.errorConstructor), .Error, 1);
-    try ctx.setPropertyChecked(error_ctor_func, .prototype, error_proto.toValue());
-    try ctx.setGlobal(.Error, error_ctor_func.toValue());
-
-    const type_error_ctor = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(err.typeErrorConstructor), .TypeError, 1);
-    try ctx.setPropertyChecked(type_error_ctor, .prototype, error_proto.toValue());
-    try ctx.setGlobal(.TypeError, type_error_ctor.toValue());
-
-    const range_error_ctor = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(err.rangeErrorConstructor), .RangeError, 1);
-    try ctx.setPropertyChecked(range_error_ctor, .prototype, error_proto.toValue());
-    try ctx.setGlobal(.RangeError, range_error_ctor.toValue());
-
-    const syntax_error_ctor = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(err.syntaxErrorConstructor), .SyntaxError, 1);
-    try ctx.setPropertyChecked(syntax_error_ctor, .prototype, error_proto.toValue());
-    try ctx.setGlobal(.SyntaxError, syntax_error_ctor.toValue());
-
-    const ref_error_ctor = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(err.referenceErrorConstructor), .ReferenceError, 1);
-    try ctx.setPropertyChecked(ref_error_ctor, .prototype, error_proto.toValue());
-    try ctx.setGlobal(.ReferenceError, ref_error_ctor.toValue());
-
     // Number is both a callable constructor and the namespace for its static
     // methods and constants.
     const number_obj = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(number.numberConstructor), .Number, 1);
@@ -216,15 +185,6 @@ pub fn initBuiltins(ctx: *context.Context) !void {
     const global_parse_int_atom = try ctx.atoms.intern("parseInt");
     const parse_int_func = try createBuiltinNativeFunctionWithId(ctx, pool, root_class_idx, wrap(number.numberParseInt), global_parse_int_atom, 2, .parse_int);
     try ctx.setGlobal(global_parse_int_atom, parse_int_func.toValue());
-
-    // Global isNaN/isFinite
-    const global_is_nan_atom = try ctx.atoms.intern("isNaN");
-    const global_is_nan_func = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(number.globalIsNaN), global_is_nan_atom, 1);
-    try ctx.setGlobal(global_is_nan_atom, global_is_nan_func.toValue());
-
-    const global_is_finite_atom = try ctx.atoms.intern("isFinite");
-    const global_is_finite_func = try createBuiltinNativeFunction(ctx, pool, root_class_idx, wrap(number.globalIsFinite), global_is_finite_atom, 1);
-    try ctx.setGlobal(global_is_finite_atom, global_is_finite_func.toValue());
 
     // Global isDict(): the specified intrinsic type guard for Dict (spec 5.7).
     const is_dict_atom = try ctx.atoms.intern("isDict");
@@ -284,24 +244,18 @@ pub fn initBuiltins(ctx: *context.Context) !void {
     const request_json_fn = try createBuiltinNativeFunction(ctx, pool, root_class_idx, http.requestJson, request_json_atom, 1);
     try ctx.setGlobal(request_json_atom, request_json_fn.toValue());
 
-    // JSX: h(), renderToString(), Fragment
+    // HTML construction and rendering
     const h_atom: object.Atom = .h;
     const h_fn = try createBuiltinNativeFunction(ctx, pool, root_class_idx, http.h, h_atom, 2);
     try ctx.setGlobal(h_atom, h_fn.toValue());
     const render_atom: object.Atom = .renderToString;
     const render_fn = try createBuiltinNativeFunction(ctx, pool, root_class_idx, http.renderToString, render_atom, 1);
     try ctx.setGlobal(render_atom, render_fn.toValue());
-    const fragment_atom: object.Atom = .Fragment;
-    try ctx.setGlobal(fragment_atom, value.JSValue.null_val);
 
-    // Date and performance
+    // Date.now()
     const date_obj = try createBuiltinObject(ctx, pool, root_class_idx);
     try addMethodDynamic(ctx, date_obj, "now", wrap(date.dateNow), 0);
     try ctx.setGlobal(.Date, date_obj.toValue());
-    const performance_obj = try createBuiltinObject(ctx, pool, root_class_idx);
-    try addMethodDynamic(ctx, performance_obj, "now", wrap(date.performanceNow), 0);
-    const performance_atom = try ctx.atoms.intern("performance");
-    try ctx.setGlobal(performance_atom, performance_obj.toValue());
 
     // Array.prototype
     const array_proto = try object.JSObject.create(allocator, root_class_idx, null, pool);
@@ -350,7 +304,7 @@ pub fn initBuiltins(ctx: *context.Context) !void {
     try addMethodDynamic(ctx, string_ctor, "fromCharCode", wrap(string_builtins.stringFromCharCode), 1);
     try ctx.setGlobal(.String, string_ctor.toValue());
 
-    // Result type
+    // Result prototype for native records
     const result_proto = try object.JSObject.create(allocator, root_class_idx, null, pool);
     ctx.result_prototype = result_proto;
     try addMethod(ctx, allocator, pool, result_proto, root_class_idx, .isOk, wrap(result.resultIsOk), 0);
@@ -362,11 +316,6 @@ pub fn initBuiltins(ctx: *context.Context) !void {
     try addMethod(ctx, allocator, pool, result_proto, root_class_idx, .mapErr, wrapTry(result.resultMapErr), 1);
     try addMethod(ctx, allocator, pool, result_proto, root_class_idx, .andThen, wrapTry(result.resultAndThen), 1);
     try addMethodDynamic(ctx, result_proto, "match", wrapTry(result.resultMatch), 1);
-    const result_obj = try createBuiltinObject(ctx, pool, root_class_idx);
-    try addMethod(ctx, allocator, pool, result_obj, root_class_idx, .ok, wrap(result.resultOk), 1);
-    try addMethod(ctx, allocator, pool, result_obj, root_class_idx, .err, wrap(result.resultErr), 1);
-    try ctx.setPropertyChecked(result_obj, .prototype, result_proto.toValue());
-    try ctx.setGlobal(.Result, result_obj.toValue());
 }
 
 test "Math.PI is stored under its own name and no other name reads it" {
