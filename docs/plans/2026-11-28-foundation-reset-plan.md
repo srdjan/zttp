@@ -1448,6 +1448,29 @@ commit names each `docs/performance.md` claim that moves. Gates: `zig build test
 `zig build test-zruntime`, `zig build test-server`, `zig build bench-check`,
 `zig build test-expert-app`.
 
+#### S3a result
+
+Measured from `f397972f` on an Apple M5 Max with Zig 0.17.1. Both variants used
+the ReleaseFast `zig build bench` runner. The temporary load path used the same
+checks in both variants and changed only the type map passed to code generation.
+After one warm-up run per variant, ten pairs ran in alternating order. The runner
+checked the expected result for each workload. Each median covers source loading
+and execution. The one-minute host load average was 3.69 before timing and 3.63 after.
+
+| A0 workload | Median without specialization (ms) | Median with specialization (ms) | Time saved |
+|---|---:|---:|---:|
+| `intArithmetic` | 1.7240 | 1.7540 | -1.74% |
+| `recursion` | 8.0800 | 8.0660 | +0.17% |
+| `forOfLoop` | 0.7345 | 0.7340 | +0.07% |
+| `functionCalls` | 3.3310 | 3.3340 | -0.09% |
+
+Time saved is the median decrease relative to the variant without specialization.
+A separate histogram pilot counted 50,000 `sub_num` instructions in
+`intArithmetic`. That was the only A0 workload that executed any of the eight
+specialized instructions. The timed runner had histogram collection off.
+Every workload fell short of the 5% rule. S3b takes the branch that stops emitting
+the eight opcodes.
+
 ### S4. Fold the boolean lattice into the type checker (design)
 
 Precondition: every analysis site has a type checker. After F1 this must hold for
@@ -1964,6 +1987,7 @@ Dropped from revision 1, with reasons:
 | T3 `property_diagnostics.zig` | done. The strict fixture checks one route-root Result diagnostic and one `result_unsafe` violation at 5:39. The guarded handler call produces a 401 path with the exact failed `jwtVerify` stub. The routed violation has no counterexample name, index, or stub source. The variant retains the routed stub source. The existing direct fixture fails at the source assertion. The added typed fixture also fails because it finds counterexample index 0. Both names are required by the mutation gate. The suite retains the independent JSONL, allocation, and positive `zttp:kv` cases. This result closes the 13 typed analyzer test units. All 3,985 analyzer tests pass. The layering check passes. The mutation gate detects all 65 variants and exits 0 in 11,777 s. The empty-cache `verify.sh` run exits 0 in 1,134 s. | this commit |
 | S2a | done. Two captures at source revision `ab18d80c` match byte for byte. The golden records 814 commands over 267 tracked TypeScript inputs and four local CLI projects. Verified compile succeeds in 33 tracked cases where text check exits 1. The gate rejects a changed exit status, one changed contract byte, and a digest built from two real dependencies in reverse order. It also rejects a missing, empty, or incomplete record and an extra file beside the source. The canonical framing helper preserves the little-endian bytecode digests. Named gates and the empty-cache `verify.sh` run pass. | this commit |
 | S2 merge | done. Build uses one analysis capability for compile and quiet CHECK. The two admission modes produce identical programs and module facts for the 110 direct handlers with a successful verified compile in the S2a golden. The census excludes 155 compile refusals, helper `examples/handler/utils.ts`, and graph `examples/handler/handler-with-imports.ts`. JSON check accepts 78 of the 110 handlers and refuses 32. The instrumented CLI reuses resolution in 107 cases. The three cases outside the shared path are `examples/routing/api-surface.ts`, `examples/routing/guard-flow.ts`, and `examples/routing/router.ts`. The stock CLI matches the baseline on all 110 cases, with 77 successful builds and 33 refusals. Exit statuses, output streams, file lists, and artifact payloads match. CHECK keeps its own verifier and flow results. The S2a golden matches byte for byte. The named gates exit 0. The mutation gate detects all 65 variants and exits 0 in 4,339 s. The empty-cache `verify.sh` run exits 0 in 1,646 s. | this commit |
+| S3a | done. [Ten paired benchmark runs](#s3a-result) select the S3b design that stops emitting the specialized opcodes. All fixture checks pass. The empty-cache `verify.sh` run exits 0 in 1,140 s. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.
