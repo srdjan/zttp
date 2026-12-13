@@ -557,8 +557,15 @@ that the floor checks. The runners' own parser tests run in
 
 The same step then runs a second table, `precompile_mutants.zon`, against
 `zig build test-precompile`. The second table runs after the first, because
-both tables copy the repository and run `zig build`. One precompile row takes
-about 4 to 8 minutes (measured 228 to 506 s).
+both tables copy the repository and run `zig build`. The precompile table
+sets `optimize_safe`, which passes `-Doptimize=safe` to its clean baseline
+and every mutation build. On the same source tree, the three precompile
+rows took 1,059 s in Debug and 241 s in the safe-mode trial. The configured
+runner took 271 s on those rows. All three runs had 687 baseline tests,
+the same verdict and named failures for each row, and exit status 0.
+The analyzer and runtime mutation tables use Debug. The safe-mode analyzer
+baseline failed its parser allocation replay test and crashed in its
+major-GC threshold test on the clean parent.
 
 A third table, `runtime_mutants.zon`, runs after the second against
 `zig build test-cli test-zruntime test-expert-app`. The floor of this table

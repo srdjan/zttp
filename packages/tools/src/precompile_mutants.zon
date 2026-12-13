@@ -11,6 +11,7 @@
 .{
     .steps = .{"test-precompile"},
     .minimum_tests = 680,
+    .optimize_safe = true,
     .rows = .{
         .{
             .id = "check-run-fault-total-off-by-one",

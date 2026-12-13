@@ -36,6 +36,7 @@ const Table = struct {
     steps: []const []const u8,
     minimum_tests: usize,
     rows: []const Mutant,
+    optimize_safe: bool = false,
 };
 
 // Read at run time, not @import-ed, for the reason recorded in proof_checker_mutants.zig.
@@ -156,6 +157,7 @@ fn run(init: std.process.Init) !void {
     defer argv.deinit(allocator);
     try argv.append(allocator, zig_exe);
     try argv.appendSlice(allocator, &.{ "build", "-j4" });
+    if (table.optimize_safe) try argv.append(allocator, "-Doptimize=safe");
     try argv.appendSlice(allocator, table.steps);
     try argv.append(allocator, "--cache-dir");
 
