@@ -1231,6 +1231,62 @@ deleted, because a deletion can move model-visible text (D-012). The lead sets t
 that measurement. Stop condition: when model-visible text moves, stop and report, because a
 re-record needs the owner. Gate: `bash scripts/verify.sh`.
 
+#### F5 measurement
+
+The inventory uses source revision `2bacdbba`. Paths in the table are relative to
+`packages/zts/src/` or `packages/runtime/src/` as shown. Line numbers refer to that revision.
+All 13 members have a runtime-only name in `known_globals.zig` at lines 42 to 55 and a
+refusal entry in `builtin_results.zig` at lines 331 to 335.
+
+| Member | Runtime registration and implementation | Related site |
+|---|---|---|
+| `Error` | `builtins/root.zig:165`, `builtins/error.zig:11` | `builtins/error.zig:112` tests the native constructor. Shared error objects still use the prototype and `toString`. |
+| `Fragment` | `builtins/root.zig:294` | `builtins/error.zig:134` asserts the global value. `http.zig:554` still renders null-tag nodes. |
+| `RangeError` | `builtins/root.zig:173`, `builtins/error.zig:21` | `builtins/string_builtins.zig:472` uses the native constructor. Its `repeat` test is at line 821. |
+| `ReferenceError` | `builtins/root.zig:57,181`, `builtins/error.zig:31` | The first line is a Zig alias. The second registers the global. |
+| `Result` | `builtins/root.zig:365–369`, `builtins/result.zig:74,80` | `builtins/helpers.zig:102` attaches the prototype to native records. `modules/data/result_mod.zig:52,89–121` uses shared Result behavior. |
+| `SyntaxError` | `builtins/root.zig:56,177`, `builtins/error.zig:26` | The first line is a Zig alias. The second registers the global. |
+| `TypeError` | `builtins/root.zig:169`, `builtins/error.zig:16` | `builtins/array.zig:24` and runtime `runtime_natives.zig:144` still use the native constructor. |
+| `httpRequest` | Runtime `handler_instance.zig:70,464,593`, `runtime_http.zig:1364–1507` | Runtime `zruntime_tests.zig:1314,1353` labels two direct feature tests. Both `fetchSync` tests also call `httpRequest`. |
+| `isFinite` | `builtins/root.zig:225–227`, `builtins/number.zig:284–292` | `Number.isFinite` keeps its runtime registration, result row, and flow row at `builtins/root.zig:190`, `builtin_results.zig:165`, and `flow_rules.zig:377`. |
+| `isNaN` | `builtins/root.zig:221–223`, `builtins/number.zig:277–282` | `builtins/number.zig:403` checks both the global and the supported `Number.isNaN` method. |
+| `performance` | `builtins/root.zig:301–304`, `builtins/date.zig:38–62` | `known_globals.zig:87,126` has a varying-read row and a test. `spec_discharge.zig:116` and `proof_trace.zig:162` expose `performance.now()` in user and Expert output. |
+| `fetchSync` | Runtime `handler_instance.zig:64,465,613`, `runtime_http.zig:605` | Runtime `zruntime_tests.zig:4248,4332` labels two mixed feature tests. The supported `zttp:fetch` still records and consumes `http/fetchSync` trace rows at runtime `runtime_http.zig:616,1191`. `strict_checker.zig:2158` has repair text for the bare global. |
+| `console.log` | `builtins/root.zig:117–120`, `builtins/console.zig:8` | `flow_interp.zig:2330` shares the log sink with `zttp:log`. `rule_registry.zig:566,574` includes the name in hashed rule descriptions. |
+
+For the four F1d1 feature labels, run `git grep -n 'unchecked-bytecode feature:' 2bacdbba -- packages/runtime/src`.
+The registration inventory supports four review groups. Allow one checkpoint for each
+group. The first group covers the two number globals, `Fragment`, and the five error
+constructors. The second covers `Result`. The third covers the two runtime HTTP globals.
+The fourth covers `console.log` and `performance`. Preserve the imported Result ABI, the
+shared native error constructors, replay rows for supported fetch, and predefined atom
+numbers. Review opcode removal separately under A7 in the [plan DAG](../plan_dag.md).
+
+The detached pilot removed the bare `isFinite` implementation, registration, runtime-only
+name, and refusal entry. The patch changed four files, with 18 deletions and three added
+lines. Offline Expert replay with `-Devidence-publish=false` matched all 13 recorded cases
+on both builds. The semantics hash matched. The bare call kept its ZTS629 diagnostic and
+`Number.isFinite(42)` still passed with no diagnostics. Both CLI control outputs and exits
+matched byte for byte.
+
+The pilot's `test-zts` run had one failure. The builtin census counted 119 members,
+75 result rows, and 44 skips against a floor of 120 members. The baseline has 120
+members, 75 result rows, and 45 skips. The removal unit must verify the exact remaining
+member set and adjust the census floor to match the approved removals.
+
+The pilot also changed admission for an imported module that exports its own
+`const isFinite: number = 42`. The baseline `zts check --json` returned ZTS063 at line 1,
+column 1 of the dependency. Verified compile exited 1. The pilot accepted the same
+handler with no diagnostics, and verified compile exited 0. The reservation at
+`modules/internal/module_graph.zig:538` uses the same list as the runtime census. The
+Expert `zts_check` tool uses the same analyzer entry point as the CLI. This new probe
+proves a diagnostic change outside the recorded cases.
+
+Hold removal for Decision F5-2. Option (a), recommended, keeps the existing module-name
+reservations during runtime removal. Option (b) permits the newly available bindings and
+reviews the resulting diagnostic changes under D-012. Both options require the named gates
+before a removal commit. The temporary deletion is measurement evidence.
+
 Review record (2026-12-01). Fable reviewed the reasoning, and Codex astra checked the facts.
 The lead checked each load-bearing claim against the source.
 - Fable 1, accepted: serve, the reload, and the `zttp dev` preflight omit options that `zttp
@@ -2384,6 +2440,7 @@ Dropped from revision 1, with reasons:
 | S3b | done. The precompile and codegen paths use generic emission for the eight numeric operations. The arithmetic control changes `sub_num` to `sub` and changes only the artifact SHA-256 in the contract. Both cached encodings return status 200 and body `"11"`. The old runtime table passes under the subtraction mutation. With the new test, the same mutation returns `"23"` and the named test detects it. All 71 bytecode identity rows and 814 CLI parity rows match, and the semantics hash matches. The required correctness suites pass. The mutation gate catches all 66 variants in 5,808 s. The empty-cache `verify.sh` run exits 0 in 1,641 s. The advisory `bench-check` still misses the stored `intArithmetic` threshold by 8.35% on the candidate and 9.80% on the parent. The immediate candidate retry misses on `jsonOps`. Ten alternating pairs after the full gates give candidate median throughput 0.75% above the parent on `intArithmetic` and 0.23% above it on `jsonOps`. The stored benchmark baseline retains its original bytes. | this commit |
 | S4 proof card | done. The card prints plain `OK`, the reporting map is gone, and the four approved CLI fields match the comparison. The embedding controls, offline replay, clean-cache verifier, and full mutation gate pass. | this commit |
 | S7 | done. The shared lexical scan preserves diagnostics, CLI parity, and expert replay. The clean-cache verifier passes. The full mutation gate catches all 66 variants and matches the parent report. | this commit |
+| F5 measurement | done. The inventory covers all 13 members. The `isFinite` pilot matches all 13 offline Expert cases. It also removes ZTS063 for a dependency's own binding. `verify.sh` passes on local main. Removal waits for Decision F5-2. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

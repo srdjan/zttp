@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-S7` complete, `FR-F5` measurement ready)
+Current wave: Foundation reset (`FR-F5` measurement complete, removal held)
 
 ## Status
 
@@ -103,7 +103,9 @@ Current wave: Foundation reset (`FR-S7` complete, `FR-F5` measurement ready)
   requires a design that preserves the embedding verdicts.
 - `FR-S7` is done. The tokenizer and type syntax share the lexical byte rules.
   The named gates and the full mutation gate passed.
-- The lead runs the `FR-F5` measurement next.
+- The `FR-F5` measurement is complete. The `isFinite` pilot passed all 13 offline
+  Expert cases. It also changed the diagnostic for a module that defines `isFinite`.
+  The owner decides whether to keep the existing name reservations in Decision F5-2.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -158,7 +160,7 @@ Current wave: Foundation reset (`FR-S7` complete, `FR-F5` measurement ready)
 | 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
 | 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
 | 0 | FR-F1 | Done: F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
-| 1 | FR-F5 | F5 remove the 13 members that ZTS629 refuses | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/runtime/src/handler_instance.zig` |
+| 1 | FR-F5 | Blocked [D-012]: F5 removal needs a name reservation decision | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/runtime/src/handler_instance.zig` |
 | 2 | FR-T4 | Done: T4 frontend tests assert verdicts | 400 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
 | 1 | FR-T3a | Done: T3a fixture typing and count | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 2 | FR-T3 | Done: T3 analyzer tests through the production analysis | design | yes | FR-T3a | `packages/zts/src/`, `packages/tools/src/analyzer_mutants.zon` |
