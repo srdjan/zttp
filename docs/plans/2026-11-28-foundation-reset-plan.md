@@ -1579,20 +1579,222 @@ the runtime and golden evidence.
 
 ### S4. Fold the boolean lattice into the type checker (design)
 
-Precondition: every analysis site has a type checker. After F1 this must hold for
-`ResolveOptions`, for `GraphFrontendValidation` (its `check_booleans` path), and for
-`kernel_identity.zig`. The S4 design confirms each site first.
+#### Entry points at `7f6c95bc`
 
-Then delete the nine-member `ExprType` lattice in `node_types.zig`, `unifyTypes`,
-`exprTypeOfDeclared`, and the `declared_params` switch in `bool_checker.zig`. ZTS100 to ZTS103
-stay, at the same nodes, with the same text and order. Other readers of `node_types` change with
-it: the display count in `precompile_check_run.zig`, a test in `pipeline_tests.zig`, the export
-in `engine_root.zig`, and its row in `scripts/zts-tiers.allow`. The `zts check` summary line
-`OK ({d} specializations)` and the `bool_specializations` field change. No recorded session or
-corpus file holds that text; the commit records the change.
+Runtime single-module load and loaded-graph CHECK and compile use direct source
+types. The runtime graph enables `check_types` when it enables `check_booleans`.
+The graph already runs a type checker with either value of `check_types`, but
+only passes it to the Boolean stage when the flag is true. The public
+`pipeline.resolve` API also accepts a null `ResolveOptions.type_env`.
+The public one-shot `pipeline.extractContract` uses that path for runtime
+dependencies with `.omitted` source types. The graph's earlier type checker has
+already gone out of scope. The sound-extraction path can run a later contract
+type check after `module_scan`. Preserve the scan and refusal order, the omitted
+projection, and the receipt bytes. `kernel_identity.zig` compares IR in
+production. Its analysis fixture uses direct source types.
 
-Gates: `zig build test-diagnostic-corpus`, `zig build test-ts-restrictions`,
-`zig build test-zts`, `zig build test-analyzer-mutants`, `zig build test-expert-app`.
+#### Implementation order
+
+1. Establish type authority in a scratch copy. First add the
+   `items.includes(1)` control below to the public resolution and graph
+   fixtures. Run the graph control with `check_booleans=true` and with
+   each value of `check_types`. Keep the current production Boolean
+   results as the control. Pass the graph's live checker to the
+   Boolean stage whenever enabled. Keep `check_types` and `check_strict` as
+   separate verdict controls. When `resolve` receives a null environment,
+   initialize a local `TypeEnvStorage` with `initWithSource(allocator, .omitted)`
+   as `completeStandaloneTypeSession` does. Give the temporary checker
+   `parsed.scopes`, `opts.type_import_facts`, and
+   `opts.file_import_signatures`. If there is no canonical type import
+   index, use the normal type-checker path that builds it from the IR.
+   An injected `opts.module_facts` can hold a partial contract projection
+   and cannot serve as the canonical fallback. Keep the optional public
+   argument, the old strict and contract inputs, and an absent
+   `ResolvedModule.type_checker` on the null path. Use the caller's checked
+   environment for all typed paths. If a path previously had no type
+   authority, keep strict unknown-operand refusals off. If a path discards
+   type diagnostics, do not suppress a Boolean-stage diagnostic on the
+   grounds that the type stage already reported an error. The temporary
+   checker and environment end before return. Where sound extraction also needs
+   later contract analysis, keep its current order until a separate change
+   proves that reuse preserves it. Measure that cost on omitted dependency
+   extraction with the repository benchmark before accepting a second type
+   pass. Keep `MissingIntrinsicTypeEnvironment` and mandatory intrinsic
+   refusals ahead of checks on partially lowered IR. Check type-checker
+   health before publishing a Boolean verdict, also when strict checks
+   are disabled. Exercise direct
+   and omitted `resolve`, both settings of graph `check_types` with Boolean
+   checks enabled, and one-shot graph extraction with an omitted dependency
+   that performs arithmetic on a parameter. Compare the exact refusal class
+   and the existing omitted receipt and hash tests. Include operational
+   errors from checker setup and lookup, such as `UnresolvedTypeBinding`.
+   If the old call succeeds and the candidate returns such an error,
+   record a changed verdict.
+   If a result changes, reduce the difference to a public-surface case and
+   report it before removing the fallback.
+2. Replace Boolean-stage inference with type-checker facts. Use the type at
+   the actual operand use with its active branch narrowing. The current
+   `contextTypeOf` records condition, logical, and arithmetic operands.
+   Verify that each diagnostic reads the right expression, such as the
+   inner operand of `typeof`. Add the missing capture
+   points for the left side of `??` and the operands that decide the two
+   tautology warnings. Read under the right guard, before assignment or call
+   invalidation for later operands. Preserve left-to-right order. Check
+   coverage in short-circuit branches, nested functions and callbacks,
+   match arms, and virtual and relative imports. An unknown or refused type
+   cannot prove a Boolean requirement or a tautology. Keep current unknown
+   operand policy for strict and non-strict arithmetic. Preserve the
+   separate facts that decide the text of arithmetic and addition
+   diagnostics, the ZTS105 string-add refusal, and Result repair
+   metadata. Derive those decisions from `TypePool`, expression shape, and
+   the existing checker context. Do not infer from the end-of-module
+   environment or create another binding map, inference lattice, or guard
+   pass. Any surviving walk only selects and orders diagnostic sites. Keep
+   its normal child traversal and leave the public Boolean diagnostic
+   stage, grouping and de-duplication in place.
+3. Compare the control and candidate before deleting the old inference.
+   Capture Boolean diagnostics at the return from `resolve` and from
+   the graph's Boolean stage before filtering. Also capture the public
+   CLI output after filtering. Compare ordered diagnostics by stage with
+   code, severity, node and source location, message, suggestion, and
+   Result repair metadata. Also compare acceptance and refusal. Freeze
+   the base inputs with a path manifest. The floor is all 234 tracked
+   `tests/corpus` TypeScript files and all 33 tracked `examples/`
+   TypeScript files. Use all 812 base probes of `test-ts-restrictions`
+   from the 223 rows in `docs/ts-restrictions.md`. Include the
+   null-environment and omitted-graph fixtures from `pipeline_tests.zig`.
+   Record early refusals and files
+   that do not reach the Boolean stage. Require the same coverage in both
+   captures. Count hits per `bool_checker.DiagnosticKind` and require a
+   control hit for every kind. Preserve the existing behaviour of
+   ZTS100, ZTS101, ZTS102, ZTS103, ZTS104, ZTS106, and ZTS107. Cover
+   annotations, literals, unions, nullable values, logical and branch
+   narrowing, and absent type facts. Include assignment and call
+   invalidation, a conditional with an inner operand failure, a numeric
+   operand beside an optional value, and a warning with no hard error.
+   Include typed member access for both warning rules. An authoritative
+   type can prove more than the old warning rules report. Retain their
+   current warning coverage and silence. If the candidate needs another
+   inference pass to achieve that result, stop and present the difference
+   for an owner decision.
+   Preserve existing diagnostic and contract goldens. If a difference shows
+   a defect or a change in accepted source, record the smallest
+   reproducer and return to the lead. The unit cannot fix a language rule
+   by making the parity test accept a new result.
+4. After parity holds, remove the nine-member `ExprType` lattice, its
+   node map, its `engine_root.zig` export and tier row, `unifyTypes`,
+   `exprTypeOfDeclared`, and `declared_params`. Remove private flow
+   state that the Boolean stage no longer needs. Keep exact test
+   observations through typed public analysis. Move the direct Boolean
+   test harnesses to public pipeline entry points. If two cases exercise
+   the same observation, keep the case that reaches the production path.
+   Replace the map assertion
+   in `pipeline_tests.zig` with an assertion on the remaining public
+   behaviour only if it adds coverage. Keep the
+   `bool-checker-require-boolean-assignable` mutation at the authoritative
+   predicate. If the independent Boolean import scan goes away, record
+   the mechanism that removes its failure mode before removing
+   `bool-checker-rebuilds-shared-import-index`. Keep the shared import
+   test and the neighbouring StrictChecker and verifier mutations.
+   If the scan remains, keep its mutation. Keep the baseline test floor
+   and all unrelated rows. Regenerate the mutation check's expected
+   failure names from real unfiltered runs. Apply the plan's T2
+   before-and-after rule to strengthened tests. Check
+   `scripts/proof-swallow.allow` against the resulting source and keep
+   the guard on the rules that decide acceptance.
+
+The design probes used the local `zts check --json` at the base revision.
+One typed function exited 1 and reported ZTS103 at 2:18, ZTS107 at 3:24,
+ZTS100 at 4:9, ZTS101 at 7:14, ZTS102 at 10:10, and ZTS103 at 14:24, in
+that order. The last warning was inside a narrowed branch. A separate
+arithmetic probe exited 1 and reported ZTS104 at 2:19 and ZTS106 at 3:20.
+A warning-only probe used a `number` parameter and a `number` field of
+a record parameter. Both uses had `?? 0` and `typeof ... === "number"`.
+The command exited 0 and reported ZTS103 and ZTS107 for the standalone
+parameter. Both member expressions were silent. These observations
+establish the control output for the probes. Candidate equivalence still
+needs to be measured.
+
+The public `resolve` control used `if (items.includes(1))` with
+`const items = [1, 2]` and strict checks disabled. A null type environment
+gave one `condition_not_boolean` diagnostic. An environment initialized
+with `.omitted` gave zero. Regular typed CHECK also exited 0 with no
+diagnostics. The unfiltered `test-zts` run passed 3,986 tests in a scratch
+copy of `7f6c95bc` with the added control. A change that only substitutes
+the temporary checker's result would therefore expand acceptance on the
+public null path. The graph's `check_types=false` path can also have this
+difference. Measure it in the pilot. The first implementation step must
+show how type authority can preserve the old verdict on both paths.
+If it cannot do so without retaining a second inference engine, the lead
+reports the case and holds the deletion for an explicit compatibility
+decision.
+
+#### Decision S4-1. Human proof card
+
+The count is the number of entries in the old annotation map. S3b removed
+the last production consumer of the annotations outside the check result. The count
+now goes to the human proof card on `zts check`, `zttp check`, and source
+serve preflight. CHECK JSON and the agent check protocol construct their
+own outputs without this field. The expert's local check tool uses that JSON
+path and gives empty stderr. Offline replay must still prove the cassettes
+hold. S3b treated the line as covered by D-012. The original S4 text expected
+the line to change but missed four human stderr fixtures in the CLI parity
+golden.
+
+- Option (a), recommended. Authorize removal of ` ({d} specializations)`
+  from the human proof card and the matching four stderr fields in
+  `check_compile_parity_golden.jsonl`. The Sound mode stage prints
+  `OK` for the same inputs. Delete `CheckResult.bool_specializations` and
+  its producer and update the Unreleased changelog. Keep the rest of
+  D-012 in force. If an offline cassette, pin, model-visible byte, or
+  evidence record moves, stop and record the change for F5.
+- Option (b). Keep the count and hold the map deletion. Keep the CLI
+  parity record unchanged. Revisit the deletion when the owner accepts a
+  change to the proof card.
+
+The four `check` inputs are `sugar.ts`, `module_scope_mutation.ts`,
+`number_assigned_to_string.ts`, and `nested_member_through_record_parameter.ts`.
+Each has `OK (1 specializations)` on stderr. The baseline
+`zig build test-check-compile-parity` passed at `7f6c95bc`. If the owner
+chooses option (a), run the parity gate on the implementation base. Run
+`zig build test-check-compile-parity -- --record <absolute-path>` twice
+into new scratch files after the change. Require identical contents in the
+two captures. Compare the 814 data rows with the old golden. Permit only
+the four suffix deletions. Keep each exit status, stdout, remaining stderr,
+and artifact field identical. The header records the source revision
+separately. Confirm both CLI aliases and a source serve preflight with a
+previously nonzero count. Keep the existing failure and skipped card text.
+Use `examples/handler/sugar.ts` for all three. At the base revision both
+check commands exited 0 with equal stdout and stderr. The serve command
+with `--test examples/handler/sugar.test.jsonl` exited 0 and passed one
+fixture. All three printed `OK (1 specializations)` on stderr.
+
+#### Gates and handoff
+
+Run `zig build test-diagnostic-corpus`, `zig build test-ts-restrictions`,
+`zig build test-zts`, `zig build test-analyzer-mutants`, and
+`zig build test-expert-app`. Also run `zig build test-contract-golden`,
+`zig build test-check-compile-parity`, and `zig build test-proof-swallow`.
+Use the full analyzer mutation table and the bounded-worker procedure in
+`docs/internals/testing.md`. Run expert replay in offline compare mode.
+Run the canonical gate with an empty private cache and the DeepSeek key
+unset before the implementation commit. Update the architecture's analysis
+pass description from the checked implementation. The lead records the
+parity evidence and reports the design before dispatch. Decision S4-1 is
+required before the proof-card and golden edits.
+
+#### Design reviews
+
+Fable identified three gaps. The temporary checker could enable strict
+operand refusals, its configuration and new operational errors needed to
+be specified, and projected CLI diagnostics could hide changes in the
+Boolean stage. The design now keeps the old verdict controls, pins the
+temporary checker setup, and adds raw capture with an input floor and
+diagnostic census. Fable approved the revised design for a scratch pilot
+and required the public resolution and graph controls recorded above.
+Astra approved the revised design for the same pilot. The reviews used
+source only. The probes establish base results. Deletion still requires
+candidate parity and Decision S4-1.
 
 ### S7. One copy of each lexical rule (Sonnet)
 
