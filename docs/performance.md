@@ -135,7 +135,8 @@ The current runtime includes:
 - polymorphic inline caches for property access;
 - binary search for larger object property tables;
 - lazy string hashing and pre-interned HTTP atoms;
-- specialized bytecode for type-directed boolean and comparison paths;
+- fixed bytecode patterns for small integer comparisons and fused arithmetic
+  followed by modulo;
 - request-scoped allocation with bulk reset.
 
 These details are implementation notes, not public API. Use the benchmark

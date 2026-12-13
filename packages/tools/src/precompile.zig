@@ -665,13 +665,6 @@ fn compileResolvedHandler(
     defer if (witness_recorder) |*recorder| recorder.deinit();
     if (witness_recorder) |*recorder| code_gen.witness = recorder;
 
-    // Wire type annotations from BoolChecker for type-directed opcode specialization.
-    // The map is owned by `resolved.bool_checker`; pass-through borrow is safe
-    // because `resolved` outlives the codegen pass.
-    if (resolved.bool_checker.node_types.count() > 0) {
-        code_gen.setNodeTypes(&resolved.bool_checker.node_types);
-    }
-
     defer code_gen.freeOwnedConstantPayloads();
     const func = try code_gen.generate(root);
 

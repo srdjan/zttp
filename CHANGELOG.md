@@ -35,6 +35,10 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- Fresh compilations use generic bytecode for numeric operations previously
+  emitted as eight specialized opcodes. Rebuilding an affected handler can
+  change its artifact SHA-256. The runtime reads stored bytecode that uses
+  the specialized opcodes.
 - **A `zttp expert` flag error exits 1, like every other usage error.** A
   missing or unsupported flag value, or two flags that exclude each other,
   exited 2, which `zttp expert --print` also returns when the compiler veto

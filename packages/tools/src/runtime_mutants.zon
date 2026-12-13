@@ -2,7 +2,7 @@
 // `zig build test-analyzer-mutants` after the precompile table.
 //
 // The format is the one in `precompile_mutants.zon`.
-// Each row targets a test that T1c made exact. The old test passed on the mutant.
+// The T1c rows target tightened tests. S3b covers legacy numeric subtraction.
 // The three steps share one table. The floor adds the `test-cli: done` counts to the
 // Build Summary counts and accepts the skipped tests that `test-zruntime` and
 // `test-expert-app` carry.
@@ -39,6 +39,16 @@
             .new = "const scan_root = \"packages/pi/src-missing\";\n",
             .killed_by = .{
                 "test_support.lockdown.test.lockdown: pi source tree contains no runtime-extension footprints",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "legacy-sub-num-adds",
+            .file = "packages/zts/src/interpreter.zig",
+            .old = "            .sub_num => {\n                self.advanceOp();\n                const sp = self.ctx.sp;\n                const b = self.ctx.stack[sp - 1];\n                const a = self.ctx.stack[sp - 2];\n                if (a.isInt() and b.isInt()) {\n                    @branchHint(.likely);\n                    const ai = a.getInt();\n                    const bi = b.getInt();\n                    const diff, const overflow = @subWithOverflow(ai, bi);",
+            .new = "            .sub_num => {\n                self.advanceOp();\n                const sp = self.ctx.sp;\n                const b = self.ctx.stack[sp - 1];\n                const a = self.ctx.stack[sp - 2];\n                if (a.isInt() and b.isInt()) {\n                    @branchHint(.likely);\n                    const ai = a.getInt();\n                    const bi = b.getInt();\n                    const diff, const overflow = @addWithOverflow(ai, bi);",
+            .killed_by = .{
+                "zruntime_tests.test.cached legacy numeric subtraction returns eleven",
             },
             .equivalent = null,
         },

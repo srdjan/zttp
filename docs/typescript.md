@@ -796,24 +796,6 @@ env("KEY") === undefined           // No warning: env() returns optional
 - `tautological typeof comparison: result is always true/false` - typeof check on known type
 - `comparison with undefined is always true/false` - undefined check on non-optional value
 
-### Type-Directed Codegen
-
-When the compiler can prove both operands of a binary operation are numbers,
-it emits specialized opcodes that skip runtime type dispatch.
-
-| Generic opcode | Specialized opcode | Difference |
-|---|---|---|
-| `add` | `add_num` | skips the numeric type slow path |
-| `sub` | `sub_num` | skips type coercion slow path |
-| `mul` | `mul_num` | skips type coercion slow path |
-| `div` | `div_num` | skips type coercion slow path |
-| `lt` | `lt_num` | skips general comparison path |
-| `gt` | `gt_num` | skips general comparison path |
-| `lte` | `lte_num` | skips general comparison path |
-| `gte` | `gte_num` | skips general comparison path |
-
-Type-directed codegen is active only in precompiled handlers (`-Dhandler=...`). Dev mode (`zig build run`) uses generic opcodes because the BoolChecker's type annotations are not wired to the dev-mode CodeGen path.
-
 ### Runtime Enforcement
 
 The VM applies the boolean-only contract at the conditional jump and logical

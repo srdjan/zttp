@@ -38,10 +38,7 @@ const packBindingKey = @import("binding_key.zig").packBindingKey;
 // Expression type inference
 // ---------------------------------------------------------------------------
 
-/// The inference lattice and the map it fills live in `node_types.zig` so
-/// `parser/codegen.zig` can read type annotations without importing this
-/// checker. Re-exported here because this is where they are produced and
-/// where every caller already looks for them.
+/// Expression types inferred by this checker. Defined in `node_types.zig`.
 pub const ExprType = node_types.ExprType;
 
 /// Unify two types into a single type. Returns .unknown if they're incompatible.
@@ -152,7 +149,7 @@ pub const BoolChecker = struct {
     /// Binding slots that hold Result objects (from jwtVerify, validateJson, etc.).
     /// Used to infer result.ok as boolean. Key: packed(scope_id, slot).
     result_bindings: std.AutoHashMapUnmanaged(u32, void),
-    /// Per-node type annotations for codegen specialization.
+    /// Per-node type annotations counted by CHECK.
     /// Populated for binary ops where both operands have known types.
     node_types: NodeTypeMap,
     /// Full TypePool inference is the authority for boolean assignability.
@@ -160,10 +157,8 @@ pub const BoolChecker = struct {
     /// lattice still fails closed rather than admitting an unknown value.
     authoritative_type_checker: ?*type_checker_mod.TypeChecker = null,
     /// While set, `inferType` answers a function parameter from the type it was
-    /// declared with. Set only around the questions that produce a diagnostic
-    /// (see `inferForDiagnostic`): the answer must not reach `node_types`, which
-    /// drives opcode specialization, or the bytecode of every function with a
-    /// typed parameter would change.
+    /// declared with. Set only for diagnostics (see `inferForDiagnostic`).
+    /// The CHECK count uses the local inference that populates `node_types`.
     declared_params: bool = false,
     /// Strict paths only (`ResolveOptions.strict`): an arithmetic operand that
     /// the type checker leaves without a type is refused. Off for the runtime
@@ -1017,7 +1012,7 @@ pub const BoolChecker = struct {
     }
 
     // -----------------------------------------------------------------------
-    // Node type annotation for codegen specialization
+    // Node type annotations for the CHECK count
     // -----------------------------------------------------------------------
 
     fn annotateNodeType(self: *BoolChecker, node: NodeIndex, op: ir.BinaryOp, left_type: ExprType, right_type: ExprType) void {
@@ -1026,8 +1021,7 @@ pub const BoolChecker = struct {
                 .add, .sub, .mul, .div, .mod, .pow, .lt, .lte, .gt, .gte => {
                     self.node_types.put(self.allocator, node, .number) catch self.markAllocationFailure();
                 },
-                // exhaustive: only numeric operators and string concatenation get a specialization hint. With no
-                //     hint, codegen takes the generic path.
+                // exhaustive: CHECK counts annotations for numeric operations and string concatenation only.
                 else => {},
             }
         } else if (op == .add and left_type == .string and right_type == .string) {

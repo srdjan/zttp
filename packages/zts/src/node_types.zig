@@ -1,9 +1,6 @@
-//! Per-node expression types, shared between the checker that infers them and
-//! the code generator that consumes them.
+//! Expression types and per-node annotations inferred by BoolChecker.
 //!
-//! `BoolChecker` populates a `NodeTypeMap` during its walk and `CodeGen` reads
-//! it to emit specialized opcodes (`add_num` instead of `add`, and so on). Both
-//! sides need the vocabulary; only one side needs the checker.
+//! CHECK reports the number of entries in the map.
 //!
 //! These two declarations lived in `bool_checker.zig`, which made
 //! `parser/codegen.zig` import the whole boolean analysis - and through it the
@@ -46,8 +43,7 @@ pub const ExprType = enum(u8) {
     }
 };
 
-/// Per-node type annotation map for type-directed codegen.
-/// Populated by BoolChecker during its walk, consumed by CodeGen to emit specialized opcodes.
+/// Per-node type annotations counted by CHECK.
 pub const NodeTypeMap = std.AutoHashMapUnmanaged(ir.NodeIndex, ExprType);
 
 test "ExprType optionality queries" {

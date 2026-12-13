@@ -3614,6 +3614,19 @@ test "a fetch backend refuses a connect that has no deadline" {
     try std.testing.expectError(error.OptionUnsupported, address.connect(backend.io(), .{ .mode = .stream }));
 }
 
+test "cached legacy numeric subtraction returns eleven" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const runtime = try HandlerInstance.init(arena.allocator(), .{});
+    defer runtime.deinit();
+
+    try runtime.loadFromCachedBytecode(&@import("legacy_sub_num_fixture.zig").bytecode);
+    var response = try runtime.executeHandler(.{ .method = "GET", .url = "/", .headers = .empty, .body = null });
+    defer response.deinit();
+    try std.testing.expectEqual(@as(u16, 200), response.status);
+    try std.testing.expectEqualStrings("11", response.body);
+}
+
 fn writeCachedTeardownFixture(allocator: std.mem.Allocator, buffer: []u8) ![]const u8 {
     const source =
         \\function cachedOuter(): number[] {
