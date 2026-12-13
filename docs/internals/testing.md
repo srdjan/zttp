@@ -253,6 +253,23 @@ a golden line with no match, or fewer than 60 inputs exits 1. To regenerate the
 golden after a deliberate codegen change, run
 `ZTTP_WRITE_BYTECODE_GOLDEN=1 zig build test-bytecode-identity` and review the diff.
 
+`zig build test-check-compile-parity` runs the public `zts check`,
+`zts check --json`, and `zts compile --verify --contract` commands on the
+tracked TypeScript files in the diagnostic corpus and examples. It also runs
+unsigned local build and deploy fixtures. The golden records each command's
+exit status, stdout, stderr, and output file paths. It holds the contract,
+counterexample, and generated test bytes. The bytecode digest covers the
+entry and each dependency in execution order.
+
+The gate runs in a private directory and rejects new files outside `out` and
+`.zttp`. It replaces the absolute path of that private directory with
+`$SCRATCH` in the record. The test builds disable Zig error
+return tracing. The gate records the proof ledger path because its rows
+contain timestamps. To capture a candidate after an approved behavior change,
+run `zig build test-check-compile-parity -- --record /absolute/new-file.jsonl`.
+The command requires a new file. Compare two captures before updating the
+committed golden.
+
 The docs drift and link gates run here and only here. Neither Run step is
 cached, so `zig build test` always executes both scripts, and `verify.sh`
 deliberately does not invoke them a second time.

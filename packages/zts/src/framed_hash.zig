@@ -10,8 +10,13 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 
 /// Feeds `hasher` the byte length as 8 big-endian bytes, then `bytes`.
 pub fn frame(hasher: *Sha256, bytes: []const u8) void {
+    frameWithEndian(hasher, bytes, .big);
+}
+
+/// Feeds the length in the byte order specified by an existing encoding.
+pub fn frameWithEndian(hasher: *Sha256, bytes: []const u8, comptime endian: std.builtin.Endian) void {
     var length: [8]u8 = undefined;
-    std.mem.writeInt(u64, &length, @intCast(bytes.len), .big);
+    std.mem.writeInt(u64, &length, @intCast(bytes.len), endian);
     hasher.update(&length);
     hasher.update(bytes);
 }

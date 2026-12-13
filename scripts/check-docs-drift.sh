@@ -255,8 +255,8 @@ done
 
 # The model-1 proof capsules are ambient. A stale `zttp:types` import is
 # refused as ZTS053, so no live source, scaffold, skill, or current document
-# may teach it. Historical records and the three refusal/negative probes must
-# retain the spelling. The source diagnostic also quotes it to tell users why
+# may teach it. Historical records, the refusal probes, and the CLI parity
+# golden retain the spelling. The source diagnostic also quotes it to tell users why
 # the removed import was refused. Count the tracked input first: a successful
 # empty scan over an accidentally empty corpus is not evidence.
 live_surface_count="$(git ls-files -z | tr -cd '\0' | wc -c | tr -d '[:space:]')"
@@ -267,7 +267,7 @@ fi
 retired_types_hits="$({
   git ls-files -z |
     xargs -0 bash -c "$rg_scan_body" rg_scan -n -F -- 'zttp:types'
-} | grep -v -E '^(CHANGELOG\.md:|docs/(archive|plans|solutions)/|docs/(restrictions-to-proofs|ts-restrictions)\.md:|packages/pi/src/simulator/testdata/empirical/|packages/zts/src/(source_diagnostics|restriction_registry)\.zig:|packages/tools/src/precompile(_check_tests)?\.zig:|packages/tools/src/ts_restrictions_probes\.zig:|packages/pi/src/expert_persona\.zig:|scripts/check-docs-drift\.sh:|tests/corpus/[a-z]+/bad/)' || true)"
+} | grep -v -E '^(CHANGELOG\.md:|docs/(archive|plans|solutions)/|docs/(restrictions-to-proofs|ts-restrictions)\.md:|packages/pi/src/simulator/testdata/empirical/|packages/zts/src/(source_diagnostics|restriction_registry)\.zig:|packages/tools/src/precompile(_check_tests)?\.zig:|packages/tools/src/(ts_restrictions_probes\.zig|check_compile_parity_golden\.jsonl):|packages/pi/src/expert_persona\.zig:|scripts/check-docs-drift\.sh:|tests/corpus/[a-z]+/bad/)' || true)"
 rg_scan_ok
 if [[ -n "${retired_types_hits//[[:space:]]/}" ]]; then
   printf '%s\n' "$retired_types_hits" >&2

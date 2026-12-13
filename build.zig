@@ -15,6 +15,7 @@ const corpus = @import("build/corpus.zig");
 const flow_census = @import("build/flow_census.zig");
 const ts_restrictions = @import("build/ts_restrictions.zig");
 const bytecode_identity = @import("build/bytecode_identity.zig");
+const check_compile_parity = @import("build/check_compile_parity.zig");
 const tooling = @import("build/tooling.zig");
 const artifacts = @import("build/artifacts.zig");
 const goldens = @import("build/goldens.zig");
@@ -49,6 +50,7 @@ pub fn build(b: *std.Build) void {
     capability_audit.step.dependOn(&gate_floor_probe.step);
     gates.docs_drift_step.dependOn(&gate_floor_probe.step);
     const bins = artifacts.add(ctx, gates);
+    const check_compile_parity_step = check_compile_parity.add(ctx, bins);
     const golden = goldens.add(ctx, bins);
     artifacts.addRunSteps(ctx, bins);
     const unit = runtime_tests.addUnit(ctx);
@@ -97,6 +99,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(flow_census_gate.step);
     test_step.dependOn(ts_restrictions_gate.step);
     test_step.dependOn(bytecode_identity_gate.step);
+    test_step.dependOn(check_compile_parity_step);
     test_step.dependOn(&proofs.script_reachability.step);
     test_step.dependOn(golden.expert_golden_step);
     test_step.dependOn(golden.contract_golden_step);

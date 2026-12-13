@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-S2`, one driver for check and compile next)
+Current wave: Foundation reset (`FR-S2`, merge the check and compile drivers next)
 
 ## Status
 
@@ -88,7 +88,8 @@ Current wave: Foundation reset (`FR-S2`, one driver for check and compile next)
 - `FR-T3a` is done. The plan records fixture measurements and the typed pilot.
 - Fable and Codex Astra reviewed the `FR-T3` design. The plan records the corrections.
 - `FR-T3` is done. The plan records the result for each typed analyzer test unit.
-- The next unit is `FR-S2`, the design for one driver for check and compile.
+- `S2a` is done. The plan records the two matching CLI captures and the refusal probes.
+- The next unit is the `FR-S2` merge of the check and compile drivers.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -193,7 +194,7 @@ Current wave: Foundation reset (`FR-S2`, one driver for check and compile next)
 | FR-T4 | T4-5 | Done: T4-5 declarations and brands | T4-4b | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/tools/src/bytecode_identity_golden.txt`, `packages/pi/src/tools/common.zig`, `tests/corpus/` |
 | FR-T4 | T4-6 | Done: T4-6 lowering, type-only modules, and runtime | T4-5 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/diagnostic_corpus_gate.zig`, `packages/tools/src/bytecode_identity_golden.txt`, `tests/corpus/` |
 | FR-T4 | T4-7 | Done: T4-7 predicate whitespace trim | T4-6 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
-| FR-S2 | S2a | S2a differential baseline of compile output | none | `packages/tools/src/` |
+| FR-S2 | S2a | Done: S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
 | W2-P9 | P9a | Blocked [D-W2]: P9a contextual expectedType and unfilled hole refusal | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig` |
 | W2-P9 | P9b | Blocked [D-W2]: P9b atomic batch fill_holes | P9a | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |

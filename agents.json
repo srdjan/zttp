@@ -372,6 +372,15 @@
       "requiredWhen": "after codegen, IR, or handler example changes"
     },
     {
+      "task": "test-check-compile-parity",
+      "route": "aggregate",
+      "intent": "verify",
+      "effect": "local-write",
+      "approval": "none",
+      "does": "checks public check, compile, build, and deploy results against the committed parity golden",
+      "requiredWhen": "after changes to check, compile, build, deploy, or their tracked inputs"
+    },
+    {
       "task": "test-capability-audit",
       "route": "aggregate",
       "intent": "verify",

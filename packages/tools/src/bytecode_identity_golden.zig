@@ -86,8 +86,7 @@ fn goldenLine(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     hasher.update(compiled.bytecode);
     for (compiled.dep_bytecodes orelse &.{}) |dep| {
-        hasher.update(&std.mem.toBytes(std.mem.nativeToLittle(u64, dep.len)));
-        hasher.update(dep);
+        zts.framed_hash.frameWithEndian(&hasher, dep, .little);
     }
     const hex = std.fmt.bytesToHex(hasher.finalResult(), .lower);
     return std.fmt.allocPrint(allocator, "{s} {s}", .{ path, &hex });
