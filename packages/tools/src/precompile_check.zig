@@ -45,7 +45,6 @@ pub const CheckResult = struct {
     stages_run: StageSet = StageSet.empty,
     line_count: u32 = 0,
     parse_errors: u32 = 0,
-    bool_specializations: u32 = 0,
     bool_errors: u32 = 0,
     bool_warnings: u32 = 0,
     type_errors: u32 = 0,
@@ -549,8 +548,6 @@ pub fn formatProofCard(writer: anytype, r: *const CheckResult, filename: []const
         writer.writeAll(skipped) catch return;
     } else if (r.bool_errors > 0) {
         writer.print("FAIL ({d} errors)\n", .{r.bool_errors}) catch return;
-    } else if (r.bool_specializations > 0) {
-        writer.print("OK ({d} specializations)\n", .{r.bool_specializations}) catch return;
     } else {
         writer.print("OK\n", .{}) catch return;
     }

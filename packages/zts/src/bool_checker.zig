@@ -124,8 +124,6 @@ pub const Diagnostic = struct {
 // BoolChecker
 // ---------------------------------------------------------------------------
 
-pub const NodeTypeMap = node_types.NodeTypeMap;
-
 pub const BoolChecker = struct {
     allocator: std.mem.Allocator,
     ir_view: IrView,
@@ -149,16 +147,12 @@ pub const BoolChecker = struct {
     /// Binding slots that hold Result objects (from jwtVerify, validateJson, etc.).
     /// Used to infer result.ok as boolean. Key: packed(scope_id, slot).
     result_bindings: std.AutoHashMapUnmanaged(u32, void),
-    /// Per-node type annotations counted by CHECK.
-    /// Populated for binary ops where both operands have known types.
-    node_types: NodeTypeMap,
     /// Full TypePool inference is the authority for boolean assignability.
     /// Direct checker tests may omit it, in which case the smaller local
     /// lattice still fails closed rather than admitting an unknown value.
     authoritative_type_checker: ?*type_checker_mod.TypeChecker = null,
     /// While set, `inferType` answers a function parameter from the type it was
     /// declared with. Set only for diagnostics (see `inferForDiagnostic`).
-    /// The CHECK count uses the local inference that populates `node_types`.
     declared_params: bool = false,
     /// Strict paths only (`ResolveOptions.strict`): an arithmetic operand that
     /// the type checker leaves without a type is refused. Off for the runtime
@@ -197,7 +191,6 @@ pub const BoolChecker = struct {
             .narrowed_types = .empty,
             .module_fn_types = .empty,
             .result_bindings = .empty,
-            .node_types = .empty,
             .allocation_failed = false,
         };
     }
@@ -216,7 +209,6 @@ pub const BoolChecker = struct {
         if (self.owned_facts) |*owned| owned.deinit();
         self.module_fn_types.deinit(self.allocator);
         self.result_bindings.deinit(self.allocator);
-        self.node_types.deinit(self.allocator);
     }
 
     /// Run the checker on the given root node. Returns the number of errors.
@@ -477,10 +469,6 @@ pub const BoolChecker = struct {
                     //     on their operands in this checker. The walk below visits both operands.
                     else => {},
                 }
-                // Annotate binary op nodes for type-directed codegen.
-                // Uses inferType results (cheap for leaf nodes; avoids redundancy
-                // with the checks above for non-leaf cases).
-                self.annotateNodeType(node, bin.op, self.inferType(bin.left), self.inferType(bin.right));
                 // Recurse into sub-expressions
                 self.walkExpr(bin.left);
                 self.walkExpr(bin.right);
@@ -1009,24 +997,6 @@ pub const BoolChecker = struct {
             .result_shape = if (result_subject != null) .method_call else null,
             .result_subject = result_subject,
         });
-    }
-
-    // -----------------------------------------------------------------------
-    // Node type annotations for the CHECK count
-    // -----------------------------------------------------------------------
-
-    fn annotateNodeType(self: *BoolChecker, node: NodeIndex, op: ir.BinaryOp, left_type: ExprType, right_type: ExprType) void {
-        if (left_type == .number and right_type == .number) {
-            switch (op) {
-                .add, .sub, .mul, .div, .mod, .pow, .lt, .lte, .gt, .gte => {
-                    self.node_types.put(self.allocator, node, .number) catch self.markAllocationFailure();
-                },
-                // exhaustive: CHECK counts annotations for numeric operations and string concatenation only.
-                else => {},
-            }
-        } else if (op == .add and left_type == .string and right_type == .string) {
-            self.node_types.put(self.allocator, node, .string) catch self.markAllocationFailure();
-        }
     }
 
     // -----------------------------------------------------------------------

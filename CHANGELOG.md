@@ -35,6 +35,8 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- The successful Sound mode line prints plain `OK` in `zts check`,
+  `zttp check`, and the source check in `zttp serve`.
 - Fresh compilations use generic bytecode for numeric operations previously
   emitted as eight specialized opcodes. Rebuilding an affected handler can
   change its artifact SHA-256. The runtime reads stored bytecode that uses

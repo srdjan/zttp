@@ -390,7 +390,7 @@ pub fn resolve(
     else
         0;
     // The pointer targets stack-local optional storage. Consumers use the
-    // stored diagnostics and node types after this check, not this pointer.
+    // stored diagnostics after this check.
     bool_checker.authoritative_type_checker = null;
 
     var strict_checker_opt: ?StrictChecker = null;

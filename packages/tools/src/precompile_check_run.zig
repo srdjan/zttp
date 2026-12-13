@@ -1119,13 +1119,9 @@ fn runCheckOnParsedSource(
                 if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
             }
         }
-        // No return on errors: the type and strict stages already ran inside
-        // `resolve`, and an error in one must not hide the others.
-        if (result.bool_errors == 0) {
-            result.bool_specializations = resolved.bool_checker.node_types.count();
-        }
     }
 
+    // Report the remaining diagnostics even when sound mode found errors.
     result.stages_run.insert(.types);
     const tc_diags = resolved.typeDiagnostics();
     result.type_errors += @intCast(resolved.typeErrorCount());

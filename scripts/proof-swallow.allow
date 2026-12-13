@@ -365,8 +365,6 @@ packages/zts/src/type_env.zig populateParsedDeclaration catch-block
 # verdict from a checker that took a failed allocation. The poison and block
 # catches only defer that failure until `check` reports it.
 packages/zts/src/bool_checker.zig addDiagnostic catch-block
-packages/zts/src/bool_checker.zig annotateNodeType catch-poison
-packages/zts/src/bool_checker.zig annotateNodeType catch-poison@2
 packages/zts/src/bool_checker.zig installGuards catch-poison
 packages/zts/src/bool_checker.zig resolveFacts catch-block
 packages/zts/src/bool_checker.zig restoreGuards catch-poison

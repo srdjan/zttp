@@ -1844,6 +1844,24 @@ stated gates. It gives no authority to change embedding verdicts.
   acceptance and all other verdicts. Run the full differential checks,
   and report further changes for a separate decision.
 
+The owner chose option (a) on 2026-12-13.
+
+#### Proof-card checkpoint
+
+Remove the specialization count, the annotation map that supplied it,
+and the test of the private map. Remove the map's two allocation entries
+from the proof-swallow allowlist. Preserve `ExprType`, the Boolean
+diagnostic walk, the current type-authority rules, and both graph flags.
+Keep the named S4 gates, the two CLI parity captures, the unfiltered
+embedding controls, and the offline compare of expert replay.
+
+Both CLI captures matched over 814 data rows. The four approved stderr
+suffixes were the only changes from the baseline. The golden kept its
+original header. Direct checks passed through both CLI aliases and the
+source serve fixture. The unfiltered embedding suite passed 3,989 tests.
+Offline expert replay matched all 13 recorded cases. Clean-cache
+verification and all 66 mutations passed.
+
 ### S7. One copy of each lexical rule (Sonnet)
 
 The type parser and scanner keep their own `isIdentifierStart`, `isIdentifierContinue`,
@@ -2345,6 +2363,7 @@ Dropped from revision 1, with reasons:
 | S2 merge | done. Build uses one analysis capability for compile and quiet CHECK. The two admission modes produce identical programs and module facts for the 110 direct handlers with a successful verified compile in the S2a golden. The census excludes 155 compile refusals, helper `examples/handler/utils.ts`, and graph `examples/handler/handler-with-imports.ts`. JSON check accepts 78 of the 110 handlers and refuses 32. The instrumented CLI reuses resolution in 107 cases. The three cases outside the shared path are `examples/routing/api-surface.ts`, `examples/routing/guard-flow.ts`, and `examples/routing/router.ts`. The stock CLI matches the baseline on all 110 cases, with 77 successful builds and 33 refusals. Exit statuses, output streams, file lists, and artifact payloads match. CHECK keeps its own verifier and flow results. The S2a golden matches byte for byte. The named gates exit 0. The mutation gate detects all 65 variants and exits 0 in 4,339 s. The empty-cache `verify.sh` run exits 0 in 1,646 s. | this commit |
 | S3a | done. [Ten paired benchmark runs](#s3a-result) select the S3b design that stops emitting the specialized opcodes. All fixture checks pass. The empty-cache `verify.sh` run exits 0 in 1,140 s. | this commit |
 | S3b | done. The precompile and codegen paths use generic emission for the eight numeric operations. The arithmetic control changes `sub_num` to `sub` and changes only the artifact SHA-256 in the contract. Both cached encodings return status 200 and body `"11"`. The old runtime table passes under the subtraction mutation. With the new test, the same mutation returns `"23"` and the named test detects it. All 71 bytecode identity rows and 814 CLI parity rows match, and the semantics hash matches. The required correctness suites pass. The mutation gate catches all 66 variants in 5,808 s. The empty-cache `verify.sh` run exits 0 in 1,641 s. The advisory `bench-check` still misses the stored `intArithmetic` threshold by 8.35% on the candidate and 9.80% on the parent. The immediate candidate retry misses on `jsonOps`. Ten alternating pairs after the full gates give candidate median throughput 0.75% above the parent on `intArithmetic` and 0.23% above it on `jsonOps`. The stored benchmark baseline retains its original bytes. | this commit |
+| S4 proof card | done. The card prints plain `OK`, the reporting map is gone, and the four approved CLI fields match the comparison. The embedding controls, offline replay, clean-cache verifier, and full mutation gate pass. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

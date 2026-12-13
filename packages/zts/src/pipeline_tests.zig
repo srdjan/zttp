@@ -3439,16 +3439,6 @@ test "a comparison with undefined or typeof on a parameter with a known type is 
     );
 }
 
-test "a typed parameter does not change the bytecode annotations" {
-    // The declared type feeds the diagnostics only. Specializing an operator
-    // on a declared parameter type would move precompiled bytecode.
-    try withSession(testing.allocator, "function f(a: number, b: number): number { return a + b; }", struct {
-        fn run(session: Session) anyerror!void {
-            try testing.expectEqual(@as(u32, 0), session.resolved.bool_checker.node_types.count());
-        }
-    }.run);
-}
-
 fn extractSoundSessionForTest(
     allocator: std.mem.Allocator,
     parsed: ParsedModule,
