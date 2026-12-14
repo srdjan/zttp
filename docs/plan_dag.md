@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-F5` complete, `FR-S4` deferred)
+Current wave: Foundation reset (`FR-S4` scope decision pending)
 
 ## Status
 
@@ -109,7 +109,10 @@ Current wave: Foundation reset (`FR-F5` complete, `FR-S4` deferred)
 - The 13 `FR-F5` registrations are removed. The runtime census and all 26 CLI
   controls passed. The owner chose A7 option 1 to keep the eight legacy numeric
   opcode readers and the current semantics hash. `FR-F5` is complete.
-- `FR-V1` waits for the deferred `FR-S4` design.
+- The `FR-S4` follow-up confirms that equal use-site types can give different
+  legacy embedding verdicts. A smaller scratch candidate shares two operations
+  while preserving those verdicts. The owner decides the remaining S4 scope in
+  Decision S4-3. `FR-V1` waits for `FR-S4`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 

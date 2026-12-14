@@ -1949,6 +1949,49 @@ source serve fixture. The unfiltered embedding suite passed 3,989 tests.
 Offline expert replay matched all 13 recorded cases. Clean-cache
 verification and all 66 mutations passed.
 
+#### S4 compatibility follow-up at `b8936a55`
+
+The public `resolve` control uses two local flags in the same function.
+`items.length === 1` initializes one flag. `items.includes(1)` initializes the
+other. TypeChecker records the exact `boolean` type at both condition sites.
+With no type environment, `resolve` accepts the first condition and reports one
+`condition_not_boolean` diagnostic on the second. With an omitted-source type
+environment, `resolve` reports zero Boolean diagnostics. The five earlier
+embedding controls also pass on this source revision. An operand type by itself
+cannot distinguish the two legacy verdicts. The prior warning control still
+reports ZTS103 and ZTS107 for the declared `number` parameter and stays silent
+for the corresponding record member.
+
+The scratch candidate removes two copies of shared logic while keeping the
+existing authorities. `IrView.getTypeofComparison` reads a strict equality or
+inequality between a raw `typeof` expression and a string literal, in either
+operand order. Both Boolean consumers and the type checker's guard consume
+the same two node indices. Each caller still interprets the operand, literal,
+and branch under its own rules. The Boolean checker also uses
+`ModuleFacts.resolveAtomName` for Result properties and repair subjects. That
+function keeps the two lookup orders for the atom-table and standalone cases.
+
+The pilot changes four Zig files and removes a net 56 lines. Its corrected
+unfiltered analyzer run passes the same six scratch controls as the base run.
+It also passes all 234 diagnostic cases, all 812 restriction probes, the CLI
+comparison over 267 tracked inputs and four projects, the layering check, and
+all 13 offline Expert replays. Four focused CLI comparisons match byte for byte.
+They cover the declared and member warning pair, reversed equality, reversed
+inequality, and a unary operator other than `typeof`. The semantics hash matches.
+This evidence supports the two shared operations and leaves the full lattice
+replacement open.
+
+#### Decision S4-3. Scope of the remaining S4 work
+
+- Option 1, recommended. Limit the remaining work to the two shared operations
+  measured above. Keep the Boolean lattice and the existing `resolve` and graph
+  authority rules. Close S4 after independent design review and the existing
+  production gates, including the full analyzer mutation gate and the
+  empty-cache verifier.
+- Option 2. Keep the full fold deferred. A later design must preserve both
+  embedding verdicts for the same use-site type and the existing warning
+  coverage before it can replace the lattice.
+
 ### S7. One copy of each lexical rule (Sonnet)
 
 The type parser and scanner keep their own `isIdentifierStart`, `isIdentifierContinue`,
