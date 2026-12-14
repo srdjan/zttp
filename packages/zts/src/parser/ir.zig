@@ -1840,6 +1840,23 @@ pub const IrView = struct {
         };
     }
 
+    /// Match a strict comparison between a typeof expression and a string literal.
+    pub fn getTypeofComparison(self: IrView, bin: Node.BinaryExpr) ?struct { operand: NodeIndex, literal: NodeIndex } {
+        if (bin.op != .strict_eq and bin.op != .strict_neq) return null;
+        const left_tag = self.getTag(bin.left) orelse return null;
+        const right_tag = self.getTag(bin.right) orelse return null;
+        const unary_node, const literal = if (left_tag == .unary_op and right_tag == .lit_string)
+            .{ bin.left, bin.right }
+        else if (left_tag == .lit_string and right_tag == .unary_op)
+            .{ bin.right, bin.left }
+        else
+            return null;
+
+        const unary = self.getUnary(unary_node) orelse return null;
+        if (unary.op != .typeof_op) return null;
+        return .{ .operand = unary.operand, .literal = literal };
+    }
+
     /// Get ternary expression data
     pub fn getTernary(self: IrView, idx: NodeIndex) ?Node.TernaryExpr {
         const ir = self.store;

@@ -2648,26 +2648,14 @@ pub const TypeChecker = struct {
     /// `typeof x === "string"` and its `!==` form, over a binding whose type is
     /// a union. Members matching the named primitive stay in the then branch,
     /// the rest go to the else branch.
-    fn extractTypeofGuard(self: *const TypeChecker, bin: anytype) ?NarrowingGuard {
-        const lhs_tag = self.ir_view.getTag(bin.left) orelse return null;
-        const rhs_tag = self.ir_view.getTag(bin.right) orelse return null;
-
-        const typeof_node, const literal_node = if (lhs_tag == .unary_op and rhs_tag == .lit_string)
-            .{ bin.left, bin.right }
-        else if (rhs_tag == .unary_op and lhs_tag == .lit_string)
-            .{ bin.right, bin.left }
-        else
-            return null;
-
-        const un = self.ir_view.getUnary(typeof_node) orelse return null;
-        if (un.op != .typeof_op) return null;
-        if (self.ir_view.getTag(un.operand) != .identifier) return null;
-
-        const binding = self.ir_view.getBinding(un.operand) orelse return null;
+    fn extractTypeofGuard(self: *const TypeChecker, bin: ir.Node.BinaryExpr) ?NarrowingGuard {
+        const comparison = self.ir_view.getTypeofComparison(bin) orelse return null;
+        if (self.ir_view.getTag(comparison.operand) != .identifier) return null;
+        const binding = self.ir_view.getBinding(comparison.operand) orelse return null;
         const key = bindingKey(binding);
         const current = self.currentBindingType(binding) orelse return null;
 
-        const wanted = self.getLiteralString(literal_node) orelse return null;
+        const wanted = self.getLiteralString(comparison.literal) orelse return null;
         const pool = self.env.pool;
 
         // An unknown value has no members to partition, so the test refines it

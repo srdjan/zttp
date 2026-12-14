@@ -1968,7 +1968,7 @@ inequality between a raw `typeof` expression and a string literal, in either
 operand order. Both Boolean consumers and the type checker's guard consume
 the same two node indices. Each caller still interprets the operand, literal,
 and branch under its own rules. The Boolean checker also uses
-`ModuleFacts.resolveAtomName` for Result properties and repair subjects. That
+`module_facts.resolveAtomName` for Result properties and repair subjects. That
 function keeps the two lookup orders for the atom-table and standalone cases.
 
 The pilot changes four Zig files and removes a net 56 lines. Its corrected
@@ -1991,6 +1991,28 @@ replacement open.
 - Option 2. Keep the full fold deferred. A later design must preserve both
   embedding verdicts for the same use-site type and the existing warning
   coverage before it can replace the lattice.
+
+The owner chose option 1. It replaces the earlier lattice-fold scope for S4.
+Two independent Sol high source reviews approved the measured patch. The first
+confirmed the strict operators, raw operand checks, warning order, and narrowing
+rules at each matcher call. The second confirmed both atom lookup orders, the
+Result repair fields, and the existing shared-import-index mutation anchor.
+
+#### S4-3 implementation result
+
+The reviewed patch shares the raw `typeof` comparison matcher and the atom-name
+resolver. It removes 56 net lines of Zig. The Boolean lattice and the existing
+authority rules continue to determine the same embedding verdicts.
+
+The named gates passed all 59 steps. The 234 diagnostic cases, 812 restriction
+probes, contract goldens, and check/compile parity passed. The four focused CLI
+controls matched their baseline outputs and exit statuses byte for byte. The
+release semantics hash matched. Offline Expert replay matched all 13 cases.
+
+The empty-cache `verify.sh` run passed in 1,085 seconds. The full mutation gate
+passed in 3,445 seconds. Its tables caught all 59 analyzer, three precompile, and
+four runtime mutants. The two Boolean-checker mutants produced the same named
+failures as the previous full run. This completes S4 within the approved scope.
 
 ### S7. One copy of each lexical rule (Sonnet)
 
@@ -2513,6 +2535,7 @@ Dropped from revision 1, with reasons:
 | S3a | done. [Ten paired benchmark runs](#s3a-result) select the S3b design that stops emitting the specialized opcodes. All fixture checks pass. The empty-cache `verify.sh` run exits 0 in 1,140 s. | this commit |
 | S3b | done. The precompile and codegen paths use generic emission for the eight numeric operations. The arithmetic control changes `sub_num` to `sub` and changes only the artifact SHA-256 in the contract. Both cached encodings return status 200 and body `"11"`. The old runtime table passes under the subtraction mutation. With the new test, the same mutation returns `"23"` and the named test detects it. All 71 bytecode identity rows and 814 CLI parity rows match, and the semantics hash matches. The required correctness suites pass. The mutation gate catches all 66 variants in 5,808 s. The empty-cache `verify.sh` run exits 0 in 1,641 s. The advisory `bench-check` still misses the stored `intArithmetic` threshold by 8.35% on the candidate and 9.80% on the parent. The immediate candidate retry misses on `jsonOps`. Ten alternating pairs after the full gates give candidate median throughput 0.75% above the parent on `intArithmetic` and 0.23% above it on `jsonOps`. The stored benchmark baseline retains its original bytes. | this commit |
 | S4 proof card | done. The card prints plain `OK`, the reporting map is gone, and the four approved CLI fields match the comparison. The embedding controls, offline replay, clean-cache verifier, and full mutation gate pass. | this commit |
+| S4 shared operations | done under S4-3 option 1. The two checkers share `typeof` comparison syntax and the Boolean checker uses the existing atom-name resolver. The named gates, clean-cache verifier, and all 66 mutation rows pass. | this commit |
 | S7 | done. The shared lexical scan preserves diagnostics, CLI parity, and expert replay. The clean-cache verifier passes. The full mutation gate catches all 66 variants and matches the parent report. | this commit |
 | F5 measurement | done. The inventory covers all 13 members. The `isFinite` pilot matches all 13 offline Expert cases. It also removes ZTS063 for a dependency's own binding. `verify.sh` passes on local main. The admission change led to Decision F5-2. | `d82084a7` |
 | F5 registration removal | done. All 13 runtime registrations are absent. The 26 CLI control results match the baseline. Offline replay and empty-cache verification pass. | `a2b7e22d` |

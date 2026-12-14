@@ -252,8 +252,10 @@ IR tree with its own `switch` over node tags rather than through a shared
 visitor framework:
 
 - `handler_verifier.zig` - Response-return and Result-status propagation.
-- `bool_checker.zig` - state isolation via flow-sensitive boolean/typeof
-  narrowing.
+- `bool_checker.zig` - Boolean and arithmetic operand checks and tautology
+  warnings. It uses TypeChecker for Boolean assignability when the caller
+  supplies typed authority. The local lattice still serves untyped resolve
+  and graph paths.
 - `flow_checker.zig` - data-label (secret/credential/user_input) taint flow.
 - `strict_checker.zig` - additional restriction rules plus literal and
   annotation collection.
@@ -263,6 +265,10 @@ They run across two pipeline phases (`bool` and `strict` during resolve,
 and thread analysis state through descent, so adding a new IR node type requires
 updating each relevant walker. A full single-pass visitor unification is
 intentionally not attempted: the traversals are not the same traversal.
+
+The Boolean checker and TypeChecker share the raw `typeof` comparison matcher.
+Each checker applies its own narrowing rules to the result. The Boolean checker
+also uses `module_facts.resolveAtomName` for Result properties and repair subjects.
 
 The checkers share three outputs. Every checker renders its diagnostics through
 `diagnostic_projection.writeAll`, which projects each diagnostic and writes it with

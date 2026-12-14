@@ -17,7 +17,6 @@ const handler_verifier = @import("handler_verifier.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const diagnostic_projection = @import("diagnostic_projection.zig");
 const ir = @import("zts-engine").parser.ir;
-const object = @import("zts-engine").object;
 const context = @import("zts-engine").context;
 const module_facts_mod = @import("module_facts.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
@@ -922,7 +921,7 @@ pub const BoolChecker = struct {
 
     /// Known property types for Result objects: { ok: boolean, value: unknown, error?: string, errors?: unknown }
     fn resultPropertyType(self: *const BoolChecker, prop_atom: u16) ExprType {
-        const name = self.resolveAtomName(prop_atom) orelse return .unknown;
+        const name = module_facts_mod.resolveAtomName(self.ir_view, self.atoms, prop_atom) orelse return .unknown;
         if (std.mem.eql(u8, name, "ok")) return .boolean;
         // Absent on success: `result.error ?? fallback` is a real test, not a
         // pointless one.
@@ -978,11 +977,11 @@ pub const BoolChecker = struct {
         if (kind == .condition_not_boolean and self.ir_view.getTag(node) == .call) {
             if (self.ir_view.getCall(node)) |call| {
                 if (self.ir_view.getMember(call.callee)) |member| {
-                    const method = self.resolveAtomName(member.property) orelse "";
+                    const method = module_facts_mod.resolveAtomName(self.ir_view, self.atoms, member.property) orelse "";
                     if ((std.mem.eql(u8, method, "isOk") or std.mem.eql(u8, method, "isErr")) and
                         self.ir_view.getTag(member.object) == .identifier)
                     {
-                        if (self.ir_view.getBinding(member.object)) |binding| result_subject = self.resolveAtomName(binding.name_atom);
+                        if (self.ir_view.getBinding(member.object)) |binding| result_subject = module_facts_mod.resolveAtomName(self.ir_view, self.atoms, binding.name_atom);
                     }
                 }
             }
@@ -1387,19 +1386,12 @@ pub const BoolChecker = struct {
     /// Check if a typeof comparison is tautological.
     /// Returns true if the typeof matches the known type, false if it contradicts, null if unknown.
     fn isTypeofTautology(self: *BoolChecker, bin: Node.BinaryExpr) ?bool {
-        // Look for: typeof x === "T" or "T" === typeof x
-        const typeof_node, const lit_node = self.extractTypeofAndLiteral(bin) orelse return null;
-
-        // Get the typeof operand
-        const unary = self.ir_view.getUnary(typeof_node) orelse return null;
-        if (unary.op != .typeof_op) return null;
-
-        // Infer the type of the operand
-        const operand_type = self.inferForDiagnostic(unary.operand);
+        const comparison = self.ir_view.getTypeofComparison(bin) orelse return null;
+        const operand_type = self.inferForDiagnostic(comparison.operand);
         if (operand_type == .unknown) return null;
 
         // Get the string literal value
-        const str_idx = self.ir_view.getStringIdx(lit_node) orelse return null;
+        const str_idx = self.ir_view.getStringIdx(comparison.literal) orelse return null;
         const lit_str = self.ir_view.getString(str_idx) orelse return null;
 
         // Map ExprType to typeof result string. Optional types can be
@@ -1445,21 +1437,6 @@ pub const BoolChecker = struct {
         return null;
     }
 
-    /// Extract typeof node and string literal from a comparison.
-    /// Handles both `typeof x === "T"` and `"T" === typeof x`.
-    fn extractTypeofAndLiteral(self: *BoolChecker, bin: Node.BinaryExpr) ?struct { NodeIndex, NodeIndex } {
-        const left_tag = self.ir_view.getTag(bin.left) orelse return null;
-        const right_tag = self.ir_view.getTag(bin.right) orelse return null;
-
-        if (left_tag == .unary_op and right_tag == .lit_string) {
-            return .{ bin.left, bin.right };
-        }
-        if (left_tag == .lit_string and right_tag == .unary_op) {
-            return .{ bin.right, bin.left };
-        }
-        return null;
-    }
-
     // -----------------------------------------------------------------------
     // Typeof guard extraction
     // -----------------------------------------------------------------------
@@ -1487,29 +1464,11 @@ pub const BoolChecker = struct {
         const bin = self.ir_view.getBinary(subject) orelse return null;
         if (bin.op != .strict_eq and bin.op != .strict_neq) return null;
 
-        const left_tag = self.ir_view.getTag(bin.left) orelse return null;
-        const right_tag = self.ir_view.getTag(bin.right) orelse return null;
-
-        // Pattern 1: typeof x === "T" or "T" === typeof x
-        if ((left_tag == .unary_op and right_tag == .lit_string) or
-            (left_tag == .lit_string and right_tag == .unary_op))
-        {
-            const typeof_node = if (left_tag == .unary_op) bin.left else bin.right;
-            const string_node = if (left_tag == .lit_string) bin.left else bin.right;
-
-            // Verify the unary op is typeof
-            const un = self.ir_view.getUnary(typeof_node) orelse return null;
-            if (un.op != .typeof_op) return null;
-
-            // Operand must be an identifier
-            const operand_tag = self.ir_view.getTag(un.operand) orelse return null;
-            if (operand_tag != .identifier) return null;
-
-            const binding = self.ir_view.getBinding(un.operand) orelse return null;
+        if (self.ir_view.getTypeofComparison(bin)) |comparison| {
+            if (self.ir_view.getTag(comparison.operand) != .identifier) return null;
+            const binding = self.ir_view.getBinding(comparison.operand) orelse return null;
             const key = packBindingKey(binding.scope_id, binding.slot);
-
-            // Get the type string
-            const str_idx = self.ir_view.getStringIdx(string_node) orelse return null;
+            const str_idx = self.ir_view.getStringIdx(comparison.literal) orelse return null;
             const type_str = self.ir_view.getString(str_idx) orelse return null;
             const narrowed = typeStringToExprType(type_str) orelse return null;
 
@@ -1527,6 +1486,8 @@ pub const BoolChecker = struct {
         // `T | null`, so treating `x !== null` as an absence test would strip
         // optionality the comparison never established. A `null` comparison
         // narrows through the type checker, over the real type pool.
+        const left_tag = self.ir_view.getTag(bin.left) orelse return null;
+        const right_tag = self.ir_view.getTag(bin.right) orelse return null;
         const ident_node = blk: {
             if (left_tag == .identifier and right_tag == .lit_undefined) {
                 break :blk bin.left;
@@ -1779,22 +1740,6 @@ pub const BoolChecker = struct {
             const entry = findModuleReturnEntry(rec.module_specifier, rec.imported_name) orelse continue;
             self.module_fn_types.put(self.allocator, rec.slot, entry.ret) catch self.markAllocationFailure();
         }
-    }
-
-    fn resolveAtomName(self: *const BoolChecker, atom_idx: u16) ?[]const u8 {
-        if (self.atoms) |table| {
-            // With atom table: predefined atoms first, then dynamic table
-            const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-            if (atom.toPredefinedName()) |name| return name;
-            return table.getName(atom);
-        }
-        // Without atom table (standalone parser): predefined atoms and string
-        // constants share the u16 index space. String constants take priority
-        // because import specifiers (the main use case) go through addString.
-        // Predefined atom names are keywords/builtins, never import specifier names.
-        if (self.ir_view.getString(atom_idx)) |name| return name;
-        const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-        return atom.toPredefinedName();
     }
 
     fn addDiagnostic(self: *BoolChecker, diag: Diagnostic) void {

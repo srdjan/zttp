@@ -499,7 +499,7 @@ fn resolutionMatches(
     };
 }
 
-fn resolveAtomName(ir_view: IrView, atoms: ?*context.AtomTable, atom_idx: u16) ?[]const u8 {
+pub fn resolveAtomName(ir_view: IrView, atoms: ?*context.AtomTable, atom_idx: u16) ?[]const u8 {
     if (atoms) |table| {
         // With atom table: predefined atoms first, then the dynamic table.
         const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
@@ -511,12 +511,6 @@ fn resolveAtomName(ir_view: IrView, atoms: ?*context.AtomTable, atom_idx: u16) ?
     // because import specifiers, the main use case here, go through addString;
     // predefined atom names are keywords and builtins, never import specifier
     // names.
-    //
-    // This branch exists because `bool_checker` had it and the index did not.
-    // Its `checkSourceFull` harness builds a checker with no atom table, so
-    // without this fallback the index resolved no names there and nine sound-mode
-    // tests failed. Copied verbatim from `bool_checker.resolveAtomName` rather
-    // than reinvented, so the two cannot drift.
     if (ir_view.getString(atom_idx)) |name| return name;
     const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
     return atom.toPredefinedName();

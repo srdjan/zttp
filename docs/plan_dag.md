@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-S4` scope decision pending)
+Current wave: Foundation reset (`FR-S4` complete, `FR-V1` ready)
 
 ## Status
 
@@ -109,10 +109,10 @@ Current wave: Foundation reset (`FR-S4` scope decision pending)
 - The 13 `FR-F5` registrations are removed. The runtime census and all 26 CLI
   controls passed. The owner chose A7 option 1 to keep the eight legacy numeric
   opcode readers and the current semantics hash. `FR-F5` is complete.
-- The `FR-S4` follow-up confirms that equal use-site types can give different
-  legacy embedding verdicts. A smaller scratch candidate shares two operations
-  while preserving those verdicts. The owner decides the remaining S4 scope in
-  Decision S4-3. `FR-V1` waits for `FR-S4`.
+- The owner chose S4-3 option 1. `FR-S4` now shares the `typeof` comparison
+  matcher and atom-name resolver while keeping both checker policies. The
+  named gates, empty-cache verifier, and all 66 mutation rows passed.
+- The lead runs the `FR-V1` combined-diff review next.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -174,7 +174,7 @@ Current wave: Foundation reset (`FR-S4` scope decision pending)
 | 4 | FR-S2 | Done: S2 one driver for check and compile | design | yes | FR-T1b, FR-T1c, FR-S1, FR-F1 | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/precompile_graph_check.zig`, `packages/runtime/src/build_command.zig` |
 | 1 | FR-S3a | Done: S3a specialization measurement | measure | no | FR-F1 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 5 | FR-S3b | Done: S3b generic numeric emission | design | yes | FR-S3a, FR-S2 | `packages/tools/src/precompile.zig`, `packages/zts/src/parser/codegen.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig`, `packages/tools/src/runtime_mutants.zon`, `docs/performance.md`, `docs/typescript.md`, `CHANGELOG.md` |
-| 6 | FR-S4 | Deferred: S4 fold the boolean lattice after a compatibility-preserving design | design | yes | FR-T3, FR-S3b | `packages/zts/src/pipeline.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/engine_root.zig`, `packages/tools/src/precompile_check.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/tools/src/analyzer_mutants.zon`, `packages/tools/src/check_compile_parity_golden.jsonl`, `scripts/zts-tiers.allow`, `scripts/proof-swallow.allow`, `docs/internals/architecture.md`, `CHANGELOG.md` |
+| 6 | FR-S4 | Done: S4 share the typeof matcher and atom-name resolver | design | yes | FR-T3, FR-S3b | `packages/zts/src/parser/ir.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/module_facts.zig`, `docs/internals/architecture.md` |
 | 3 | FR-S7 | Done: S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/tools/src/analyzer_mutants.zon`, `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/tokenizer.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax_store.zig`, `scripts/zts-tiers.allow` |
 | 7 | FR-V1 | V1 adversarial review of the combined diff | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
