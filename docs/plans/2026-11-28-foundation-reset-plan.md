@@ -2421,6 +2421,120 @@ V2 (Sonnet): update `docs/decisions.md`, `CONCEPTS.md`, and the AGENTS.md files 
 feature or step appears. Update `../ZTTP-WEBSITE` for F1, with `static/sitemap.xml` dates and
 `deno task verify`. Commit both repositories on local main. Do not push.
 
+### V1 review results
+
+The review covers `5f74f5a7..aae9aad2`, with 133 first-parent commits and
+384 changed files. Three independent Sol reviewers covered the public
+commands, the compiler and mutation gate, and the Expert evidence and
+stored data. The lead checked their findings against the pinned revisions.
+
+#### Fix units
+
+Use the public regression probe for each fix. Run it before the change.
+Apply the fix and run the probe again. Then run the affected named gates
+and the canonical verifier. The plan DAG gives the next action.
+
+| Fix unit | Result before the fix | Acceptance check |
+| --- | --- | --- |
+| Serve project context and schema paths | At `87da7212` and `aae9aad2`, a root manifest selects an entry below a nested manifest. Implicit `check` exits 0. Implicit `serve` and `dev` exit 1 with the nested manifest's property diagnostic. A relative manifest schema also fails when `serve` runs from the parent directory. Both cases pass at `bcfe7ee1`. | Run the root project through implicit `check`, `serve`, `dev`, and reload. Expect the same root settings. Check that an explicit handler path still uses the nearest manifest. Start the SQLite app from its parent and expect an HTTP 200 fixture result with both the manifest path and the explicit CLI override. |
+| Inline serve imports | At `87da7212` and `aae9aad2`, a valid local import in `serve -e` exits 1 with ZTS063. The same code in a file passes. Both forms pass at `bcfe7ee1`. | Run both forms against the same HTTP fixture. Assert the response. Retain the typed parse and policy refusal cases for inline code. |
+| Serve diagnostic output and template help | At `87da7212`, successful source fixtures report ZTS103 and ZTS628 twice. The runtime copy uses the `error:` prefix. The missing-file hint stays generic while `check` supplies a recovery instruction. The runtime template still advertises developer source options after its source path was removed. | Assert one correctly labelled warning or advisory and the existing fixture status. Assert an actionable missing-path diagnostic. Assert that the template help lists its supported commands and options. |
+| Expert evidence publish guard | At `4113402b` and `aae9aad2`, `-Dtest-filter` selects the headline replay and `-Devidence-publish=true` still writes the record and exits 0. The isolated replay rewrote identical bytes. | The contradictory flags must fail before the replay and preserve the record. Run ordinary compare and the full offline publication control in a private checkout. |
+| Expert intent executable | At `4113402b` and `aae9aad2`, an unfiltered run installed under a custom prefix skips intent checks and fails the measurement gate. When the default binary is also present, the selected replay runs with that binary. The test run does not key on the installed executable. | Run the full Expert suite with a private prefix and an empty default install directory. Confirm that every intent case uses the executable from that build. Confirm that a changed executable invalidates an earlier cached compare. |
+| Expert evidence read and report | At `4113402b` and `aae9aad2`, removing the record makes the unfiltered step fail in the Zig cache check. The promised recovery instruction is absent. The stale-record line diff also has no termination when its two exhausted iterators appear equal. The latter is a source finding. | Delete a private record and expect the documented recovery instruction and exit 1. Check the first difference when either line iterator ends. Retain the stale and valid record checks. |
+| Analyzer mutation timeout | The runner at `7716bf79` supplies a 900-second relative timeout to `std.process.run`. A harmless Zig 0.17.1 subprocess probe with periodic output ran past a 180 ms limit. The final process wait can also extend past the output deadline. No observed mutation row timed out. | Use a short supervised child with periodic output and a child that closes its streams early. Assert the timeout verdict and cleanup. Enforce one wall-time limit through process exit. Run the full analyzer mutation gate. |
+| ZTS200 escaped literal text | At `c7a81212` and `aae9aad2`, the message prints the escaped type for 31 control characters and `?` for 32. The parent at `cead8a02` prints the whole decoded value. The type verdict stays ZTS200. | Check the text and JSON diagnostic at the boundary. Assert that both show the type in escaped form and keep the refusal code and location. |
+| Repeated declaration lookup | Since `4ee6ab3f`, the declaration-count lookup returns null only when the scan finds no matching name. The next scan asks whether that same name exists. Its result cannot be true. | Remove that scan and its sole helper. Run the unfiltered analyzer suite and retain the public type-arity controls. |
+
+#### Retained behavior and remaining evidence limits
+
+The pinned CLI accepted the positive fixture through `zts check --json`,
+`zts check`, `zts compile --verify --contract`, `zttp build --no-attest`,
+`zttp serve --test`, and `zttp dev --test`. JSON check reported success
+and no diagnostics. Serve and dev each passed one fixture case. The built
+artifact returned HTTP 200 with the expected JSON body on loopback.
+
+The pinned diff leaves the proof-checker leaf, prompt sources, offline
+cassettes, Expert golden fixtures, policy hash, and semantics specification
+unchanged. The F2 scripted client still enters the production Expert loop
+and veto. Its local HTTP decode has separate tests. F4 retains the journal
+and proof-ledger readers, retired-key revocation, `proofs watch`, and the
+live-reload proof card. F5 retains fetch replay names. The runtime retains
+readers for all eight legacy opcodes. The saved execution fixture directly
+exercises `sub_num`.
+
+The committed S2 public success fixture uses a graph and bypasses direct
+resolution reuse. The earlier direct-build comparison at the S2 merge
+covers 110 inputs. It found 77 matching artifacts and 33 matching
+refusals. Artifact payload bytes and public output matched. The prior S7
+comparison also has 39 focused CLI probes with identical output and
+status. The remaining template text walk had no demonstrated verdict
+difference. The unused security-probe identity and its reflective floor
+retain the maintenance cost already recorded in F3b.
+
+#### Gates and example timings
+
+An empty-cache `bash scripts/verify.sh` exited 0 at `aae9aad2`. The
+unfiltered `zig build test-proof-checker-mutants` also exited 0. It
+passed its 242-test baseline and reported 193 kills and 9 declared
+equivalents across 202 rows.
+
+The unfiltered `zig build test-analyzer-mutants -Danalyzer-mutant-workers=4`
+run exited 0. It killed all 66 variants across the analyzer, precompile,
+and runtime tables. The baseline counts were 3,984 analyzer tests,
+687 precompile tests, and 2,269 runtime tests with four skips. The three
+tables matched the S4 checkpoint's baseline counts, row verdicts, and
+named failures byte for byte after removing timings and progress lines.
+
+Both versions used the ReleaseFast build. The before and after CLI
+executables ran from the same copy of all 33 example inputs. Both
+commands had matching exit codes for every input. The timed set contains
+22 successful `zts check` cases and 23 successful `zttp build --no-attest`
+cases. Hyperfine 2.0.0 ran with `-N -i --warmup 2 --runs 10`. The first
+revision alternated for each timed pair. Each recorded exit code was checked.
+
+The geometric means of the after-to-before median ratios were 0.995 for
+`check` and 0.975 for `build`. In this run, the median ratios across cases
+ranged from 0.872 to 1.049 for `check` and from 0.832 to 1.099 for `build`.
+The table gives wall time in milliseconds for the successful pairs and
+the preflight exit code for each remaining pair.
+
+| Path under `examples/` | Check before | Check after | Build before | Build after |
+| --- | ---: | ---: | ---: | ---: |
+| `autoloop/handler.ts` | exit 1 | exit 1 | exit 1 | exit 1 |
+| `fetch/weather-app.ts` | exit 2 | exit 2 | 11.96 | 11.69 |
+| `fetch/weather-forecasts.ts` | 2.81 | 2.49 | 11.45 | 11.11 |
+| `fetch/webhook.ts` | exit 2 | exit 2 | 10.62 | 10.56 |
+| `handler/effects-capsule.ts` | 2.14 | 2.12 | 10.14 | 9.98 |
+| `handler/feature-probes.ts` | exit 2 | exit 2 | exit 1 | exit 1 |
+| `handler/handler-with-imports.ts` | exit 2 | exit 2 | 11.22 | 11.13 |
+| `handler/handler.ts` | 2.14 | 2.17 | 10.34 | 10.08 |
+| `handler/secret-leak.ts` | exit 1 | exit 1 | exit 1 | exit 1 |
+| `handler/spec-fails-idempotent.ts` | exit 1 | exit 1 | exit 1 | exit 1 |
+| `handler/spec-guardrails.ts` | 2.07 | 2.11 | 10.06 | 9.84 |
+| `handler/sugar.ts` | 2.30 | 2.29 | 10.52 | 10.09 |
+| `handler/utils.ts` | exit 1 | exit 1 | exit 1 | exit 1 |
+| `modules-all/modules_all.ts` | exit 1 | exit 1 | exit 1 | exit 1 |
+| `modules/modules.ts` | 2.18 | 2.22 | exit 1 | exit 1 |
+| `patterns/annotate-not-assert.ts` | 2.12 | 2.10 | 9.98 | 9.86 |
+| `patterns/boundary-types.ts` | 2.26 | 2.26 | 10.49 | 10.04 |
+| `patterns/bytes-boundary.ts` | 3.09 | 3.06 | exit 1 | exit 1 |
+| `patterns/derive-types.ts` | 2.12 | 2.19 | 10.20 | 9.79 |
+| `patterns/discriminated-union-match.ts` | 2.19 | 2.21 | 10.37 | 9.97 |
+| `patterns/infer-and-generics.ts` | 2.15 | 2.25 | 10.20 | 9.89 |
+| `patterns/json-and-dict.ts` | 2.38 | 2.44 | 10.69 | 10.34 |
+| `patterns/literal-types-no-enum.ts` | 2.14 | 2.13 | 10.10 | 9.94 |
+| `patterns/nominal-brand.ts` | 2.26 | 2.28 | 10.47 | 10.14 |
+| `patterns/recursive-json-value.ts` | 2.38 | 2.37 | 10.55 | 10.30 |
+| `patterns/result-combinators.ts` | 5.83 | 5.82 | 18.19 | 17.86 |
+| `patterns/unknown-and-guards.ts` | 2.18 | 2.19 | 10.01 | 9.75 |
+| `patterns/validate-external.ts` | 2.20 | 2.22 | 10.14 | 10.09 |
+| `routing/api-surface.ts` | 2.50 | 2.49 | 10.79 | 11.85 |
+| `routing/guard-flow.ts` | 3.13 | 2.73 | 13.51 | 11.24 |
+| `routing/match-handler.ts` | exit 2 | exit 2 | 10.21 | 10.22 |
+| `routing/router.ts` | 2.48 | 2.51 | exit 1 | exit 1 |
+| `sql/sql-crud.ts` | exit 1 | exit 1 | exit 1 | exit 1 |
+
 ## Owner decisions after research
 
 The owner answered "as recommended" on 2026-11-28: option (a) of R1 and R2.
