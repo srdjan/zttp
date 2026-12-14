@@ -2070,7 +2070,7 @@ fn recordLiveCase(
 
     const zttp_bin = codegen.locateZttpBinary(allocator, context.repo_root) orelse {
         std.debug.print(
-            "[codegen-record] {s}: declared intent cannot run because zig-out/bin/zttp is unavailable\n",
+            "[codegen-record] {s}: declared intent cannot run because the build's zttp is unavailable\n",
             .{rc.name},
         );
         return error.IntentCheckUnavailable;
@@ -2665,8 +2665,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
     var registry = try app.buildRegistry(a);
     defer registry.deinit(a);
 
-    // Located before the per-case chdir: the binary lives in the repo, and the
-    // cases run in tmp workspaces.
+    // Resolve the build's executable before entering the case workspaces.
     const zttp_bin = codegen.locateZttpBinary(a, repo_root);
 
     var passes: usize = 0;
@@ -3030,7 +3029,7 @@ test "codegen baseline replays at the committed first-attempt green rate" {
 
     if (zttp_bin == null) {
         std.debug.print(
-            "[codegen-intent] zig-out/bin/zttp is not built; intent checks skipped this run\n",
+            "[codegen-intent] the build's zttp is unavailable; intent checks skipped this run\n",
             .{},
         );
     } else {

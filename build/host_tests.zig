@@ -150,7 +150,12 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
         // record reruns a cached replay. Write mode has side effects, and the
         // file does not exist before the first write, so it takes no file input.
         if (expert_app) {
+            const zttp_bin = b.graph.path(.install_bin, "zttp");
+            // Resolve the path when generating options. Read the executable
+            // after installation, as an input to the test run.
+            evidence_options.addOptionPathUntracked("zttp_bin", zttp_bin);
             tests.root_module.addOptions("evidence_options", evidence_options);
+            host_test_runs[i].addFileInput(zttp_bin);
             if (evidence_publish) {
                 host_test_runs[i].has_side_effects = true;
             } else {

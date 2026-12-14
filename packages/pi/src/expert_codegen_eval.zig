@@ -317,10 +317,9 @@ fn writeWorkspaceFile(
     try zts.file_io.writeFile(allocator, path, bytes);
 }
 
-/// Absolute path to the `zttp` binary the intent check drives, or null when it
-/// is not built. Null makes callers skip the check rather than record a pass.
+/// Resolve the CLI installed by this build before entering a case workspace.
 pub fn locateZttpBinary(allocator: std.mem.Allocator, repo_root: []const u8) ?[]u8 {
-    const path = std.fs.path.resolve(allocator, &.{ repo_root, "zig-out", "bin", "zttp" }) catch return null;
+    const path = std.fs.path.resolve(allocator, &.{ repo_root, @import("evidence_options").zttp_bin }) catch return null;
     if (!zts.file_io.fileExists(allocator, path)) {
         allocator.free(path);
         return null;

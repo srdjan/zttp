@@ -191,6 +191,8 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zig build test-expert-app` uses the `zttp` executable from its install
+  prefix and reruns a cached evidence comparison when that executable changes.
 - Expert evidence publication rejects `-Dtest-filter` before the suite runs.
 - `zttp serve` and `zttp dev` use the manifest that selected the default
   handler, including after a reload. `serve` resolves a configured SQLite
