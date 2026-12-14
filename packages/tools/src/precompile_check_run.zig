@@ -80,6 +80,8 @@ pub const CheckOptions = struct {
     sql_schema_path: ?[]const u8 = null,
     json_mode: bool = false,
     skip_contract: bool = false,
+    /// Use the prepared evaluation graph for a virtual entry from `serve -e`.
+    prepared_eval: bool = false,
     /// Capability policy JSON source. When present, the contract is validated
     /// against it and each violation becomes a coded POL diagnostic rather than
     /// the `error.PolicyViolation` the build path raises: a check reports, it
@@ -966,6 +968,7 @@ fn runCheckOnParsedSource(
             const graph_opts: graph_check_mod.RunOptions = .{
                 .handler_path = handler_path,
                 .source = source,
+                .prepared_eval = opts.prepared_eval,
                 .import_reader = opts.import_reader,
                 .skip_contract = skip_contract,
                 .json_mode = json_mode,

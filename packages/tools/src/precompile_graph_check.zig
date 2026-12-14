@@ -154,6 +154,7 @@ const ReaderAdapter = struct {
 pub const RunOptions = struct {
     handler_path: []const u8,
     source: []const u8,
+    prepared_eval: bool = false,
     import_reader: ?ImportReader,
     skip_contract: bool,
     json_mode: bool,
@@ -235,7 +236,10 @@ pub const GraphCheck = struct {
             break :blk .{ .contextual = .{ .context = &self.reader_adapter, .read = ReaderAdapter.read } };
         } else .{ .plain = zts.file_io.readFileForModuleGraph };
 
-        self.graph.buildWithReader(opts.handler_path, opts.source, reader) catch |err| {
+        (if (opts.prepared_eval)
+            self.graph.buildPreparedEval(opts.handler_path, opts.source, reader)
+        else
+            self.graph.buildWithReader(opts.handler_path, opts.source, reader)) catch |err| {
             if (err == error.OutOfMemory) return err;
             try self.appendImportRefusal(result, opts, reader);
             return .refused;

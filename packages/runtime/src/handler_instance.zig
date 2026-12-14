@@ -626,7 +626,7 @@ pub const HandlerInstance = struct {
         defer graph.deinit();
 
         (if (prepared_eval)
-            graph.buildPreparedEval(filename, entry_source, readFilePosixForGraph)
+            graph.buildPreparedEval(filename, entry_source, .{ .plain = readFilePosixForGraph })
         else
             graph.build(filename, entry_source, readFilePosixForGraph)) catch |err| {
             switch (err) {

@@ -568,16 +568,18 @@ printf '%s' "$leak_out" | grep -q "ZTS400" || fail "test counted a flow error an
 step "negative: serve refuses each source that check refuses, and serves the source without the fault"
 SERVE_RULE_DIR="$TMP_DIR/serve-rule-app"
 mkdir -p "$SERVE_RULE_DIR"
-cat > "$SERVE_RULE_DIR/fixture.jsonl" <<'JSONL'
+# serve_rule_case ROW CODE FAULT CONTROL BODY: FAULT and CONTROL are versions of
+# `pick` that differ by one edit. The fault exits 1 with CODE before pool creation.
+# The control returns BODY with HTTP 200.
+serve_rule_case() {
+  local row="$1" code="$2" fault="$3" control="$4" body="$5" variant helper out rc args
+  local imported_entry='import { pick } from "./dep.ts";
+export function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(String(pick(1))); }'
+  cat > "$SERVE_RULE_DIR/fixture.jsonl" <<'JSONL'
 {"type":"test","name":"serves"}
 {"type":"request","method":"GET","url":"/","headers":{},"body":null}
-{"type":"expect","status":200}
 JSONL
-# serve_rule_case ROW CODE FAULT CONTROL: ROW is file, import, or eval. FAULT and CONTROL
-# are the text of one function `pick` and differ by one edit. The fault must exit 1 with
-# CODE on stderr and no `Pool ready` line. The control must pass its fixture.
-serve_rule_case() {
-  local row="$1" code="$2" fault="$3" control="$4" variant helper out rc args
+  printf '{"type":"expect","status":200,"body":"%s"}\n' "$body" >> "$SERVE_RULE_DIR/fixture.jsonl"
   for variant in fault control; do
     if [ "$variant" = fault ]; then helper="$fault"; else helper="$control"; fi
     rm -f "$SERVE_RULE_DIR/h.ts" "$SERVE_RULE_DIR/dep.ts"
@@ -585,10 +587,14 @@ serve_rule_case() {
       file)
         printf '%s\nexport function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(String(pick(1))); }\n' "$helper" > "$SERVE_RULE_DIR/h.ts"
         args=(h.ts) ;;
-      import)
-        printf 'import { pick } from "./dep.ts";\nexport function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(String(pick(1))); }\n' > "$SERVE_RULE_DIR/h.ts"
+      import|eval-import)
         printf 'export %s\n' "$helper" > "$SERVE_RULE_DIR/dep.ts"
-        args=(h.ts) ;;
+        if [ "$row" = import ]; then
+          printf '%s\n' "$imported_entry" > "$SERVE_RULE_DIR/h.ts"
+          args=(h.ts)
+        else
+          args=(-e "$imported_entry")
+        fi ;;
       eval)
         args=(-e "$helper function handler(req: Request): Proof<Response, \"state_isolated\"> { return Response.text(String(pick(1))); }") ;;
     esac
@@ -597,6 +603,9 @@ serve_rule_case() {
     if [ "$variant" = fault ]; then
       [ "$rc" -eq 1 ] || fail "serve $row $code exited $rc, expected 1: $out"
       grep -qF -- "$code" <<<"$out" || fail "serve $row did not print $code: $out"
+      if [ "$row" = eval-import ]; then
+        grep -qF -- 'dep.ts' <<<"$out" || fail "inline import refusal did not name its dependency: $out"
+      fi
       ! grep -qF -- "Pool ready" <<<"$out" || fail "serve $row $code built a pool: $out"
     else
       [ "$rc" -eq 0 ] || fail "serve $row control for $code exited $rc, expected 0: $out"
@@ -604,16 +613,16 @@ serve_rule_case() {
     fi
   done
 }
-for serve_rule_row in file import eval; do
+for serve_rule_row in file import eval eval-import; do
   serve_rule_case "$serve_rule_row" ZTS601 \
     'function pick(n) { return n; }' \
-    'function pick(n: number): number { return n; }'
+    'function pick(n: number): number { return n; }' 1
   serve_rule_case "$serve_rule_row" ZTS613 \
     'function pick(n: number): number { let x: number = n; x += 1; return x; }' \
-    'function pick(n: number): number { let x: number = n; x = x + 1; return x; }'
+    'function pick(n: number): number { let x: number = n; x = x + 1; return x; }' 2
   serve_rule_case "$serve_rule_row" ZTS629 \
     'function pick(n: number): number { console.log("a"); return n; }' \
-    'function pick(n: number): number { String("a"); return n; }'
+    'function pick(n: number): number { String("a"); return n; }' 1
 done
 
 step "negative: requiredProperties that the handler does not prove refuse check and serve"
@@ -641,6 +650,19 @@ out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP"
 [ "$rc" -eq 1 ] || fail "serve with an unproven required property exited $rc, expected 1: $out"
 grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "serve did not name the unproven property: $out"
 ! grep -qF -- "Pool ready" <<<"$out" || fail "serve with an unproven required property built a pool: $out"
+
+cat > "$TMP_DIR/required-props-app/src/id.ts" <<'TS'
+import { uuid } from "zttp:id";
+export function makeId(): string { return uuid(); }
+TS
+inline_required='import { makeId } from "./src/id.ts";
+function handler(req: Request): Proof<Response, "state_isolated"> { return Response.text(makeId()); }'
+rc=0
+out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" serve -e "$inline_required" --test fixture.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "inline import with an unproven required property exited $rc, expected 1: $out"
+grep -qF -- '<eval>:2:' <<<"$out" || fail "inline property refusal did not name the entry: $out"
+grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "inline import did not name the unproven property: $out"
+! grep -qF -- "Pool ready" <<<"$out" || fail "inline import with an unproven required property built a pool: $out"
 
 step "implicit serve, dev, and reload use the project that selected the entry"
 CONTEXT_DIR="$TMP_DIR/required-props-app"

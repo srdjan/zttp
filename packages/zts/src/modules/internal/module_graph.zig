@@ -281,10 +281,10 @@ pub const ModuleGraph = struct {
         self: *ModuleGraph,
         entry_path: []const u8,
         entry_source: []const u8,
-        read_file: ReadFileFn,
+        reader: SourceReader,
     ) !void {
         if (source_frontend.classifyPath(entry_path) != .virtual_typescript) return error.UnsupportedSourceExtension;
-        return self.buildEntry(entry_path, entry_source, .{ .plain = read_file }, true);
+        return self.buildEntry(entry_path, entry_source, reader, true);
     }
 
     fn buildEntry(

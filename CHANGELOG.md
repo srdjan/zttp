@@ -194,6 +194,8 @@ For releases prior to v0.16 see git tags and
 - `zttp serve` and `zttp dev` use the manifest that selected the default
   handler, including after a reload. `serve` resolves a configured SQLite
   path from the manifest directory. An explicit `--sqlite` path takes precedence.
+- `zttp serve -e` checks relative TypeScript imports from the working directory
+  before it runs the handler.
 - **A `zttp ledger` usage error prints one line, not a Zig error trace.** An
   unknown subcommand or argument prints one line that names the reason and
   `zttp ledger --help`, and exits 1, like the analyzer commands.

@@ -34,11 +34,13 @@ pub fn checkServeSource(
     };
     defer if (loaded) |source| allocator.free(source.code);
     const target = if (loaded) |source| source.filename else handler.file_path;
+    var options = context.options(false);
+    options.prepared_eval = handler == .prepared_eval;
 
     var result = (if (loaded) |source|
-        precompile.runCheckOnlyFromSourceWithOptions(allocator, source.code, source.filename, context.options(false))
+        precompile.runCheckOnlyFromSourceWithOptions(allocator, source.code, source.filename, options)
     else
-        precompile.runCheckOnlyWithOptions(allocator, target, context.options(false))) catch |err| switch (err) {
+        precompile.runCheckOnlyWithOptions(allocator, target, options)) catch |err| switch (err) {
         // The check printed the missing-schema line.
         error.MissingSqlSchema => return error.SourceRefused,
         else => return err,
