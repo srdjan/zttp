@@ -125,3 +125,17 @@ test "build selection rejects empty named suites and filtered aggregate executio
     }
     try std.testing.expectEqual(cases.len, verdicts);
 }
+
+test "Expert evidence publication refuses a build test filter" {
+    const zig = std.testing.environ.getPosix("ZTTP_ZIG_EXE") orelse return error.MissingProbeCompiler;
+    // Select no tests so the probe cannot exercise the writer without the guard.
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{
+        .argv = &.{ zig, "build", "test-expert-app", "-Devidence-publish=true", "-Dtest-filter=__h3_nonexistent_test__", "-j2" },
+        .stderr_limit = .limited(1024 * 1024),
+    });
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    errdefer std.debug.print("Expert publication probe: {s}\n", .{result.stderr});
+    try std.testing.expect(result.term == .exited and result.term.exited == 1);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "test-expert-app rejects -Dtest-filter with -Devidence-publish=true") != null);
+}

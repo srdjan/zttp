@@ -191,6 +191,7 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- Expert evidence publication rejects `-Dtest-filter` before the suite runs.
 - `zttp serve` and `zttp dev` use the manifest that selected the default
   handler, including after a reload. `serve` resolves a configured SQLite
   path from the manifest directory. An explicit `--sqlite` path takes precedence.

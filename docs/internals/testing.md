@@ -433,9 +433,10 @@ binary needs none of them.
 The write mode of the expert replay is not an environment variable. It is a
 compiled option of the `test-expert-app` step. `zig build test-expert-app
 -Devidence-publish=true` writes `docs/evidence.json` and marks that run step as
-having side effects, so a warm cache cannot skip it. Without the option, the
-step takes `docs/evidence.json` as a run input and compares the file with the
-replay.
+having side effects, so a warm cache cannot skip it. Publication requires the
+full Expert suite. The build rejects `-Dtest-filter` in publication mode
+before it starts the Expert suite. Without publication mode, the step takes
+`docs/evidence.json` as a run input and compares the file with the replay.
 
 ## Source Coverage Is Unavailable
 

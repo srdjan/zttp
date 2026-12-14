@@ -108,6 +108,13 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
     var host_test_runs: [host_test_roots.len]*std.Build.Step.Run = undefined;
     var aggregate_runs: std.ArrayList(*std.Build.Step.Run) = .empty;
     for (host_test_roots, 0..) |root, i| {
+        const step = b.step(root.step, root.desc);
+        const expert_app = std.mem.eql(u8, root.step, "test-expert-app");
+        if (expert_app and evidence_publish and ctx.test_filters.len != 0) {
+            step.dependOn(&b.addFail("test-expert-app rejects -Dtest-filter with -Devidence-publish=true").step);
+            continue;
+        }
+
         const owner_dep = switch (root.owner) {
             .tools => ctx.tools_dep,
             .pi => ctx.pi_dep,
@@ -142,7 +149,7 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
         // so outside write mode that file is a run input: a change to the
         // record reruns a cached replay. Write mode has side effects, and the
         // file does not exist before the first write, so it takes no file input.
-        if (std.mem.eql(u8, root.step, "test-expert-app")) {
+        if (expert_app) {
             tests.root_module.addOptions("evidence_options", evidence_options);
             if (evidence_publish) {
                 host_test_runs[i].has_side_effects = true;
@@ -150,7 +157,7 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
                 host_test_runs[i].addFileInput(b.path("docs/evidence.json"));
             }
         }
-        b.step(root.step, root.desc).dependOn(&host_test_runs[i].step);
+        step.dependOn(&host_test_runs[i].step);
         // The residual gate's source comparison is useful only if its
         // behavioral evidence compiles and runs. Keep that dependency on the
         // named gate so a broken probe cannot be reported as guard agreement.
