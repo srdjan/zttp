@@ -8,6 +8,7 @@ pub fn checkServeSource(
     _: std.mem.Allocator,
     handler: execution_spec.HandlerSource,
     _: ?[]const u8,
+    _: ?[]const u8,
 ) !?CheckedPolicy {
     switch (handler) {
         .file_path, .inline_code, .prepared_eval => {},

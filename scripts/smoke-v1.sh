@@ -27,6 +27,7 @@ BUILD_PORT=$((BASE_PORT + 1))
 DEPLOY_PORT=$((BASE_PORT + 2))
 IMPORTS_PORT=$((BASE_PORT + 3))
 GUARD_PORT=$((BASE_PORT + 4))
+WATCH_PORT=$((BASE_PORT + 5))
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zttp-smoke.XXXXXX")
 APP_NAME="smoke-app"
@@ -70,11 +71,12 @@ write_missing_certificate_fixture() {
 # response body to stdout. Returns non-zero on exhaustion so callers can
 # chain `|| fail "..."` - bash command substitution does not propagate
 # `set -e`, so we cannot rely on an inner `fail` to abort the parent.
-# Usage: body=$(wait_for_http URL ATTEMPTS) || fail "..."
+# Pass an expected body when waiting for a reload to replace the old response.
+# Usage: body=$(wait_for_http URL ATTEMPTS [EXPECTED_BODY]) || fail "..."
 wait_for_http() {
-    local url="$1" attempts="$2"
+    local url="$1" attempts="$2" body
     for _ in $(seq 1 "$attempts"); do
-        if body=$(/usr/bin/curl -sf "$url" 2>/dev/null); then
+        if body=$(/usr/bin/curl -sf --max-time 2 "$url" 2>/dev/null) && { [ "$#" -eq 2 ] || [ "$body" = "$3" ]; }; then
             printf '%s' "$body"
             return 0
         fi
@@ -639,6 +641,63 @@ out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP"
 [ "$rc" -eq 1 ] || fail "serve with an unproven required property exited $rc, expected 1: $out"
 grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "serve did not name the unproven property: $out"
 ! grep -qF -- "Pool ready" <<<"$out" || fail "serve with an unproven required property built a pool: $out"
+
+step "implicit serve, dev, and reload use the project that selected the entry"
+CONTEXT_DIR="$TMP_DIR/required-props-app"
+mkdir -p "$CONTEXT_DIR/work"
+printf '{"entry":"handler.ts","requiredProperties":["deterministic"]}\n' > "$CONTEXT_DIR/src/zttp.json"
+printf '{"entry":"src/handler.ts"}\n' > "$CONTEXT_DIR/zttp.json"
+cat > "$CONTEXT_DIR/src/handler.ts" <<'TS'
+import { uuid } from "zttp:id";
+export function handler(req: Request): Proof<Response, "state_isolated"> {
+  if (uuid() === "") { return Response.text("empty"); }
+  return Response.text("before");
+}
+TS
+cat > "$CONTEXT_DIR/fixture.jsonl" <<'JSONL'
+{"type":"test","name":"serves project entry"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"expect","status":200,"body":"before"}
+JSONL
+(cd "$CONTEXT_DIR" && run_captured "implicit check refused the root entry" "$ZTTP" check)
+(cd "$CONTEXT_DIR" && run_captured "implicit serve did not serve the root entry" "$ZTTP" serve --test fixture.jsonl)
+(cd "$CONTEXT_DIR/work" && run_captured "implicit dev did not serve the root entry from a subdirectory" "$ZTTP" dev --test ../fixture.jsonl)
+rc=0
+out=$(cd "$CONTEXT_DIR" && "$ZTTP" serve src/handler.ts --test fixture.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "explicit serve ignored the nested manifest: $out"
+grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "explicit serve did not name the nested required property: $out"
+cp "$CONTEXT_DIR/src/handler.ts" "$CONTEXT_DIR/work/handler.ts"
+(cd "$CONTEXT_DIR" && run_captured "serve did not use the project of its last handler path" "$ZTTP" serve src/handler.ts work/handler.ts --test fixture.jsonl)
+(
+    cd "$CONTEXT_DIR"
+    "$ZTTP" serve --watch --port "$WATCH_PORT" >reload.log 2>&1 </dev/null &
+    watch_pid=$!
+    trap 'kill "$watch_pid" 2>/dev/null || true; wait "$watch_pid" 2>/dev/null || true' EXIT
+    watch_url="http://127.0.0.1:$WATCH_PORT/"
+    wait_for_http "$watch_url" 50 before >/dev/null || { cat reload.log >&2; fail "watch did not serve the root entry"; }
+    sed 's/"before"/"after"/' src/handler.ts > replacement.ts
+    mv replacement.ts src/handler.ts
+    wait_for_http "$watch_url" 50 after >/dev/null || { cat reload.log >&2; fail "watch did not reload the root entry"; }
+    watch_status=$(/usr/bin/curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$watch_url")
+    [ "$watch_status" = 200 ] || fail "watch returned HTTP $watch_status after reload, expected 200"
+)
+
+step "serve uses manifest-relative SQLite and lets the command line override it"
+SQL_DIR="$TMP_DIR/sql-context"
+mkdir -p "$SQL_DIR/app"
+printf '{"entry":"handler.ts","sqlite":"schema.sql"}\n' > "$SQL_DIR/app/zttp.json"
+printf 'CREATE TABLE sample (name TEXT NOT NULL);\n' > "$SQL_DIR/app/schema.sql"
+cp "$SQL_DIR/app/schema.sql" "$SQL_DIR/override.sql"
+cat > "$SQL_DIR/app/handler.ts" <<'TS'
+import { sql } from "zttp:sql";
+sql("list", "SELECT name FROM sample");
+export function handler(req: Request): Proof<Response, "state_isolated"> {
+  return Response.text("before");
+}
+TS
+(cd "$SQL_DIR" && run_captured "serve did not resolve SQLite relative to the manifest" "$ZTTP" serve app/handler.ts --test "$CONTEXT_DIR/fixture.jsonl")
+printf 'CREATE TABLE alternate (value INTEGER NOT NULL);\n' > "$SQL_DIR/app/schema.sql"
+(cd "$SQL_DIR" && run_captured "serve did not use the explicit SQLite path" "$ZTTP" serve app/handler.ts --sqlite override.sql --test "$CONTEXT_DIR/fixture.jsonl")
 
 step "negative: zttp-runtime refuses a source handler"
 ZTTP_RUNTIME="${ZTTP_RUNTIME:-$REPO_ROOT/zig-out/bin/zttp-runtime}"

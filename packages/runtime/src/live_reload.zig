@@ -62,7 +62,9 @@ pub const LiveReloadConfig = struct {
     force_swap: bool = false,
     /// Polling interval in milliseconds
     poll_interval_ms: i64 = 250,
-    /// SQL schema path for contract extraction
+    /// Project discovery start. Null starts at the working directory.
+    project_start: ?[]const u8 = null,
+    /// The schema path of the running server. Reload keeps using this database.
     sql_schema_path: ?[]const u8 = null,
 };
 
@@ -146,7 +148,7 @@ pub const LiveReloadState = struct {
     fn runAnalysisFromSource(self: *LiveReloadState, source: []const u8) ?AnalysisResult {
         // Each candidate reload reads the project again, so a policy edit takes
         // effect immediately.
-        var context = check_context.CheckContext.load(self.allocator, self.handler_path, self.config.sql_schema_path) catch |err| {
+        var context = check_context.CheckContext.load(self.allocator, self.config.project_start, self.config.sql_schema_path) catch |err| {
             printReload("Failed to read configured capability policy: {}. Keeping previous handler.\n", .{err});
             return null;
         };

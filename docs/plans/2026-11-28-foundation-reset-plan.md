@@ -2654,6 +2654,7 @@ Dropped from revision 1, with reasons:
 | F5 measurement | done. The inventory covers all 13 members. The `isFinite` pilot matches all 13 offline Expert cases. It also removes ZTS063 for a dependency's own binding. `verify.sh` passes on local main. The admission change led to Decision F5-2. | `d82084a7` |
 | F5 registration removal | done. All 13 runtime registrations are absent. The 26 CLI control results match the baseline. Offline replay and empty-cache verification pass. | `a2b7e22d` |
 | F5 | done. The owner chose A7 option 1. The legacy readers, saved-bytecode regression test, and production semantics hash stay. | this commit |
+| V1 serve project context and schema paths | done. The smoke probes failed on the prior binary with a nested required-property diagnostic and a missing schema file. They pass with the repair. Implicit check, serve, dev from a subdirectory, and reload use the project that selected the handler. Explicit serve reports the nested requirement. With multiple handler paths, serve uses the project of the last path. SQLite resolves from the manifest directory and `--sqlite` takes precedence. Separate loopback requests return the exact rows from two SQLite databases. Reload continues to check and serve the startup database when the manifest path changes. The empty-cache verifier passed. | this commit |
 
 This table records the result of each completed unit. The [plan DAG](../plan_dag.md) gives the
 status of the other units.

@@ -4,6 +4,7 @@ const Server = @import("server.zig").Server;
 pub const Options = struct {
     prove: bool = false,
     force_swap: bool = false,
+    project_start: ?[]const u8 = null,
     sql_schema_path: ?[]const u8 = null,
 };
 

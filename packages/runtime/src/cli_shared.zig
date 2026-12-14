@@ -158,6 +158,7 @@ fn isServeValueFlag(arg: []const u8) bool {
 }
 
 pub fn findPositionalPath(argv: []const []const u8) ?[]const u8 {
+    var path: ?[]const u8 = null;
     var skip_next = false;
     for (argv) |arg| {
         if (skip_next) {
@@ -169,9 +170,9 @@ pub fn findPositionalPath(argv: []const []const u8) ?[]const u8 {
             continue;
         }
         if (std.mem.startsWith(u8, arg, "-")) continue;
-        return arg;
+        path = arg;
     }
-    return null;
+    return path;
 }
 
 pub fn hasFlag(argv: []const []const u8, name: []const u8) bool {

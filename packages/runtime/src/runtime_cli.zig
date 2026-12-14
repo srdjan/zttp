@@ -265,7 +265,7 @@ pub fn serveCommandWithEnviron(
 
     // The check of `zttp check` runs before replay, fixture execution,
     // watching, or pool initialization can run the source.
-    var checked_policy = try serve_policy.checkServeSource(allocator, config.handler, config.runtime_config.sqlite_path);
+    var checked_policy = try serve_policy.checkServeSource(allocator, config.handler, request.project_start, request.sqlite_override);
     defer if (checked_policy) |*policy| policy.deinit(allocator);
     if (checked_policy) |*policy| applyCheckedServePolicy(&config, policy);
 
@@ -320,6 +320,7 @@ pub fn serveCommandWithEnviron(
             .{
                 .prove = feature_flags.prove_enabled,
                 .force_swap = feature_flags.force_swap,
+                .project_start = request.project_start,
                 .sql_schema_path = config.runtime_config.sqlite_path,
             },
         );
@@ -400,16 +401,21 @@ const ServeFeatureFlags = struct {
     force_swap: bool = false,
 };
 
-/// One parsed `serve` command line. `ServeRequest` owns `project` and any
-/// `.prepared_eval.code` buffer allocated for `-e` / `--eval`; `config`
-/// borrows strings from both, so `deinit` must run after `Server.deinit()`.
+/// One parsed `serve` command line. The project, resolved paths, and prepared
+/// eval code live through server and watcher shutdown.
 const ServeRequest = struct {
     config: ServerConfig,
     flags: ServeFeatureFlags,
     project: ?project_config_mod.ProjectConfig,
+    project_entry: ?[]u8,
+    project_sqlite: ?[]u8,
+    project_start: ?[]const u8,
+    sqlite_override: ?[]const u8,
 
     pub fn deinit(self: *ServeRequest, allocator: std.mem.Allocator) void {
         freePreparedEval(allocator, &self.config);
+        if (self.project_entry) |path| allocator.free(path);
+        if (self.project_sqlite) |path| allocator.free(path);
         if (self.project) |*project| project.deinit(allocator);
         self.* = undefined;
     }
@@ -507,7 +513,6 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
         config.port = cfg.port;
         config.host = cfg.host;
         config.static_dir = cfg.static_dir;
-        config.runtime_config.sqlite_path = cfg.sqlite;
         config.runtime_config.outbound_http_enabled = cfg.outbound_http;
         if (cfg.outbound_hosts.len > 1) return error.UnsupportedMultipleOutboundHosts;
         if (cfg.outbound_hosts.len == 1) {
@@ -524,7 +529,32 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
         return error.NoHandler;
     }
 
-    return .{ .config = config, .flags = flags, .project = project };
+    const sqlite_override = config.runtime_config.sqlite_path;
+    var project_entry: ?[]u8 = null;
+    errdefer if (project_entry) |path| allocator.free(path);
+    var project_sqlite: ?[]u8 = null;
+    errdefer if (project_sqlite) |path| allocator.free(path);
+    if (project) |*cfg| {
+        if (explicit_path == null and config.handler == .file_path) {
+            const entry = try cfg.resolvedEntry(allocator);
+            project_entry = entry;
+            config.handler = .{ .file_path = entry };
+        }
+        if (sqlite_override == null) {
+            project_sqlite = try cfg.resolvedSqlitePath(allocator);
+            config.runtime_config.sqlite_path = project_sqlite;
+        }
+    }
+
+    return .{
+        .config = config,
+        .flags = flags,
+        .project = project,
+        .project_entry = project_entry,
+        .project_sqlite = project_sqlite,
+        .project_start = if (config.handler == .file_path) explicit_path else null,
+        .sqlite_override = sqlite_override,
+    };
 }
 
 /// The `serve` flag grammar, applied to `config`. Split out of `parseServeArgs`
@@ -1083,7 +1113,7 @@ test "serve refuses a handler that its configured policy does not allow" {
     defer allocator.free(handler_path);
     try std.testing.expectError(
         error.SourceRefused,
-        serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, null),
+        serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, handler_path, null),
     );
 }
 
@@ -1142,7 +1172,7 @@ test "serve installs the checked configured policy for a computed env key" {
 
     const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", allocator);
     defer allocator.free(handler_path);
-    var checked = (try serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, null)) orelse
+    var checked = (try serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, handler_path, null)) orelse
         return error.TestExpectedPolicy;
     defer checked.deinit(allocator);
 

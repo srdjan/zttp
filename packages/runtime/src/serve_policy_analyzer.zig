@@ -17,16 +17,13 @@ const check_context = zts_cli.check_context;
 pub fn checkServeSource(
     allocator: std.mem.Allocator,
     handler: execution_spec.HandlerSource,
+    project_start: ?[]const u8,
     sql_schema_path: ?[]const u8,
 ) !?CheckedPolicy {
     switch (handler) {
         .file_path, .inline_code, .prepared_eval => {},
         .embedded_bytecode, .appended_payload => return null,
     }
-    const project_start: ?[]const u8 = switch (handler) {
-        .file_path => |path| path,
-        else => null,
-    };
     var context = try check_context.CheckContext.load(allocator, project_start, sql_schema_path);
     defer context.deinit(allocator);
 
