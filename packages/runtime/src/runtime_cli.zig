@@ -105,7 +105,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         return;
     }
 
-    // Bare `zttp-runtime <handler>` serves the handler.
+    // Bare options apply to the embedded handler.
     try serveRefusingSource(allocator, user_args, init.environ);
 }
 
@@ -268,6 +268,7 @@ pub fn serveCommandWithEnviron(
     var checked_policy = try serve_policy.checkServeSource(allocator, config.handler, request.project_start, request.sqlite_override);
     defer if (checked_policy) |*policy| policy.deinit(allocator);
     if (checked_policy) |*policy| applyCheckedServePolicy(&config, policy);
+    if (feature_options.enable_live_reload) config.runtime_config.report_nonblocking_source_diagnostics = false;
 
     if (config.runtime_config.replay_file_path != null) {
         replay_runner.run(allocator, config.executionSpec()) catch |err| {
@@ -821,26 +822,30 @@ fn parseAppendedServeArgs(argv: []const []const u8, config: *ServerConfig, emit_
     }
 }
 
+const common_serve_options =
+    \\  -p, --port <PORT>     Port to listen on
+    \\  -h, --host <HOST>     Host to bind to
+    \\  -q, --quiet           Disable request logging
+    \\  --no-env-check        Skip required environment checks
+    \\  --security-log <FILE> Write security decisions to FILE
+    \\  --incident-log <FILE> Append runtime soundness incidents as JSONL
+    \\  --outbound-http       Enable native outbound HTTP bridge
+    \\  --outbound-host <H>   Restrict outbound bridge to exact host H (host only, not port)
+    \\  --lifecycle <MODE>    ephemeral, bounded, ttl, or reuse
+    \\
+;
+
 fn printAppendedHelp() !void {
-    const help =
+    const heading =
         \\Usage: <binary> [options]
         \\       <binary> attest
         \\       <binary> version
         \\       <binary> help
         \\
         \\Options:
-        \\  -p, --port <PORT>     Port to listen on
-        \\  -h, --host <HOST>     Host to bind to
-        \\  -q, --quiet           Disable request logging
-        \\  --no-env-check        Skip required environment checks
-        \\  --security-log <FILE> Write security decisions to FILE
-        \\  --incident-log <FILE> Append runtime soundness incidents as JSONL
-        \\  --outbound-http       Enable native outbound HTTP bridge
-        \\  --outbound-host <H>   Restrict outbound bridge to exact host H (host only, not port)
-        \\  --lifecycle <MODE>    ephemeral, bounded, ttl, or reuse
         \\
     ;
-    try writeAllFd(std.c.STDOUT_FILENO, help);
+    try writeAllFd(std.c.STDOUT_FILENO, heading ++ common_serve_options);
 }
 
 /// Every verb `main` dispatches, for the drift gate below. `serve` is also the
@@ -858,8 +863,8 @@ const runtime_help_text =
     \\zttp-runtime - serverless runtime
     \\
     \\Usage:
-    \\  zttp-runtime serve [options] [handler.ts]    Run handler
-    \\  zttp-runtime attest                          Inspect embedded proof artifact
+    \\  zttp-runtime serve [options]                Serve the embedded handler
+    \\  zttp-runtime attest                          Requires a self-contained binary
     \\  zttp-runtime version                         Show version
     \\  zttp-runtime help                            Show this help
     \\
@@ -869,6 +874,27 @@ const runtime_help_text =
 ;
 
 fn printServeHelp() !void {
+    if (!feature_options.enable_live_reload) {
+        const heading =
+            \\zttp-runtime serve [options]
+            \\Serve the handler embedded in this runtime.
+            \\
+            \\Options:
+            \\
+        ;
+        const embedded_options =
+            \\  -m, --memory <SIZE>   JS runtime memory limit
+            \\  --max-body-size <SIZE> Request body limit (default 1m); oversize returns 413
+            \\  -n, --pool <N>        Runtime pool size
+            \\  --static <DIR>        Serve static files from directory
+            \\  --outbound-timeout-ms Outbound fetch deadline in ms, greater than 0
+            \\  --outbound-max-response <SIZE>
+            \\  --sqlite <FILE>       SQLite database path for zttp:sql
+            \\  --trace <FILE>        Record handler I/O traces to JSONL file
+            \\
+        ;
+        return writeAllFd(std.c.STDOUT_FILENO, heading ++ common_serve_options ++ embedded_options);
+    }
     const help =
         \\zttp serve [options] <handler.ts>
         \\zttp serve -e "function handler(req: Request): Response { return Response.json({ok:true}); }"

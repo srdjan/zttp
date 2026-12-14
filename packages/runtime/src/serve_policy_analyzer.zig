@@ -36,6 +36,7 @@ pub fn checkServeSource(
     const target = if (loaded) |source| source.filename else handler.file_path;
     var options = context.options(false);
     options.prepared_eval = handler == .prepared_eval;
+    options.repeat_strict_advisories_in_card = false;
 
     var result = (if (loaded) |source|
         precompile.runCheckOnlyFromSourceWithOptions(allocator, source.code, source.filename, options)
@@ -43,6 +44,10 @@ pub fn checkServeSource(
         precompile.runCheckOnlyWithOptions(allocator, target, options)) catch |err| switch (err) {
         // The check printed the missing-schema line.
         error.MissingSqlSchema => return error.SourceRefused,
+        error.FileNotFound => {
+            if (!builtin.is_test) std.debug.print("Next: check the handler path, or run `serve` with no argument inside a project.\n", .{});
+            return error.SourceRefused;
+        },
         else => return err,
     };
     defer result.deinit(allocator);

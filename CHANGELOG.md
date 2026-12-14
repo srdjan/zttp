@@ -196,6 +196,9 @@ For releases prior to v0.16 see git tags and
   path from the manifest directory. An explicit `--sqlite` path takes precedence.
 - `zttp serve -e` checks relative TypeScript imports from the working directory
   before it runs the handler.
+- `zttp serve` reports each warning or advisory once. Missing handlers get a
+  recovery instruction. `zttp-runtime` help describes the embedded handler and
+  its options.
 - **A `zttp ledger` usage error prints one line, not a Zig error trace.** An
   unknown subcommand or argument prints one line that names the reason and
   `zttp ledger --help`, and exits 1, like the analyzer commands.

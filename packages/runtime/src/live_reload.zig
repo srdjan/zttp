@@ -286,6 +286,7 @@ pub const LiveReloadState = struct {
             std.fs.path.basename(self.handler_path),
             elapsed_ms,
         });
+        printDiagnosticLines(analysis.diagnostics, new_code, self.handler_path);
 
         if (self.config.prove) {
             var new_contract = analysis.contract orelse {
@@ -784,7 +785,7 @@ fn mentionsAiRelevantProof(proof_unlocked: []const u8) bool {
         std.mem.find(u8, proof_unlocked, "replayable") != null;
 }
 
-/// Render compile errors to stderr. Restriction-class diagnostics (ZTS001) get
+/// Render compile diagnostics to stderr. Restriction-class diagnostics (ZTS001) get
 /// a framed why/buys/try block so first-time authors read the cut as deliberate
 /// design rather than a linter rule. `source`, when non-null, gates the
 /// in-frame code excerpt; pass the same buffer that was just analyzed.
@@ -808,7 +809,11 @@ fn writeDiagnosticLines(
             try writeRestrictionFrame(writer, d, source, handler_path, tty);
             continue;
         }
-        try writer.print("  {s}:{d}:{d}: {s}: {s}\n", .{ d.file, d.line, d.column, d.code, d.message });
+        if (std.mem.eql(u8, d.severity, "error")) {
+            try writer.print("  {s}:{d}:{d}: {s}: {s}\n", .{ d.file, d.line, d.column, d.code, d.message });
+        } else {
+            try writer.print("  {s}:{d}:{d}: {s}[{s}]: {s}\n", .{ d.file, d.line, d.column, d.severity, d.code, d.message });
+        }
         if (d.suggestion) |s| try writer.print("      hint: {s}\n", .{s});
     }
 }

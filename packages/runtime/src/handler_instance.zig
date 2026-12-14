@@ -910,8 +910,9 @@ pub const HandlerInstance = struct {
             );
             defer resolved.deinit();
 
+            const report_nonblocking = self.config.report_nonblocking_source_diagnostics;
             const bool_diags = resolved.boolDiagnostics();
-            if (bool_diags.len > 0) {
+            if (bool_diags.len > 0 and (report_nonblocking or resolved.bool_error_count > 0)) {
                 var diag_output: std.ArrayList(u8) = .empty;
                 defer diag_output.deinit(self.allocator);
                 var diag_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &diag_output);
@@ -930,7 +931,8 @@ pub const HandlerInstance = struct {
             }
 
             const type_diags = resolved.typeDiagnostics();
-            if (type_diags.len > 0) {
+            const type_error_count = resolved.typeErrorCount();
+            if (type_diags.len > 0 and (report_nonblocking or type_error_count > 0)) {
                 var tc_output: std.ArrayList(u8) = .empty;
                 defer tc_output.deinit(self.allocator);
                 var tc_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &tc_output);
@@ -940,12 +942,12 @@ pub const HandlerInstance = struct {
                     std.log.err("{s}", .{tc_output.items});
                 }
             }
-            if (resolved.typeErrorCount() > 0) {
+            if (type_error_count > 0) {
                 return error.SoundModeViolation;
             }
 
             const strict_diags = resolved.strictDiagnostics();
-            if (strict_diags.len > 0) {
+            if (strict_diags.len > 0 and (report_nonblocking or resolved.strict_error_count > 0)) {
                 var strict_output: std.ArrayList(u8) = .empty;
                 defer strict_output.deinit(self.allocator);
                 var strict_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &strict_output);

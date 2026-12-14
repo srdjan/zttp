@@ -54,6 +54,8 @@ pub const RuntimeConfig = struct {
     incident_log_fd: ?std.c.fd_t = null,
     replay_file_path: ?[]const u8 = null,
     test_file_path: ?[]const u8 = null,
+    /// The CLI analyzer reports nonblocking source diagnostics for checked handlers.
+    report_nonblocking_source_diagnostics: bool = true,
     /// Proof facts the server derives from the contract, read at the runtime's
     /// own 500 sites (Path A / Path B) to proof-explain a fault. Defaults to all
     /// false so a no-contract runtime reports faults as predicted, never as a

@@ -697,11 +697,14 @@ cp "$CONTEXT_DIR/src/handler.ts" "$CONTEXT_DIR/work/handler.ts"
     trap 'kill "$watch_pid" 2>/dev/null || true; wait "$watch_pid" 2>/dev/null || true' EXIT
     watch_url="http://127.0.0.1:$WATCH_PORT/"
     wait_for_http "$watch_url" 50 before >/dev/null || { cat reload.log >&2; fail "watch did not serve the root entry"; }
-    sed 's/"before"/"after"/' src/handler.ts > replacement.ts
+    sed 's/"before"/"after" ?? "unused"/' src/handler.ts > replacement.ts
     mv replacement.ts src/handler.ts
     wait_for_http "$watch_url" 50 after >/dev/null || { cat reload.log >&2; fail "watch did not reload the root entry"; }
     watch_status=$(/usr/bin/curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$watch_url")
     [ "$watch_status" = 200 ] || fail "watch returned HTTP $watch_status after reload, expected 200"
+    [ "$(grep -cF 'ZTS103' reload.log)" -eq 1 ] || { cat reload.log >&2; fail "watch did not report the new warning once"; }
+    grep -qF 'warning[ZTS103]' reload.log || { cat reload.log >&2; fail "watch did not label the new warning"; }
+    ! grep -qF 'error: warning[ZTS103]' reload.log || { cat reload.log >&2; fail "watch logged its warning as an error"; }
 )
 
 step "serve uses manifest-relative SQLite and lets the command line override it"
@@ -721,8 +724,47 @@ TS
 printf 'CREATE TABLE alternate (value INTEGER NOT NULL);\n' > "$SQL_DIR/app/schema.sql"
 (cd "$SQL_DIR" && run_captured "serve did not use the explicit SQLite path" "$ZTTP" serve app/handler.ts --sqlite override.sql --test "$CONTEXT_DIR/fixture.jsonl")
 
-step "negative: zttp-runtime refuses a source handler"
+step "serve prints each nonblocking source diagnostic once"
+DIAGNOSTIC_DIR="$TMP_DIR/serve-diags"
+mkdir -p "$DIAGNOSTIC_DIR"
+serve_diagnostic_case() {
+    local fixture="$1" kind="$2" code="$3" body="$4" rc=0 out
+    cp "$REPO_ROOT/tests/corpus/check/bad/$fixture.ts" "$DIAGNOSTIC_DIR/handler.ts"
+    cat > "$DIAGNOSTIC_DIR/fixture.jsonl" <<'JSONL'
+{"type":"test","name":"accepts a handler with a nonblocking diagnostic"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+JSONL
+    printf '{"type":"expect","status":200,"body":"%s"}\n' "$body" >> "$DIAGNOSTIC_DIR/fixture.jsonl"
+    out=$(cd "$DIAGNOSTIC_DIR" && "$ZTTP" serve handler.ts --test fixture.jsonl 2>&1 </dev/null) || rc=$?
+    [ "$rc" -eq 0 ] || fail "serve $code exited $rc, expected 0: $out"
+    grep -qF -- 'Results: 1 passed, 0 failed, 0 unchecked, 1 total' <<<"$out" || fail "serve $code did not pass the fixture: $out"
+    [ "$(grep -cF -- "$code" <<<"$out")" -eq 1 ] || fail "serve did not print $code once: $out"
+    grep -qF -- "$kind[$code]" <<<"$out" || fail "serve did not label $code: $out"
+    ! grep -qF -- "error: $kind[$code]" <<<"$out" || fail "serve logged $code as an error: $out"
+}
+serve_diagnostic_case bool_nullish_on_non_nullable warning ZTS103 1
+serve_diagnostic_case dict_entries_reduce 'strict advisory' ZTS628 '{\"total\":3}'
+
+step "serve names a missing file and gives the recovery command"
+rc=0
+out=$(cd "$DIAGNOSTIC_DIR" && "$ZTTP" serve missing.ts 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "serve of a missing file exited $rc, expected 1: $out"
+missing_serve_want=$'Error reading handler file \'missing.ts\': no such file\nNext: check the handler path, or run `serve` with no argument inside a project.'
+[ "$out" = "$missing_serve_want" ] || fail "serve of a missing file printed unexpected text: $out"
+
+step "runtime help describes serving the embedded handler"
 ZTTP_RUNTIME="${ZTTP_RUNTIME:-$REPO_ROOT/zig-out/bin/zttp-runtime}"
+out=$("$ZTTP_RUNTIME" --help)
+grep -qF -- 'zttp-runtime serve [options]' <<<"$out" || fail "runtime help did not name serve: $out"
+grep -qE -- '^  zttp-runtime attest +Requires a self-contained binary$' <<<"$out" || fail "runtime help did not name the attest requirement: $out"
+! grep -qF -- 'handler.ts' <<<"$out" || fail "runtime help advertises a source file: $out"
+out=$("$ZTTP_RUNTIME" serve --help)
+grep -qFx -- 'zttp-runtime serve [options]' <<<"$out" || fail "runtime serve help has the wrong command: $out"
+grep -qF -- '--port <PORT>' <<<"$out" || fail "runtime serve help did not list --port: $out"
+grep -qF -- '--sqlite <FILE>' <<<"$out" || fail "runtime serve help did not list --sqlite: $out"
+! grep -Eq -- 'handler[.]ts|--eval|--watch|--prove|--force-swap|--test|--replay' <<<"$out" || fail "runtime serve help lists source-only options: $out"
+
+step "negative: zttp-runtime refuses a source handler"
 printf 'export function handler(req: Request): Response { return Response.text("ok"); }\n' > "$SERVE_RULE_DIR/runtime.ts"
 rc=0
 out=$(cd "$SERVE_RULE_DIR" && perl -e 'alarm 60; exec @ARGV' "$ZTTP_RUNTIME" serve runtime.ts 2>&1 </dev/null) || rc=$?

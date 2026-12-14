@@ -82,6 +82,8 @@ pub const CheckOptions = struct {
     skip_contract: bool = false,
     /// Use the prepared evaluation graph for a virtual entry from `serve -e`.
     prepared_eval: bool = false,
+    /// Include detail rows in the proof card for strict advisories printed in text mode.
+    repeat_strict_advisories_in_card: bool = true,
     /// Capability policy JSON source. When present, the contract is validated
     /// against it and each violation becomes a coded POL diagnostic rather than
     /// the `error.PolicyViolation` the build path raises: a check reports, it
@@ -1169,6 +1171,7 @@ fn runCheckOnParsedSource(
         result.strict_advisories += strict_advisories;
         if (strict_diags.len > 0) {
             for (strict_diags) |diag| {
+                if (!json_mode and !opts.repeat_strict_advisories_in_card and diag.severity == .advisory) continue;
                 if (try json_diag.fromCheckerDiagnostic(allocator, .strict, diag, ir_view, handler_path)) |jd| {
                     var owned = jd;
                     errdefer owned.deinit(allocator);
