@@ -191,6 +191,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zig build test-analyzer-mutants` stops a baseline or mutant build at its
+  900-second limit, counted to process exit. Before, the limit applied to each
+  read, so a build that wrote output at intervals, or that closed its output
+  streams early, could run past it.
 - A ZTS200 message prints a type longer than its buffer as the escaped first
   bytes and `...`. It printed `?` before, for example for a string literal type
   of 32 control bytes.

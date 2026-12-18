@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
+Current wave: Foundation reset (`FR-V1` done, `FR-V2` next)
 
 ## Status
 
@@ -116,9 +116,9 @@ Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
   records nine repair units. The canonical verifier and both mutation gates
   passed for the review. The three serve repairs, the Expert evidence publish
   guard, the Expert intent executable, the Expert evidence read and report,
-  the ZTS200 escaped literal text, and the repeated declaration lookup passed
-  their probes and verifiers. The analyzer mutation timeout is next.
-  `FR-V2` waits for the review repairs.
+  the ZTS200 escaped literal text, the repeated declaration lookup, and the
+  analyzer mutation timeout passed their probes and verifiers. `FR-V1` is
+  done. `FR-V2` is next.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -200,8 +200,8 @@ Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
 | 5 | FR-S3b | Done: S3b generic numeric emission | design | yes | FR-S3a, FR-S2 | `packages/tools/src/precompile.zig`, `packages/zts/src/parser/codegen.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig`, `packages/tools/src/runtime_mutants.zon`, `docs/performance.md`, `docs/typescript.md`, `CHANGELOG.md` |
 | 6 | FR-S4 | Done: S4 share the typeof matcher and atom-name resolver | design | yes | FR-T3, FR-S3b | `packages/zts/src/parser/ir.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/module_facts.zig`, `docs/internals/architecture.md` |
 | 3 | FR-S7 | Done: S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/tools/src/analyzer_mutants.zon`, `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/tokenizer.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax_store.zig`, `scripts/zts-tiers.allow` |
-| 7 | FR-V1 | Active [lead]: repeated declaration lookup repaired, analyzer mutation timeout next | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
-| 8 | FR-V2 | V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
+| 7 | FR-V1 | Done: V1 adversarial review and nine repairs | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
+| 8 | FR-V2 | Active [lead]: V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
 | 9 | W2-P8 | Blocked [D-W2]: P8 Response custom headers with header taint flow | M-L | no | FR-V2 | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/pi/src/expert_codegen_record.zig` |
 | 9 | W2-P9 | Blocked [D-W2]: P9 typed-hole frames and batch fill_holes | L | no | FR-V2 | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig`, `packages/pi/src/tools/`, `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |
 | 10 | W2-P10 | Blocked [D-W2]: P10 statement and multi-file repair lane | M | no | W2-P8, W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |

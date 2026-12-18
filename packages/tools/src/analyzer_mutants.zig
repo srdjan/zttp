@@ -46,6 +46,70 @@ const output_limit: std.Io.Limit = .limited(64 * 1024 * 1024);
 const run_timeout_seconds: i64 = 900;
 const run_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(run_timeout_seconds), .clock = .awake } };
 
+/// Runs `argv` in `cwd` under one wall-time limit that holds through process
+/// exit. A child that is still running at the limit is killed, and the result
+/// is `error.Timeout`. `std.process.run` applies its timeout to each read and
+/// waits for exit with no limit.
+fn runBounded(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    argv: []const []const u8,
+    cwd: std.process.Child.Cwd,
+    limit: std.Io.Timeout,
+) !std.process.RunResult {
+    const deadline = limit.toDeadline(io);
+    var child = try std.process.spawn(io, .{
+        .argv = argv,
+        .cwd = cwd,
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
+    defer child.kill(io);
+
+    var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+    var multi_reader: std.Io.File.MultiReader = undefined;
+    multi_reader.init(allocator, io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+    defer multi_reader.deinit();
+
+    while (multi_reader.fill(64, deadline)) |_| {
+        for (0..2) |stream| {
+            if (multi_reader.reader(stream).buffered().len > output_limit.toInt().?) return error.StreamTooLong;
+        }
+    } else |err| switch (err) {
+        error.EndOfStream => {},
+        else => |e| return e,
+    }
+    try multi_reader.checkAnyError();
+
+    // The streams can close before the child exits, so the wait races the
+    // limit. A canceled wait would release the child without killing it.
+    const Race = union(enum) {
+        exit: std.process.Child.WaitError!std.process.Child.Term,
+        limit: std.Io.Cancelable!void,
+    };
+    var race_buffer: [2]Race = undefined;
+    var race: std.Io.Select(Race) = .init(io, &race_buffer);
+    defer race.cancelDiscard();
+    const pid = child.id.?;
+    try race.concurrent(.limit, std.Io.Timeout.sleep, .{ deadline, io });
+    try race.concurrent(.exit, std.process.Child.wait, .{ &child, io });
+    const term = switch (try race.await()) {
+        .exit => |exit| try exit,
+        .limit => {
+            // Killing the child ends the wait, which reaps it.
+            std.posix.kill(pid, .KILL) catch {};
+            _ = try race.await();
+            return error.Timeout;
+        },
+    };
+
+    const stdout = try multi_reader.toOwnedSlice(0);
+    errdefer allocator.free(stdout);
+    const stderr = try multi_reader.toOwnedSlice(1);
+    return .{ .stdout = stdout, .stderr = stderr, .term = term };
+}
+
 const Outcome = enum {
     pending,
     killed,
@@ -276,13 +340,7 @@ fn runFloor(
     try argv.appendSlice(allocator, base_argv);
     try argv.appendSlice(allocator, &.{ cache_path, "--summary", "all" });
 
-    const baseline = std.process.run(allocator, io, .{
-        .argv = argv.items,
-        .cwd = .{ .path = copy_path },
-        .stdout_limit = output_limit,
-        .stderr_limit = output_limit,
-        .timeout = run_timeout,
-    }) catch |err| {
+    const baseline = runBounded(allocator, io, argv.items, .{ .path = copy_path }, run_timeout) catch |err| {
         std.debug.print("analyzer mutants: unmutated build failed to run: {s}\n", .{@errorName(err)});
         return false;
     };
@@ -499,13 +557,10 @@ fn runMutant(
     defer allocator.free(changed);
 
     const applied = std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = changed });
-    const build: anyerror!std.process.RunResult = if (applied) |_| std.process.run(allocator, io, .{
-        .argv = argv.items,
-        .cwd = .{ .path = copy_path },
-        .stdout_limit = output_limit,
-        .stderr_limit = output_limit,
-        .timeout = run_timeout,
-    }) else |err| err;
+    const build: anyerror!std.process.RunResult = if (applied) |_|
+        runBounded(allocator, io, argv.items, .{ .path = copy_path }, run_timeout)
+    else |err|
+        err;
     defer if (build) |child| {
         allocator.free(child.stdout);
         allocator.free(child.stderr);
@@ -830,4 +885,47 @@ test "freshCache returns a sentinel-terminated path that frees cleanly" {
     const cache_path = try freshCache(std.testing.allocator, std.testing.io, tmp_path, "row-cache");
     defer std.testing.allocator.free(cache_path);
     try std.testing.expect(std.mem.endsWith(u8, cache_path, "row-cache"));
+}
+
+const test_limit: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(300), .clock = .awake } };
+
+/// The child writes its pid to `pid` in its working directory. After the run,
+/// that process must be gone: killed and reaped, not left running or a zombie.
+fn expectChildGone(dir: std.Io.Dir) !void {
+    var buf: [32]u8 = undefined;
+    const text = try dir.readFile(std.testing.io, "pid", &buf);
+    const pid = try std.fmt.parseInt(std.posix.pid_t, std.mem.trim(u8, text, "\n"), 10);
+    try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, @fromBackingInt(@intCast(0))));
+}
+
+test "runBounded ends a child with periodic output at the limit" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const started = std.Io.Clock.awake.now(io);
+    const argv: []const []const u8 = &.{ "/bin/sh", "-c", "echo $$ > pid; while :; do echo x; sleep 0.05; done" };
+    try std.testing.expectError(error.Timeout, runBounded(std.testing.allocator, io, argv, .{ .dir = tmp.dir }, test_limit));
+    try std.testing.expect(started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() < 2000);
+    try expectChildGone(tmp.dir);
+}
+
+test "runBounded ends a child that closes its streams before it exits" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const started = std.Io.Clock.awake.now(io);
+    const argv: []const []const u8 = &.{ "/bin/sh", "-c", "echo $$ > pid; exec >&- 2>&-; exec sleep 30" };
+    try std.testing.expectError(error.Timeout, runBounded(std.testing.allocator, io, argv, .{ .dir = tmp.dir }, test_limit));
+    try std.testing.expect(started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() < 2000);
+    try expectChildGone(tmp.dir);
+}
+
+test "runBounded returns the output and status of a child that ends in time" {
+    const argv: []const []const u8 = &.{ "/bin/sh", "-c", "echo out; echo err >&2; exit 3" };
+    const result = try runBounded(std.testing.allocator, std.testing.io, argv, .inherit, test_limit);
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    try std.testing.expectEqualStrings("out\n", result.stdout);
+    try std.testing.expectEqualStrings("err\n", result.stderr);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 3 }, result.term);
 }
