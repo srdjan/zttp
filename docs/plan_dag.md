@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset done, v0.28.0 release next
+Current wave: Foundation reset done, v0.28.0 tagged on local main
 
 ## Status
 
@@ -119,8 +119,10 @@ Current wave: Foundation reset done, v0.28.0 release next
   the ZTS200 escaped literal text, the repeated declaration lookup, and the
   analyzer mutation timeout passed their probes and verifiers. `FR-V1` is
   done at `89c73be8`.
-- `FR-V2` is done. Its sweep found no file to change. The v0.28.0 release
-  preparation is next, as next-steps Decision 1 (a) gives.
+- `FR-V2` is done. Its sweep found no file to change.
+- The release commit for v0.28.0 carries the local tag `v0.28.0`, as
+  next-steps Decision 1 (a) gives. The owner pushes `main` and the tag, then
+  runs the publish step of `RELEASE_CHECKLIST.md`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 

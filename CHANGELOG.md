@@ -14,6 +14,60 @@ For releases prior to v0.16 see git tags and
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-18
+
+### Highlights
+
+`zttp serve` and `zttp dev` now run the check of `zttp check`, so a source
+that the check refuses does not run. The type syntax refuses more malformed
+generic forms, and several unused commands, flags, and pages are gone. On a
+generated handler with 4000 routes, `zttp check` peaked at 498 MB instead of
+20-23 GB.
+
+### Breaking changes
+
+- `zttp serve` and `zttp dev` refuse a source that `zttp check` refuses, and
+  each `--watch` reload runs the same check. The embedding API refuses parse,
+  type, boolean, and strict errors too. Run `zttp check` and fix each error
+  before you serve the source.
+- `zttp-runtime serve` serves only a self-contained build. Build the handler
+  with `zttp build` and run the artifact.
+- `requiredProperties` in `zttp.json` now binds `zttp check`, `zttp build`,
+  `zttp deploy`, `zttp serve`, and `zttp dev`. Make the handler hold each
+  listed property, or remove the property from the list.
+- `zttp build` and `zttp deploy` refuse a single-module handler with more than
+  64 `Result` bindings or with an unproved `Result` event. Guard each `Result`
+  before you read its value. Keep 64 or fewer `Result` bindings in a
+  single-module handler.
+- The self-extract payload format is now 8, and the runtime refuses an
+  artifact built at format 7. Rebuild each artifact with `zttp build`.
+- The contract JSON no longer has the `aot` section or the route `aot` flag.
+  Remove each read of these keys from a contract consumer.
+- The type syntax refuses six more forms: a keyword as a type name or type
+  parameter name (ZTS067), a type parameter named like an ambient type
+  (ZTS019), a wrong type argument count at a declared type (ZTS210), an empty
+  type parameter or type argument list or piece (ZTS001), a type parameter
+  that is not a name (ZTS001), and `<<` as an explicit call opener (ZTS001).
+  Mutable arrays, record fields, and tuples are now invariant. `any` in a
+  generic list reports ZTS041, not ZTS065. Run `zttp check` and rewrite each
+  refused form as `docs/ts-restrictions.md` describes.
+- `zts prove-behavior`, `zttp prove-behavior`, `zts edit-simulate`,
+  `zttp edit-simulate`, `zttp proofs export`, and `zttp proofs badge` are
+  gone. `zttp proofs gate` keeps the behavioral diff, and `zts agent` keeps
+  the in-memory edit simulation. `proofs export` and `proofs badge` have no
+  replacement.
+- `zttp expert --goal`, `--max-iters`, and `--handler` are gone with the
+  autoloop, and each now exits with an unknown-flag error. Remove these flags
+  from each script.
+- `zig build zttp-standin`, the convergence and coverage pages, and their
+  build steps are gone. Read the evidence record in `docs/evidence.json`.
+- `zttp serve` outside a project listens on port 3000, not 8080, when nothing
+  names a port. Pass `-p 8080` to keep the old port.
+- A `zttp expert` flag error exits 1, not 2. Change each script that reads
+  exit 2 as a flag error.
+- `zts --version` prints on standard output, not standard error. Read the
+  version from standard output.
+
 ### Added
 
 - **The evidence record `docs/evidence.json`.** The expert replay now renders the
@@ -188,6 +242,20 @@ For releases prior to v0.16 see git tags and
   `Object.values`, `Object.entries`, and `routerMatch` read each property flag
   by its slot instead of searching all names for each key. A `routerMatch`
   request on 1000 routes took 123-140 us instead of 227-239 us.
+- **`zttp proofs watch` reads only appended ledger bytes (`packages/runtime/src/proof_ledger.zig`, `packages/runtime/src/proofs_cli.zig`):**
+  the watcher reads the bounded history once, then follows the appends. It
+  reads the history again when the ledger is replaced or truncated. Before, it
+  read the whole ledger at each poll: 0.12 to 0.13 CPU seconds for an idle
+  8.2 MB ledger in each 2.5-second probe.
+- **Wide string literal unions (`packages/zts/src/type_pool.zig`):** the type
+  pool removes a duplicate member of a string literal union by its value and
+  keeps the first-appearance order. A ReleaseFast verify probe with 2,048
+  literals took 7.1 ms instead of 69.7 ms, with the same diagnostics and proof
+  result.
+- **Response writer memory (`packages/runtime/src/runtime_pool.zig`, `packages/zts/src/http.zig`):**
+  a pooled runtime frees response writer capacity above 64 KiB after each
+  request, also when the handler fails. Before, a pooled runtime kept the
+  writer capacity of its largest reply.
 
 ### Fixed
 
@@ -2638,7 +2706,8 @@ Known-issue notes from that era include:
 - HandlerPool test flake under the build runner (root cause was the closure
   destroyFull bug above).
 
-[Unreleased]: https://github.com/srdjan/zttp/compare/v0.27.2...HEAD
+[Unreleased]: https://github.com/srdjan/zttp/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/srdjan/zttp/compare/v0.27.2...v0.28.0
 [0.27.2]: https://github.com/srdjan/zttp/compare/v0.27.1...v0.27.2
 [0.27.1]: https://github.com/srdjan/zttp/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/srdjan/zttp/compare/v0.26.0...v0.27.0

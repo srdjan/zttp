@@ -1029,7 +1029,7 @@ test "stable RepairPolicy exposes validator catalog and discharge" {
 
 /// Version information
 pub const version = struct {
-    pub const string = "0.27.2";
+    pub const string = "0.28.0";
 };
 
 /// Create a new standalone context (not pooled)

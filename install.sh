@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/srdjan/zttp/main/install.sh | sh
 #
 # Environment variables:
-#   ZTTP_VERSION     - pin to a specific version (current: v0.27.2)
+#   ZTTP_VERSION     - pin to a specific version (current: v0.28.0)
 #   ZTTP_CHANNEL     - stable (default; newest non-prerelease), latest, or beta
 #   ZTTP_INSTALL_DIR - installation directory, default: $HOME/.zttp
 
