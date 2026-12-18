@@ -2518,6 +2518,12 @@ test "a handler database opens in WAL mode" {
 }
 
 test "a read-only handler database still serves reads in rollback mode" {
+    if (std.c.geteuid() == 0) {
+        // Root can write a file with mode 0444, so the database is not
+        // read-only here. The Linux release gate runs as root.
+        std.debug.print("running as root: a mode-0444 database stays writable; the read-only case did not run\n", .{});
+        return error.SkipZigTest;
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
