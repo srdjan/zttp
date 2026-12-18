@@ -191,6 +191,9 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zig build test-expert-app` without `docs/evidence.json` prints the command
+  that writes the record. The stale-record report ends at the first line where
+  one record ends, so the comparison always stops.
 - `zig build test-expert-app` uses the `zttp` executable from its install
   prefix and reruns a cached evidence comparison when that executable changes.
 - Expert evidence publication rejects `-Dtest-filter` before the suite runs.

@@ -149,6 +149,9 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
         // so outside write mode that file is a run input: a change to the
         // record reruns a cached replay. Write mode has side effects, and the
         // file does not exist before the first write, so it takes no file input.
+        // An absent record is not an input either: the cache check would fail
+        // on it before the replay prints the command that writes it. The
+        // configure step repeats when a file appears in or leaves `docs/`.
         if (expert_app) {
             const zttp_bin = b.graph.path(.install_bin, "zttp");
             // Resolve the path when generating options. Read the executable
@@ -159,7 +162,10 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
             if (evidence_publish) {
                 host_test_runs[i].has_side_effects = true;
             } else {
-                host_test_runs[i].addFileInput(b.path("docs/evidence.json"));
+                b.dependOnDirectoryMetadata(b.path("docs"));
+                if (b.root.access(b.graph.io, "docs/evidence.json", .{})) |_| {
+                    host_test_runs[i].addFileInput(b.path("docs/evidence.json"));
+                } else |_| {}
             }
         }
         step.dependOn(&host_test_runs[i].step);

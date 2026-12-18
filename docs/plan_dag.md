@@ -115,8 +115,8 @@ Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
 - The [`FR-V1` review](plans/2026-11-28-foundation-reset-plan.md#v1-review-results)
   records nine repair units. The canonical verifier and both mutation gates
   passed for the review. The three serve repairs, the Expert evidence publish
-  guard, and the Expert intent executable passed their probes and verifiers.
-  The lead takes the Expert evidence read and report repair next.
+  guard, the Expert intent executable, and the Expert evidence read and report
+  passed their probes and verifiers. The ZTS200 escaped literal text is next.
   `FR-V2` waits for the review repairs.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
@@ -124,6 +124,21 @@ Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
 ### Queued
 
 - Wave 2 (`W2-P8` to `W2-P11`) waits for `FR-V2` and for owner decision `D-W2`.
+- On 2026-12-18 the owner chose option (a) of the four next-steps decisions.
+  No plan file specifies these units yet. A design unit goes to the owner
+  before dispatch.
+  - Decision 1: after `FR-V2`, release v0.28.0. Then run three consolidation
+    steps, and then open the `D-W2` window. Step 2 gives Result-use
+    classification and statement totality one owner. Step 3 does the same for
+    literal capability arguments, binding resolution, route tables, and status
+    reads. Step 4 makes check and run use the same inputs.
+  - Decision 2: the `D-W2` window covers `W2-P8`, `W2-P9`, and `W2-P11`.
+    `W2-P10` waits until `zttp ledger stats` shows a recurring `model_retry`
+    code.
+  - Decision 3: delete the REPL-only tools `zts_expert_ast_rewrite` and
+    `workspace_gen_tests`.
+  - Decision 4: move the evaluation harness out of `packages/pi` into its own
+    package or build root, with no behavior change.
 - Wave 3 is the deferred backlog. The owner approved `W3-SCALE` as deferred backlog on
   2026-11-29. No plan schedules it.
 
@@ -144,6 +159,9 @@ Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
 - A7 (resolved by owner option 1). The proposed opcode retirement depended on
   `FR-S3b`. The owner retained the legacy readers and the semantics hash for
   the Foundation reset. `FR-F5` closes on its existing prerequisite.
+- A8 (recorded 2026-12-18): next-steps Decision 2 (a) holds `W2-P10`, but
+  `W2-P11` needs `W2-P10`. The proposed edge change, `W2-P11` needs `W2-P8`
+  and `W2-P9`, awaits owner approval.
 
 ## Rings
 
@@ -181,7 +199,7 @@ Current wave: Foundation reset (`FR-V1` review recorded, repairs pending)
 | 5 | FR-S3b | Done: S3b generic numeric emission | design | yes | FR-S3a, FR-S2 | `packages/tools/src/precompile.zig`, `packages/zts/src/parser/codegen.zig`, `packages/zts/src/node_types.zig`, `packages/zts/src/bool_checker.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig`, `packages/tools/src/runtime_mutants.zon`, `docs/performance.md`, `docs/typescript.md`, `CHANGELOG.md` |
 | 6 | FR-S4 | Done: S4 share the typeof matcher and atom-name resolver | design | yes | FR-T3, FR-S3b | `packages/zts/src/parser/ir.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/module_facts.zig`, `docs/internals/architecture.md` |
 | 3 | FR-S7 | Done: S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/tools/src/analyzer_mutants.zon`, `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/tokenizer.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax_store.zig`, `scripts/zts-tiers.allow` |
-| 7 | FR-V1 | Active [lead]: Expert intent executable repaired, Expert evidence read and report next | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
+| 7 | FR-V1 | Active [lead]: Expert evidence read and report repaired, ZTS200 escaped literal text next | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
 | 9 | W2-P8 | Blocked [D-W2]: P8 Response custom headers with header taint flow | M-L | no | FR-V2 | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/pi/src/expert_codegen_record.zig` |
 | 9 | W2-P9 | Blocked [D-W2]: P9 typed-hole frames and batch fill_holes | L | no | FR-V2 | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig`, `packages/pi/src/tools/`, `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |

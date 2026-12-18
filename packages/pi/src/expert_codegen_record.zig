@@ -3105,9 +3105,14 @@ test "codegen baseline replays at the committed first-attempt green rate" {
             var rendered_lines = std.mem.splitScalar(u8, rendered, '\n');
             var line_number: usize = 1;
             while (true) : (line_number += 1) {
-                const committed_line = committed_lines.next() orelse "(end of file)";
-                const rendered_line = rendered_lines.next() orelse "(end of file)";
-                if (std.mem.eql(u8, committed_line, rendered_line)) continue;
+                const committed_next = committed_lines.next();
+                const rendered_next = rendered_lines.next();
+                // The records differ, so a line that ends one of them is the
+                // first difference even when the other holds the marker text.
+                const one_ended = (committed_next == null) != (rendered_next == null);
+                const committed_line = committed_next orelse "(end of file)";
+                const rendered_line = rendered_next orelse "(end of file)";
+                if (!one_ended and std.mem.eql(u8, committed_line, rendered_line)) continue;
                 std.debug.print(
                     "[evidence] docs/evidence.json is stale at line {d}\n" ++
                         "  committed: {s}\n  rendered:  {s}\n  write it with `{s}`\n",

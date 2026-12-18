@@ -437,6 +437,8 @@ having side effects, so a warm cache cannot skip it. Publication requires the
 full Expert suite. The build rejects `-Dtest-filter` in publication mode
 before it starts the Expert suite. Without publication mode, the step takes
 `docs/evidence.json` as a run input and compares the file with the replay.
+When the record is absent, the replay fails and prints the command that
+writes it.
 
 ## Source Coverage Is Unavailable
 
