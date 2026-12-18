@@ -125,8 +125,8 @@ Current wave: Foundation reset done, v0.28.0 release blocked in the Linux gate
   `scripts/release.sh v0.28.0 --no-publish` failed in the Linux gate. The test
   `a read-only handler database still serves reads in rollback mode` found
   `wal`, not `delete`. The gate runs as root, and root writes a mode 0444
-  file. The fix waits for an owner decision. The tag then moves to the fix
-  commit, and the release script runs again.
+  file. The owner chose on 2026-12-18 to skip that test when it runs as
+  root. The tag then moves to the fix commit, and the release script runs again.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -169,9 +169,8 @@ Current wave: Foundation reset done, v0.28.0 release blocked in the Linux gate
 - A7 (resolved by owner option 1). The proposed opcode retirement depended on
   `FR-S3b`. The owner retained the legacy readers and the semantics hash for
   the Foundation reset. `FR-F5` closes on its existing prerequisite.
-- A8 (recorded 2026-12-18): next-steps Decision 2 (a) holds `W2-P10`, but
-  `W2-P11` needs `W2-P10`. The proposed edge change, `W2-P11` needs `W2-P8`
-  and `W2-P9`, awaits owner approval.
+- A8 (applied 2026-12-18 by owner approval): next-steps Decision 2 (a) holds
+  `W2-P10`, so `W2-P11` needs `W2-P8` and `W2-P9`, not `W2-P10`.
 
 ## Rings
 
@@ -214,7 +213,7 @@ Current wave: Foundation reset done, v0.28.0 release blocked in the Linux gate
 | 9 | W2-P8 | Blocked [D-W2]: P8 Response custom headers with header taint flow | M-L | no | FR-V2 | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/pi/src/expert_codegen_record.zig` |
 | 9 | W2-P9 | Blocked [D-W2]: P9 typed-hole frames and batch fill_holes | L | no | FR-V2 | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig`, `packages/pi/src/tools/`, `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |
 | 10 | W2-P10 | Blocked [D-W2]: P10 statement and multi-file repair lane | M | no | W2-P8, W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |
-| 11 | W2-P11 | Blocked [D-W2]: P11 diagnostic catalog reach, corpus expansion, and one re-record | L | no | W2-P10 | `packages/zts/src/diagnostic_catalog.zig`, `packages/pi/src/expert_codegen_eval.zig`, `packages/pi/src/expert_codegen_record.zig` |
+| 10 | W2-P11 | Blocked [D-W2]: P11 diagnostic catalog reach, corpus expansion, and one re-record | L | no | W2-P8, W2-P9 | `packages/zts/src/diagnostic_catalog.zig`, `packages/pi/src/expert_codegen_eval.zig`, `packages/pi/src/expert_codegen_record.zig` |
 | 10 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
 | 9 | W3-R13 | Deferred: R13 read and write split in sql.allow_queries, needs D-R13 | M-L | no | FR-V2 | `packages/proof-checker/src/residual.zig` |
