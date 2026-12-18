@@ -261,7 +261,6 @@ pub fn undeclared(
             });
             continue;
         }
-        if (declaresName(store, name)) continue;
         if (isTypeParameterInScope(store, name, span)) continue;
         try refusals.append(allocator, .{ .name = name, .offset = span.start });
     }
@@ -328,13 +327,6 @@ fn importsProspectiveBrand(imports: []const TypeImport, local_name: []const u8) 
 
 fn isFileSpecifier(specifier: []const u8) bool {
     return specifier.len > 0 and (specifier[0] == '.' or specifier[0] == '/');
-}
-
-fn declaresName(store: *const Store, name: []const u8) bool {
-    for (store.declarations.items) |declaration| {
-        if (std.mem.eql(u8, declaration.name_span.text(store.source), name)) return true;
-    }
-    return false;
 }
 
 /// The type parameter count that `name` is checked against, or null when the
