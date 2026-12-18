@@ -2259,11 +2259,18 @@ pub const TypePool = struct {
     // Display
     // -------------------------------------------------------------------
 
-    /// Format a type for diagnostic messages.
+    /// Format a type for diagnostic messages. A type longer than `buf` prints
+    /// its first bytes and `...`.
     pub fn formatType(self: *const TypePool, idx: TypeIndex, buf: []u8) []const u8 {
         if (idx == null_type_idx) return "unknown";
         var writer: std.Io.Writer = .fixed(buf);
-        self.writeType(idx, &writer) catch return "?";
+        self.writeType(idx, &writer) catch {
+            const marker = "...";
+            if (buf.len < marker.len) return "?";
+            const end = @min(writer.end, buf.len - marker.len);
+            @memcpy(buf[end..][0..marker.len], marker);
+            return buf[0 .. end + marker.len];
+        };
         return writer.buffer[0..writer.end];
     }
 

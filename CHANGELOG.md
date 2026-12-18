@@ -191,6 +191,9 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- A ZTS200 message prints a type longer than its buffer as the escaped first
+  bytes and `...`. It printed `?` before, for example for a string literal type
+  of 32 control bytes.
 - `zig build test-expert-app` without `docs/evidence.json` prints the command
   that writes the record. The stale-record report ends at the first line where
   one record ends, so the comparison always stops.
