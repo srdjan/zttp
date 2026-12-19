@@ -159,6 +159,12 @@ window (D-012).
 - Acceptance: the U0 census counts, the ZTS303 tests, and the `proof_ir`
   tests do not change; `verify.sh` passes.
 
+## Progress
+
+| Unit | Result | Commit | Check |
+|---|---|---|---|
+| U1a | The false ZTS309 after an if/else that returns on both arms is fixed; a good corpus case failed before the fix | `34cb98f8` | `verify.sh` passed, expert replay unchanged |
+
 ## Review record
 
 - Fable F1, F2, F7: the differential became a census over a verdict grid
