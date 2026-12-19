@@ -94,10 +94,10 @@ window (D-012).
 
 ### U0: Result verdict census
 
-- Files: a new test file beside the classifiers in `packages/zts/src`,
-  `packages/runtime/src/proof_ratchet.zig`, the probe tables in
-  `handler_verifier.zig` and `proof_ir.zig`. If a `packages/runtime` file
-  reads the new table, run `zig build test-module-boundary`.
+- Files: `packages/runtime/src/proof_ratchet.zig`, where the existing
+  census already compiles each corpus file through the production pipeline.
+  If the census needs a new `zts` internal module, run
+  `zig build test-module-boundary`.
 - Define a verdict enum for each side, from finding 5. The census runs each
   input through the verifier and through `proof_ir` with the verifier off,
   and counts the inputs in each cell of the grid.
@@ -117,8 +117,10 @@ window (D-012).
 - In the existing census, key each skip by its error, count per error, and
   name each skip with its path, error, and reason. An error that the table
   does not name, `OutOfMemory` included, fails.
-- The census and the generated grid replace the duplicate probe rows of the
-  two tables. Keep the ratchet tests that exercise the kernel.
+- Keep the probe tables in `handler_verifier.zig` and `proof_ir.zig`. Their
+  hand-written expected values are the only check that can find a wrong
+  shared rule (Fable F7), and the analyzer mutant gate runs them. Keep the
+  ratchet tests that exercise the kernel.
 - Acceptance: `zig build test-zts` and `zig build test-proof-ratchet` pass
   unfiltered, and the census prints its count per cell. U0 reports each input
   in "ZTS303 and proved" or in an unexplained "clean and unproved" cell to the
