@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: RT (one owner for Result use and totality), design review before U0
+Current wave: RT (one owner for Result use and totality), revision 2, U1a active
 
 ## Status
 
@@ -128,8 +128,8 @@ Current wave: RT (one owner for Result use and totality), design review before U
   record a new baseline on a quiet host (Decision 3 (a), `ed7beedb`).
 - Ring `RT` is next-steps Step 2: one owner for Result-use classification
   and statement totality. The owner approved its design on 2026-12-19
-  (Decisions 4 to 6, option (a)). A Fable and a Codex astra review come
-  before the dispatch of `RT-U0`.
+  (Decisions 4 to 6, option (a)). Revision 2 applies a Fable review and a
+  Codex astra review. `RT-U1a` fixes a reproduced false ZTS309 first.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -223,9 +223,10 @@ Current wave: RT (one owner for Result use and totality), design review before U
 | 9 | W3-R13 | Deferred: R13 read and write split in sql.allow_queries, needs D-R13 | M-L | no | FR-V2 | `packages/proof-checker/src/residual.zig` |
 | 9 | W3-R14 | Deferred: R14 runtime lifecycle and CostMeter cleanup, needs D-R14 | S-M | no | FR-V2 | `packages/zts/src/cost_meter.zig` |
 | 9 | W3-SCALE | Deferred: Zig scaling benchmark step for analyzer passes, 1x to 8x | design | yes | FR-V2 | |
-| 9 | RT-U0 | Blocked [review]: U0 differential and named census skips | 80 calls | no | FR-V2 | `packages/runtime/src/proof_ratchet.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
-| 10 | RT-U1 | U1 one statement totality predicate | 100 calls | no | RT-U0 | `packages/zts/src/parser/ir.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/path_generator.zig`, `packages/tools/src/analyzer_mutants.zon` |
-| 10 | RT-U2 | U2 one Result-use classifier | 120 calls | no | RT-U0 | `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig`, `packages/zts/src/type_checker.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| 9 | RT-U1a | Active [lead]: U1a fix the false ZTS309 | 25 calls | no | FR-V2 | `packages/zts/src/type_checker.zig` |
+| 9 | RT-U0 | U0 Result verdict census | 120 calls | no | FR-V2 | `packages/runtime/src/proof_ratchet.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
+| 10 | RT-U1b | U1b one totality function | 100 calls | no | RT-U1a | `packages/zts/src/parser/ir.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/path_generator.zig`, `packages/zts/src/function_specs.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| 10 | RT-U2 | U2 one Result-use rule | 120 calls | no | RT-U0 | `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig`, `packages/zts/src/type_checker.zig`, `packages/tools/src/analyzer_mutants.zon` |
 
 ## Module sub-DAGs
 
