@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset done, v0.28.0 release blocked in the Linux gate
+Current wave: Foundation reset done, v0.28.0 released; next-steps Step 2 is next
 
 ## Status
 
@@ -120,13 +120,14 @@ Current wave: Foundation reset done, v0.28.0 release blocked in the Linux gate
   analyzer mutation timeout passed their probes and verifiers. `FR-V1` is
   done at `89c73be8`.
 - `FR-V2` is done. Its sweep found no file to change.
-- The release commit for v0.28.0, `e7cbd5ea`, carries the local tag `v0.28.0`,
-  as next-steps Decision 1 (a) gives. Nothing is pushed.
-  `scripts/release.sh v0.28.0 --no-publish` failed in the Linux gate. The test
-  `a read-only handler database still serves reads in rollback mode` found
-  `wal`, not `delete`. The gate runs as root, and root writes a mode 0444
-  file. The owner chose on 2026-12-18 to skip that test when it runs as
-  root. The tag then moves to the fix commit, and the release script runs again.
+- v0.28.0 is released from `ed7beedb` (published 2026-12-19). The first
+  release run failed in the Linux gate, which runs as root: root can write a
+  mode 0444 file. The owner chose to skip that read-only database test as
+  root (`a956127c`). The advisory benchmark then missed, because F1d2 times
+  its new load analysis inside each built-in benchmark. The owner chose to
+  record a new baseline on a quiet host (Decision 3 (a), `ed7beedb`).
+- Next-steps Step 2 (one owner for Result-use classification and statement
+  totality) is next. Its design goes to the owner before dispatch.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
