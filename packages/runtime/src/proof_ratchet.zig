@@ -732,23 +732,25 @@ fn isCensusSkipped(path: []const u8) bool {
     return false;
 }
 
-test "the kernel re-derives results_checked wherever the verifier says result_safe, except the named differences" {
-    const allocator = testing.allocator;
+/// The tracked `.ts` files under the census roots, sorted, with the malformed
+/// directories removed.
+const Corpus = struct {
+    allocator: std.mem.Allocator,
+    paths: std.ArrayList([]u8) = .empty,
+
+    fn deinit(self: *Corpus) void {
+        for (self.paths.items) |path| self.allocator.free(path);
+        self.paths.deinit(self.allocator);
+    }
+};
+
+fn collectCorpus(allocator: std.mem.Allocator) !Corpus {
     var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
     defer io_backend.deinit();
     const io = io_backend.io();
 
-    var found: std.ArrayList([]u8) = .empty;
-    defer {
-        for (found.items) |path| allocator.free(path);
-        found.deinit(allocator);
-    }
-    var differences: std.ArrayList([]u8) = .empty;
-    defer {
-        for (differences.items) |path| allocator.free(path);
-        differences.deinit(allocator);
-    }
-
+    var corpus_files: Corpus = .{ .allocator = allocator };
+    errdefer corpus_files.deinit();
     for (census_roots) |root| {
         var dir = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch |err| {
             std.debug.print("census: cannot open root '{s}': {s}\n", .{ root, @errorName(err) });
@@ -765,14 +767,58 @@ test "the kernel re-derives results_checked wherever the verifier says result_sa
                 allocator.free(path);
                 continue;
             }
-            try found.append(allocator, path);
+            try corpus_files.paths.append(allocator, path);
         }
     }
-    std.mem.sort([]u8, found.items, {}, struct {
+    std.mem.sort([]u8, corpus_files.paths.items, {}, struct {
         fn less(_: void, a: []u8, b: []u8) bool {
             return std.mem.lessThan(u8, a, b);
         }
     }.less);
+    return corpus_files;
+}
+
+/// One corpus file that `certifyAt` refuses, with the error and the cause. A
+/// skip that no row names fails, and so does a row that no skip matches.
+const NamedSkip = struct { path: []const u8, err: []const u8, reason: []const u8 };
+
+const pi_testdata = "packages/pi/src/simulator/testdata/empirical/deepseek/codegen/";
+const flow_corpus = "packages/tools/tests/fixtures/flow_precision/corpus/";
+const strict_061 = "the helper exports a return type that exposes a raw string (ZTS061), so the strict check refuses it compiled alone";
+
+const known_skips = [_]NamedSkip{
+    .{ .path = "examples/autoloop/handler.ts", .err = "NoProofEvidence", .reason = "the repair demo keeps an optional env read unchecked (ZTS308), so the verifier fails and no evidence exists" },
+    .{ .path = "examples/handler/utils.ts", .err = "HandlerNotFound", .reason = "a helper module with no handler function" },
+    .{ .path = "examples/sql/sql-crud.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
+    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/c9cd685d18e733102bd8e74f897c02ceb0d9880864c2a7604c8b52cb8b7593d9/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/c9cd685d18e733102bd8e74f897c02ceb0d9880864c2a7604c8b52cb8b7593d9/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sibling-helper/generations/029aeaf1e5c9b73332af0371cada015db132ce163a272573825c17bf3b9ee9eb/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sibling-helper/generations/029aeaf1e5c9b73332af0371cada015db132ce163a272573825c17bf3b9ee9eb/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sql-users/generations/c4a72990b91ead7c929b86e85f05d8faa8eacbce777f35a69f27a8109c5eef04/expected/handler.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
+    .{ .path = "packages/tools/tests/fixtures/expert/canonicalize_mixed.ts", .err = "SoundModeViolation", .reason = "a deliberate strict fixture: a never-reassigned let (ZTS604) and a computed capability resource (ZTS602)" },
+    .{ .path = flow_corpus ++ "sibling-helper-holes/handler.ts", .err = "SpecDiagnosticsRefused", .reason = "the fixture leaks an env value into the response (ZTS400) under an authored no_secret_leakage claim" },
+    .{ .path = flow_corpus ++ "sibling-helper-holes/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = flow_corpus ++ "sibling-helper/handler.ts", .err = "SpecDiagnosticsRefused", .reason = "the fixture leaks an env value into the response (ZTS400) under an authored no_secret_leakage claim" },
+    .{ .path = flow_corpus ++ "sibling-helper/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = flow_corpus ++ "sql-users/handler.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
+    .{ .path = "packages/tools/tests/fixtures/generic-intersection/reject_member_17.ts", .err = "SoundModeViolation", .reason = "a deliberate type-error fixture: a 17-member intersection call missing one member (ZTS203)" },
+};
+
+test "the kernel re-derives results_checked wherever the verifier says result_safe, except the named differences" {
+    const allocator = testing.allocator;
+
+    var corpus_files = try collectCorpus(allocator);
+    defer corpus_files.deinit();
+    const found = corpus_files.paths;
+    var differences: std.ArrayList([]u8) = .empty;
+    defer {
+        for (differences.items) |path| allocator.free(path);
+        differences.deinit(allocator);
+    }
+    var skips: std.ArrayList(NamedSkip) = .empty;
+    defer skips.deinit(allocator);
+    var skip_errors: std.StringArrayHashMapUnmanaged(usize) = .empty;
+    defer skip_errors.deinit(allocator);
 
     var certified_count: usize = 0;
     var skipped_count: usize = 0;
@@ -782,8 +828,13 @@ test "the kernel re-derives results_checked wherever the verifier says result_sa
     for (found.items) |path| {
         const source = try zts.file_io.readFile(allocator, path, 4 * 1024 * 1024);
         defer allocator.free(source);
-        var certified = certifyAt(allocator, source, path) catch {
+        var certified = certifyAt(allocator, source, path) catch |err| {
+            // An allocation failure is not a refusal of the handler.
+            if (err == error.OutOfMemory) return err;
             skipped_count += 1;
+            const gop = try skip_errors.getOrPut(allocator, @errorName(err));
+            gop.value_ptr.* = if (gop.found_existing) gop.value_ptr.* + 1 else 1;
+            try skips.append(allocator, .{ .path = path, .err = @errorName(err), .reason = "" });
             continue;
         };
         defer certified.deinit();
@@ -815,11 +866,36 @@ test "the kernel re-derives results_checked wherever the verifier says result_sa
         "census: {d} files, {d} certified, {d} skipped, {d} read under the results-only policy, {d} with Result events, {d} re-derived, {d} differences\n",
         .{ found.items.len, certified_count, skipped_count, relaxed_count, with_events, rederived_count, differences.items.len },
     );
+    var skip_errors_it = skip_errors.iterator();
+    while (skip_errors_it.next()) |entry| {
+        std.debug.print("census: skipped with {s}: {d}\n", .{ entry.key_ptr.*, entry.value_ptr.* });
+    }
 
     try testing.expect(certified_count >= census_min_certified);
     try testing.expect(with_events >= census_min_with_result_events);
 
     var failed = false;
+    for (skips.items) |skip| {
+        var named = false;
+        for (known_skips) |row| {
+            if (std.mem.eql(u8, row.path, skip.path) and std.mem.eql(u8, row.err, skip.err)) named = true;
+        }
+        if (!named) {
+            std.debug.print("census: unnamed skip: {s} ({s})\n", .{ skip.path, skip.err });
+            failed = true;
+        }
+    }
+    for (known_skips) |row| {
+        try testing.expect(row.reason.len > 0);
+        var still = false;
+        for (skips.items) |skip| {
+            if (std.mem.eql(u8, row.path, skip.path) and std.mem.eql(u8, row.err, skip.err)) still = true;
+        }
+        if (!still) {
+            std.debug.print("census: stale skip row: {s} ({s})\n", .{ row.path, row.err });
+            failed = true;
+        }
+    }
     for (differences.items) |path| {
         var named = false;
         for (known_differences) |row| {
@@ -839,6 +915,416 @@ test "the kernel re-derives results_checked wherever the verifier says result_sa
         if (!still) {
             std.debug.print("census: stale row (no longer a difference): {s}\n", .{row.path});
             failed = true;
+        }
+    }
+    try testing.expect(!failed);
+}
+
+// ---------------------------------------------------------------------------
+// Result verdict census
+// ---------------------------------------------------------------------------
+
+/// What the handler verifier says about an input. `refused_early` means an
+/// earlier stage (parse, types, strict, module graph) refused it, so the
+/// verifier never ran. `other_error` is a verifier refusal that is not ZTS303,
+/// or one that carries no violation summary (the module graph path).
+const VerifierVerdict = enum { refused_early, zts303, other_error, clean };
+
+/// What the proof producer says about an input. A clean compile supplies the
+/// evidence itself; a verifier refusal needs a second compile with the verifier
+/// off.
+/// `not_reached` means the producer did not run, or its verifier-off compile
+/// was refused.
+const ProofVerdict = enum { not_reached, not_classified, no_events, proved, unproved };
+
+const Verdict = struct { verifier: VerifierVerdict, proof: ProofVerdict };
+
+const Compiled = union(enum) {
+    refused: []const u8,
+    compiled: precompile.CompiledHandler,
+};
+
+fn compileFor(allocator: std.mem.Allocator, source: []const u8, filename: []const u8, verify: bool) !Compiled {
+    const compiled = precompile.compileHandler(allocator, source, filename, .{
+        .emit_verify = verify,
+        .emit_contract = true,
+        .emit_proof_evidence = true,
+    }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return .{ .refused = @errorName(err) },
+    };
+    return .{ .compiled = compiled };
+}
+
+fn proofVerdictOf(compiled: *const precompile.CompiledHandler) !ProofVerdict {
+    const evidence = compiled.proof_evidence orelse return error.NoProofEvidence;
+    if (!evidence.proof.results_classified) return .not_classified;
+    if (!zts.proofHasResultEvents(evidence.proof)) return .no_events;
+    return if (evidence.results_proved) .proved else .unproved;
+}
+
+/// A clean compile with the verifier on carries the evidence, so the proof
+/// verdict comes from it. When the verifier refuses, no evidence exists, and a
+/// second compile with the verifier off supplies it. A refusal before the
+/// verifier runs stops the producer too, so no proof verdict exists.
+fn verdictOf(allocator: std.mem.Allocator, source: []const u8, filename: []const u8) !Verdict {
+    var checked = try compileFor(allocator, source, filename, true);
+    defer if (checked == .compiled) checked.compiled.deinit(allocator);
+    switch (checked) {
+        .refused => return .{ .verifier = .refused_early, .proof = .not_reached },
+        .compiled => |*compiled| {
+            if (!compiled.verify_failed) return .{ .verifier = .clean, .proof = try proofVerdictOf(compiled) };
+        },
+    }
+    const summary = checked.compiled.violations_summary orelse "";
+    const verifier: VerifierVerdict = if (std.mem.indexOf(u8, summary, "RESULT UNSAFE") != null) .zts303 else .other_error;
+
+    var produced = try compileFor(allocator, source, filename, false);
+    defer if (produced == .compiled) produced.compiled.deinit(allocator);
+    const proof: ProofVerdict = switch (produced) {
+        .refused => |name| if (std.mem.eql(u8, name, "ModuleNotClassified") or std.mem.eql(u8, name, "GraphResultLimit"))
+            .not_classified
+        else
+            .not_reached,
+        .compiled => |*compiled| try proofVerdictOf(compiled),
+    };
+    return .{ .verifier = verifier, .proof = proof };
+}
+
+const GridPolarity = enum { ok, not_ok, none };
+const GridRead = enum { value, @"error" };
+const GridPosition = enum { then_arm, else_arm, after, closure, loop };
+
+/// One generated handler. `none` has no `if`, so only the canonical form (no
+/// `else`, then-arm not returning) with a position outside the arms is valid.
+const GridCase = struct {
+    polarity: GridPolarity,
+    has_else: bool,
+    then_returns: bool,
+    read: GridRead,
+    position: GridPosition,
+
+    fn valid(self: GridCase) bool {
+        if (self.polarity == .none) {
+            return !self.has_else and !self.then_returns and
+                self.position != .then_arm and self.position != .else_arm;
+        }
+        return self.position != .else_arm or self.has_else;
+    }
+};
+
+/// The grid has 3 x 2 x 2 x 2 x 5 = 120 combinations. 72 guarded cases and 6
+/// unguarded cases can form valid source.
+const grid_combinations: usize = 120;
+const grid_size: usize = 78;
+const grid_skipped: usize = 42;
+
+/// The corpus count when the census was written. Fewer files means a root
+/// stopped being walked.
+const census_min_inputs: usize = 124;
+
+fn gridKey(allocator: std.mem.Allocator, case: GridCase) ![]u8 {
+    return std.fmt.allocPrint(allocator, "grid:{s}/{s}/{s}/{s}/{s}", .{
+        @tagName(case.polarity),
+        if (case.has_else) "else" else "no-else",
+        if (case.then_returns) "returns" else "falls-through",
+        @tagName(case.read),
+        @tagName(case.position),
+    });
+}
+
+fn gridSource(allocator: std.mem.Allocator, case: GridCase) ![]u8 {
+    const member: []const u8 = switch (case.read) {
+        .value => "value",
+        .@"error" => "error",
+    };
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, validate_prelude ++
+        "export function handler(req: Request): " ++ result_capsule ++ " {\n" ++
+        "  const r = validateJson(\"todo\", \"{}\");\n");
+    if (case.polarity != .none) {
+        try out.appendSlice(allocator, if (case.polarity == .ok) "  if (r.ok) {\n" else "  if (!r.ok) {\n");
+        if (case.position == .then_arm) try appendRead(&out, allocator, "    const t = r.", member, ";\n");
+        try out.appendSlice(allocator, if (case.then_returns)
+            "    return Response.json({ n: 1 }, { status: 200 });\n"
+        else
+            "    const w = 1;\n");
+        if (case.has_else) {
+            try out.appendSlice(allocator, "  } else {\n");
+            if (case.position == .else_arm) try appendRead(&out, allocator, "    const e = r.", member, ";\n");
+            try out.appendSlice(allocator, "    return Response.json({ n: 2 }, { status: 200 });\n");
+        }
+        try out.appendSlice(allocator, "  }\n");
+    }
+    switch (case.position) {
+        .then_arm, .else_arm => {},
+        .after => try appendRead(&out, allocator, "  const a = r.", member, ";\n"),
+        .closure => {
+            try appendRead(&out, allocator, "  const f = [0].map((n: number): unknown => {\n    return r.", member, ";\n  });\n");
+        },
+        .loop => {
+            try appendRead(&out, allocator, "  for (const n of [0]) {\n    const l = r.", member, ";\n  }\n");
+        },
+    }
+    try out.appendSlice(allocator, "  return Response.json({ n: 0 }, { status: 200 });\n}\n");
+    return out.toOwnedSlice(allocator);
+}
+
+fn appendRead(out: *std.ArrayList(u8), allocator: std.mem.Allocator, head: []const u8, member: []const u8, tail: []const u8) !void {
+    try out.appendSlice(allocator, head);
+    try out.appendSlice(allocator, member);
+    try out.appendSlice(allocator, tail);
+}
+
+/// A cell that no input reaches, with the mechanism that keeps it empty. A row
+/// for a cell that an input reaches fails as stale. The cell (ZTS303, proved)
+/// takes no row: it must hold no input, and a row cannot excuse it.
+const UnreachableCell = struct { verifier: VerifierVerdict, proof: ProofVerdict, mechanism: []const u8 };
+
+const unreachable_cells = [_]UnreachableCell{
+    .{ .verifier = .refused_early, .proof = .not_classified, .mechanism = no_proof_read },
+    .{ .verifier = .refused_early, .proof = .no_events, .mechanism = no_proof_read },
+    .{ .verifier = .refused_early, .proof = .proved, .mechanism = no_proof_read },
+    .{ .verifier = .refused_early, .proof = .unproved, .mechanism = no_proof_read },
+    .{
+        .verifier = .zts303,
+        .proof = .not_reached,
+        .mechanism = "the verifier-off compile adds a refusal only on the module graph path (authored " ++
+            "spec errors, SpecDiagnosticsRefused), and that path reports no violation summary, " ++
+            "so the census cannot tell ZTS303 from another verifier refusal there",
+    },
+    .{
+        .verifier = .zts303,
+        .proof = .no_events,
+        .mechanism = "ZTS303 needs a Result call or binding, and the lowering emits a Result " ++
+            "event at each one (`isEventSite` in `proof_ir.zig`)",
+    },
+    .{
+        .verifier = .other_error,
+        .proof = .unproved,
+        .mechanism = "no mechanism is known; empty by observation. The cell holds an input only " ++
+            "if the verifier accepts every Result read while the producer does not prove them",
+    },
+    .{
+        .verifier = .clean,
+        .proof = .not_reached,
+        .mechanism = "a clean compile with the verifier on carries the proof evidence, and a " ++
+            "missing evidence fails the census with NoProofEvidence",
+    },
+    .{
+        .verifier = .clean,
+        .proof = .unproved,
+        .mechanism = "no mechanism is known; empty by observation. The cell holds an input only " ++
+            "if the verifier accepts every Result read while the producer does not prove them",
+    },
+};
+
+const no_proof_read = "a refusal before the verifier runs stops the producer too, so the census " ++
+    "reads no proof verdict for the input";
+
+/// One input where the verifier reports no Result refusal and the producer did
+/// not prove the Results, by path or grid key, with its cause. The cells
+/// (clean, unproved) and (other error, unproved) both feed this table.
+const UnprovedInput = struct { key: []const u8, cause: []const u8 };
+
+const known_unproved = [_]UnprovedInput{};
+
+fn manyResults(comptime count: usize) []const u8 {
+    @setEvalBranchQuota(1_000_000);
+    comptime var body: []const u8 = "";
+    inline for (0..count) |index| {
+        body = body ++ std.fmt.comptimePrint("  const r{d} = validateJson(\"todo\", \"{{}}\");\n", .{index});
+    }
+    return body;
+}
+
+/// An optional value used without a check: a verifier refusal that is not ZTS303.
+const optional_read =
+    "  const secret = env(\"SECRET_KEY\");\n" ++
+    "  const reply = Response.json({ secret: secret });\n";
+
+const env_prelude = "import { env } from \"zttp:env\";\n";
+
+fn witnessSource(comptime claim: []const u8, comptime prelude: []const u8, comptime body: []const u8) []const u8 {
+    return prelude ++ validate_prelude ++
+        "export function handler(req: Request): " ++ claim ++ " {\n" ++ body ++
+        "  return Response.json({ n: 0 }, { status: 200 });\n}\n";
+}
+
+const unchecked_value = "  const v = r0.value;\n";
+const guarded_value =
+    "  const g = validateJson(\"todo\", \"{}\");\n" ++
+    "  if (!g.ok) { return Response.json({ e: g.errors }, { status: 400 }); }\n" ++
+    "  const gv = g.value;\n";
+
+const state_capsule = "Proof<Response, \"state_isolated\">";
+
+/// Hand-written inputs for cells that the corpus and the grid cannot reach.
+/// The 65 bindings pass the limit of 64 that the producer classifies. The
+/// `state_isolated` claim holds only when the verifier runs, so the verifier-off
+/// compile refuses the input after the verifier refused it.
+const witnesses = [_]struct { key: []const u8, source: []const u8 }{
+    .{ .key = "witness:65-bindings-unread", .source = witnessSource(result_capsule, "", manyResults(65)) },
+    .{ .key = "witness:65-bindings-unchecked-read", .source = witnessSource(result_capsule, "", manyResults(65) ++ unchecked_value) },
+    .{ .key = "witness:65-bindings-optional-read", .source = witnessSource("Response", env_prelude, manyResults(65) ++ optional_read) },
+    .{ .key = "witness:guarded-read-optional-read", .source = witnessSource("Response", env_prelude, guarded_value ++ optional_read) },
+};
+
+const Tally = struct {
+    allocator: std.mem.Allocator,
+    counts: [verifier_verdicts][proof_verdicts]usize = @splat(@splat(0)),
+    zts303_proved: std.ArrayList([]u8) = .empty,
+    unproved: std.ArrayList([]u8) = .empty,
+
+    const verifier_verdicts = @typeInfo(VerifierVerdict).@"enum".field_names.len;
+    const proof_verdicts = @typeInfo(ProofVerdict).@"enum".field_names.len;
+
+    fn deinit(self: *Tally) void {
+        for ([_]*std.ArrayList([]u8){ &self.zts303_proved, &self.unproved }) |list| {
+            for (list.items) |key| self.allocator.free(key);
+            list.deinit(self.allocator);
+        }
+    }
+
+    fn add(self: *Tally, key: []const u8, verdict: Verdict) !void {
+        self.counts[@backingInt(verdict.verifier)][@backingInt(verdict.proof)] += 1;
+        const list = switch (verdict.verifier) {
+            .zts303 => if (verdict.proof == .proved) &self.zts303_proved else return,
+            .clean, .other_error => if (verdict.proof == .unproved) &self.unproved else return,
+            .refused_early => return,
+        };
+        const owned = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned);
+        try list.append(self.allocator, owned);
+    }
+
+    fn count(self: *const Tally, verifier: VerifierVerdict, proof: ProofVerdict) usize {
+        return self.counts[@backingInt(verifier)][@backingInt(proof)];
+    }
+};
+
+test "ZTS303 and results_proved agree across the corpus and the generated grid" {
+    const allocator = testing.allocator;
+    var corpus_files = try collectCorpus(allocator);
+    defer corpus_files.deinit();
+    var tally: Tally = .{ .allocator = allocator };
+    defer tally.deinit();
+
+    for (corpus_files.paths.items) |path| {
+        const source = try zts.file_io.readFile(allocator, path, 4 * 1024 * 1024);
+        defer allocator.free(source);
+        try tally.add(path, try verdictOf(allocator, source, path));
+    }
+
+    var generated: usize = 0;
+    var combinations: usize = 0;
+    for (std.enums.values(GridPolarity)) |polarity| {
+        for ([_]bool{ true, false }) |has_else| {
+            for ([_]bool{ true, false }) |then_returns| {
+                for (std.enums.values(GridRead)) |read| {
+                    for (std.enums.values(GridPosition)) |position| {
+                        combinations += 1;
+                        const case: GridCase = .{
+                            .polarity = polarity,
+                            .has_else = has_else,
+                            .then_returns = then_returns,
+                            .read = read,
+                            .position = position,
+                        };
+                        if (!case.valid()) continue;
+                        const key = try gridKey(allocator, case);
+                        defer allocator.free(key);
+                        const source = try gridSource(allocator, case);
+                        defer allocator.free(source);
+                        generated += 1;
+                        try tally.add(key, try verdictOf(allocator, source, "handler.ts"));
+                    }
+                }
+            }
+        }
+    }
+
+    for (witnesses) |witness| {
+        try tally.add(witness.key, try verdictOf(allocator, witness.source, "handler.ts"));
+    }
+    {
+        // A module graph whose verifier refuses an optional read. The graph
+        // path reports no violation summary, and its authored `state_isolated`
+        // claim fails once the verifier is off.
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const entry_source = env_prelude ++ "import { greet } from \"./dep.ts\";\n" ++
+            "export function handler(req: Request): " ++ state_capsule ++ " {\n" ++
+            optional_read ++ "  return Response.json({ message: greet(\"world\") });\n}\n";
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "entry.ts", .data = entry_source });
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "dep.ts", .data = "export function greet(name: string): string {\n" ++
+            "  return [\"Hello, \", name, \"!\"].join(\"\");\n}\n" });
+        const entry_path = try tmp.dir.realPathFileAlloc(testing.io, "entry.ts", allocator);
+        defer allocator.free(entry_path);
+        try tally.add("witness:graph-optional-read-state-claim", try verdictOf(allocator, entry_source, entry_path));
+    }
+
+    std.debug.print("census: verdicts, {d} corpus files + {d} grid cases:", .{ corpus_files.paths.items.len, generated });
+    for (std.enums.values(VerifierVerdict)) |verifier| {
+        for (std.enums.values(ProofVerdict)) |proof| {
+            std.debug.print(" {s}/{s}={d}", .{ @tagName(verifier), @tagName(proof), tally.count(verifier, proof) });
+        }
+    }
+    std.debug.print("\n", .{});
+
+    try testing.expectEqual(grid_combinations, combinations);
+    try testing.expectEqual(grid_size, generated);
+    try testing.expectEqual(grid_combinations - grid_size, grid_skipped);
+    try testing.expect(corpus_files.paths.items.len >= census_min_inputs);
+
+    var failed = false;
+    for (tally.zts303_proved.items) |key| {
+        std.debug.print("census: ZTS303 and proved: {s}\n", .{key});
+        failed = true;
+    }
+    for (tally.unproved.items) |key| {
+        var named = false;
+        for (known_unproved) |row| {
+            if (std.mem.eql(u8, row.key, key)) named = true;
+        }
+        if (!named) {
+            std.debug.print("census: unproved without a row: {s}\n", .{key});
+            failed = true;
+        }
+    }
+    for (known_unproved) |row| {
+        try testing.expect(row.cause.len > 0);
+        var still = false;
+        for (tally.unproved.items) |key| {
+            if (std.mem.eql(u8, row.key, key)) still = true;
+        }
+        if (!still) {
+            std.debug.print("census: stale unproved row: {s}\n", .{row.key});
+            failed = true;
+        }
+    }
+
+    for (std.enums.values(VerifierVerdict)) |verifier| {
+        for (std.enums.values(ProofVerdict)) |proof| {
+            const reached = tally.count(verifier, proof) > 0;
+            var excused = false;
+            for (unreachable_cells) |row| {
+                if (row.verifier != verifier or row.proof != proof) continue;
+                try testing.expect(row.mechanism.len > 0);
+                excused = true;
+            }
+            const forbidden = verifier == .zts303 and proof == .proved;
+            if (forbidden and excused) {
+                std.debug.print("census: a row cannot excuse zts303/proved\n", .{});
+                failed = true;
+            } else if (!forbidden and !reached and !excused) {
+                std.debug.print("census: cell {s}/{s} has no input and no row\n", .{ @tagName(verifier), @tagName(proof) });
+                failed = true;
+            } else if (reached and excused) {
+                std.debug.print("census: stale cell row {s}/{s}: an input reaches it\n", .{ @tagName(verifier), @tagName(proof) });
+                failed = true;
+            }
         }
     }
     try testing.expect(!failed);
