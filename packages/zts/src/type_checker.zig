@@ -1731,7 +1731,7 @@ pub const TypeChecker = struct {
                     if (!narrow.negated) self.putNarrowed(key, narrow.narrowed_type);
                     self.walkStmt(if_s.then_branch);
                     const then_kills = self.endNarrowScope(then_mark);
-                    if (!self.branchAlwaysReturns(if_s.then_branch)) join.merge(then_kills);
+                    if (!self.returnsOnEveryPath(if_s.then_branch)) join.merge(then_kills);
 
                     if (if_s.else_branch != null_node) {
                         const else_mark = self.beginNarrowScope();
@@ -1739,14 +1739,14 @@ pub const TypeChecker = struct {
                         if (else_narrowed != null_type_idx) self.putNarrowed(key, else_narrowed);
                         self.walkStmt(if_s.else_branch);
                         const else_kills = self.endNarrowScope(else_mark);
-                        if (!self.branchAlwaysReturns(if_s.else_branch)) join.merge(else_kills);
+                        if (!self.returnsOnEveryPath(if_s.else_branch)) join.merge(else_kills);
                     }
                     self.applyKills(join);
 
                     // Forward narrowing after early return:
                     // if (!x) { return; } narrows x to non-null after the block
                     // if (x.kind === "err") { return; } narrows x to excluded union
-                    if (if_s.else_branch == null_node and self.branchAlwaysReturns(if_s.then_branch)) {
+                    if (if_s.else_branch == null_node and self.returnsOnEveryPath(if_s.then_branch)) {
                         if (narrow.negated) {
                             self.putNarrowed(key, narrow.narrowed_type);
                         } else if (narrow.else_type != null_type_idx) {
@@ -1760,12 +1760,12 @@ pub const TypeChecker = struct {
                     const then_mark = self.beginNarrowScope();
                     self.walkStmt(if_s.then_branch);
                     const then_kills = self.endNarrowScope(then_mark);
-                    if (!self.branchAlwaysReturns(if_s.then_branch)) join.merge(then_kills);
+                    if (!self.returnsOnEveryPath(if_s.then_branch)) join.merge(then_kills);
                     if (if_s.else_branch != null_node) {
                         const else_mark = self.beginNarrowScope();
                         self.walkStmt(if_s.else_branch);
                         const else_kills = self.endNarrowScope(else_mark);
-                        if (!self.branchAlwaysReturns(if_s.else_branch)) join.merge(else_kills);
+                        if (!self.returnsOnEveryPath(if_s.else_branch)) join.merge(else_kills);
                     }
                     self.applyKills(join);
                 }
@@ -3553,20 +3553,6 @@ pub const TypeChecker = struct {
             .negated = false,
             .else_type = then_type,
         };
-    }
-
-    /// Check if a branch unconditionally returns (simple check for early-return pattern).
-    fn branchAlwaysReturns(self: *const TypeChecker, node: NodeIndex) bool {
-        const tag = self.ir_view.getTag(node) orelse return false;
-        if (tag == .return_stmt) return true;
-        if (tag == .block) {
-            const block = self.ir_view.getBlock(node) orelse return false;
-            if (block.stmts_count == 0) return false;
-            // Check the last statement
-            const last = self.ir_view.getListIndex(block.stmts_start, @intCast(block.stmts_count - 1));
-            return self.branchAlwaysReturns(last);
-        }
-        return false;
     }
 
     fn inferBinaryType(self: *const TypeChecker, node: NodeIndex) TypeIndex {
