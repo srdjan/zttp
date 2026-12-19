@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "provenance": {
-    "source_commit": "e82e1e727efe36fbde302c4a804a11291bc0816f",
+    "source_commit": "43f946a40512dbd45eaec8f7b56fc6d4923ae24a",
     "source_dirty": false,
     "zig_version": "0.17.1",
     "host": {
@@ -18,8 +18,8 @@
       "name": "intArithmetic",
       "iterations": 50000,
       "success": true,
-      "time_ms": 1.657,
-      "ops_per_sec": 30175015,
+      "time_ms": 1.713,
+      "ops_per_sec": 29188558,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -45,8 +45,8 @@
       "name": "stringConcat",
       "iterations": 50000,
       "success": true,
-      "time_ms": 6.947,
-      "ops_per_sec": 7197351,
+      "time_ms": 6.455,
+      "ops_per_sec": 7745933,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -72,8 +72,8 @@
       "name": "stringOps",
       "iterations": 50000,
       "success": true,
-      "time_ms": 1.937,
-      "ops_per_sec": 25813113,
+      "time_ms": 1.931,
+      "ops_per_sec": 25893319,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -99,8 +99,8 @@
       "name": "objectCreate",
       "iterations": 50000,
       "success": true,
-      "time_ms": 2.75,
-      "ops_per_sec": 18181818,
+      "time_ms": 2.51,
+      "ops_per_sec": 19920318,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -126,8 +126,8 @@
       "name": "propertyAccess",
       "iterations": 50000,
       "success": true,
-      "time_ms": 2.45,
-      "ops_per_sec": 20408163,
+      "time_ms": 2.352,
+      "ops_per_sec": 21258503,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -153,8 +153,8 @@
       "name": "arrayOps",
       "iterations": 50000,
       "success": true,
-      "time_ms": 2.795,
-      "ops_per_sec": 17889087,
+      "time_ms": 2.668,
+      "ops_per_sec": 18740629,
       "error": null,
       "perf": {
         "backedge_count": 99995,
@@ -180,8 +180,8 @@
       "name": "functionCalls",
       "iterations": 50000,
       "success": true,
-      "time_ms": 3.372,
-      "ops_per_sec": 14827995,
+      "time_ms": 3.119,
+      "ops_per_sec": 16030779,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -207,8 +207,8 @@
       "name": "recursion",
       "iterations": 25,
       "success": true,
-      "time_ms": 8.176,
-      "ops_per_sec": 3057,
+      "time_ms": 8.074,
+      "ops_per_sec": 3096,
       "error": null,
       "perf": {
         "backedge_count": 0,
@@ -234,8 +234,8 @@
       "name": "jsonOps",
       "iterations": 5000,
       "success": true,
-      "time_ms": 1.873,
-      "ops_per_sec": 2669514,
+      "time_ms": 2.008,
+      "ops_per_sec": 2490039,
       "error": null,
       "perf": {
         "backedge_count": 5000,
@@ -261,8 +261,8 @@
       "name": "gcPressure",
       "iterations": 50000,
       "success": true,
-      "time_ms": 5.928,
-      "ops_per_sec": 8434547,
+      "time_ms": 5.933,
+      "ops_per_sec": 8427439,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -288,8 +288,8 @@
       "name": "httpHandler",
       "iterations": 5000,
       "success": true,
-      "time_ms": 0.759,
-      "ops_per_sec": 6587615,
+      "time_ms": 0.831,
+      "ops_per_sec": 6016847,
       "error": null,
       "perf": {
         "backedge_count": 5000,
@@ -315,35 +315,35 @@
       "name": "httpHandlerHeavy",
       "iterations": 2000,
       "success": true,
-      "time_ms": 2.113,
-      "ops_per_sec": 946521,
+      "time_ms": 1.977,
+      "ops_per_sec": 1011633,
       "error": null,
       "perf": {
         "backedge_count": 2000,
         "pic_hits": 3998,
-        "pic_misses": 12003,
+        "pic_misses": 10004,
         "mega_recoveries": 0,
         "opcode_histogram_enabled": false,
         "opcode_histogram_nonzero": 0
       },
       "opt_stats": {
-        "get_loc_add_count": 0,
+        "get_loc_add_count": 1,
         "get_loc_get_loc_add_count": 0,
         "push_const_call_count": 0,
         "get_field_call_count": 0,
         "if_false_goto_count": 0,
         "drop_goto_count": 1,
         "bytes_saved": 1,
-        "dispatches_saved": 1,
-        "total_fusions": 1
+        "dispatches_saved": 2,
+        "total_fusions": 2
       }
     },
     {
       "name": "forOfLoop",
       "iterations": 50000,
       "success": true,
-      "time_ms": 0.728,
-      "ops_per_sec": 68681318,
+      "time_ms": 0.719,
+      "ops_per_sec": 69541029,
       "error": null,
       "perf": {
         "backedge_count": 50600,
