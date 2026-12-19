@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: Foundation reset done, v0.28.0 released; next-steps Step 2 is next
+Current wave: RT (one owner for Result use and totality), design review before U0
 
 ## Status
 
@@ -126,8 +126,10 @@ Current wave: Foundation reset done, v0.28.0 released; next-steps Step 2 is next
   root (`a956127c`). The advisory benchmark then missed, because F1d2 times
   its new load analysis inside each built-in benchmark. The owner chose to
   record a new baseline on a quiet host (Decision 3 (a), `ed7beedb`).
-- Next-steps Step 2 (one owner for Result-use classification and statement
-  totality) is next. Its design goes to the owner before dispatch.
+- Ring `RT` is next-steps Step 2: one owner for Result-use classification
+  and statement totality. The owner approved its design on 2026-12-19
+  (Decisions 4 to 6, option (a)). A Fable and a Codex astra review come
+  before the dispatch of `RT-U0`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -180,6 +182,7 @@ Current wave: Foundation reset done, v0.28.0 released; next-steps Step 2 is next
 | FR | Foundation reset, revision 2, approved 2026-11-28 |
 | W2 | Post-reset Wave 2: one D-012 re-record window, not approved |
 | W3 | Post-reset Wave 3: tracked backlog, not scheduled |
+| RT | One owner for Result use and statement totality, approved 2026-12-19 |
 
 ## Items by level
 
@@ -220,6 +223,9 @@ Current wave: Foundation reset done, v0.28.0 released; next-steps Step 2 is next
 | 9 | W3-R13 | Deferred: R13 read and write split in sql.allow_queries, needs D-R13 | M-L | no | FR-V2 | `packages/proof-checker/src/residual.zig` |
 | 9 | W3-R14 | Deferred: R14 runtime lifecycle and CostMeter cleanup, needs D-R14 | S-M | no | FR-V2 | `packages/zts/src/cost_meter.zig` |
 | 9 | W3-SCALE | Deferred: Zig scaling benchmark step for analyzer passes, 1x to 8x | design | yes | FR-V2 | |
+| 9 | RT-U0 | Blocked [review]: U0 differential and named census skips | 80 calls | no | FR-V2 | `packages/runtime/src/proof_ratchet.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
+| 10 | RT-U1 | U1 one statement totality predicate | 100 calls | no | RT-U0 | `packages/zts/src/parser/ir.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/path_generator.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| 10 | RT-U2 | U2 one Result-use classifier | 120 calls | no | RT-U0 | `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig`, `packages/zts/src/type_checker.zig`, `packages/tools/src/analyzer_mutants.zon` |
 
 ## Module sub-DAGs
 

@@ -7,6 +7,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
+| [One owner for Result use and totality, 2026-12-19](2026-12-19-one-owner-result-use-and-totality.md) | Approved 2026-12-19 (Decisions 4 to 6, option (a)); units U0 to U2 in plan DAG ring `RT`; review before U0 | Owner chose Decisions 4 to 6 (a) on 2026-12-19 |
 | [Architecture governance, 2026-12-04](2026-12-04-architecture-governance.md) | Active from 2026-12-04 on the branch `governance/entropy`: task pool, progress, and owner decisions P1 to P5 of the entropy reduction rounds | The owner asked on 2026-12-04 for rounds without a stop between them; owner decisions wait in the plan; commit on the branch, no push |
 | [Post-reset priorities schedule, 2026-11-29](2026-11-29-post-reset-priorities.md) | Wave 1 (`P1` to `P7`, including `P6b` invariance) complete on local `main` (2026-11-29); Wave 2 `D-012`/`F5` window (`P8` to `P11`) and Wave 3 backlog remain queued | Owner authorized Wave 1 execution on 2026-11-29 (including `D-P4` / `D-021`); Wave 2 and Wave 3 remain unapproved until promoted |
 | [Foundation reset, 2026-11-28](2026-11-28-foundation-reset-plan.md) | Approved revision 2, 2026-11-28, after a Fable and a Codex astra review: test oracles, two defects, one definition for each doubled fact, and four CLI removals | Owner answered "as recommended" on 2026-11-28: option (a) of Decisions 1 to 6 and of R1 to R3; design units return for review before dispatch; commit on local main, no push |
