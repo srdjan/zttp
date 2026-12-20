@@ -163,6 +163,7 @@ zts-compiler import_signatures.zig
 zts-compiler intrinsic_lowering.zig
 zts-compiler ir_identity.zig
 zts-compiler ir_json_literal.zig
+zts-compiler literal_node.zig
 zts-compiler mutating_methods.zig
 zts-compiler intent_extractor.zig
 zts-compiler kernel_identity.zig

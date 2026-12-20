@@ -1438,6 +1438,95 @@ test "extractContract serializes a literal env name exactly" {
     );
 }
 
+test "extractContract reads an env name through const links" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\const A = "PUBLIC_NAME";
+        \\const B = A;
+        \\const C = B;
+        \\function handler(req: Request): Response {
+        \\  const token = env(C);
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "env-const.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "env": {
+        \\    "literal": ["PUBLIC_NAME"],
+        \\    "dynamic": false
+        \\  },
+    );
+}
+
+test "extractContract keeps an env name dynamic for a sibling parameter, a let, a call, and a long chain" {
+    const dynamic_env =
+        \\  "env": {
+        \\    "literal": [],
+        \\    "dynamic": true
+        \\  },
+    ;
+    const sources = [_][]const u8{
+        "import { env } from \"zttp:env\";\nfunction a() { const K = \"N\"; return K; }\nfunction b(K: string) { return env(K); }\nfunction handler(req: Request): Response { return Response.text(String(b(\"x\"))); }\n",
+        "import { env } from \"zttp:env\";\nfunction handler(req: Request): Response { let K = \"N\"; const v = env(K); return Response.text(\"ok\"); }\n",
+        "import { env } from \"zttp:env\";\nfunction name(): string { return \"N\"; }\nconst K = name();\nfunction handler(req: Request): Response { const v = env(K); return Response.text(\"ok\"); }\n",
+        "import { env } from \"zttp:env\";\nconst A = \"N\";\nconst B = A;\nconst C = B;\nconst D = C;\nconst E = D;\nconst F = E;\nconst G = F;\nconst H = G;\nconst I = H;\nfunction handler(req: Request): Response { const v = env(I); return Response.text(\"ok\"); }\n",
+    };
+    for (sources) |source| {
+        var contract = try extractContract(testing.allocator, source, "env-dynamic.ts", .{ .strict = false });
+        defer contract.deinit(testing.allocator);
+        try expectSerializedContractFragment(&contract, dynamic_env);
+    }
+}
+
+test "extractContract follows eight const links to the literal" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\const A = "PUBLIC_NAME";
+        \\const B = A;
+        \\const C = B;
+        \\const D = C;
+        \\const E = D;
+        \\const F = E;
+        \\const G = F;
+        \\const H = G;
+        \\function handler(req: Request): Response {
+        \\  const token = env(H);
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "env-eight.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "env": {
+        \\    "literal": ["PUBLIC_NAME"],
+        \\    "dynamic": false
+        \\  },
+    );
+}
+
+test "extractContract reads an egress URL through const links" {
+    const source =
+        \\import { fetch } from "zttp:fetch";
+        \\const URL = "https://api.example.com/v1/x";
+        \\function handler(req: Request): Response {
+        \\  const result = fetch(URL);
+        \\  return Response.text("ok");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "egress-const.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+
+    try expectSerializedContractFragment(&contract,
+        \\  "egress": {
+        \\    "endpoints": ["https://api.example.com:443"],
+        \\    "dynamic": false
+        \\  },
+    );
+}
+
 test "extractContract serializes a literal schema exactly" {
     const source =
         \\import { schemaCompile } from "zttp:validate";

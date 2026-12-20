@@ -18,6 +18,7 @@ const type_checker_mod = @import("type_checker.zig");
 const type_pool_mod = @import("type_pool.zig");
 const match_analysis_mod = @import("match_analysis.zig");
 const packBindingKey = @import("binding_key.zig").packBindingKey;
+const literal_node = @import("literal_node.zig");
 const repair_intent_mod = @import("repair_intent.zig");
 const module_facts_mod = @import("module_facts.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
@@ -239,7 +240,7 @@ pub const StrictChecker = struct {
     /// helper handed to a callback slot is a body this checker cannot read, and
     /// the purity test has to refuse it rather than answer from its absence.
     function_valued_bindings: std.AutoHashMapUnmanaged(u32, void),
-    static_literal_bindings: std.AutoHashMapUnmanaged(u32, void),
+    literals: literal_node.Index,
     /// Bindings whose initializer is built out of a `dictEntries(d)` call, so
     /// a round trip spelled across two statements is seen as one.
     entries_derived_bindings: std.AutoHashMapUnmanaged(u32, EntryChain),
@@ -291,7 +292,7 @@ pub const StrictChecker = struct {
             .assigned_upvalue_atoms = .empty,
             .annotated_function_bindings = .empty,
             .function_valued_bindings = .empty,
-            .static_literal_bindings = .empty,
+            .literals = .{},
             .entries_derived_bindings = .empty,
             .imported_functions = .empty,
             .allocation_failed = false,
@@ -307,7 +308,7 @@ pub const StrictChecker = struct {
         }
         if (self.owned_facts) |*owned| owned.deinit();
         self.imported_functions.deinit(self.allocator);
-        self.static_literal_bindings.deinit(self.allocator);
+        self.literals.deinit(self.allocator);
         self.entries_derived_bindings.deinit(self.allocator);
         self.annotated_function_bindings.deinit(self.allocator);
         self.function_valued_bindings.deinit(self.allocator);
@@ -324,7 +325,7 @@ pub const StrictChecker = struct {
         if (self.type_checker) |tc| try tc.ensureHealthy();
         self.scanImports();
         self.collectAnnotatedFunctions(root);
-        self.collectStaticLiterals(root);
+        self.literals = try literal_node.Index.build(self.allocator, self.ir_view);
         self.collectEntriesDerivedBindings(root);
         self.collectAssignments(root);
         self.walkStmt(root);
@@ -2028,22 +2029,6 @@ pub const StrictChecker = struct {
         while (children.next()) |child| self.collectAssignments(child);
     }
 
-    fn collectStaticLiterals(self: *StrictChecker, node: NodeIndex) void {
-        if (node == null_node) return;
-        const tag = self.ir_view.getTag(node) orelse return;
-        // Leaf action: record `const` bindings initialized to a literal or
-        // static template; structural descent is handled by forEachChild, whose
-        // child set matches this walk's open-coded recursion exactly.
-        if (tag == .var_decl) {
-            const decl = self.ir_view.getVarDecl(node) orelse return;
-            if (decl.kind == .@"const" and self.isLiteralOrStaticTemplate(decl.init)) {
-                self.static_literal_bindings.put(self.allocator, bindingKey(decl.binding), {}) catch self.markAllocationFailure();
-            }
-        }
-        var children = self.ir_view.expressionChildren(node);
-        while (children.next()) |child| self.collectStaticLiterals(child);
-    }
-
     /// Record bindings initialized from a `dictEntries` chain. A round trip is
     /// usually written across two statements - the transform bound to a name,
     /// then `dictFromEntries` over it - and without this the use site sees an
@@ -2117,15 +2102,7 @@ pub const StrictChecker = struct {
     }
 
     fn isStaticComputedKey(self: *const StrictChecker, node: NodeIndex) bool {
-        return switch (self.ir_view.getTag(node) orelse return false) {
-            .lit_string, .lit_int => true,
-            .identifier => blk: {
-                const binding = self.ir_view.getBinding(node) orelse break :blk false;
-                break :blk self.static_literal_bindings.contains(bindingKey(binding));
-            },
-            // exhaustive: any other key form is not static. A non-static key reports a dynamic computed property access error.
-            else => false,
-        };
+        return self.literals.node(self.ir_view, node) != null;
     }
 
     /// Whether an index is a string literal that could be written as a member
@@ -2702,6 +2679,39 @@ test "a SQL statement computed from the request inside a handler is refused" {
 test "a literal SQL statement inside a handler is accepted" {
     try expectRegistrationVerdict(sql_import ++
         "function handler(req: Request): Response { sql(\"q\", \"SELECT 1\"); return Response.json({}); }\n", false);
+}
+
+const env_import = "import { env } from \"zttp:env\";\n";
+
+test "a computed key bound to an integer const is static and a let is not" {
+    var literal = try checkSource("function f(): number { const i = 0; const xs = [1, 2]; return xs[i]; }");
+    defer literal.deinit();
+    try expectNoKind(&literal, .computed_property_access);
+    var mutable = try checkSource("function f(): number { let i = 0; const xs = [1, 2]; return xs[i]; }");
+    defer mutable.deinit();
+    try expectKind(&mutable, .computed_property_access);
+}
+
+test "an env name bound through const links is a literal for ZTS602" {
+    try expectRegistrationVerdict(env_import ++
+        "const A = \"PUBLIC_NAME\";\nconst B = A;\nconst C = B;\n" ++
+        "function handler(req: Request): Response { const v = env(C); return Response.json({ v: v }); }\n", false);
+    try expectRegistrationVerdict(env_import ++
+        "function handler(req: Request): Response { const K = \"PUBLIC_NAME\"; const v = env(K); return Response.json({ v: v }); }\n", false);
+}
+
+test "an env name from a sibling parameter, a let, a call, or an upvalue is refused for ZTS602" {
+    try expectRegistrationVerdict(env_import ++
+        "function a() { const K = \"PUBLIC_NAME\"; return K; }\n" ++
+        "function handler(req: Request): Response { return Response.json({ v: pick(req.url) }); }\n" ++
+        "function pick(K: string) { return env(K); }\n", true);
+    try expectRegistrationVerdict(env_import ++
+        "function handler(req: Request): Response { let K = \"PUBLIC_NAME\"; const v = env(K); return Response.json({ v: v }); }\n", true);
+    try expectRegistrationVerdict(env_import ++
+        "const K = req_name();\nfunction req_name() { return \"PUBLIC_NAME\"; }\n" ++
+        "function handler(req: Request): Response { const v = env(K); return Response.json({ v: v }); }\n", true);
+    try expectRegistrationVerdict(env_import ++
+        "function handler(req: Request): Response { const K = \"PUBLIC_NAME\"; const vs = [1].map((n) => env(K)); return Response.json({ v: vs }); }\n", true);
 }
 
 test "a computed SQL statement at module scope is refused with ZTS074" {
@@ -3698,4 +3708,25 @@ test "census: the parser admits a top-level call of exactly the exports that dec
     // A floor on the input: a census that found no registration would pass.
     try std.testing.expectEqual(@as(usize, 2), registrations);
     try std.testing.expectEqual(registrations, engine_parser.registration_exports.len);
+}
+
+test "an upvalue and an argument never take the literal of a const with the same scope and slot" {
+    var constants = ir.ConstantPool.init(testing.allocator);
+    defer constants.deinit();
+    var store = ir.IRStore.init(testing.allocator);
+    defer store.deinit();
+    const loc: ir.SourceLocation = .{ .line = 1, .column = 1, .offset = 0 };
+    const text = try store.addString(loc, try constants.addString("PUBLIC_NAME"));
+    const declared: ir.BindingRef = .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .local };
+    _ = try store.addVarDecl(.var_decl, loc, .{ .binding = declared, .init = text, .kind = .@"const" });
+    const local = try store.addIdentifier(loc, declared);
+    const upvalue = try store.addIdentifier(loc, .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .upvalue });
+    const argument = try store.addIdentifier(loc, .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .argument });
+    const view = IrView.fromIRStore(&store, &constants);
+    var index = try literal_node.Index.build(testing.allocator, view);
+    defer index.deinit(testing.allocator);
+
+    try testing.expectEqualStrings("PUBLIC_NAME", index.string(view, local).?);
+    try testing.expectEqual(@as(?[]const u8, null), index.string(view, upvalue));
+    try testing.expectEqual(@as(?[]const u8, null), index.string(view, argument));
 }

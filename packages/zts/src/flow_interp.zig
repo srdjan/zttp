@@ -47,6 +47,7 @@ const null_node = ir.null_node;
 const LabelSet = mb.LabelSet;
 
 const packBindingKey = @import("binding_key.zig").packBindingKey;
+const literal_node = @import("literal_node.zig");
 
 const tag_count = @typeInfo(NodeTag).@"enum".field_names.len;
 
@@ -318,6 +319,9 @@ pub const FlowInterp = struct {
     active_module: ModuleId = 0,
     module_offsets: []NodeIndex = &.{},
     module_name_cache: []?ModuleNames = &.{},
+    /// The `const` initializers of each module, built on first use, by the IR
+    /// store of the module. The arena owns them.
+    literal_indexes: std.AutoHashMapUnmanaged(*const ir.IRStore, literal_node.Index) = .empty,
     root_callsite: ?NodeIndex = null,
     root_entry_node: NodeIndex = 0,
     current_call_node: NodeIndex = 0,
@@ -2185,6 +2189,14 @@ pub const FlowInterp = struct {
         return false;
     }
 
+    fn literalIndex(self: *FlowInterp) std.mem.Allocator.Error!*const literal_node.Index {
+        if (self.literal_indexes.getPtr(self.ir_view.store)) |found| return found;
+        const built = try literal_node.Index.build(self.mem(), self.ir_view);
+        const entry = try self.literal_indexes.getOrPut(self.mem(), self.ir_view.store);
+        entry.value_ptr.* = built;
+        return entry.value_ptr;
+    }
+
     /// The labels an export declares for its result. `env` from `zttp:env`
     /// with a literal name gives `config` only when `env_public` lists that
     /// exact name (case-sensitive) and keeps the declared `secret` otherwise,
@@ -2192,14 +2204,13 @@ pub const FlowInterp = struct {
     /// spelling (D-014). A name that is not a literal keeps the declared
     /// labels. The `validated` bit is never kept: no value carries it, and the
     /// defense of the result comes from `defense_sources`.
-    fn declaredLabels(self: *const FlowInterp, resolved: ModuleExport, c: ir.Node.CallExpr) LabelSet {
+    fn declaredLabels(self: *FlowInterp, resolved: ModuleExport, c: ir.Node.CallExpr) Error!LabelSet {
         const declared = resolved.func.return_labels.without(.{ .validated = true });
         if (!std.mem.eql(u8, resolved.binding.specifier, "zttp:env") or
             !std.mem.eql(u8, resolved.func.name, "env") or c.args_count == 0) return declared;
         const arg = self.ir_view.getListIndex(c.args_start, 0);
-        if ((self.ir_view.getTag(arg) orelse return declared) != .lit_string) return declared;
-        const string_idx = self.ir_view.getStringIdx(arg) orelse return declared;
-        const name = self.ir_view.getString(string_idx) orelse return declared;
+        const literals = try self.literalIndex();
+        const name = literals.string(self.ir_view, arg) orelse return declared;
         for (self.env_public) |public_name| {
             if (std.mem.eql(u8, public_name, name)) return .{ .config = true };
         }
@@ -2236,8 +2247,8 @@ pub const FlowInterp = struct {
     /// declassifies, runs a callback, or returns a container. An argument
     /// that carries a declassifiable label or points at an object or function
     /// disqualifies the call.
-    fn yieldsSource(self: *const FlowInterp, resolved: ModuleExport, c: ir.Node.CallExpr, args: []const Value) bool {
-        if (!exportYieldsSource(resolved) or !self.declaredLabels(resolved, c).hasAny(declassifiable)) return false;
+    fn yieldsSource(self: *FlowInterp, resolved: ModuleExport, c: ir.Node.CallExpr, args: []const Value) Error!bool {
+        if (!exportYieldsSource(resolved) or !(try self.declaredLabels(resolved, c)).hasAny(declassifiable)) return false;
         for (args) |arg| {
             if (arg.labels.hasAny(declassifiable) or arg.origins.len > 0 or arg.origins_top or arg.callables.len > 0 or arg.callables_top) return false;
         }
@@ -2260,7 +2271,7 @@ pub const FlowInterp = struct {
     /// results lose their defenses in every case, because an export may
     /// transform them or choose among them. Nothing here removes a label.
     fn applyExportCall(self: *FlowInterp, node: NodeIndex, c: ir.Node.CallExpr, resolved: ModuleExport, args: []const Value, st: *State) Error!Value {
-        self.observed_sources = LabelSet.mergeValues(self.observed_sources, self.declaredLabels(resolved, c));
+        self.observed_sources = LabelSet.mergeValues(self.observed_sources, try self.declaredLabels(resolved, c));
         var origin: ?flow_evidence.Origin = null;
         // Replay-pure exports run for real. Stubbing them would erase
         // callback I/O and the runtime brands of native Dict/Bytes values.
@@ -2274,7 +2285,7 @@ pub const FlowInterp = struct {
         }
         var result = try self.evalExportValues(node, c, resolved, args, st);
         result.io_origin = origin;
-        result.source_exact = self.yieldsSource(resolved, c, args);
+        result.source_exact = try self.yieldsSource(resolved, c, args);
         if (resolved.func.replay_pure and resolved.func.returns == .result and resolved.func.failure_severity != .none) result.witness_complete = false;
         if (origin != null and result.origins.len > 0) result.io_view = try self.watchSchema(st, result);
         return result;
@@ -2346,7 +2357,7 @@ pub const FlowInterp = struct {
         // result restores them.
         const declassified = self.declassifies(resolved, c, read, values);
         const input = if (declassified) read.labels.without(resolved.func.declassifies) else read.labels;
-        var labels = LabelSet.mergeValues(input, self.declaredLabels(resolved, c));
+        var labels = LabelSet.mergeValues(input, try self.declaredLabels(resolved, c));
         if (readsVaryingSource(resolved)) labels.nondeterministic = true;
         // The defenses of the result come from the source table and nowhere
         // else. A source row builds the result from the labels of the call,
@@ -6390,6 +6401,41 @@ test "env gives config only for a name the policy lists in env.public" {
     try expectLabelsPublic(env ++ "function f() { return env(\"API_KEY\"); }", &public_names, secret);
     // A name that is not a literal may be any variable, even when it holds a listed one.
     try expectLabelsPublic(env ++ "function f(n) { return env(n); }", &public_names, secret);
+}
+
+test "an env name bound to a const through links is public when the policy lists it" {
+    const env = "import { env } from \"zttp:env\"; ";
+    const public_names = [_][]const u8{"PORT"};
+    try expectLabelsPublic(env ++ "function f() { const KEY = \"PORT\"; return env(KEY); }", &public_names, .{ .config = true });
+    try expectLabelsPublic(env ++ "function f() { const A = \"PORT\"; const B = A; const C = B; return env(C); }", &public_names, .{ .config = true });
+    // A const bound to a name that the policy does not list stays secret.
+    try expectLabelsPublic(env ++ "function f() { const KEY = \"API_KEY\"; return env(KEY); }", &public_names, secret);
+    // A parameter does not take the literal of a const of a sibling function.
+    try expectLabelsPublic(env ++ "function a() { const K = \"PORT\"; return K; } function f(K) { return env(K); }", &public_names, secret);
+    // A let, and a const that holds a call, are not literals.
+    try expectLabelsPublic(env ++ "function f() { let K = \"PORT\"; return env(K); }", &public_names, secret);
+    try expectLabelsPublic(env ++ "function name() { return \"PORT\"; } function f() { const K = name(); return env(K); }", &public_names, secret);
+}
+
+test "typed env policy lists the public name that a const holds" {
+    const source =
+        \\import { env } from "zttp:env";
+        \\const KEY = "PORT";
+        \\function handler(req: Request): Response {
+        \\  const value = env(KEY);
+        \\  if (value === undefined) { return Response.text("absent"); }
+        \\  return Response.text(value);
+        \\}
+    ;
+    try expectTypedFlowReport(source, &.{"PORT"}, .{}, null);
+    try expectTypedFlowReport(source, &.{"OTHER"}, .{ .no_secret_leakage = false }, .{
+        .kind = .secret_in_response,
+        .code = "ZTS400",
+        .message = "secret data flows into response body",
+        .line = 6,
+        .column = 23,
+        .witness = .env_present,
+    });
 }
 
 // P5 specification test 31.

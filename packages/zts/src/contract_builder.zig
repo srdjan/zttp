@@ -31,6 +31,7 @@ fn snippetForVaryingRead(object_name: []const u8, property_name: []const u8) []c
 const json_utils = @import("zts-base").json_utils;
 const validate_keywords = @import("zts-base").validate_keywords;
 const ir = @import("zts-engine").parser.ir;
+const literal_node = @import("literal_node.zig");
 const handler_policy = @import("zts-engine").handler_policy;
 const object = @import("zts-engine").object;
 const atom_table = @import("zts-engine").atom_table;
@@ -161,6 +162,8 @@ pub const ContractBuilder = struct {
     /// Every `zttp:validate` or `zttp:decode` call that names a schema by a
     /// literal, for the ZTS514 check (M4 T7). The name borrows the source.
     schema_reads: std.ArrayList(SchemaRead) = .empty,
+    /// The `const` initializers of the module, built by `scanCallSites`.
+    literals: literal_node.Index = .{},
 
     // Partner extension tracking: the per-specifier extracted facts. The
     // bindings themselves live in `facts.extension_bindings`.
@@ -294,6 +297,7 @@ pub const ContractBuilder = struct {
         }
         self.api_routes.deinit(self.allocator);
         self.schema_reads.deinit(self.allocator);
+        self.literals.deinit(self.allocator);
     }
 
     /// Build the contract from the IR. Single-pass walk over all nodes.
@@ -1231,6 +1235,8 @@ pub const ContractBuilder = struct {
     // -----------------------------------------------------------------
 
     fn scanCallSites(self: *ContractBuilder) !void {
+        self.literals.deinit(self.allocator);
+        self.literals = try literal_node.Index.build(self.allocator, self.ir_view);
         const node_count = self.ir_view.nodeCount();
         for (0..node_count) |idx_usize| {
             const idx: NodeIndex = @intCast(idx_usize);
@@ -1459,17 +1465,14 @@ pub const ContractBuilder = struct {
         if (call.args_count <= arg_pos) return;
 
         const arg_idx = self.ir_view.getListIndex(call.args_start, arg_pos);
-        const arg_tag = self.ir_view.getTag(arg_idx) orelse return;
+        _ = self.ir_view.getTag(arg_idx) orelse return;
 
-        // Non-string arg -> dynamic; the value cannot be proven at
-        // build time. Early-return keeps the literal happy path flat.
-        if (arg_tag != .lit_string) {
+        // An argument that is not a string literal, or a `const` that names
+        // one, is dynamic: the value cannot be proven at build time.
+        const raw = self.literals.string(self.ir_view, arg_idx) orelse {
             target.dynamic.* = true;
             return;
-        }
-
-        const str_idx = self.ir_view.getStringIdx(arg_idx) orelse return;
-        const raw = self.ir_view.getString(str_idx) orelse return;
+        };
         var transformed: [endpoint.max_endpoint_bytes]u8 = undefined;
         const value = if (transform) |t| t(raw, &transformed) else raw;
 

@@ -702,5 +702,45 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "literal-node-upvalue-refusal",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "if (binding.kind != .local and binding.kind != .global) return null;",
+            .new = "if (binding.kind == .undeclared_global) return null;",
+            .killed_by = .{
+                "strict_checker.test.an upvalue and an argument never take the literal of a const with the same scope and slot",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-const-check",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "if (decl.kind != .@\"const\") continue;",
+            .new = "if (decl.kind == .@\"var\") continue;",
+            .killed_by = .{
+                "strict_checker.test.an env name from a sibling parameter, a let, a call, or an upvalue is refused for ZTS602",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-depth-bound",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "for (0..max_depth + 1) |_| {",
+            .new = "for (0..max_depth + 2) |_| {",
+            .killed_by = .{
+                "pipeline_tests.test.extractContract keeps an env name dynamic for a sibling parameter, a let, a call, and a long chain",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-int-arm",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = ".lit_string, .lit_int => return current,",
+            .new = ".lit_string => return current,",
+            .killed_by = .{
+                "strict_checker.test.a computed key bound to an integer const is static and a let is not",
+            },
+            .equivalent = null,
+        },
     },
 }
