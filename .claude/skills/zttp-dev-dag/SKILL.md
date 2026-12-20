@@ -1,11 +1,11 @@
 ---
 name: zttp-dev-dag
-description: Use when you edit docs/plan_dag.md, add a plan unit to it, change a unit status, audit its dependencies, or run the zed-dev-dag viewer for ZTTP. Holds the ZTTP rules that replace parts of the global zed-dev-dag skill.
+description: Use when you edit docs/plan_dag.md, add a plan unit to it, change a unit status, audit its dependencies, or run the zed-dev-dag viewer for ZTTP. Holds the ZTTP rules that replace parts of the gotai:zed-dev-dag plugin skill.
 ---
 
 # ZTTP rules for the plan DAG
 
-First load the global `zed-dev-dag` skill. It gives the file format, the status prefixes, the
+First load the `gotai:zed-dev-dag` plugin skill. It gives the file format, the status prefixes, the
 two-part dependency audit, and the viewer commands. The rules below replace its rules where
 they disagree.
 
@@ -56,10 +56,11 @@ Do not add Wave 1 or a closed plan. Their records are in their plan files.
 ## Audit
 
 Run both parts of the audit after each edit to `docs/plan_dag.md`. Start the viewer from the
-global skill directory. Do not copy viewer code or Node files into this repository.
+plugin skill directory. Do not copy viewer code or Node files into this repository.
 
 ```bash
-node ~/.claude/skills/zed-dev-dag/src/server.ts \
+VIEWER=$(command ls -1d ~/.claude/plugins/cache/gotai-skills/gotai/*/skills/zed-dev-dag/scripts/viewer/src/server.ts | tail -n 1)
+node "$VIEWER" \
   --plan "$PWD/docs/plan_dag.md" --repo "$PWD" --port 4317 < /dev/null
 /usr/bin/curl -sf http://127.0.0.1:4317/api/state < /dev/null \
   | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(s.problems);process.exit(s.problems.length>0?1:0)'
