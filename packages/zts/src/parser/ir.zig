@@ -1329,6 +1329,14 @@ test "failed node append preserves the complete parallel prefix" {
 // IrView
 // ============================================================================
 
+/// Whether the paths through a statement reach a `return`; see
+/// `IrView.returnStatus`.
+pub const ReturnStatus = enum {
+    always, // every path through this node returns
+    never, // no path through this node returns
+    sometimes, // some paths return, some don't
+};
+
 /// Read-only view over an `IRStore` and its constant pool.
 ///
 /// Usage:
@@ -1745,6 +1753,95 @@ pub const IrView = struct {
             },
         }
         return it;
+    }
+
+    /// Whether every path through `node` reaches a `return` of the enclosing
+    /// function. This is the one totality rule of the analyzers: the handler
+    /// verifier, the type checker, the path generator, and the capsule `total`
+    /// property all ask it. It reads the statement tags and nothing else.
+    ///
+    /// - `return_stmt` always returns.
+    /// - A block or program always returns when any statement does, and
+    ///   otherwise has the status of its last statement. An empty block never
+    ///   returns.
+    /// - An `if` with no `else` returns sometimes at best. An `if` with an
+    ///   `else` always returns when both arms do, never when neither does, and
+    ///   sometimes otherwise.
+    /// - A loop runs zero times, a `break` or `continue` leaves its loop, and
+    ///   `assert` can pass: none returns. A declaration or module form does
+    ///   not run its body, so a nested function never counts.
+    /// - An expression never returns. The parser wraps an expression body in
+    ///   a `return_stmt`, so a bare expression needs no special case.
+    ///
+    /// The switch is exhaustive on purpose and has no `else` arm. A caller
+    /// writes the answer into a proof property, and a new `NodeTag` member
+    /// must fail to compile here until someone classifies it.
+    pub fn returnStatus(self: IrView, node: NodeIndex) ReturnStatus {
+        if (node == null_node) return .never;
+        const tag = self.getTag(node) orelse return .never;
+        switch (tag) {
+            .return_stmt => return .always,
+            .block, .program => {
+                const block = self.getBlock(node) orelse return .never;
+                var last: ReturnStatus = .never;
+                var i: u16 = 0;
+                while (i < block.stmts_count) : (i += 1) {
+                    last = self.returnStatus(self.getListIndex(block.stmts_start, i));
+                    if (last == .always) return .always;
+                }
+                return last;
+            },
+            .if_stmt => {
+                const stmt = self.getIfStmt(node) orelse return .never;
+                const then_status = self.returnStatus(stmt.then_branch);
+                if (stmt.else_branch == null_node) {
+                    return if (then_status == .always) .sometimes else .never;
+                }
+                const else_status = self.returnStatus(stmt.else_branch);
+                if (then_status == .always and else_status == .always) return .always;
+                if (then_status == .never and else_status == .never) return .never;
+                return .sometimes;
+            },
+            .for_of_stmt,
+            .expr_stmt,
+            .var_decl,
+            .assert_stmt,
+            .break_stmt,
+            .continue_stmt,
+            .function_decl,
+            .import_decl,
+            .import_specifier,
+            .export_decl,
+            .lit_int,
+            .lit_float,
+            .lit_string,
+            .lit_bool,
+            .lit_null,
+            .lit_undefined,
+            .identifier,
+            .binary_op,
+            .unary_op,
+            .ternary,
+            .call,
+            .member_access,
+            .computed_access,
+            .optional_chain,
+            .assignment,
+            .array_literal,
+            .object_literal,
+            .object_property,
+            .object_spread,
+            .function_expr,
+            .arrow_function,
+            .spread,
+            .match_expr,
+            .match_arm,
+            .match_pattern,
+            .match_type_test,
+            .array_pattern,
+            .pattern_element,
+            => return .never,
+        }
     }
 
     /// Get node source location

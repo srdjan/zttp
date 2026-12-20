@@ -1731,7 +1731,7 @@ pub const TypeChecker = struct {
                     if (!narrow.negated) self.putNarrowed(key, narrow.narrowed_type);
                     self.walkStmt(if_s.then_branch);
                     const then_kills = self.endNarrowScope(then_mark);
-                    if (!self.returnsOnEveryPath(if_s.then_branch)) join.merge(then_kills);
+                    if (self.ir_view.returnStatus(if_s.then_branch) != .always) join.merge(then_kills);
 
                     if (if_s.else_branch != null_node) {
                         const else_mark = self.beginNarrowScope();
@@ -1739,14 +1739,14 @@ pub const TypeChecker = struct {
                         if (else_narrowed != null_type_idx) self.putNarrowed(key, else_narrowed);
                         self.walkStmt(if_s.else_branch);
                         const else_kills = self.endNarrowScope(else_mark);
-                        if (!self.returnsOnEveryPath(if_s.else_branch)) join.merge(else_kills);
+                        if (self.ir_view.returnStatus(if_s.else_branch) != .always) join.merge(else_kills);
                     }
                     self.applyKills(join);
 
                     // Forward narrowing after early return:
                     // if (!x) { return; } narrows x to non-null after the block
                     // if (x.kind === "err") { return; } narrows x to excluded union
-                    if (if_s.else_branch == null_node and self.returnsOnEveryPath(if_s.then_branch)) {
+                    if (if_s.else_branch == null_node and self.ir_view.returnStatus(if_s.then_branch) == .always) {
                         if (narrow.negated) {
                             self.putNarrowed(key, narrow.narrowed_type);
                         } else if (narrow.else_type != null_type_idx) {
@@ -1760,12 +1760,12 @@ pub const TypeChecker = struct {
                     const then_mark = self.beginNarrowScope();
                     self.walkStmt(if_s.then_branch);
                     const then_kills = self.endNarrowScope(then_mark);
-                    if (!self.returnsOnEveryPath(if_s.then_branch)) join.merge(then_kills);
+                    if (self.ir_view.returnStatus(if_s.then_branch) != .always) join.merge(then_kills);
                     if (if_s.else_branch != null_node) {
                         const else_mark = self.beginNarrowScope();
                         self.walkStmt(if_s.else_branch);
                         const else_kills = self.endNarrowScope(else_mark);
-                        if (!self.returnsOnEveryPath(if_s.else_branch)) join.merge(else_kills);
+                        if (self.ir_view.returnStatus(if_s.else_branch) != .always) join.merge(else_kills);
                     }
                     self.applyKills(join);
                 }
@@ -6826,7 +6826,7 @@ pub const TypeChecker = struct {
                 var last_returning: ?usize = null;
                 for (0..block.stmts_count) |i| {
                     const stmt = self.ir_view.getListIndex(block.stmts_start, @intCast(i));
-                    if (self.returnsOnEveryPath(stmt)) last_returning = i;
+                    if (self.ir_view.returnStatus(stmt) == .always) last_returning = i;
                 }
                 var result: TypeIndex = null_type_idx;
                 for (0..block.stmts_count) |i| {
@@ -6844,7 +6844,7 @@ pub const TypeChecker = struct {
                 else
                     null_type_idx;
                 const branches = self.joinReturnType(then_type, else_type);
-                if (branches == null_type_idx or covered or self.returnsOnEveryPath(node)) return branches;
+                if (branches == null_type_idx or covered or self.ir_view.returnStatus(node) == .always) return branches;
                 return self.joinReturnType(branches, self.env.pool.idx_undefined);
             },
             .for_of_stmt => {
@@ -6862,33 +6862,6 @@ pub const TypeChecker = struct {
             // parameter stays unbound, which `instantiateSignature` reports as
             // ambiguous.
             else => return null_type_idx,
-        }
-    }
-
-    /// True when every path through `node` ends in a `return`: a `return`, a
-    /// block with a statement that does, and an `if` with an `else` where both
-    /// branches do. A loop never does, since it can run zero times.
-    fn returnsOnEveryPath(self: *const TypeChecker, node: NodeIndex) bool {
-        const tag = self.ir_view.getTag(node) orelse return false;
-        switch (tag) {
-            .return_stmt => return true,
-            .block => {
-                const block = self.ir_view.getBlock(node) orelse return false;
-                for (0..block.stmts_count) |i| {
-                    if (self.returnsOnEveryPath(self.ir_view.getListIndex(block.stmts_start, @intCast(i)))) return true;
-                }
-                return false;
-            },
-            .if_stmt => {
-                const if_s = self.ir_view.getIfStmt(node) orelse return false;
-                if (if_s.else_branch == null_node) return false;
-                return self.returnsOnEveryPath(if_s.then_branch) and self.returnsOnEveryPath(if_s.else_branch);
-            },
-            // exhaustive: every other statement can be left by falling through
-            // or holds no `return` of this function, so none returns on every
-            // path. Answering false adds `undefined` to a join, which is the
-            // fail-closed direction.
-            else => return false,
         }
     }
 

@@ -2110,12 +2110,12 @@ pub const PathGenerator = struct {
         const if_s = self.ir_view.getIfStmt(stmt_idx) orelse return self.resumeAfter(after);
         if (try self.ifForks(if_s)) return self.forkIf(if_s, after);
 
-        const then_always = self.stmtAlwaysReturns(if_s.then_branch);
+        const then_always = self.ir_view.returnStatus(if_s.then_branch) == .always;
         if (then_always and if_s.else_branch != null_node) {
             // Both branches return: fork and stop. In a loop body an
             // else-branch that falls through keeps its calls in the record.
             try self.walkPaths(stmt_idx);
-            if (self.loop_stack.items.len > 0 and !self.stmtAlwaysReturns(if_s.else_branch)) {
+            if (self.loop_stack.items.len > 0 and self.ir_view.returnStatus(if_s.else_branch) != .always) {
                 try self.trackModuleCall(if_s.else_branch, null);
             }
         } else if (then_always) {
@@ -2149,7 +2149,7 @@ pub const PathGenerator = struct {
                 // under the loop's multiplicity, as if they ran. Over-recording
                 // makes an edit `breaking`, never `equivalent`, and adds no path.
                 try self.trackModuleCall(if_s.then_branch, null);
-                if (if_s.else_branch != null_node and !self.stmtAlwaysReturns(if_s.else_branch)) {
+                if (if_s.else_branch != null_node and self.ir_view.returnStatus(if_s.else_branch) != .always) {
                     try self.trackModuleCall(if_s.else_branch, null);
                 }
             }
@@ -2163,8 +2163,8 @@ pub const PathGenerator = struct {
     /// once as a representative iteration and ends with the loop.
     fn ifForks(self: *PathGenerator, if_s: Node.IfStmt) error{OutOfMemory}!bool {
         if (self.loop_stack.items.len > 0) return false;
-        const then_always = self.stmtAlwaysReturns(if_s.then_branch);
-        const else_always = if_s.else_branch != null_node and self.stmtAlwaysReturns(if_s.else_branch);
+        const then_always = self.ir_view.returnStatus(if_s.then_branch) == .always;
+        const else_always = if_s.else_branch != null_node and self.ir_view.returnStatus(if_s.else_branch) == .always;
         if (then_always and else_always) return false;
         // A then-branch that returns beside an else-branch that falls through:
         // the paths after the `if` run only through the else-branch.
@@ -2246,7 +2246,7 @@ pub const PathGenerator = struct {
     /// paths itself.
     fn walkBranch(self: *PathGenerator, branch: NodeIndex, after: ?*const Cont) error{OutOfMemory}!void {
         if (branch == null_node) return self.resumeAfter(after);
-        if (self.stmtAlwaysReturns(branch)) return self.walkPaths(branch);
+        if (self.ir_view.returnStatus(branch) == .always) return self.walkPaths(branch);
         switch (self.ir_view.getTag(branch) orelse return self.resumeAfter(after)) {
             .block => {
                 const block = self.ir_view.getBlock(branch) orelse return self.resumeAfter(after);
@@ -3423,29 +3423,6 @@ pub const PathGenerator = struct {
     // -------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------
-
-    fn stmtAlwaysReturns(self: *const PathGenerator, node: NodeIndex) bool {
-        const tag = self.ir_view.getTag(node) orelse return false;
-        return switch (tag) {
-            .return_stmt => true,
-            .block, .program => blk: {
-                const block = self.ir_view.getBlock(node) orelse break :blk false;
-                var i: u16 = 0;
-                while (i < block.stmts_count) : (i += 1) {
-                    const stmt_idx = self.ir_view.getListIndex(block.stmts_start, i);
-                    if (self.stmtAlwaysReturns(stmt_idx)) break :blk true;
-                }
-                break :blk false;
-            },
-            .if_stmt => blk: {
-                const if_s = self.ir_view.getIfStmt(node) orelse break :blk false;
-                if (if_s.else_branch == null_node) break :blk false;
-                break :blk self.stmtAlwaysReturns(if_s.then_branch) and self.stmtAlwaysReturns(if_s.else_branch);
-            },
-            // exhaustive: any other statement is treated as not always returning, so the walk continues past it.
-            else => false,
-        };
-    }
 
     /// The helper name when `callee` is `Response.json`, `text`, `html`,
     /// `rawJson`, or `redirect`, and null for any other callee.

@@ -191,124 +191,17 @@ pub const Diagnostic = struct {
     result_shape: ?ResultShape = null,
 };
 
-/// Return status for a statement or block - used by exhaustive return analysis.
-const ReturnStatus = enum {
-    always, // every path through this node returns
-    never, // no path through this node returns
-    sometimes, // some paths return, some don't
-};
+const ReturnStatus = ir.ReturnStatus;
 
 /// Pure path-return analysis for an arbitrary function body. Returns true
 /// when every path through `body` reaches a `return`. Unlike the verifier's
 /// `stmtReturns`, this emits no diagnostics and needs no `HandlerVerifier`
 /// instance, so capsule discharge can call it per-helper to settle the
-/// `total` proof property. Expression-bodied arrows count as total: the
-/// expression is itself the return value.
+/// `total` proof property. The answer comes from `IrView.returnStatus`, the
+/// one totality rule, which answers false for a bare expression: the parser
+/// wraps an expression body in a `return_stmt`.
 pub fn functionAlwaysReturns(ir_view: IrView, body: NodeIndex) bool {
-    const tag = ir_view.getTag(body) orelse return false;
-    // Exhaustive over `NodeTag` on purpose. This answer is written straight
-    // into `CapsuleFacts.total` by `function_specs.discharge`, which feeds
-    // `spec_discharge` and the `response_total` property, and the switch used
-    // to end in `else => true`: a statement tag added to the IR and not added
-    // to the false arm became silently "always returns", granting a proof
-    // instead of costing one. There is no catch-all now, so a new tag is a
-    // compile error and someone has to classify it. If a catch-all is ever
-    // reintroduced it returns `false` - the unknown case must cost a refusal.
-    return switch (tag) {
-        // Bodies the walk understands.
-        .block, .program => pureBlockReturns(ir_view, body) == .always,
-        .return_stmt => true,
-        .if_stmt => pureStmtReturns(ir_view, body) == .always,
-
-        // An expression-bodied arrow: the expression IS the return value, so
-        // every path returns. Only shapes that can stand alone as a complete
-        // expression body belong here.
-        .lit_int,
-        .lit_float,
-        .lit_string,
-        .lit_bool,
-        .lit_null,
-        .lit_undefined,
-        .identifier,
-        .binary_op,
-        .unary_op,
-        .ternary,
-        .call,
-        .member_access,
-        .computed_access,
-        .optional_chain,
-        .assignment,
-        .array_literal,
-        .object_literal,
-        .function_expr,
-        .arrow_function,
-        .match_expr,
-        => true,
-
-        // Every remaining tag: a statement other than the three handled above,
-        // a declaration, a pattern, a module form, or a sub-node that is never
-        // a function body on its own (an object member, a spread, a match arm
-        // or pattern). None of them return on every path, and
-        // for the sub-nodes `false` is the fail-closed answer to a shape that
-        // should not have reached here at all.
-        .object_property,
-        .object_spread,
-        .spread,
-        .match_arm,
-        .match_pattern,
-        .match_type_test,
-        .expr_stmt,
-        .var_decl,
-        .for_of_stmt,
-        .assert_stmt,
-        .break_stmt,
-        .continue_stmt,
-        .function_decl,
-        .array_pattern,
-        .pattern_element,
-        .import_decl,
-        .import_specifier,
-        .export_decl,
-        => false,
-    };
-}
-
-fn pureStmtReturns(ir_view: IrView, node: NodeIndex) ReturnStatus {
-    const tag = ir_view.getTag(node) orelse return .never;
-    return switch (tag) {
-        .return_stmt => .always,
-        .block, .program => pureBlockReturns(ir_view, node),
-        .if_stmt => pureIfReturns(ir_view, node),
-        // exhaustive: an unlisted statement does not establish a return.
-        // `.never` can only cost the total-return proof.
-        else => .never,
-    };
-}
-
-fn pureBlockReturns(ir_view: IrView, node: NodeIndex) ReturnStatus {
-    const block = ir_view.getBlock(node) orelse return .never;
-    if (block.stmts_count == 0) return .never;
-    var last_status: ReturnStatus = .never;
-    var i: u16 = 0;
-    while (i < block.stmts_count) : (i += 1) {
-        const stmt_idx = ir_view.getListIndex(block.stmts_start, i);
-        const status = pureStmtReturns(ir_view, stmt_idx);
-        if (status == .always) return .always;
-        last_status = status;
-    }
-    return last_status;
-}
-
-fn pureIfReturns(ir_view: IrView, node: NodeIndex) ReturnStatus {
-    const if_stmt = ir_view.getIfStmt(node) orelse return .never;
-    const then_status = pureStmtReturns(ir_view, if_stmt.then_branch);
-    if (if_stmt.else_branch == null_node) {
-        return if (then_status == .always) .sometimes else .never;
-    }
-    const else_status = pureStmtReturns(ir_view, if_stmt.else_branch);
-    if (then_status == .always and else_status == .always) return .always;
-    if (then_status == .never and else_status == .never) return .never;
-    return .sometimes;
+    return ir_view.returnStatus(body) == .always;
 }
 
 /// Tracks a local binding for result checking and dead variable detection.
@@ -763,96 +656,47 @@ pub const HandlerVerifier = struct {
     // -----------------------------------------------------------------------
 
     /// Determine whether a statement node always, never, or sometimes returns.
+    /// The status is the one totality rule, `IrView.returnStatus`. This
+    /// function also warns about the statement after an always-returning one.
     fn stmtReturns(self: *HandlerVerifier, node: NodeIndex) ReturnStatus {
-        const tag = self.ir_view.getTag(node) orelse return .never;
-        return switch (tag) {
-            .return_stmt => .always,
-
-            .block, .program => self.blockReturns(node),
-
-            .if_stmt => self.ifReturns(node),
-
-            .for_of_stmt => self.forOfReturns(node),
-
-            .var_decl,
-            .expr_stmt,
-            .import_decl,
-            .export_decl,
-            .function_decl,
-            .break_stmt,
-            .continue_stmt,
-            => .never,
-
-            // exhaustive: an unlisted statement does not establish a return.
-            // `.never` can only cost the total-return proof.
-            else => .never,
-        };
+        self.reportUnreachable(node);
+        return self.ir_view.returnStatus(node);
     }
 
-    /// Analyze return status of a block. Also detects unreachable code.
-    fn blockReturns(self: *HandlerVerifier, node: NodeIndex) ReturnStatus {
-        const block = self.ir_view.getBlock(node) orelse return .never;
-        if (block.stmts_count == 0) return .never;
-
-        var last_status: ReturnStatus = .never;
+    /// Warn about the first statement after an always-returning statement in
+    /// each block under `node`. The walk enters a block and both arms of an
+    /// `if`, and stops at the first always-returning statement of a block.
+    fn reportUnreachable(self: *HandlerVerifier, node: NodeIndex) void {
+        const tag = self.ir_view.getTag(node) orelse return;
+        if (tag == .if_stmt) {
+            const if_stmt = self.ir_view.getIfStmt(node) orelse return;
+            self.reportUnreachable(if_stmt.then_branch);
+            if (if_stmt.else_branch != null_node) self.reportUnreachable(if_stmt.else_branch);
+            return;
+        }
+        if (tag != .block and tag != .program) return;
+        const block = self.ir_view.getBlock(node) orelse return;
         var i: u16 = 0;
         while (i < block.stmts_count) : (i += 1) {
             const stmt_idx = self.ir_view.getListIndex(block.stmts_start, i);
-            const status = self.stmtReturns(stmt_idx);
-
-            if (status == .always) {
-                // Check for unreachable statements after this one
-                if (i + 1 < block.stmts_count) {
-                    const next_stmt = self.ir_view.getListIndex(block.stmts_start, i + 1);
-                    // Skip function declarations - they're hoisted logically
-                    const next_tag = self.ir_view.getTag(next_stmt);
-                    if (next_tag != null and next_tag.? != .function_decl) {
-                        self.addDiagnostic(.{
-                            .severity = .warning,
-                            .kind = .unreachable_after_return,
-                            .node = next_stmt,
-                            .message = "unreachable code after return statement",
-                            .help = "remove the unreachable code, or restructure the control flow",
-                        });
-                    }
+            self.reportUnreachable(stmt_idx);
+            if (self.ir_view.returnStatus(stmt_idx) != .always) continue;
+            if (i + 1 < block.stmts_count) {
+                const next_stmt = self.ir_view.getListIndex(block.stmts_start, i + 1);
+                // Skip function declarations - they're hoisted logically
+                const next_tag = self.ir_view.getTag(next_stmt);
+                if (next_tag != null and next_tag.? != .function_decl) {
+                    self.addDiagnostic(.{
+                        .severity = .warning,
+                        .kind = .unreachable_after_return,
+                        .node = next_stmt,
+                        .message = "unreachable code after return statement",
+                        .help = "remove the unreachable code, or restructure the control flow",
+                    });
                 }
-                return .always;
             }
-            last_status = status;
+            return;
         }
-
-        return last_status;
-    }
-
-    /// Analyze return status of an if statement.
-    fn ifReturns(self: *HandlerVerifier, node: NodeIndex) ReturnStatus {
-        const if_stmt = self.ir_view.getIfStmt(node) orelse return .never;
-
-        const then_status = self.stmtReturns(if_stmt.then_branch);
-
-        // No else clause: can never guarantee return
-        if (if_stmt.else_branch == null_node) {
-            if (then_status == .always) {
-                // The then branch always returns, but there's no else.
-                // This is only a problem if this if-stmt is in a terminal position.
-                // We report it as "sometimes" and let the parent block handle it.
-                return .sometimes;
-            }
-            return .never;
-        }
-
-        // Has else clause: combine both branches
-        const else_status = self.stmtReturns(if_stmt.else_branch);
-
-        if (then_status == .always and else_status == .always) return .always;
-        if (then_status == .never and else_status == .never) return .never;
-        return .sometimes;
-    }
-
-    /// Analyze return status of a switch statement.
-    /// for-of body returns .never because the iterable could be empty.
-    fn forOfReturns(_: *HandlerVerifier, _: NodeIndex) ReturnStatus {
-        return .never;
     }
 
     // -----------------------------------------------------------------------
@@ -1049,7 +893,7 @@ pub const HandlerVerifier = struct {
                             // if (!val) { return ...; } - code after is narrowed
                             self.walkScoped(if_stmt.then_branch);
 
-                            const then_returns = self.stmtReturnsQuick(if_stmt.then_branch);
+                            const then_returns = self.ir_view.returnStatus(if_stmt.then_branch);
                             if (then_returns == .always) {
                                 // Then branch always returns, so subsequent code is narrowed
                                 self.setOptionalNarrowed(info.slot, info.scope_id, true);
@@ -1651,7 +1495,7 @@ pub const HandlerVerifier = struct {
                 }
                 // A then arm that always returns leaves the else polarity
                 // true for the rest of the enclosing block.
-                if (self.stmtReturnsQuick(stmt.then_branch) == .always) {
+                if (self.ir_view.returnStatus(stmt.then_branch) == .always) {
                     self.pushResultCover(guard.ordinal, guard.else_polarity);
                 }
                 return;
@@ -2001,41 +1845,6 @@ pub const HandlerVerifier = struct {
         return null;
     }
 
-    /// Quick return status check (without emitting diagnostics).
-    /// Intentionally separate from stmtReturns: that function is the full Check 1 analysis
-    /// pass that emits diagnostics (unreachable code, missing default, etc.). This one is a
-    /// lightweight predicate used by Check 2 and Check 6 to decide if a then-branch always
-    /// returns (enabling post-dominator narrowing). Merging them would require threading a
-    /// "suppress diagnostics" flag through the entire Check 1 call tree.
-    fn stmtReturnsQuick(self: *HandlerVerifier, node: NodeIndex) ReturnStatus {
-        const tag = self.ir_view.getTag(node) orelse return .never;
-        return switch (tag) {
-            .return_stmt => .always,
-            .block, .program => blk: {
-                const block = self.ir_view.getBlock(node) orelse break :blk .never;
-                if (block.stmts_count == 0) break :blk .never;
-                var i: u16 = 0;
-                while (i < block.stmts_count) : (i += 1) {
-                    const stmt_idx = self.ir_view.getListIndex(block.stmts_start, i);
-                    if (self.stmtReturnsQuick(stmt_idx) == .always) break :blk .always;
-                }
-                break :blk .never;
-            },
-            .if_stmt => blk: {
-                const if_stmt = self.ir_view.getIfStmt(node) orelse break :blk .never;
-                const then_s = self.stmtReturnsQuick(if_stmt.then_branch);
-                if (if_stmt.else_branch == null_node) break :blk if (then_s == .always) .sometimes else .never;
-                const else_s = self.stmtReturnsQuick(if_stmt.else_branch);
-                break :blk if (then_s == .always and else_s == .always) .always else .sometimes;
-            },
-            // exhaustive: an unlisted statement does not establish a return.
-            // `.never` can only prevent post-dominator narrowing.
-            else => .never,
-        };
-    }
-
-    // -----------------------------------------------------------------------
-    // Check 4: Dead Variables
     // -----------------------------------------------------------------------
 
     fn reportUnusedVariables(self: *HandlerVerifier) void {
@@ -3943,11 +3752,16 @@ test "a for-of statement is not a total function body" {
 }
 
 test "an expression-bodied arrow is a total function body" {
-    // An explicit arm: the
-    // expression IS the return value. The control for the two probes above -
-    // without it a rewrite that answered `false` everywhere would pass them
-    // while breaking every helper capsule's `total` fact.
-    try std.testing.expect(try totalityOfFirstNode(
+    // The parser wraps an arrow's expression body in a `return`, so the body
+    // the totality function reads always returns. The control for the two
+    // probes above - without it a rewrite that answered `false` everywhere
+    // would pass them while breaking every helper capsule's `total` fact.
+    try std.testing.expect(try totalityOfFirstArrowBody(
+        "function h(xs) { return xs.map((x) => x + 1); }",
+    ));
+    // A bare expression node does not return by itself. Answering `always`
+    // for it would narrow after an `if` whose branch only evaluates a call.
+    try std.testing.expect(!try totalityOfFirstNode(
         "function h(xs) { return xs.map((x) => x + 1); }",
         .binary_op,
     ));
@@ -3981,6 +3795,14 @@ test "a block body that returns on every path is total" {
     // above by answering `false` for every block.
     try std.testing.expect(try totalityOfFirstArrowBody(
         "function h(xs) { return xs.map((x) => { if (x) { return 1; } return 2; }); }",
+    ));
+}
+
+test "a block body is total when an early statement returns and a later one does not" {
+    // The block arm of `IrView.returnStatus` answers `always` as soon as one
+    // statement does, so a trailing statement does not undo it.
+    try std.testing.expect(try totalityOfFirstArrowBody(
+        "function h(xs) { return xs.map((x) => { return 1; const y = 2; }); }",
     ));
 }
 

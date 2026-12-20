@@ -45,6 +45,22 @@
             .equivalent = null,
         },
         .{
+            .id = "ir-return-status-if-needs-both-arms",
+            .file = "packages/zts/src/parser/ir.zig",
+            .old = "if (then_status == .always and else_status == .always) return .always;",
+            .new = "if (then_status == .always or else_status == .always) return .always;",
+            .killed_by = .{"type_checker.test.callback return type: an if whose return can be skipped adds undefined"},
+            .equivalent = null,
+        },
+        .{
+            .id = "ir-return-status-block-any-statement",
+            .file = "packages/zts/src/parser/ir.zig",
+            .old = "if (last == .always) return .always;",
+            .new = "if (last == .always) if (false) return .always;",
+            .killed_by = .{"handler_verifier.test.a block body is total when an early statement returns and a later one does not"},
+            .equivalent = null,
+        },
+        .{
             .id = "handler-verifier-rebuilds-shared-import-index",
             .file = "packages/zts/src/handler_verifier.zig",
             .old = "        if (self.facts) |f| return f;\n",
