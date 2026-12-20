@@ -1,6 +1,6 @@
 # One owner for Result use and statement totality, 2026-12-19
 
-Status: revision 2, after a Fable review and a Codex astra review. The owner
+Status: done on 2026-12-20 (U1a, U0, U1b, U2). Revision 2, after a Fable review and a Codex astra review. The owner
 approved the design on 2026-12-19 (Decisions 4 to 6, option (a)). The plan
 DAG ring is `RT`. This is next-steps Step 2, which the owner scheduled on
 2026-12-18 (Decision 1 (a)).
@@ -168,6 +168,7 @@ window (D-012).
 | U1a | The false ZTS309 after an if/else that returns on both arms is fixed; a good corpus case failed before the fix | `34cb98f8` | `verify.sh` passed, expert replay unchanged |
 | U0 | Census over 124 corpus files, 78 grid cases, and 5 witnesses: (ZTS303, proved) 0, (clean, unproved) 0; the 15 corpus skips are named by error | `ba117185` | `verify.sh` passed; lead rerun of `test-proof-ratchet` on an empty cache passed |
 | U1b | Six totality predicates replaced by `IrView.returnStatus`; every expression tag answers `never`; a new block-arm test kills a mutant that survived before | `a5956872` | `verify.sh` passed; `test-analyzer-mutants` 61, 3, and 4 rows killed, 0 survived |
+| U2 | `result_use.zig` owns the member, reference, guard, and declaration rules; both walks and `verifierReportsAbsentRead` call it; a new test kills the `unwrap` arm mutant | `655ea0ab` | `verify.sh` passed; `test-analyzer-mutants` 66, 3, and 4 rows killed, 0 survived; census lines identical, also in a lead rerun on an empty cache |
 
 ## Review record
 

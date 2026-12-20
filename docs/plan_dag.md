@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: RT (one owner for Result use and totality), revision 2, U1a, U0, and U1b done, U2 active
+Current wave: none. RT (one owner for Result use and totality) is done; the next-steps Step 3 design is next and goes to the owner
 
 ## Status
 
@@ -131,6 +131,7 @@ Current wave: RT (one owner for Result use and totality), revision 2, U1a, U0, a
   (Decisions 4 to 6, option (a)). Revision 2 applies a Fable review and a
   Codex astra review. `RT-U1a` fixed a reproduced false ZTS309 at `34cb98f8`.
   `RT-U1b` replaced six totality predicates with one function at `a5956872`.
+  `RT-U2` moved the shared Result-use rules into `result_use.zig` at `655ea0ab`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -227,7 +228,7 @@ Current wave: RT (one owner for Result use and totality), revision 2, U1a, U0, a
 | 9 | RT-U1a | Done: U1a fix the false ZTS309 | 25 calls | no | FR-V2 | `packages/zts/src/type_checker.zig` |
 | 9 | RT-U0 | Done: U0 Result verdict census | 120 calls | no | FR-V2 | `packages/runtime/src/proof_ratchet.zig` |
 | 10 | RT-U1b | Done: U1b one totality function | 100 calls | no | RT-U1a | `packages/zts/src/parser/ir.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/path_generator.zig`, `packages/zts/src/function_specs.zig`, `packages/tools/src/analyzer_mutants.zon` |
-| 10 | RT-U2 | Active [sonnet]: U2 one Result-use rule | 120 calls | no | RT-U0 | `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig`, `packages/zts/src/type_checker.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| 10 | RT-U2 | Done: U2 one Result-use rule | 120 calls | no | RT-U0 | `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig`, `packages/zts/src/type_checker.zig`, `packages/tools/src/analyzer_mutants.zon` |
 
 ## Module sub-DAGs
 
