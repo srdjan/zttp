@@ -167,6 +167,7 @@ window (D-012).
 |---|---|---|---|
 | U1a | The false ZTS309 after an if/else that returns on both arms is fixed; a good corpus case failed before the fix | `34cb98f8` | `verify.sh` passed, expert replay unchanged |
 | U0 | Census over 124 corpus files, 78 grid cases, and 5 witnesses: (ZTS303, proved) 0, (clean, unproved) 0; the 15 corpus skips are named by error | `ba117185` | `verify.sh` passed; lead rerun of `test-proof-ratchet` on an empty cache passed |
+| U1b | Six totality predicates replaced by `IrView.returnStatus`; every expression tag answers `never`; a new block-arm test kills a mutant that survived before | `a5956872` | `verify.sh` passed; `test-analyzer-mutants` 61, 3, and 4 rows killed, 0 survived |
 
 ## Review record
 
@@ -194,7 +195,7 @@ window (D-012).
   that ZTS303 refuses but `proof_ir` proves would count as (other error,
   proved). No corpus input is such a case. Closing it needs the graph path to
   report the violation kind.
-- The census names 15 skipped corpus paths, and 6 of them contain recording
+- The census names 15 skipped corpus paths, and 5 of them contain recording
   hashes. The `D-W2` re-record moves those paths, so it must update the rows.
 - `type_pool.addTypedResult` defines no `unwrap` field, but the classifiers
   treat `.unwrap` as a value read. No behavior is known to depend on it.
