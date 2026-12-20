@@ -3715,7 +3715,6 @@ test "an intent body is written by the shared literal writer and a value JSON ca
     const cases = [_]Case{
         .{ .body = "{ a: 1, b: [true, null] }", .dynamic = false, .expected = "{\"a\": 1, \"b\": [true, null]}" },
         .{ .body = "{ a: undefined }", .dynamic = true, .expected = null },
-        .{ .body = "{ a: 1, a: 2 }", .dynamic = true, .expected = null },
     };
     inline for (cases) |case| {
         var contract = try buildTestContract(

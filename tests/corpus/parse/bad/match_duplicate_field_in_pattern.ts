@@ -1,5 +1,5 @@
 import { match } from "zttp:core";
-// Proves: a pattern that names one field twice is not modelled, so the match is not proved exhaustive without a default (ZTS603).
+// Proves: a pattern that names one field twice is refused at parse time, as a duplicate object-literal key (ZTS033).
 type Cmd = { kind: "a" } | { kind: "b" };
 
 function describe(c: Cmd): string | undefined {

@@ -40,10 +40,6 @@ reach clients through the version-2 `restrictions` operation.
 |-------------|--------------------|--------|-------------|
 | eval, dynamic import, reflection, Proxy | closed program and semantics coverage | `essential` | `ZTS001`, `ZTS002` |
 | mutable live iteration | loop finiteness and stable cost | `replaced` | `ZTS622` |
-| legacy structural declaration | one syntax for transparent aliases | `language_simplicity` | `ZTS001` |
-| legacy nominal declaration | explicit brand identity and construction | `language_simplicity` | `ZTS001` |
-| legacy brace match | one syntax for pattern matching | `language_simplicity` | `ZTS001` |
-| legacy assert statement | one syntax for invariant checks | `language_simplicity` | `ZTS001` |
 | unchecked recursive cycle | totality and bounded cost | `essential` | no diagnostic |
 | native module with unbound contract | effect and authority integrity | `essential` | no diagnostic |
 | `any`, type assertions (`as` and angle-bracket forms), `satisfies` | type evidence integrity | `essential` | `ZTS041`, `ZTS042`, `ZTS043` |
@@ -53,7 +49,12 @@ reach clients through the version-2 `restrictions` operation.
 | rest parameters | visible evaluation and one mutation spelling | `provisional` | `ZTS001` |
 | chained conditional arms | one form per branch shape | `canonical_simplicity` | `ZTS621` |
 | numeric record keys | one keyed-collection model | `canonical_simplicity` | `ZTS001` |
+| duplicate record key | one value for each key of a record | `canonical_simplicity` | `ZTS033` |
 | multiple record spreads | fixed-shape elaboration without field-presence tests | `canonical_simplicity` | `ZTS614` |
+| legacy structural declaration | one syntax for transparent aliases | `language_simplicity` | `ZTS001` |
+| legacy nominal declaration | explicit brand identity and construction | `language_simplicity` | `ZTS001` |
+| legacy brace match | one syntax for pattern matching | `language_simplicity` | `ZTS001` |
+| legacy assert statement | one syntax for invariant checks | `language_simplicity` | `ZTS001` |
 | fallback `assert` | one explicit early-return spelling | `canonical_simplicity` | `ZTS002` |
 | interface | one closed data and module model | `language_simplicity` | `ZTS049` |
 | `distinct type` declaration | one closed data and module model | `language_simplicity` | `ZTS051` |
@@ -115,13 +116,18 @@ Per-restriction rationale, one sentence each.
 - **unchecked recursive cycle** - recursion runs, but these claims require evidence
 - **native module with unbound contract** - essential
 - **`any`, type assertions (`as` and angle-bracket forms), `satisfies`** - essential to the selected checker model
-- **raw built-in type in an exported function signature** - exported parameter and return types name a named scalar brand or transparent alias instead of an open built-in type
+- **raw built-in type in an exported function signature** - exported parameter and return types name a nominal or structural declaration instead of an open built-in type
 - **effectful `?:`** - language-simplicity choice, provisional pending the 14.2 paired-task measurement
 - **compound assignment** - language-simplicity choice, provisional pending the 14.2 paired-task measurement
 - **rest parameters** - language-simplicity choice, provisional pending the 14.2 paired-task measurement
 - **chained conditional arms** - exact repair when constructible, else proposed refactor
 - **numeric record keys** - canonical simplicity; use a string key, or an array when the keys are dense indices
+- **duplicate record key** - canonical simplicity; write one entry for each key
 - **multiple record spreads** - canonical simplicity; write explicit fields over one base
+- **legacy structural declaration** - write `type Name = ...;`
+- **legacy nominal declaration** - declare a unique-symbol brand and use `Nominal<Base, typeof brand>` from `zttp:core`
+- **legacy brace match** - import `match` from `zttp:core` and write a fluent chain
+- **legacy assert statement** - import `assert` from `zttp:core` and write `assert(predicate);`
 - **fallback `assert`** - use `if` plus `return`
 - **interface** - write `type Name = { ... };`
 - **`distinct type` declaration** - declare a unique-symbol brand and use `Nominal<string, typeof brand>` from `zttp:core`

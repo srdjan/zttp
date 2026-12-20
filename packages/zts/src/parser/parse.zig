@@ -5979,6 +5979,27 @@ pub const Parser = struct {
                     }
 
                     try self.expect(.colon, "':'");
+
+                    // The constant pool holds one index for each distinct decoded
+                    // text, so an equal index is an equal key. The scan covers
+                    // this literal only; a spread entry adds no key.
+                    const view = ir.IrView.fromIRStore(&self.nodes, &self.constants);
+                    if (view.getStringIdx(key_node)) |key_idx| {
+                        for (properties.slice()) |earlier| {
+                            if (view.getTag(earlier) != .object_property) continue;
+                            const earlier_property = view.getProperty(earlier) orelse continue;
+                            if (view.getStringIdx(earlier_property.key) != key_idx) continue;
+                            self.errors.addErrorFmt(
+                                .duplicate_key,
+                                self.nodes.getLoc(key_node),
+                                "the key `{s}` is already in this object literal",
+                                .{self.constants.getString(key_idx) orelse ""},
+                                "Remove one of the two entries.",
+                            );
+                            return error.ParseError;
+                        }
+                    }
+
                     const value = try self.parseExpression(.assignment);
 
                     const prop_node = try self.nodes.addProperty(prop_loc, .{

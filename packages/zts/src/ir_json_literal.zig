@@ -249,11 +249,8 @@ test "serialize refuses unsupported roots and partial literals without publishin
         "const value = { type: makeType() };",
         "const value = undefined;",
         "const value = !true;",
-        // A repeated key gives text that `std.json` refuses as a DuplicateField,
-        // and a non-finite number gives text that is not JSON at all (U3.4).
-        "const value = { type: \"object\", type: \"string\" };",
-        "const value = { properties: { a: 1, b: 2, a: 3 } };",
-        "const value = [{ k: 1 }, { k: 2, k: 3 }];",
+        // A non-finite number gives text that is not JSON at all (U3.4). The
+        // parser refuses a repeated key, so no such source reaches this test.
         "const value = { x: 1e999 };",
     };
 

@@ -143,6 +143,7 @@ pub fn parserCode(kind: ParserKind) []const u8 {
         .invalid_assignment_target => "ZTS016",
         .invalid_destructuring => "ZTS017",
         .duplicate_parameter => "ZTS018",
+        .duplicate_key => "ZTS033",
         .duplicate_binding => "ZTS019",
         .undeclared_variable => "ZTS020",
         .const_without_initializer => "ZTS021",

@@ -2129,17 +2129,6 @@ test "an exhausted budget is not exhaustive and gives no redundancy verdict" {
     });
 }
 
-test "a field named twice in one pattern is not modelled" {
-    try expectCoverage(abc, "C",
-        \\    .with({ kind: "a", kind: "b" }, () => 1)
-        \\    .exhaustive()
-    , .{ .exhaustive = false, .incomplete = .unmodelled });
-    try expectCoverage(abc, "C",
-        \\    .with({ kind: "a", kind: "b" }, () => 1)
-        \\    .otherwise(() => 2)
-    , .{ .exhaustive = true });
-}
-
 test "the help text names the missing case or the reason" {
     const allocator = std.testing.allocator;
     const witness = try allocator.dupe(u8, "{ kind: \"c\" }");

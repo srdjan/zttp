@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS033","severity":"error","message":"the key `kind` is already in this object literal","file":"parse/bad/match_duplicate_field_in_pattern.ts","line":8,"column":23,"suggestion":"Remove one of the two entries.","repair_intent":null}

@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS033","severity":"error","message":"the key `a b` is already in this object literal","file":"parse/bad/duplicate_key_escape_pair.ts","line":3,"column":27,"suggestion":"Remove one of the two entries.","repair_intent":null}

@@ -423,6 +423,17 @@ pub const entries = [_]RestrictionEntry{
         .enforced_by = &.{"ZTS001"},
     },
     .{
+        .id = "restriction.duplicate-record-key",
+        .feature = "duplicate record key",
+        .boundary = "one value for each key of a record",
+        .nature = .canonical_simplicity,
+        .note = "canonical simplicity; write one entry for each key",
+        // The runtime keeps the last value and the contract builder reads the
+        // first, so a second key of the same decoded text is refused at parse
+        // time. A type literal is out of scope.
+        .enforced_by = &.{"ZTS033"},
+    },
+    .{
         .id = "restriction.multiple-record-spreads",
         .feature = "multiple record spreads",
         .boundary = "fixed-shape elaboration without field-presence tests",

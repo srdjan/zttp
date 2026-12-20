@@ -852,6 +852,14 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(body("  const o = { \"Content-Type\": \"a\", \"GET /x\": \"b\", \"1a\": \"c\", a: \"d\" };")),
     },
     .{
+        .key = "A key that an earlier key of the same object literal already names, such as `{ a: 1, a: 2 }`",
+        .refused = &.{
+            r("{ a: 1, a: 2 }", body("  const o = { a: 1, a: 2 };")),
+            r("{ a: 1, a: 2 }", body("  const o = { \"a b\": 1, \"a\\u0020b\": 2 };")),
+        },
+        .clean = c(body("  const base = { a: 1 };\n  const o = { ...base, b: 2, c: { a: 3, b: 4 } };")),
+    },
+    .{
         .key = "An object spread after an explicit key, or a second spread",
         .refused = &.{
             r("", body("  const base = { a: 1 };\n  const o = { x: 1, ...base };")),

@@ -48,6 +48,10 @@ pub const ErrorKind = enum {
     invalid_assignment_target,
     invalid_destructuring,
     duplicate_parameter,
+    /// A key of an object literal that an earlier key of the same literal
+    /// already names. The runtime keeps the last value and the contract
+    /// builder reads the first, so the profile refuses the second key.
+    duplicate_key,
 
     // Semantic errors
     duplicate_binding,

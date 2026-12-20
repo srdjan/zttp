@@ -1,0 +1,2 @@
+stages: strip,parse
+{"code":"ZTS033","severity":"error","message":"the key `POST /a` is already in this object literal","file":"parse/bad/duplicate_route_key.ts","line":12,"column":36,"suggestion":"Remove one of the two entries.","repair_intent":null}

@@ -240,6 +240,7 @@ boolean to text.
 | A computed record key `{ [k]: v }` | ZTS001 | A literal field name, or a `Dict` for dynamic keys |
 | A numeric record key `{ 1: "a" }` | ZTS001 | A string key, or an array for dense indices |
 | A quoted record key that is a name, such as `{ "a": 1 }` | ZTS001 | `{ a: 1 }`. A key that is not a name, such as `"Content-Type"`, stays quoted |
+| A key that an earlier key of the same object literal already names, such as `{ a: 1, a: 2 }` | ZTS033 | One entry for each key. Two spellings of one text, such as `"a b"` and `"a\u0020b"`, name one key |
 | An object spread after an explicit key, or a second spread | ZTS614 | One leading spread: `{ ...base, x: 1 }` |
 | An object spread with no explicit field after it, such as `{ ...o }` | ZTS614 | Use `o` itself, or add an explicit field after the spread |
 | Dynamic property access `obj[key]` | ZTS605 | A typed field, such as `obj.a`, or a `Dict` read with `dictGet` |
