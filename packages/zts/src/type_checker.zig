@@ -17,6 +17,7 @@
 const std = @import("std");
 const SourceView = @import("zts-base").source_diagnostics.SourceView;
 const handler_verifier = @import("handler_verifier.zig");
+const result_use = @import("result_use.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const diagnostic_projection = @import("diagnostic_projection.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
@@ -703,26 +704,8 @@ pub const TypeChecker = struct {
         const object_tag = self.ir_view.getTag(read_member.object) orelse return true;
         if (object_tag != .member_access and object_tag != .computed_access) return true;
         const member = self.ir_view.getMember(read_member.object) orelse return true;
-        const FieldName = enum { value, unwrap, @"error", errors, other };
-        const field: FieldName = blk: {
-            if (member.computed != null_node) {
-                if (self.ir_view.getTag(member.computed) != .lit_string) break :blk .other;
-                const string_index = self.ir_view.getStringIdx(member.computed) orelse break :blk .other;
-                const name = self.ir_view.getString(string_index) orelse break :blk .other;
-                if (std.mem.eql(u8, name, "value")) break :blk .value;
-                if (std.mem.eql(u8, name, "unwrap")) break :blk .unwrap;
-                if (std.mem.eql(u8, name, "error")) break :blk .@"error";
-                if (std.mem.eql(u8, name, "errors")) break :blk .errors;
-                break :blk .other;
-            }
-            if (member.property == @backingInt(object.Atom.value)) break :blk .value;
-            if (member.property == @backingInt(object.Atom.unwrap)) break :blk .unwrap;
-            if (member.property == @backingInt(object.Atom.@"error")) break :blk .@"error";
-            if (member.property == @backingInt(object.Atom.errors)) break :blk .errors;
-            break :blk .other;
-        };
-        return switch (field) {
-            .other => true,
+        return switch (result_use.memberKind(self.ir_view, member)) {
+            .ok, .other => true,
             .unwrap, .errors => false,
             .@"error" => self.resultMayFillErrors(member.object),
             .value => self.resultValueMayBeAbsent(member.object),

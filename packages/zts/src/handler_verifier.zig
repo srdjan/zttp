@@ -264,6 +264,7 @@ const FunctionProduces = enum {
 
 const builtin_modules = @import("zts-engine").builtin_modules;
 const module_facts_mod = @import("module_facts.zig");
+const result_use = @import("result_use.zig");
 const mb = @import("zts-engine").module_binding;
 
 /// Look up whether a function produces a value requiring caller-side checking.
@@ -321,16 +322,6 @@ const OptionalBindingState = struct {
     fn key(self: OptionalBindingState) u32 {
         return bindingKey(self.scope_id, self.slot);
     }
-};
-
-/// How one identifier relates to the Result bindings of the program.
-const ResultReference = union(enum) {
-    /// Not a Result binding.
-    none,
-    /// The index of the binding in `result_bindings`.
-    ordinal: u32,
-    /// An upvalue whose name matches several Result bindings.
-    ambiguous,
 };
 
 /// Where a Result use sits. Only these positions are safe for an unbound
@@ -1224,21 +1215,17 @@ pub const HandlerVerifier = struct {
 
     /// Number the Result bindings of the program, in node order.
     fn collectResultBindings(self: *HandlerVerifier) void {
-        for (0..self.ir_view.nodeCount()) |position| {
-            const node: NodeIndex = @intCast(position);
-            if (self.ir_view.getTag(node) != .var_decl) continue;
-            const decl = self.ir_view.getVarDecl(node) orelse continue;
-            if (decl.init == null_node) continue;
-            const callee = self.resultCallee(decl.init) orelse continue;
+        var declarations = result_use.declarations(self.ir_view, self.resolveFacts(), self.atoms);
+        while (declarations.next()) |declared| {
             self.result_bindings.append(self.allocator, .{
-                .scope_id = decl.binding.scope_id,
-                .slot = decl.binding.slot,
+                .scope_id = declared.binding.scope_id,
+                .slot = declared.binding.slot,
                 .ref_count = 0,
-                .decl_node = node,
+                .decl_node = declared.node,
                 .name_idx = 0,
-                .source_module = callee.module_name,
-                .source_func = callee.func_name,
-                .name_atom = decl.binding.name_atom,
+                .source_module = declared.callee.module_name,
+                .source_func = declared.callee.func_name,
+                .name_atom = declared.binding.name_atom,
             }) catch self.markAllocationFailure();
         }
     }
@@ -1263,21 +1250,8 @@ pub const HandlerVerifier = struct {
     /// by atom, so it resolves only when exactly one Result binding has that
     /// name. A binding that is not a Result and shares the name adds no
     /// refusal.
-    fn resultReference(self: *const HandlerVerifier, identifier: NodeIndex) ResultReference {
-        if (self.ir_view.getTag(identifier) != .identifier) return .none;
-        const binding = self.ir_view.getBinding(identifier) orelse return .none;
-        var found: ?u32 = null;
-        for (self.result_bindings.items, 0..) |declared, ordinal| {
-            const same = if (binding.kind == .upvalue)
-                declared.name_atom == binding.name_atom
-            else
-                declared.scope_id == binding.scope_id and declared.slot == binding.slot;
-            if (!same) continue;
-            if (found != null) return .ambiguous;
-            found = @intCast(ordinal);
-        }
-        if (found) |ordinal| return .{ .ordinal = ordinal };
-        return .none;
+    fn resultReference(self: *const HandlerVerifier, identifier: NodeIndex) result_use.Reference {
+        return result_use.reference(self.ir_view, self.result_bindings.items, identifier);
     }
 
     /// Whether the walk holds a check of this polarity for the binding.
@@ -1351,42 +1325,21 @@ pub const HandlerVerifier = struct {
     /// The guard that an `if` condition forms: exactly `b.ok` or `!b.ok` on a
     /// Result binding. Every other condition is not a guard.
     fn resultGuard(self: *const HandlerVerifier, condition: NodeIndex) ?ResultGuard {
-        var negated = false;
-        var subject = self.ir_view.unwrapTransparent(condition);
-        if (self.ir_view.getTag(subject) == .unary_op) {
-            const unary = self.ir_view.getUnary(subject) orelse return null;
-            if (unary.op != .not) return null;
-            negated = true;
-            subject = self.ir_view.unwrapTransparent(unary.operand);
-        }
-        if (self.ir_view.getTag(subject) != .member_access) return null;
-        const member = self.ir_view.getMember(subject) orelse return null;
-        if (member.computed != null_node or member.property != @backingInt(object.Atom.ok)) return null;
-        if (self.ir_view.getTag(member.object) != .identifier) return null;
-        return switch (self.resultReference(member.object)) {
-            .ordinal => |ordinal| .{
-                .ordinal = ordinal,
-                .then_polarity = if (negated) .err else .ok,
-                .else_polarity = if (negated) .ok else .err,
-            },
-            .none, .ambiguous => null,
+        const guard = result_use.guard(self.ir_view, self.result_bindings.items, condition) orelse return null;
+        return .{
+            .ordinal = guard.ordinal,
+            .then_polarity = if (guard.negated) .err else .ok,
+            .else_polarity = if (guard.negated) .ok else .err,
         };
     }
 
     fn resultMemberKind(self: *const HandlerVerifier, member: Node.MemberExpr) ResultMemberKind {
-        if (member.computed != null_node) {
-            if (self.ir_view.getTag(member.computed) != .lit_string) return .other;
-            const string_index = self.ir_view.getStringIdx(member.computed) orelse return .other;
-            const name = self.ir_view.getString(string_index) orelse return .other;
-            if (std.mem.eql(u8, name, "ok")) return .ok;
-            if (std.mem.eql(u8, name, "value") or std.mem.eql(u8, name, "unwrap")) return .value;
-            if (std.mem.eql(u8, name, "error") or std.mem.eql(u8, name, "errors")) return .failure;
-            return .other;
-        }
-        if (member.property == @backingInt(object.Atom.ok)) return .ok;
-        if (member.property == @backingInt(object.Atom.value) or member.property == @backingInt(object.Atom.unwrap)) return .value;
-        if (member.property == @backingInt(object.Atom.@"error") or member.property == @backingInt(object.Atom.errors)) return .failure;
-        return .other;
+        return switch (result_use.memberKind(self.ir_view, member)) {
+            .ok => .ok,
+            .value, .unwrap => .value,
+            .@"error", .errors => .failure,
+            .other => .other,
+        };
     }
 
     /// Walk a child of a statement or expression: a statement to the statement
@@ -1605,7 +1558,7 @@ pub const HandlerVerifier = struct {
 
     fn walkResultMember(self: *HandlerVerifier, node: NodeIndex, tag: NodeTag, position: ResultPosition, depth: u16) void {
         const member = self.ir_view.getMember(node) orelse return;
-        const reference: ResultReference = if (self.ir_view.getTag(member.object) == .identifier)
+        const reference: result_use.Reference = if (self.ir_view.getTag(member.object) == .identifier)
             self.resultReference(member.object)
         else
             .none;
@@ -2077,8 +2030,9 @@ pub const HandlerVerifier = struct {
             .ordinal => {},
             .none, .ambiguous => return false,
         }
-        const is_error = self.isErrorMember(member);
-        if (!is_error and !self.isValueMember(member)) return true;
+        const kind = result_use.memberKind(self.ir_view, member);
+        const is_error = kind == .@"error";
+        if (!is_error and kind != .value) return true;
         const tc = self.type_checker orelse return true;
         const may_be_absent = if (is_error)
             tc.resultMayFillErrors(member.object)
@@ -2089,25 +2043,6 @@ pub const HandlerVerifier = struct {
             if (d.kind == .unchecked_result_value and d.node == operand) return true;
         }
         return false;
-    }
-
-    /// Whether `member` names the `error` field, not `errors`.
-    fn isErrorMember(self: *const HandlerVerifier, member: Node.MemberExpr) bool {
-        if (member.computed != null_node) return self.isStringLiteralNamed(member.computed, "error");
-        return member.property == @backingInt(object.Atom.@"error");
-    }
-
-    /// Whether `member` names the `value` field, not `unwrap`.
-    fn isValueMember(self: *const HandlerVerifier, member: Node.MemberExpr) bool {
-        if (member.computed != null_node) return self.isStringLiteralNamed(member.computed, "value");
-        return member.property == @backingInt(object.Atom.value);
-    }
-
-    fn isStringLiteralNamed(self: *const HandlerVerifier, node: NodeIndex, name: []const u8) bool {
-        if (self.ir_view.getTag(node) != .lit_string) return false;
-        const string_index = self.ir_view.getStringIdx(node) orelse return false;
-        const text = self.ir_view.getString(string_index) orelse return false;
-        return std.mem.eql(u8, text, name);
     }
 
     /// Every read, in any function, whose operand the type checker saw as
@@ -3905,6 +3840,15 @@ test "ZTS303 shape: an unguarded value read keeps the original message" {
     );
     try std.testing.expectEqual(ResultShape.unchecked_value, first.shape);
     try std.testing.expectEqualStrings("result.value accessed without checking result.ok first", first.message);
+}
+
+test "ZTS303 shape: an unguarded unwrap read is a value read" {
+    const first = try firstResultShape(shape_head ++
+        \\  const v = r.unwrap;
+        \\  return Response.json({ v: v });
+        \\}
+    );
+    try std.testing.expectEqual(ResultShape.unchecked_value, first.shape);
 }
 
 test "ZTS303 shape: an unguarded error read" {

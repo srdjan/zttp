@@ -28,8 +28,8 @@ const translation_witness = @import("zts-engine").translation_witness;
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const handler_function_mod = @import("handler_function.zig");
 const module_facts_mod = @import("module_facts.zig");
+const result_use = @import("result_use.zig");
 const builtin_modules = @import("zts-engine").builtin_modules;
-const engine_object = @import("zts-engine").object;
 const engine_context = @import("zts-engine").context;
 
 const IrView = ir.IrView;
@@ -363,14 +363,7 @@ const Lowerer = struct {
     // consumer refuses.
     // -----------------------------------------------------------------------
 
-    const Reference = union(enum) {
-        /// Not a Result binding.
-        none,
-        ordinal: u32,
-        /// An upvalue whose name matches several Result bindings, or a key
-        /// that two Result bindings share. The IR cannot say which one it is.
-        ambiguous,
-    };
+    const Reference = result_use.Reference;
 
     const Position = enum { other, discard, nullish_left, optional_object, result_arg };
 
@@ -419,20 +412,7 @@ const Lowerer = struct {
     /// consumer treats as extra obligations and never as fewer.
     fn referenceOf(self: *Lowerer, identifier: NodeIndex) Reference {
         if (!self.results_active) return .none;
-        if (self.view.getTag(identifier) != .identifier) return .none;
-        const binding = self.view.getBinding(identifier) orelse return .none;
-        var found: ?u32 = null;
-        for (self.bindings, 0..) |declared, ordinal| {
-            const same = if (binding.kind == .upvalue)
-                declared.name_atom == binding.name_atom
-            else
-                declared.scope_id == binding.scope_id and declared.slot == binding.slot;
-            if (!same) continue;
-            if (found != null) return .ambiguous;
-            found = @intCast(ordinal);
-        }
-        if (found) |ordinal| return .{ .ordinal = ordinal };
-        return .none;
+        return result_use.reference(self.view, self.bindings, identifier);
     }
 
     /// The ordinal of the binding that a declaration defines.
@@ -452,17 +432,13 @@ const Lowerer = struct {
         for (facts.imports.items) |record| {
             if (record.resolution == .builtin and record.import_kind != .named) return false;
         }
-        const count = self.view.nodeCount();
-        for (0..count) |position| {
-            const node: NodeIndex = @intCast(position);
-            if (self.view.getTag(node) != .var_decl) continue;
-            const decl = self.view.getVarDecl(node) orelse continue;
-            if (decl.init == null_node or !self.isResultCall(decl.init)) continue;
+        var declarations = result_use.declarations(self.view, self.facts, self.atomTable());
+        while (declarations.next()) |declared| {
             if (list.items.len >= max_result_bindings) return false;
             try list.append(self.allocator, .{
-                .scope_id = decl.binding.scope_id,
-                .slot = decl.binding.slot,
-                .name_atom = decl.binding.name_atom,
+                .scope_id = declared.binding.scope_id,
+                .slot = declared.binding.slot,
+                .name_atom = declared.binding.name_atom,
             });
         }
         return true;
@@ -537,22 +513,8 @@ const Lowerer = struct {
     /// `!b.ok`. Any other form of the condition is not a guard.
     fn guardEvent(self: *Lowerer, condition: NodeIndex) ?Tree {
         if (!self.results_active) return null;
-        var polarity: Tag = .result_guard_ok;
-        var subject = self.view.unwrapTransparent(condition);
-        if (self.view.getTag(subject) == .unary_op) {
-            const unary = self.view.getUnary(subject) orelse return null;
-            if (unary.op != .not) return null;
-            polarity = .result_guard_err;
-            subject = self.view.unwrapTransparent(unary.operand);
-        }
-        if (self.view.getTag(subject) != .member_access) return null;
-        const member = self.view.getMember(subject) orelse return null;
-        if (member.computed != null_node or member.property != @backingInt(engine_object.Atom.ok)) return null;
-        if (self.view.getTag(member.object) != .identifier) return null;
-        return switch (self.referenceOf(member.object)) {
-            .ordinal => |ordinal| event(polarity, ordinal),
-            .none, .ambiguous => null,
-        };
+        const guard = result_use.guard(self.view, self.bindings, condition) orelse return null;
+        return event(if (guard.negated) .result_guard_err else .result_guard_ok, guard.ordinal);
     }
 
     /// The events of one statement or expression, flat and in source order.
@@ -634,19 +596,12 @@ const Lowerer = struct {
     }
 
     fn memberKind(self: *Lowerer, member: ir.Node.MemberExpr) MemberKind {
-        if (member.computed != null_node) {
-            if (self.view.getTag(member.computed) != .lit_string) return .other;
-            const string_index = self.view.getStringIdx(member.computed) orelse return .other;
-            const name = self.view.getString(string_index) orelse return .other;
-            if (std.mem.eql(u8, name, "ok")) return .ok;
-            if (std.mem.eql(u8, name, "value") or std.mem.eql(u8, name, "unwrap")) return .value;
-            if (std.mem.eql(u8, name, "error") or std.mem.eql(u8, name, "errors")) return .failure;
-            return .other;
-        }
-        if (member.property == @backingInt(engine_object.Atom.ok)) return .ok;
-        if (member.property == @backingInt(engine_object.Atom.value) or member.property == @backingInt(engine_object.Atom.unwrap)) return .value;
-        if (member.property == @backingInt(engine_object.Atom.@"error") or member.property == @backingInt(engine_object.Atom.errors)) return .failure;
-        return .other;
+        return switch (result_use.memberKind(self.view, member)) {
+            .ok => .ok,
+            .value, .unwrap => .value,
+            .@"error", .errors => .failure,
+            .other => .other,
+        };
     }
 
     fn emitMember(
