@@ -162,12 +162,27 @@ bad corpus case.
   still writes loses its routes and sets `routes_dynamic: true`; fixtures
   that pin such a contract move.
 
+## Progress
+
+The expert replay (`test-expert-app`) is red by plan from U1 until the owner
+re-records after U4 (Decision 12 (a)), because the restriction matrix hash and
+the policy hash are model-visible in `meta`. Each unit is accepted when
+`zig build test` fails only on that replay test and every later route of
+`tooling/verification_routes.zig` exits 0.
+
+| Unit | Result | Commit | Check |
+|---|---|---|---|
+| U1 | ZTS033 refuses a duplicate object-literal key in `parseObjectLiteral`; the duplicate route table and the escape pair failed before the fix | `4b3477a4` | `zig build test` red only on the replay; nine later routes passed (lead run) |
+| U2 | ZTS311 refuses a route key that an earlier key covers (`route_resolution.keyCovers`); the three covered tables failed before the fix; the policy hash moved to `3174dcd8...` (owner ran the regeneration) | `47577983` | `zig build test` red only on the replay; ten later routes passed |
+
 ## Open items outside this step
 
 - `zttp check --contract` writes `contract.json` when the check fails.
 - The run-time egress of a `fetch` whose contract says `dynamic: true` was
   not probed.
 - A type literal admits a duplicate member.
+- `keyCovers` lets a key with more than 8 parameters cover later keys, but
+  `matchRoute` never matches such a key. Only an unrealistic key reaches it.
 
 ## Review record
 
@@ -200,3 +215,6 @@ bad corpus case.
 - Decision 11 (a), chosen 2026-12-20: refuse a literal `status` outside 100
   to 599, or a float literal, under ZTS203 (U4). Rejected: keep it and make
   the contract record what the runtime sends (b).
+- Decision 12 (a), chosen 2026-12-20: U1, U2, and U4 move model-visible text,
+  so one early re-record window follows U4. The `D-W2` window (P8, P9, P11)
+  keeps its own recording. Rejected: wait for `D-W2` (b).
