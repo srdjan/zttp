@@ -87,7 +87,7 @@ bad corpus case.
 | U1 | Sonnet | 120 calls | none | Refuse a duplicate object-literal key |
 | U2 | Sonnet | 120 calls | none | Refuse a covered route key |
 | U3 | Sonnet | 120 calls | none | One literal-node rule |
-| U4 | Sonnet | 100 calls | U1, U3 | One Response status rule |
+| U4 | Sonnet | 160 calls | U1, U3 | One Response status rule |
 | U5 | Sonnet | 120 calls | U2 | `route_resolution` owns tables and bindings |
 
 ### U1: refuse a duplicate object-literal key
@@ -143,6 +143,12 @@ bad corpus case.
   `precompile_contract.analyzeRoutes`. If one exists, `handler_analyzer`
   calls the rule and maps unknown to "no static pattern", not 200. If none
   exists, U4 leaves `handler_analyzer` and the plan records it.
+- Pre-check result (lead, 2026-12-20): the `HandlerAnalyzer` tests in
+  `pipeline_tests.zig` run the same two calls as `analyzeRoutes`, so
+  `handler_analyzer` stays in U4. Its routes reach the contract `routes`
+  list. `handler_analyzer` is in the engine tier and `literal_node.zig` is
+  in the compiler tier, so U4 first moves `literal_node.zig` to the engine
+  tier, and the status rule lives there. Budget 160 calls (U3 used 158).
 - Acceptance: `status: 700`, `99`, `-1`, `70000`, and `200.5` are refused;
   `const CREATED = 201` gives 201 in the contract; `{ ...BASE, status: 201 }`
   gives 201. Tests have no duplicate keys. A "first wins" mutant is
@@ -174,6 +180,7 @@ the policy hash are model-visible in `meta`. Each unit is accepted when
 |---|---|---|---|
 | U1 | ZTS033 refuses a duplicate object-literal key in `parseObjectLiteral`; the duplicate route table and the escape pair failed before the fix | `4b3477a4` | `zig build test` red only on the replay; nine later routes passed (lead run) |
 | U2 | ZTS311 refuses a route key that an earlier key covers (`route_resolution.keyCovers`); the three covered tables failed before the fix; the policy hash moved to `3174dcd8...` (owner ran the regeneration) | `47577983` | `zig build test` red only on the replay; ten later routes passed |
+| U3 | `literal_node.Index` gives strict, the contract, and flow one literal rule; five const-chain tests failed before the fix; strict refuses a chain of more than 8 links; no pins moved; 158 calls | `ea2734e6` | `zig build test` red only on the replay (lead, empty cache); nine later routes passed; analyzer mutants 70 of 70 and precompile 3 of 3 killed; the runtime table waits for the re-record |
 
 ## Open items outside this step
 
@@ -183,6 +190,8 @@ the policy hash are model-visible in `meta`. Each unit is accepted when
 - A type literal admits a duplicate member.
 - `keyCovers` lets a key with more than 8 parameters cover later keys, but
   `matchRoute` never matches such a key. Only an unrealistic key reaches it.
+- The runtime table of `test-analyzer-mutants` cannot start while the replay
+  is red. Run the full gate after `OF-RR`.
 
 ## Review record
 
