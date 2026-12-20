@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: none. RT (one owner for Result use and totality) is done; the next-steps Step 3 design is next and goes to the owner
+Current wave: OF (one owner per analyzer fact, next-steps Step 3), revision 2, U1 active
 
 ## Status
 
@@ -132,6 +132,11 @@ Current wave: none. RT (one owner for Result use and totality) is done; the next
   Codex astra review. `RT-U1a` fixed a reproduced false ZTS309 at `34cb98f8`.
   `RT-U1b` replaced six totality predicates with one function at `a5956872`.
   `RT-U2` moved the shared Result-use rules into `result_use.zig` at `655ea0ab`.
+- Ring `OF` is next-steps Step 3: one owner per analyzer fact. The owner approved
+  Decisions 8 to 11 (option (a)) on 2026-12-20. Review found that a route key
+  covered by an earlier key, or a duplicate key, gives a contract that claims
+  `requiresBearer` for a route that the runtime serves without it. U1 and U2
+  close that.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -185,6 +190,7 @@ Current wave: none. RT (one owner for Result use and totality) is done; the next
 | W2 | Post-reset Wave 2: one D-012 re-record window, not approved |
 | W3 | Post-reset Wave 3: tracked backlog, not scheduled |
 | RT | One owner for Result use and statement totality, approved 2026-12-19 |
+| OF | One owner per analyzer fact (next-steps Step 3), approved 2026-12-20 |
 
 ## Items by level
 
@@ -229,6 +235,11 @@ Current wave: none. RT (one owner for Result use and totality) is done; the next
 | 9 | RT-U0 | Done: U0 Result verdict census | 120 calls | no | FR-V2 | `packages/runtime/src/proof_ratchet.zig` |
 | 10 | RT-U1b | Done: U1b one totality function | 100 calls | no | RT-U1a | `packages/zts/src/parser/ir.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/path_generator.zig`, `packages/zts/src/function_specs.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | 10 | RT-U2 | Done: U2 one Result-use rule | 120 calls | no | RT-U0 | `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig`, `packages/zts/src/type_checker.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| 11 | OF-U1 | Active [sonnet]: U1 refuse a duplicate object-literal key | 120 calls | no | RT-U2 | `packages/zts/src/parser/parse.zig`, `packages/zts/src/diagnostic_catalog.zig`, `packages/zts/src/restriction_registry.zig`, `docs/ts-restrictions.md` |
+| 11 | OF-U2 | U2 refuse a covered route key | 120 calls | no | RT-U2 | `packages/zts/src/route_resolution.zig`, `packages/zts/src/diagnostic_catalog.zig`, `packages/zts/src/restriction_registry.zig`, `docs/ts-restrictions.md` |
+| 11 | OF-U3 | U3 one literal-node rule | 120 calls | no | RT-U2 | `packages/zts/src/strict_checker.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/flow_interp.zig`, `packages/tools/src/analyzer_mutants.zon` |
+| 12 | OF-U4 | U4 one Response status rule | 100 calls | no | OF-U1, OF-U3 | `packages/zts/src/path_generator.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_analyzer.zig`, `docs/ts-restrictions.md` |
+| 12 | OF-U5 | U5 route_resolution owns tables and bindings | 120 calls | no | OF-U2 | `packages/zts/src/route_resolution.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/effect_inference.zig` |
 
 ## Module sub-DAGs
 

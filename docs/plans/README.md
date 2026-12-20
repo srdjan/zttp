@@ -7,6 +7,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
+| [One owner per analyzer fact, step 3, 2026-12-20](2026-12-20-one-owner-per-fact-step3.md) | Revision 2, approved 2026-12-20; units U1 to U5 in plan DAG ring `OF` | Owner chose Decisions 8 to 11 (a) on 2026-12-20 |
 | [One owner for Result use and totality, 2026-12-19](2026-12-19-one-owner-result-use-and-totality.md) | Done 2026-12-20: units U1a, U0, U1b, and U2 of plan DAG ring `RT`, last at `655ea0ab` | Owner chose Decisions 4 to 6 (a) on 2026-12-19 |
 | [Architecture governance, 2026-12-04](2026-12-04-architecture-governance.md) | Active from 2026-12-04 on the branch `governance/entropy`: task pool, progress, and owner decisions P1 to P5 of the entropy reduction rounds | The owner asked on 2026-12-04 for rounds without a stop between them; owner decisions wait in the plan; commit on the branch, no push |
 | [Post-reset priorities schedule, 2026-11-29](2026-11-29-post-reset-priorities.md) | Wave 1 (`P1` to `P7`, including `P6b` invariance) complete on local `main` (2026-11-29); Wave 2 `D-012`/`F5` window (`P8` to `P11`) and Wave 3 backlog remain queued | Owner authorized Wave 1 execution on 2026-11-29 (including `D-P4` / `D-021`); Wave 2 and Wave 3 remain unapproved until promoted |
