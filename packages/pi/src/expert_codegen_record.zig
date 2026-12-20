@@ -707,7 +707,9 @@ const record_corpus = [_]RecordCase{
         .name = "health",
         .prompt = "Create a handler in handler.ts that responds to GET /health with " ++
             "Response.json({ ok: true }). Keep it minimal and deterministic.",
-        .expect_first_attempt_green = true,
+        // The 2026-12-20 recording first failed at ZTS056 (default export), then
+        // reached green.
+        .expect_first_attempt_green = false,
         // Asserts the task the prompt names, not the shape of one recording: a
         // different-but-correct handler must still pass, or the check measures
         // the cassette instead of the model.
@@ -770,8 +772,8 @@ const record_corpus = [_]RecordCase{
         // instead would count a dropped requirement as convergence, which the
         // phase-7 gate explicitly forbids.
         // The 2026-11-01 recording first failed at ZTS049, then reached green.
-        // The 2026-11-09 recording passed on the first attempt.
-        .expect_first_attempt_green = false,
+        // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
+        .expect_first_attempt_green = true,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -852,7 +854,7 @@ const record_corpus = [_]RecordCase{
             ,
         },
         // The 2026-11-01 recording first failed at ZTS056, then reached green.
-        // The 2026-11-09 recording passed on the first attempt.
+        // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
         .expect_first_attempt_green = true,
     },
     .{
@@ -879,7 +881,7 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        .expect_first_attempt_green = false,
+        .expect_first_attempt_green = true,
     },
     .{
         // Fence: the shapes of egress options object the flow checker could not
@@ -2417,9 +2419,9 @@ fn coverageBaseline(
     if (provider != headline_provider or !std.mem.eql(u8, model, headline_model) or
         !std.mem.eql(u8, headline_input.slice(), "70fdb6e50e3cd9339e329e821475b9dcf304508c9df3f8a2ace9b7c066b8edb6"))
         return null;
-    // The syntax migration recording trips ZTS400 in the sibling-helper
-    // cases, ZTS500 in cache-counter, and ZTS502 in jwt-auth.
-    return .{ .minimum_rules = &.{ "ZTS400", "ZTS500", "ZTS502" } };
+    // The 2026-12-20 recording (OF-RR) trips ZTS400, ZTS502, ZTS610, and
+    // ZTS611. ZTS500 left the set when cache-counter passed on its first draft.
+    return .{ .minimum_rules = &.{ "ZTS400", "ZTS502", "ZTS610", "ZTS611" } };
 }
 
 const CoverageExecution = struct { declared: usize, replayed: usize, artifacts: usize, models: usize };

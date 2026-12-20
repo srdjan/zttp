@@ -3,17 +3,18 @@
   "provider": "deepseek",
   "model": "deepseek-v4-flash",
   "cases": 13,
-  "rawFirstDraftPasses": 6,
-  "firstAttemptGreens": 6,
+  "rawFirstDraftPasses": 7,
+  "firstAttemptGreens": 7,
   "finalGreens": 11,
   "medianRoundtrips": 4,
   "intentPasses": 11,
   "intentChecked": 13,
-  "rulesTotal": 56,
+  "rulesTotal": 57,
   "tripped": [
     "ZTS400",
-    "ZTS500",
-    "ZTS502"
+    "ZTS502",
+    "ZTS610",
+    "ZTS611"
   ],
   "untripped": [
     "ZTS302",
@@ -24,6 +25,8 @@
     "ZTS308",
     "ZTS309",
     "ZTS310",
+    "ZTS311",
+    "ZTS500",
     "ZTS501",
     "ZTS600",
     "ZTS629",
@@ -33,9 +36,7 @@
     "ZTS603",
     "ZTS604",
     "ZTS605",
-    "ZTS610",
     "ZTS623",
-    "ZTS611",
     "ZTS612",
     "ZTS621",
     "ZTS613",
@@ -74,7 +75,6 @@
     "ZTS001",
     "ZTS002",
     "ZTS056",
-    "ZTS065",
     "ZTS203"
   ]
 }
