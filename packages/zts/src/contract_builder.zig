@@ -31,7 +31,7 @@ fn snippetForVaryingRead(object_name: []const u8, property_name: []const u8) []c
 const json_utils = @import("zts-base").json_utils;
 const validate_keywords = @import("zts-base").validate_keywords;
 const ir = @import("zts-engine").parser.ir;
-const literal_node = @import("literal_node.zig");
+const literal_node = @import("zts-engine").literal_node;
 const handler_policy = @import("zts-engine").handler_policy;
 const object = @import("zts-engine").object;
 const atom_table = @import("zts-engine").atom_table;
@@ -2179,12 +2179,8 @@ pub const ContractBuilder = struct {
 
         switch (@as(object.Atom, @fromBackingInt(@intCast(member.property)))) {
             .json => {
-                candidate.status = 200;
+                candidate.status = self.responseStatus(call);
                 candidate.content_type = "application/json";
-                if (call.args_count >= 2) {
-                    const options_idx = self.ir_view.getListIndex(call.args_start, 1);
-                    candidate.status = self.extractStatusFromOptionsNode(options_idx);
-                }
                 if (call.args_count == 0) {
                     candidate.schema_json = try self.allocator.dupe(u8, "{\"type\":\"object\"}");
                     return candidate;
@@ -2204,30 +2200,18 @@ pub const ContractBuilder = struct {
                 return candidate;
             },
             .text => {
-                candidate.status = 200;
+                candidate.status = self.responseStatus(call);
                 candidate.content_type = "text/plain; charset=utf-8";
-                if (call.args_count >= 2) {
-                    const options_idx = self.ir_view.getListIndex(call.args_start, 1);
-                    candidate.status = self.extractStatusFromOptionsNode(options_idx);
-                }
                 return candidate;
             },
             .html => {
-                candidate.status = 200;
+                candidate.status = self.responseStatus(call);
                 candidate.content_type = "text/html; charset=utf-8";
-                if (call.args_count >= 2) {
-                    const options_idx = self.ir_view.getListIndex(call.args_start, 1);
-                    candidate.status = self.extractStatusFromOptionsNode(options_idx);
-                }
                 return candidate;
             },
             .rawJson => {
-                candidate.status = 200;
+                candidate.status = self.responseStatus(call);
                 candidate.content_type = "application/json";
-                if (call.args_count >= 2) {
-                    const options_idx = self.ir_view.getListIndex(call.args_start, 1);
-                    candidate.status = self.extractStatusFromOptionsNode(options_idx);
-                }
                 return candidate;
             },
             // exhaustive: null means this call is not a Response helper, so there is
@@ -2627,31 +2611,14 @@ pub const ContractBuilder = struct {
         return null;
     }
 
-    fn extractStatusFromOptionsNode(self: *const ContractBuilder, node_idx: NodeIndex) ?u16 {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        if (tag != .object_literal) return null;
-
-        const obj = self.ir_view.getObject(node_idx) orelse return null;
-        var i: u16 = 0;
-        while (i < obj.properties_count) : (i += 1) {
-            const prop_idx = self.ir_view.getListIndex(obj.properties_start, i);
-            const prop = self.ir_view.getProperty(prop_idx) orelse continue;
-            const key = self.getObjectPropertyKey(prop.key) orelse continue;
-            if (!std.mem.eql(u8, key, "status")) continue;
-
-            const value_tag = self.ir_view.getTag(prop.value) orelse return null;
-            switch (value_tag) {
-                .lit_int => {
-                    const value = self.ir_view.getIntValue(prop.value) orelse return null;
-                    if (value < 0 or value > std.math.maxInt(u16)) return null;
-                    return @intCast(value);
-                },
-                // exhaustive: a status that is not an integer literal is not statically
-                // known, and null leaves it unrecorded rather than guessed.
-                else => return null,
-            }
-        }
-        return null;
+    /// The status of a `Response` helper call, by the shared status rule. Null
+    /// leaves an unknown status unrecorded rather than guessed.
+    fn responseStatus(self: *const ContractBuilder, call: Node.CallExpr) ?u16 {
+        const options: ?NodeIndex = if (call.args_count < 2) null else self.ir_view.getListIndex(call.args_start, 1);
+        return switch (self.literals.optionsStatus(self.ir_view, options)) {
+            .known => |status| status,
+            .unknown => null,
+        };
     }
 
     // -----------------------------------------------------------------

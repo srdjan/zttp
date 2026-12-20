@@ -14,6 +14,7 @@ const bytecode = @import("bytecode.zig");
 const ir = @import("parser/ir.zig");
 const object = @import("object.zig");
 const context = @import("context.zig");
+const literal_node = @import("literal_node.zig");
 
 const HandlerPattern = bytecode.HandlerPattern;
 const PatternDispatchTable = bytecode.PatternDispatchTable;
@@ -30,6 +31,8 @@ pub const HandlerAnalyzer = struct {
     allocator: std.mem.Allocator,
     ir: IrView,
     atoms: ?*context.AtomTable,
+    /// The `const` initializers of the module, built by `analyze`.
+    literals: literal_node.Index = .{},
 
     // Analysis state
     patterns: std.ArrayList(HandlerPattern),
@@ -56,6 +59,7 @@ pub const HandlerAnalyzer = struct {
     pub fn deinit(self: *HandlerAnalyzer) void {
         // Don't free patterns - they're transferred to the dispatch table
         self.patterns.deinit(self.allocator);
+        self.literals.deinit(self.allocator);
     }
 
     /// Main entry point: analyze a function for static handler patterns.
@@ -66,6 +70,9 @@ pub const HandlerAnalyzer = struct {
         // Handler must have exactly 1 parameter (request)
         if (func.params_count != 1) return null;
 
+        const literals = try literal_node.Index.build(self.allocator, self.ir);
+        self.literals.deinit(self.allocator);
+        self.literals = literals;
         self.patterns.clearRetainingCapacity();
         self.route_binding_slot = null;
         self.route_atom = .url;
@@ -520,12 +527,8 @@ pub const HandlerAnalyzer = struct {
         // Try to serialize the argument
         switch (response_kind) {
             .json_obj => {
-                // Check for status in second arg (options object)
-                var status: u16 = 200;
-                if (call.args_count >= 2) {
-                    const opts_idx = self.ir.getListIndex(call.args_start, 1);
-                    status = self.extractStatusFromOptions(opts_idx) orelse 200;
-                }
+                // The status rule reads the init; an unknown status is no static response.
+                const status = self.responseStatus(call) orelse return null;
 
                 // JSON - serialize object literal when possible.
                 const body = try self.serializeObjectLiteral(arg_idx);
@@ -546,13 +549,8 @@ pub const HandlerAnalyzer = struct {
 
                 const str_idx = self.ir.getStringIdx(arg_idx) orelse return null;
                 const str = self.ir.getString(str_idx) orelse return null;
+                const status = self.responseStatus(call) orelse return null;
                 const body = try self.allocator.dupe(u8, str);
-
-                var status: u16 = 200;
-                if (call.args_count >= 2) {
-                    const opts_idx = self.ir.getListIndex(call.args_start, 1);
-                    status = self.extractStatusFromOptions(opts_idx) orelse 200;
-                }
 
                 return .{
                     .body = body,
@@ -566,39 +564,14 @@ pub const HandlerAnalyzer = struct {
         return null;
     }
 
-    /// Extract status from options object: {status: 404}
-    fn extractStatusFromOptions(self: *HandlerAnalyzer, opts_node: NodeIndex) ?u16 {
-        const tag = self.ir.getTag(opts_node) orelse return null;
-        if (tag != .object_literal) return null;
-
-        const obj = self.ir.getObject(opts_node) orelse return null;
-
-        var i: u16 = 0;
-        while (i < obj.properties_count) : (i += 1) {
-            const prop_idx = self.ir.getListIndex(obj.properties_start, i);
-            const prop_tag = self.ir.getTag(prop_idx) orelse continue;
-            if (prop_tag != .object_property) continue;
-
-            const prop = self.ir.getProperty(prop_idx) orelse continue;
-
-            // Check if key is 'status'
-            const key_tag = self.ir.getTag(prop.key) orelse continue;
-            if (key_tag == .lit_string) {
-                const key_str_idx = self.ir.getStringIdx(prop.key) orelse continue;
-                const key_str = self.ir.getString(key_str_idx) orelse continue;
-                if (std.mem.eql(u8, key_str, "status")) {
-                    const val_tag = self.ir.getTag(prop.value) orelse continue;
-                    if (val_tag == .lit_int) {
-                        const val = self.ir.getIntValue(prop.value) orelse continue;
-                        if (val >= 100 and val <= 599) {
-                            return @intCast(val);
-                        }
-                    }
-                }
-            }
-        }
-
-        return null;
+    /// The status of a `Response` helper call, by the shared status rule. Null
+    /// when the status is unknown: the route then has no static pattern.
+    fn responseStatus(self: *const HandlerAnalyzer, call: Node.CallExpr) ?u16 {
+        const options: ?NodeIndex = if (call.args_count < 2) null else self.ir.getListIndex(call.args_start, 1);
+        return switch (self.literals.optionsStatus(self.ir, options)) {
+            .known => |status| status,
+            .unknown => null,
+        };
     }
 
     /// Serialize an object literal to JSON at compile time

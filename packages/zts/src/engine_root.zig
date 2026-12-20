@@ -42,6 +42,7 @@ pub const translation_witness = @import("translation_witness.zig");
 pub const bytecode_verifier = @import("bytecode_verifier.zig");
 pub const arena = @import("arena.zig");
 pub const handler_analyzer = @import("handler_analyzer.zig");
+pub const literal_node = @import("literal_node.zig");
 pub const handler_policy = @import("handler_policy.zig");
 pub const policy = @import("policy.zig");
 pub const trace = @import("trace.zig");

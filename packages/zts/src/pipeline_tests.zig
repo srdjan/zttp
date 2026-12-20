@@ -10459,3 +10459,167 @@ test "typed handler verifier marks diagnostics from route roots" {
     try testing.expect(!try clean.hasModuleMutation());
     try testing.expect(!try clean.hasUnresolvedDispatch());
 }
+
+// ---------------------------------------------------------------------------
+// One Response status rule (OF-U4): `literal_node.zig` answers it for the
+// contract, the handler analyzer, the path generator, and the type checker.
+// ---------------------------------------------------------------------------
+
+fn routeSourceWithInit(comptime prelude: []const u8, comptime init_text: []const u8) []const u8 {
+    return "import { routerMatch } from \"zttp:router\";\n" ++ prelude ++
+        "\nfunction create(req: Request): Response { return Response.json({ ok: true }, " ++ init_text ++ "); }\n" ++
+        "const routes = { \"POST /a\": create };\n" ++
+        "function handler(req: Request): Response {\n" ++
+        "  const found = routerMatch(routes, req);\n" ++
+        "  if (found !== undefined) { return found.handler(req); }\n" ++
+        "  return Response.text(\"not found\", { status: 404 });\n}\n";
+}
+
+fn expectRouteStatus(source: []const u8, expected: ?u16) !void {
+    var contract = try extractContract(testing.allocator, source, "route-status.ts", .{ .strict = false });
+    defer contract.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 1), contract.api.routes.items.len);
+    const route = contract.api.routes.items[0];
+    try testing.expectEqual(@as(usize, 1), route.responses.items.len);
+    try testing.expectEqual(expected, route.responses.items[0].status);
+}
+
+test "contract status: a const that names the status is recorded" {
+    try expectRouteStatus(comptime routeSourceWithInit("const CREATED = 201;", "{ status: CREATED }"), 201);
+}
+
+test "contract status: a status after a spread of a const record is recorded" {
+    try expectRouteStatus(comptime routeSourceWithInit("const BASE = { status: 404 };", "{ ...BASE, status: 201 }"), 201);
+}
+
+test "contract status: a spread with no later status leaves the status unrecorded" {
+    try expectRouteStatus(comptime routeSourceWithInit("const BASE = { status: 404 };", "{ ...BASE }"), null);
+}
+
+test "contract status: an init with no status records 200" {
+    try expectRouteStatus(comptime routeSourceWithInit("", "{}"), 200);
+}
+
+/// analyzer finds no pattern.
+fn firstPatternStatus(source: []const u8) !?u16 {
+    const allocator = testing.allocator;
+    var atoms = AtomTable.init(allocator);
+    defer atoms.deinit();
+    var parser = try JsParser.initAdmission(allocator, allocator, source, .compile);
+    defer parser.deinit();
+    parser.setAtomTable(&atoms);
+    const root = try parser.parse();
+
+    var analysis: ModuleAnalysisSession = .{};
+    try analysis.initContractOnly(
+        allocator,
+        ParsedModule.fromAdmittedParser(&parser, root, &atoms, "/app/handler-analyzer-status.ts"),
+        .{},
+    );
+    defer analysis.deinit();
+    try analysis.complete();
+
+    const ir_view = analysis.parsed.ir_view;
+    const handler_fn = handler_function_mod.findHandlerFunction(ir_view, root) orelse
+        return error.HandlerNotFound;
+    var analyzer = handler_analyzer_mod.HandlerAnalyzer.init(allocator, ir_view, &atoms);
+    defer analyzer.deinit();
+
+    const dispatch = (try analyzer.analyze(handler_fn)) orelse return null;
+    defer {
+        dispatch.deinit();
+        allocator.destroy(dispatch);
+    }
+    return dispatch.patterns[0].status;
+}
+
+fn analyzerSource(comptime prelude: []const u8, comptime init_text: []const u8) []const u8 {
+    return prelude ++
+        "\nfunction handler(request: Request): Response {\n" ++
+        "  const url = request.url;\n" ++
+        "  if (url === \"/api/a\") { return Response.json({ a: 1 }, " ++ init_text ++ "); }\n" ++
+        "  return Response.text(\"nf\", { status: 404 });\n}\n";
+}
+
+test "HandlerAnalyzer status: a const that names the status is read" {
+    try testing.expectEqual(@as(?u16, 201), try firstPatternStatus(comptime analyzerSource("const CREATED = 201;", "{ status: CREATED }")));
+}
+
+test "HandlerAnalyzer status: a literal status is read" {
+    try testing.expectEqual(@as(?u16, 404), try firstPatternStatus(comptime analyzerSource("", "{ status: 404 }")));
+}
+
+test "HandlerAnalyzer status: an init with no status is 200" {
+    try testing.expectEqual(@as(?u16, 200), try firstPatternStatus(comptime analyzerSource("", "{}")));
+}
+
+test "HandlerAnalyzer status: a const init gives no static pattern" {
+    try testing.expectEqual(@as(?u16, null), try firstPatternStatus(comptime analyzerSource("const BASE_INIT = { status: 404 };", "BASE_INIT")));
+}
+
+test "HandlerAnalyzer status: a spread init gives no static pattern" {
+    try testing.expectEqual(@as(?u16, null), try firstPatternStatus(comptime analyzerSource("const BASE = { status: 404 };", "{ ...BASE }")));
+}
+
+test "HandlerAnalyzer status: a status outside 100 to 599 gives no static pattern" {
+    try testing.expectEqual(@as(?u16, null), try firstPatternStatus(comptime analyzerSource("", "{ status: 700 }")));
+}
+
+test "response status: 700 in an init literal is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.json({ ok: true }, { status: 700 }); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: 99 in an init literal is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.text("x", { status: 99 }); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: -1 in an init literal is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html("<p>x</p>", { status: -1 }); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: 70000 in an init literal is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.rawJson("{}", { status: 70000 }); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: a float in an init literal is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.json({ ok: true }, { status: 200.5 }); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: a const that names 700 is ZTS203" {
+    try expectOneArgMismatch(
+        \\const S = 700;
+        \\function handler(req: Request): Response { return Response.json({ ok: true }, { status: S }); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: a redirect status of 700 is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.redirect("/next", 700); }
+    , "status must be an integer from 100 to 599");
+}
+
+test "response status: 100, 200, 599, a parameter, and redirect 301 are accepted" {
+    try expectNoTypeDiagnostic(
+        \\function a(req: Request): Response { return Response.json({ ok: true }, { status: 100 }); }
+        \\function b(req: Request): Response { return Response.json({ ok: true }, { status: 200 }); }
+        \\function c(req: Request): Response { return Response.json({ ok: true }, { status: 599 }); }
+        \\function d(n: number): Response { return Response.json({ ok: true }, { status: n }); }
+        \\function e(req: Request): Response { return Response.redirect("/next", 301); }
+    );
+}
+
+test "response status: 600 in an init literal is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.json({ ok: true }, { status: 600 }); }
+    , "status must be an integer from 100 to 599");
+}

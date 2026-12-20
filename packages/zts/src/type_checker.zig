@@ -38,6 +38,8 @@ const response_init_record_help_text = "Pass the status in an init record, for e
 const response_init_status_help_text = "Write the status as a number, for example `{ status: 201 }`, or remove this member.";
 /// Help for a ZTS203 on a `Response.redirect` status that is not a number.
 const response_redirect_status_help_text = "Pass the status as a number, for example `Response.redirect(url, 301)`. Response.redirect takes no init record.";
+/// Help for a ZTS203 on a literal status outside 100 to 599, a negated integer, or a float.
+const response_status_range_help_text = "Write the status as an integer literal from 100 to 599, for example `{ status: 201 }`.";
 /// Help for a ZTS203 on the first argument of `Response.text`, `Response.html`, and `Response.redirect`.
 const response_string_help_text = "Pass a string, for example `Response.text(String(n))`. The runtime sends an empty body, or an empty `Location`, for any other value.";
 /// The one member that a `Response` helper reads from its init.
@@ -51,6 +53,7 @@ const ResponseInitFault = union(enum) {
 };
 const result_shape_fallback = "a Result argument has the wrong type";
 const object = @import("zts-engine").object;
+const status_rule = @import("zts-engine").literal_node;
 const context = @import("zts-engine").context;
 const type_pool_mod = @import("type_pool.zig");
 const strict_checker_mod = @import("strict_checker.zig");
@@ -304,6 +307,9 @@ pub const TypeChecker = struct {
     /// and diagnostic state. Message-only formatting may retain a static
     /// fallback because the core diagnostic is still stored.
     allocation_failed: bool = false,
+    /// The `const` initializers of the module, built on first use by the
+    /// `Response` status range check (`literal_node.zig`).
+    literals: ?status_rule.Index = null,
     /// One canonical `unknown[]` for unresolved array elements. Deep repeated
     /// inference must not consume one pool node for the same type each time.
     unknown_array_type: TypeIndex = null_type_idx,
@@ -360,6 +366,7 @@ pub const TypeChecker = struct {
 
     pub fn deinit(self: *TypeChecker) void {
         if (self.owned_import_facts) |*facts| facts.deinit();
+        if (self.literals) |*index| index.deinit(self.allocator);
         for (self.diagnostics.items) |diag| {
             if (diag.allocated) {
                 self.allocator.free(diag.message);
@@ -7364,8 +7371,10 @@ pub const TypeChecker = struct {
 
         const second = self.ir_view.getListIndex(call.args_start, 1);
         if (std.mem.eql(u8, method, "redirect")) {
-            const bad = self.firstNonNumberStatus(self.inferType(second), 0) orelse return;
-            return self.reportResponseArgType(second, method, "status must be a number", bad, response_redirect_status_help_text);
+            if (self.firstNonNumberStatus(self.inferType(second), 0)) |bad| {
+                return self.reportResponseArgType(second, method, "status must be a number", bad, response_redirect_status_help_text);
+            }
+            return self.checkStatusRange(second);
         }
         if (self.ir_view.getTag(second) != .object_literal) {
             if (self.firstNonRecordInit(self.inferType(second), 0)) |bad| {
@@ -7388,9 +7397,33 @@ pub const TypeChecker = struct {
                 self.reportResponseInitMember(property.key, method, name);
                 continue;
             }
-            const bad = self.firstNonNumberStatus(self.inferType(property.value), 0) orelse continue;
-            self.reportResponseInitStatus(property.value, method, bad);
+            if (self.firstNonNumberStatus(self.inferType(property.value), 0)) |bad| {
+                self.reportResponseInitStatus(property.value, method, bad);
+                continue;
+            }
+            self.checkStatusRange(property.value);
         }
+    }
+
+    /// Report ZTS203 when `node` is a literal status that the runtime does not
+    /// send as written: the shared status rule (`literal_node.zig`) refuses an
+    /// integer outside 100 to 599, a negated integer, and a float. The
+    /// contract and the analyzers then never record a status that differs from
+    /// the response.
+    fn checkStatusRange(self: *TypeChecker, node: NodeIndex) void {
+        if (self.literals == null) {
+            if (status_rule.Index.build(self.allocator, self.ir_view)) |built| {
+                self.literals = built;
+            } else |_| return self.markAllocationFailure();
+        }
+        if (self.literals.?.statusValue(self.ir_view, node) != .refused) return;
+        self.addDiagnostic(.{
+            .severity = .err,
+            .kind = .arg_type_mismatch,
+            .node = node,
+            .message = "status must be an integer from 100 to 599",
+            .help = response_status_range_help_text,
+        });
     }
 
     /// Report ZTS203 when the type of `node` has a member that is not `status`,

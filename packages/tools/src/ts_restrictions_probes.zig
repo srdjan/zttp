@@ -1312,6 +1312,18 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(body("  const a = Response.redirect(\"/x\", 301);")),
     },
     .{
+        .key = "A literal `status` that is an integer outside 100 to 599, a negated integer, or a float, such as `{ status: 700 }`, `{ status: -1 }`, `{ status: 200.5 }`, or `Response.redirect(url, 700)`",
+        .refused = &.{
+            r("{ status: 700 }", body("  const a = Response.text(\"x\", { status: 700 });")),
+            r("status", body("  const a = Response.text(\"x\", { status: 99 });")),
+            r("{ status: -1 }", body("  const a = Response.text(\"x\", { status: -1 });")),
+            r("{ status: 200.5 }", body("  const a = Response.text(\"x\", { status: 200.5 });")),
+            r("status", body("  const S = 700;\n  const a = Response.text(\"x\", { status: S });")),
+            r("Response.redirect(url, 700)", body("  const a = Response.redirect(\"/x\", 700);")),
+        },
+        .clean = c(body("  const a = Response.text(\"x\", { status: 599 });\n  const b = Response.redirect(\"/a\", 301);")),
+    },
+    .{
         .key = "A `Response.text` or `Response.html` body, or a `Response.redirect` URL, that is not a string, such as `Response.text(1)`",
         .refused = &.{
             r("Response.text(1)", body("  const a = Response.text(1);")),

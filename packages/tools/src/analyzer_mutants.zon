@@ -735,10 +735,120 @@
         .{
             .id = "literal-node-int-arm",
             .file = "packages/zts/src/literal_node.zig",
-            .old = ".lit_string, .lit_int => return current,",
-            .new = ".lit_string => return current,",
+            .old = ".lit_string, .lit_int => literal,",
+            .new = ".lit_string => literal,",
             .killed_by = .{
                 "strict_checker.test.a computed key bound to an integer const is static and a let is not",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-floor",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "const min_status = 100;",
+            .new = "const min_status = 101;",
+            .killed_by = .{
+                "pipeline_tests.test.response status: 100, 200, 599, a parameter, and redirect 301 are accepted",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-below-floor",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "const min_status = 100;",
+            .new = "const min_status = 99;",
+            .killed_by = .{
+                "pipeline_tests.test.response status: 99 in an init literal is ZTS203",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-ceiling",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "const max_status = 599;",
+            .new = "const max_status = 598;",
+            .killed_by = .{
+                "pipeline_tests.test.response status: 100, 200, 599, a parameter, and redirect 301 are accepted",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-above-ceiling",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "const max_status = 599;",
+            .new = "const max_status = 600;",
+            .killed_by = .{
+                "pipeline_tests.test.response status: 600 in an init literal is ZTS203",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-neg-arm",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "if (unary.op != .neg) return .unknown;",
+            .new = "if (unary.op == .neg) return .unknown;",
+            .killed_by = .{
+                "pipeline_tests.test.response status: -1 in an init literal is ZTS203",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-float-arm",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = ".lit_float => return .refused,",
+            .new = ".lit_float => return .unknown,",
+            .killed_by = .{
+                "pipeline_tests.test.response status: a float in an init literal is ZTS203",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-spread-arm",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "if (view.getTag(member) != .object_property) {",
+            .new = "if (false) {",
+            .killed_by = .{
+                "pipeline_tests.test.HandlerAnalyzer status: a spread init gives no static pattern",
+                "pipeline_tests.test.contract status: a spread with no later status leaves the status unrecorded",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-refused-is-unknown",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "                .refused, .unknown => .unknown,",
+            .new = "                .refused => .{ .known = 500 },\n                .unknown => .unknown,",
+            .killed_by = .{
+                "pipeline_tests.test.HandlerAnalyzer status: a status outside 100 to 599 gives no static pattern",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "literal-node-status-first-wins",
+            .file = "packages/zts/src/literal_node.zig",
+            .old = "            result = switch (self.statusValue(view, property.value)) {",
+            .new = "            return switch (self.statusValue(view, property.value)) {",
+            .killed_by = .{},
+            .equivalent = "A second `status` member is a duplicate key, which ZTS033 refuses, and a spread is leading only, which ZTS614 enforces. The parser refuses numeric and computed keys, so no admitted init has a member after its `status` that could change the result: the first status member is the last.",
+        },
+        .{
+            .id = "handler-analyzer-unknown-status-is-no-pattern",
+            .file = "packages/zts/src/handler_analyzer.zig",
+            .old = "            .unknown => null,",
+            .new = "            .unknown => 200,",
+            .killed_by = .{
+                "pipeline_tests.test.HandlerAnalyzer status: a const init gives no static pattern",
+                "pipeline_tests.test.HandlerAnalyzer status: a spread init gives no static pattern",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "contract-builder-unknown-status-is-unrecorded",
+            .file = "packages/zts/src/contract_builder.zig",
+            .old = "            .unknown => null,",
+            .new = "            .unknown => 200,",
+            .killed_by = .{
+                "pipeline_tests.test.contract status: a spread with no later status leaves the status unrecorded",
             },
             .equivalent = null,
         },

@@ -47,7 +47,7 @@ const null_node = ir.null_node;
 const LabelSet = mb.LabelSet;
 
 const packBindingKey = @import("binding_key.zig").packBindingKey;
-const literal_node = @import("literal_node.zig");
+const literal_node = @import("zts-engine").literal_node;
 
 const tag_count = @typeInfo(NodeTag).@"enum".field_names.len;
 

@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"status must be an integer from 100 to 599","file":"check/bad/response_status_out_of_range.ts","line":3,"column":50,"suggestion":"Write the status as an integer literal from 100 to 599, for example `{ status: 201 }`.","repair_intent":null}

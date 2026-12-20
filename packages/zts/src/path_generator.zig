@@ -25,6 +25,7 @@ const mb = @import("zts-engine").module_binding;
 const type_pool_mod = @import("type_pool.zig");
 const type_env_mod = @import("type_env.zig");
 const status_check = @import("status_check.zig");
+const literal_node = @import("zts-engine").literal_node;
 const ok_record_mod = @import("ok_record.zig");
 const handler_contract = @import("zts-contracts").handler_contract;
 const contract_types = @import("zts-contracts").contract_types;
@@ -352,6 +353,9 @@ pub const PathGenerator = struct {
     /// (`namedFunctionBody`). `built_named_fns` guards the build.
     named_fns: std.AutoHashMapUnmanaged(u16, NamedFunction),
     built_named_fns: bool,
+    /// The `const` initializers of the module, built by `generate`. The status
+    /// rule reads them (`literal_node.zig`).
+    literals: ?literal_node.Index = null,
     /// Function bodies under expansion at a call site, innermost last. A body
     /// already on the stack is not expanded again (`expandNamedFunction`).
     expanding: std.ArrayList(NodeIndex),
@@ -626,6 +630,7 @@ pub const PathGenerator = struct {
         self.var_inits.deinit(self.allocator);
         self.bound_arms.deinit(self.allocator);
         self.named_fns.deinit(self.allocator);
+        if (self.literals) |*index| index.deinit(self.allocator);
         self.expanding.deinit(self.allocator);
         self.constraints.deinit(self.allocator);
         self.io_seq.deinit(self.allocator);
@@ -655,6 +660,7 @@ pub const PathGenerator = struct {
 
     /// Generate test cases for the given handler function.
     pub fn generate(self: *PathGenerator, handler_func: NodeIndex) !void {
+        if (self.literals == null) self.literals = try literal_node.Index.build(self.allocator, self.ir_view);
         try self.scanImports();
         const facts = try self.resolveFacts();
         const resolver = route_resolution.Resolver.init(self.ir_view, self.atoms, facts);
@@ -3034,22 +3040,23 @@ pub const PathGenerator = struct {
     /// - `Response.json`, `text`, `html`, and `rawJson` with fewer than two
     ///   arguments answer 200.
     /// - With an object literal as the second argument, the properties are read
-    ///   in order. A `status` that is an integer literal answers that value, or
-    ///   500 when it is outside 100 to 599 (`normalizeStatus`). Any other
-    ///   `status` value is `unknown`. A spread makes the status `unknown` until
-    ///   a literal `status` property follows it. No `status` and no spread
-    ///   answers 200.
+    ///   in order. A `status` that is an integer literal from 100 to 599, or a
+    ///   `const` that names one, answers that value. Any other `status` value
+    ///   is `unknown`: the type checker refuses a literal outside the range
+    ///   (ZTS203). A spread makes the status `unknown` until a literal
+    ///   `status` property follows it. No `status` and no spread answers 200.
     /// - With any other second argument the status is `unknown`.
     /// - `Response.redirect(url)` answers 302. A second argument that is an
-    ///   integer literal answers that value (500 outside 100 to 599), and any
-    ///   other second argument is `unknown`.
+    ///   integer literal in range answers that value, and any other second
+    ///   argument is `unknown`. `literal_node.zig` owns the rule.
     /// - An identifier is the body of the taken arm when it names a `const`
     ///   declared from a forked `match` and every reference to the name is a
     ///   `return` of it (`bound_arms`, `onlyReturned`).
     /// - Any other value is `unknown`: any other identifier, a user helper
-    ///   call, `hole()`, a route dispatch, a ternary. A status is not resolved
-    ///   through any other binding, because the profile admits property
-    ///   assignment and a later write would make the resolved value wrong.
+    ///   call, `hole()`, a route dispatch, a ternary. The returned value is not
+    ///   resolved through any other binding, because the profile admits
+    ///   property assignment and a later write would make the resolved value
+    ///   wrong. Only an integer `const` is read, through the status rule.
     fn extractExprStatus(self: *PathGenerator, ret_val: NodeIndex) ResponseStatus {
         if (ret_val == null_node) return .{ .known = 500 };
         const ret_tag = self.ir_view.getTag(ret_val) orelse return .unknown;
@@ -3064,52 +3071,17 @@ pub const PathGenerator = struct {
         if (ret_tag != .call) return .unknown;
         const call = self.ir_view.getCall(ret_val) orelse return .unknown;
         const helper = self.responseHelperName(call.callee) orelse return .unknown;
-
-        if (std.mem.eql(u8, helper, "redirect")) {
-            if (call.args_count < 2) return .{ .known = 302 };
-            const arg = self.ir_view.getListIndex(call.args_start, 1);
-            return self.literalStatus(arg) orelse .unknown;
-        }
-
-        if (call.args_count < 2) return .{ .known = 200 };
-        const opts = self.ir_view.getListIndex(call.args_start, 1);
-        return self.statusFromOptions(opts);
-    }
-
-    /// The status that an integer literal gives: the value, or 500 when the
-    /// value is outside 100 to 599. Null when the node is not an integer literal.
-    fn literalStatus(self: *const PathGenerator, node: NodeIndex) ?ResponseStatus {
-        const tag = self.ir_view.getTag(node) orelse return null;
-        if (tag != .lit_int) return null;
-        const value = self.ir_view.getIntValue(node) orelse return null;
-        if (value < 100 or value > 599) return .{ .known = 500 };
-        return .{ .known = @intCast(value) };
-    }
-
-    /// The status of the options argument of a `Response` helper.
-    fn statusFromOptions(self: *const PathGenerator, opts_node: NodeIndex) ResponseStatus {
-        const tag = self.ir_view.getTag(opts_node) orelse return .unknown;
-        if (tag != .object_literal) return .unknown;
-        const obj = self.ir_view.getObject(opts_node) orelse return .unknown;
-
-        var result: ResponseStatus = .{ .known = 200 };
-        var i: u16 = 0;
-        while (i < obj.properties_count) : (i += 1) {
-            const prop_idx = self.ir_view.getListIndex(obj.properties_start, i);
-            const prop_tag = self.ir_view.getTag(prop_idx) orelse return .unknown;
-            // A spread may carry a `status`: it is unknown until a later
-            // literal `status` property replaces it.
-            if (prop_tag != .object_property) {
-                result = .unknown;
-                continue;
-            }
-            const prop = self.ir_view.getProperty(prop_idx) orelse return .unknown;
-            // A key that cannot be read might be `status`.
-            const key_name = self.getPropertyKeyName(prop.key) orelse return .unknown;
-            if (!std.mem.eql(u8, key_name, "status")) continue;
-            result = self.literalStatus(prop.value) orelse .unknown;
-        }
-        return result;
+        // `generate` builds the index; without it no status resolves.
+        const index = if (self.literals) |*built| built else return .unknown;
+        const argument: ?NodeIndex = if (call.args_count < 2) null else self.ir_view.getListIndex(call.args_start, 1);
+        const status = if (std.mem.eql(u8, helper, "redirect"))
+            index.redirectStatus(self.ir_view, argument)
+        else
+            index.optionsStatus(self.ir_view, argument);
+        return switch (status) {
+            .known => |value| .{ .known = value },
+            .unknown => .unknown,
+        };
     }
 
     // -------------------------------------------------------------------
@@ -3475,18 +3447,6 @@ pub const PathGenerator = struct {
         const binding = ir_view.getBinding(callee) orelse return null;
         if (binding.kind != .global and binding.kind != .undeclared_global) return null;
         return bindings.get(binding.slot);
-    }
-
-    fn getPropertyKeyName(self: *const PathGenerator, key_idx: NodeIndex) ?[]const u8 {
-        const tag = self.ir_view.getTag(key_idx) orelse return null;
-        if (tag == .identifier) {
-            const binding = self.ir_view.getBinding(key_idx) orelse return null;
-            return self.resolveAtomName(binding.name_atom);
-        } else if (tag == .lit_string) {
-            const str_idx = self.ir_view.getStringIdx(key_idx) orelse return null;
-            return self.ir_view.getString(str_idx);
-        }
-        return null;
     }
 
     fn resolveAtomName(self: *const PathGenerator, atom_idx: u16) ?[]const u8 {
@@ -4481,6 +4441,23 @@ test "route roots stay internal to analysis outputs" {
     for (paths.items) |path| {
         try std.testing.expect(!path.response_status.isKnown(201));
     }
+}
+
+test "a const that names the status gives that status to the exit" {
+    const source =
+        \\const CREATED = 201;
+        \\export function handler(req) {
+        \\  return Response.text("created", { status: CREATED });
+        \\}
+    ;
+    var fixture = try generateFixture(std.testing.allocator, source);
+    defer fixture.deinit();
+
+    var found = false;
+    for (fixture.generator.getTests()) |generated| {
+        if (generated.expected_status.isKnown(201)) found = true;
+    }
+    try std.testing.expect(found);
 }
 
 fn generateFixture(allocator: std.mem.Allocator, source: []const u8) !PathGeneratorFixture {

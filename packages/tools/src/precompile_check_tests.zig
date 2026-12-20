@@ -9964,12 +9964,6 @@ const p1_range_200 =
     \\}
 ;
 
-const p1_range_700 =
-    \\function handler(req: Request): Proof<Response, "deterministic"> {
-    \\  return Response.json({ a: 1 }, { status: 700 });
-    \\}
-;
-
 const p1_retvoid_a =
     \\function handler(req: Request): Response {
     \\  return Response.json({ ok: true });
@@ -10025,29 +10019,10 @@ test "prove-behavior: a redirect against a 200 response is breaking" {
     try std.testing.expectEqual(@as(u32, 1), counts.response_changed);
 }
 
-test "prove-behavior: an out-of-range literal status runs as 500 and is breaking" {
-    const counts = try proveBehaviorCounts(std.testing.allocator, p1_range_200, p1_range_700);
-    try std.testing.expectEqual(zts.contract_diff.Classification.breaking, counts.verdict);
-    try std.testing.expectEqual(@as(u32, 1), counts.response_changed);
-}
-
 test "prove-behavior: a bare return runs as 500 and differs from a response" {
     const counts = try proveBehaviorCounts(std.testing.allocator, p1_retvoid_a, p1_retvoid_b);
     try std.testing.expectEqual(zts.contract_diff.Classification.breaking, counts.verdict);
     try std.testing.expectEqual(@as(u32, 1), counts.response_changed);
-}
-
-test "prove-behavior: a literal 500 and an out-of-range literal are equal statuses" {
-    const counts = try proveBehaviorCounts(
-        std.testing.allocator,
-        \\function handler(req: Request): Proof<Response, "deterministic"> {
-        \\  return Response.json({ a: 1 }, { status: 500 });
-        \\}
-    ,
-        p1_range_700,
-    );
-    try std.testing.expectEqual(zts.contract_diff.Classification.equivalent, counts.verdict);
-    try std.testing.expectEqual(@as(u32, 1), counts.preserved);
 }
 
 test "prove-behavior: P1 controls keep their verdicts" {
@@ -10096,14 +10071,10 @@ test "contract: the status of a returned value follows the runtime rules" {
         .{ .body = "  return Response.rawJson(\"{}\", { status: 404 });\n}", .expected = .{ .known = 404 } },
         .{ .body = "  return Response.redirect(\"/x\");\n}", .expected = .{ .known = 302 } },
         .{ .body = "  return Response.redirect(\"/x\", 301);\n}", .expected = .{ .known = 301 } },
-        .{ .body = "  return Response.redirect(\"/x\", 99);\n}", .expected = .{ .known = 500 } },
-        .{ .body = "  const s = 301;\n  return Response.redirect(\"/x\", s);\n}", .expected = .unknown },
-        .{ .body = "  return Response.json({ a: 1 }, { status: 99 });\n}", .expected = .{ .known = 500 } },
-        .{ .body = "  return Response.json({ a: 1 }, { status: 600 });\n}", .expected = .{ .known = 500 } },
-        .{ .body = "  return Response.json({ a: 1 }, { status: 0 });\n}", .expected = .{ .known = 500 } },
+        .{ .body = "  const s = 301;\n  return Response.redirect(\"/x\", s);\n}", .expected = .{ .known = 301 } },
         .{ .body = "  return Response.json({ a: 1 }, { status: 100 });\n}", .expected = .{ .known = 100 } },
         .{ .body = "  return Response.json({ a: 1 }, { status: 599 });\n}", .expected = .{ .known = 599 } },
-        .{ .body = "  const s = 404;\n  return Response.json({ a: 1 }, { status: s });\n}", .expected = .unknown },
+        .{ .body = "  const s = 404;\n  return Response.json({ a: 1 }, { status: s });\n}", .expected = .{ .known = 404 } },
         .{ .body = "  const o = { status: 404 };\n  return Response.json({ a: 1 }, o);\n}", .expected = .unknown },
         .{ .body = "  const b = { status: 404 };\n  return Response.json({ a: 1 }, { ...b, status: 201 });\n}", .expected = .{ .known = 201 } },
         .{ .body = "  const r = Response.json({ a: 1 }, { status: 404 });\n  return r;\n}", .expected = .unknown },

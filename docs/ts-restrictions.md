@@ -413,6 +413,7 @@ capsule, the default proof profile then reports ZTS500.
 | A Response init member other than `status`, such as `headers` | ZTS203 | `{ status: 201 }`. Response headers are not supported |
 | A Response init that is not a record, or a `status` that is not a number | ZTS203 | `Response.text("x", { status: 404 })` |
 | `Response.redirect(url, { status: 301 })` | ZTS203 | `Response.redirect(url, 301)` |
+| A literal `status` that is an integer outside 100 to 599, a negated integer, or a float, such as `{ status: 700 }`, `{ status: -1 }`, `{ status: 200.5 }`, or `Response.redirect(url, 700)` | ZTS203 | An integer literal from 100 to 599, such as `{ status: 201 }` |
 | A `Response.text` or `Response.html` body, or a `Response.redirect` URL, that is not a string, such as `Response.text(1)` | ZTS203 | `Response.text(String(n))`. Narrow a value that may be `undefined` first |
 | A `Response.json` payload that JSON cannot carry, such as `Dict<number, string>` | ZTS213 | A string-keyed payload |
 | `stringifyJson` of a value that JSON cannot carry, such as a function or a `Dict<number, string>` | ZTS213 | A string-keyed payload. Call a function rather than encoding it |

@@ -445,6 +445,18 @@ pub const entries = [_]RestrictionEntry{
         .enforced_by = &.{"ZTS311"},
     },
     .{
+        .id = "restriction.response-status-range",
+        .feature = "Response status outside 100 to 599",
+        .boundary = "the contract records the status that the response carries",
+        .nature = .canonical_simplicity,
+        .note = "canonical simplicity; write the status as an integer literal from 100 to 599",
+        // The runtime sends 500 for an integer outside the range and 200 for
+        // a float, so a contract that recorded the written number would be
+        // wrong. The type checker refuses the literal at the status.
+        .alternative = "write `{ status: 201 }`",
+        .enforced_by = &.{"ZTS203"},
+    },
+    .{
         .id = "restriction.multiple-record-spreads",
         .feature = "multiple record spreads",
         .boundary = "fixed-shape elaboration without field-presence tests",

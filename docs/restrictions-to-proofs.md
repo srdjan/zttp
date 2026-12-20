@@ -51,6 +51,7 @@ reach clients through the version-2 `restrictions` operation.
 | numeric record keys | one keyed-collection model | `canonical_simplicity` | `ZTS001` |
 | duplicate record key | one value for each key of a record | `canonical_simplicity` | `ZTS033` |
 | covered route key | each key of a route table can run | `canonical_simplicity` | `ZTS311` |
+| Response status outside 100 to 599 | the contract records the status that the response carries | `canonical_simplicity` | `ZTS203` |
 | multiple record spreads | fixed-shape elaboration without field-presence tests | `canonical_simplicity` | `ZTS614` |
 | legacy structural declaration | one syntax for transparent aliases | `language_simplicity` | `ZTS001` |
 | legacy nominal declaration | explicit brand identity and construction | `language_simplicity` | `ZTS001` |
@@ -125,6 +126,7 @@ Per-restriction rationale, one sentence each.
 - **numeric record keys** - canonical simplicity; use a string key, or an array when the keys are dense indices
 - **duplicate record key** - canonical simplicity; write one entry for each key
 - **covered route key** - canonical simplicity; write a specific key before a general key
+- **Response status outside 100 to 599** - canonical simplicity; write the status as an integer literal from 100 to 599
 - **multiple record spreads** - canonical simplicity; write explicit fields over one base
 - **legacy structural declaration** - write `type Name = ...;`
 - **legacy nominal declaration** - declare a unique-symbol brand and use `Nominal<Base, typeof brand>` from `zttp:core`
