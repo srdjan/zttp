@@ -181,6 +181,7 @@ the policy hash are model-visible in `meta`. Each unit is accepted when
 | U1 | ZTS033 refuses a duplicate object-literal key in `parseObjectLiteral`; the duplicate route table and the escape pair failed before the fix | `4b3477a4` | `zig build test` red only on the replay; nine later routes passed (lead run) |
 | U2 | ZTS311 refuses a route key that an earlier key covers (`route_resolution.keyCovers`); the three covered tables failed before the fix; the policy hash moved to `3174dcd8...` (owner ran the regeneration) | `47577983` | `zig build test` red only on the replay; ten later routes passed |
 | U3 | `literal_node.Index` gives strict, the contract, and flow one literal rule; five const-chain tests failed before the fix; strict refuses a chain of more than 8 links; no pins moved; 158 calls | `ea2734e6` | `zig build test` red only on the replay (lead, empty cache); nine later routes passed; analyzer mutants 70 of 70 and precompile 3 of 3 killed; the runtime table waits for the re-record |
+| U4 | `literal_node` moves to the engine tier and owns the status rule for the contract, `handler_analyzer`, `path_generator`, and the type checker; ZTS203 refuses a literal status outside 100 to 599, a negated integer, or a float (Decision 11 (a)); the const-status, `{}`, spread, and range tests failed before the fix; the restriction hash moved to `611c3d46...`, the policy hash did not move; 151 calls | `93cd6ec1` | `zig build test` red only on the replay (lead, empty cache); nine later routes passed (implementer run); analyzer mutants 80 killed and 1 equivalent of 81, precompile 3 of 3; the lead corrected two mutant rows; the runtime table waits for the re-record |
 
 ## Open items outside this step
 
@@ -192,6 +193,9 @@ the policy hash are model-visible in `meta`. Each unit is accepted when
   `matchRoute` never matches such a key. Only an unrealistic key reaches it.
 - The runtime table of `test-analyzer-mutants` cannot start while the replay
   is red. Run the full gate after `OF-RR`.
+- ZTS203 does not refuse an out-of-range status inside a `const` init record,
+  such as `const INIT = { status: 700 }`. Every status consumer reads that
+  status as unknown, so no consumer records a wrong status.
 
 ## Review record
 
