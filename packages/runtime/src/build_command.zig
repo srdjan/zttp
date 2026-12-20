@@ -3507,8 +3507,8 @@ test "direct source contracts preserve certificate bytes and proof IR" {
     };
     try std.testing.expectEqual(@as(usize, 2), fixtures.len);
     const expected_certificates = [_]struct { len: usize, sha256: []const u8, proof_nodes: usize }{
-        .{ .len = 1349, .sha256 = "31241ae97ce2e884d5311ab17335a33672edb2d2e88aac3768f8ffd4ad4eb65c", .proof_nodes = 5 },
-        .{ .len = 1729, .sha256 = "a668d0dc776e6464fedcefacb8b38f50e07791cf9a200a3243355c448d095bfd", .proof_nodes = 9 },
+        .{ .len = 1349, .sha256 = "00a7d19425a721491a780dc2008e098a98026118fe3666c5a23d7f2c15811b0e", .proof_nodes = 5 },
+        .{ .len = 1729, .sha256 = "219aeb059de6f3d619663e79019db5e077985dfe7c16f58369e1a25dd2a40f8f", .proof_nodes = 9 },
     };
     for (fixtures, expected_certificates) |source, expected| {
         var direct: zts.DirectCheckSource = undefined;
@@ -3539,7 +3539,7 @@ test "direct source contracts preserve certificate bytes and proof IR" {
         var contract_digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(direct_json, &contract_digest, .{});
         const contract_hex = std.fmt.bytesToHex(contract_digest, .lower);
-        try std.testing.expectEqualStrings("ea1c12968cb034817a3069dc5d78add93f2683fe202c091e0d1bf020db378480", &contract_hex);
+        try std.testing.expectEqualStrings("5f715d82c45b92a483628d2f19ec686eb49aae3d415e206200b0a475ae8c5a44", &contract_hex);
 
         // Contract parity is independent of compiler and certificate encoding.
         // Both certificate builds receive the same completed compilation.

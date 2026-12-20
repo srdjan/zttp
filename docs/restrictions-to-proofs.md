@@ -50,6 +50,7 @@ reach clients through the version-2 `restrictions` operation.
 | chained conditional arms | one form per branch shape | `canonical_simplicity` | `ZTS621` |
 | numeric record keys | one keyed-collection model | `canonical_simplicity` | `ZTS001` |
 | duplicate record key | one value for each key of a record | `canonical_simplicity` | `ZTS033` |
+| covered route key | each key of a route table can run | `canonical_simplicity` | `ZTS311` |
 | multiple record spreads | fixed-shape elaboration without field-presence tests | `canonical_simplicity` | `ZTS614` |
 | legacy structural declaration | one syntax for transparent aliases | `language_simplicity` | `ZTS001` |
 | legacy nominal declaration | explicit brand identity and construction | `language_simplicity` | `ZTS001` |
@@ -123,6 +124,7 @@ Per-restriction rationale, one sentence each.
 - **chained conditional arms** - exact repair when constructible, else proposed refactor
 - **numeric record keys** - canonical simplicity; use a string key, or an array when the keys are dense indices
 - **duplicate record key** - canonical simplicity; write one entry for each key
+- **covered route key** - canonical simplicity; write a specific key before a general key
 - **multiple record spreads** - canonical simplicity; write explicit fields over one base
 - **legacy structural declaration** - write `type Name = ...;`
 - **legacy nominal declaration** - declare a unique-symbol brand and use `Nominal<Base, typeof brand>` from `zttp:core`

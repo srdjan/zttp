@@ -434,6 +434,17 @@ pub const entries = [_]RestrictionEntry{
         .enforced_by = &.{"ZTS033"},
     },
     .{
+        .id = "restriction.covered-route-key",
+        .feature = "covered route key",
+        .boundary = "each key of a route table can run",
+        .nature = .canonical_simplicity,
+        .note = "canonical simplicity; write a specific key before a general key",
+        // `routerMatch` runs the first key that matches, so a key that an
+        // earlier key of the same table matches every request for is
+        // refused. The verifier reports it at the covered key.
+        .enforced_by = &.{"ZTS311"},
+    },
+    .{
         .id = "restriction.multiple-record-spreads",
         .feature = "multiple record spreads",
         .boundary = "fixed-shape elaboration without field-presence tests",

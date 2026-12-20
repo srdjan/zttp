@@ -95,6 +95,50 @@ pub const Resolver = struct {
         return result;
     }
 
+    /// Find each key of a `routerMatch` table that an earlier key of the same
+    /// table covers. `routerMatch` runs the first matching key, so a covered
+    /// key never runs. One entry for each covered key, with the first key
+    /// that covers it. A table reached by two calls reports each key once.
+    pub fn coveredRouteKeys(self: *const Resolver, allocator: std.mem.Allocator) !std.ArrayListUnmanaged(CoveredKey) {
+        var result: std.ArrayListUnmanaged(CoveredKey) = .empty;
+        errdefer result.deinit(allocator);
+        for (0..self.ir_view.nodeCount()) |idx_usize| {
+            const idx: NodeIndex = @intCast(idx_usize);
+            if (self.ir_view.getTag(idx) != .call) continue;
+            const call = self.ir_view.getCall(idx) orelse continue;
+            if (!self.isRouterMatchCallee(call.callee) or call.args_count == 0) continue;
+            const table = self.resolveRouteTableForRoots(self.ir_view.getListIndex(call.args_start, 0)) orelse continue;
+            const route_object = self.ir_view.getObject(table) orelse continue;
+            for (0..route_object.properties_count) |later_index| {
+                const later = self.propertyKey(route_object, later_index) orelse continue;
+                const later_text = self.keyText(later) orelse continue;
+                for (0..later_index) |earlier_index| {
+                    const earlier = self.propertyKey(route_object, earlier_index) orelse continue;
+                    const earlier_text = self.keyText(earlier) orelse continue;
+                    if (!keyCovers(earlier_text, later_text)) continue;
+                    if (!coveredContains(result.items, later)) {
+                        try result.append(allocator, .{ .key = later, .covering = earlier });
+                    }
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    fn propertyKey(self: *const Resolver, route_object: Node.ObjectExpr, index: usize) ?NodeIndex {
+        const property_node = self.ir_view.getListIndex(route_object.properties_start, @intCast(index));
+        if (self.ir_view.getTag(property_node) != .object_property) return null;
+        const property = self.ir_view.getProperty(property_node) orelse return null;
+        return property.key;
+    }
+
+    fn keyText(self: *const Resolver, key: NodeIndex) ?[]const u8 {
+        if (self.ir_view.getTag(key) != .lit_string) return null;
+        const string_idx = self.ir_view.getStringIdx(key) orelse return null;
+        return self.ir_view.getString(string_idx);
+    }
+
     /// Resolve `found.handler(...)` when `found` is produced by
     /// `routerMatch`. Null means this is not a recognized route dispatch.
     /// A non-null set can contain resolved targets and still be unresolved,
@@ -793,3 +837,55 @@ pub const Resolver = struct {
         return self.ir_view.getString(string_idx);
     }
 };
+
+/// A route key that an earlier key of the same table covers.
+pub const CoveredKey = struct {
+    key: NodeIndex,
+    covering: NodeIndex,
+};
+
+fn coveredContains(items: []const CoveredKey, key: NodeIndex) bool {
+    for (items) |item| {
+        if (item.key == key) return true;
+    }
+    return false;
+}
+
+/// True when every request that `later` matches, `earlier` matches too. The
+/// split is the one of `router.zig` `matchRoute`: the method is the text
+/// before the first space, compared ignoring case, and the pattern is the text
+/// after it, split on '/'. A key with no space never matches at run time and
+/// covers nothing.
+pub fn keyCovers(earlier: []const u8, later: []const u8) bool {
+    const earlier_space = std.mem.findScalar(u8, earlier, ' ') orelse return false;
+    const later_space = std.mem.findScalar(u8, later, ' ') orelse return false;
+    if (!std.ascii.eqlIgnoreCase(earlier[0..earlier_space], later[0..later_space])) return false;
+    var earlier_segments = std.mem.splitScalar(u8, earlier[earlier_space + 1 ..], '/');
+    var later_segments = std.mem.splitScalar(u8, later[later_space + 1 ..], '/');
+    while (true) {
+        const e = earlier_segments.next() orelse return later_segments.next() == null;
+        const l = later_segments.next() orelse return false;
+        if (e.len > 0 and e[0] == '*') return true;
+        if (l.len > 0 and l[0] == '*') return false;
+        if (e.len > 0 and e[0] == ':') continue;
+        if (!std.mem.eql(u8, e, l)) return false;
+    }
+}
+
+test "route key cover predicate" {
+    const expectEqual = std.testing.expectEqual;
+    try expectEqual(true, keyCovers("POST /:x", "POST /a"));
+    try expectEqual(true, keyCovers("POST /*", "POST /a/b"));
+    try expectEqual(true, keyCovers("post /a", "POST /a"));
+    try expectEqual(true, keyCovers("GET /a", "GET /a"));
+    try expectEqual(true, keyCovers("GET /a/*", "GET /a/b"));
+    try expectEqual(true, keyCovers("GET /*", "GET /a/*"));
+    try expectEqual(false, keyCovers("POST /a", "POST /:x"));
+    try expectEqual(false, keyCovers("GET /users/me", "GET /users/:id"));
+    try expectEqual(false, keyCovers("GET /a", "GET /a/b"));
+    try expectEqual(false, keyCovers("GET /a/b", "GET /a"));
+    try expectEqual(false, keyCovers("GET /a", "POST /a"));
+    try expectEqual(false, keyCovers("GET /a/*", "GET /a"));
+    try expectEqual(false, keyCovers("GET /:x", "GET /*"));
+    try expectEqual(false, keyCovers("GET/a", "GET/a"));
+}

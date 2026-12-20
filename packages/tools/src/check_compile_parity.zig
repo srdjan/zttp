@@ -471,7 +471,7 @@ fn run(init: std.process.Init) !void {
         try record.add(a, row_allocator, compile);
         try census.add(row_allocator, runner, path, check, compile);
     }
-    for (projects) |case| try runner.project(init.gpa, &record, case);
+    for (projects) |case| try runner.project(a, &record, case);
     try census.finish();
     switch (record) {
         .write => |capture| {

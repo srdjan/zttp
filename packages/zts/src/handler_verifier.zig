@@ -79,6 +79,9 @@ pub const DiagnosticKind = enum {
     // State isolation (Check 7)
     module_scope_mutation,
 
+    // Route table (Check 10)
+    covered_route_key,
+
     // WebSocket event exports (Check 8)
     // Author-declared spec discharge (Check 9) does NOT appear here. ZTS500,
     // ZTS501 and ZTS502 are emitted through
@@ -507,6 +510,7 @@ pub const HandlerVerifier = struct {
             }
         }
         try self.checkUnresolvedRouteDispatches(&route_resolver);
+        try self.checkCoveredRouteKeys(&route_resolver);
         self.sweepHelperMutations(handler_func, route_roots.functions.items);
 
         // Phase 4: Result uses, over every function of the program and not
@@ -550,6 +554,7 @@ pub const HandlerVerifier = struct {
         const facts = self.resolveFacts() orelse return error.OutOfMemory;
         const route_resolver = route_resolution.Resolver.init(self.ir_view, self.atoms, facts);
         try self.checkUnresolvedRouteDispatches(&route_resolver);
+        try self.checkCoveredRouteKeys(&route_resolver);
         self.sweepHelperMutations(null_node, &.{});
 
         // `result_route_roots` stays empty and `null_node` stands for the
@@ -600,6 +605,26 @@ pub const HandlerVerifier = struct {
             var targets = (try resolver.resolveDispatch(self.allocator, call.callee)) orelse continue;
             defer targets.deinit(self.allocator);
             if (targets.unresolved) self.addUnresolvedRouteDiagnostics(idx);
+        }
+    }
+
+    /// `routerMatch` runs the first key that matches, so a key that an
+    /// earlier key of the same table covers never runs, and the contract
+    /// still lists its handler. One ZTS311 at each covered key.
+    fn checkCoveredRouteKeys(
+        self: *HandlerVerifier,
+        resolver: *const route_resolution.Resolver,
+    ) !void {
+        var covered = try resolver.coveredRouteKeys(self.allocator);
+        defer covered.deinit(self.allocator);
+        for (covered.items) |item| {
+            self.addDiagnostic(.{
+                .severity = .err,
+                .kind = .covered_route_key,
+                .node = item.key,
+                .message = "this route key never runs: an earlier key of the same table matches every request it matches",
+                .help = "Remove the route, or move it before the key that covers it.",
+            });
         }
     }
 

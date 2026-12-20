@@ -132,6 +132,14 @@ const verifier_meta = [_]struct {
         // Refactor across two scopes: not a single primitive.
         .repair = null,
     },
+    .{
+        .kind = .covered_route_key,
+        .code = "ZTS311",
+        .description = "A route key never runs because an earlier key of the same table matches every request that it matches.",
+        .example = "const routes = { \"POST /:x\": open, \"POST /a\": guarded }; // guarded never runs",
+        .help = "Remove the route, or move it before the key that covers it.",
+        .repair = null,
+    },
 };
 
 // ---------------------------------------------------------------------------

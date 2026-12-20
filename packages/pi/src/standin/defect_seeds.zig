@@ -73,6 +73,29 @@ pub const DefectSeed = struct {
     sql_schema: ?[]const u8 = null,
 };
 
+const clean_route_table =
+    \\import { routerMatch } from "zttp:router";
+    \\
+    \\function getMe(req: Request): Response {
+    \\  return Response.json({ route: "me" });
+    \\}
+    \\
+    \\function getUser(req: Request): Response {
+    \\  return Response.json({ route: "user" });
+    \\}
+    \\
+    \\const routes = { "GET /users/me": getMe, "GET /users/:id": getUser };
+    \\
+    \\function handler(req: Request): Proof<Response, "state_isolated"> {
+    \\  const found = routerMatch(routes, req);
+    \\  if (found !== undefined) {
+    \\    return found.handler(req);
+    \\  }
+    \\  return Response.text("Not Found", { status: 404 });
+    \\}
+    \\
+;
+
 const clean_total =
     \\function handler(req: Request): Proof<Response, "deterministic"> {
     \\  const total = 1;
@@ -1550,6 +1573,57 @@ pub const seeds = [_]DefectSeed{
         \\
         ,
         .ask = "Fix the ZTS630 compiler error in handler.ts",
+    },
+    .{
+        .id = "covered-route-key",
+        .code = "ZTS311",
+        .class = .model_retry,
+        .seed_source = clean_route_table,
+        .bad_draft =
+        \\import { routerMatch } from "zttp:router";
+        \\
+        \\function getMe(req: Request): Response {
+        \\  return Response.json({ route: "me" });
+        \\}
+        \\
+        \\function getUser(req: Request): Response {
+        \\  return Response.json({ route: "user" });
+        \\}
+        \\
+        \\const routes = { "GET /users/:id": getUser, "GET /users/me": getMe };
+        \\
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) {
+        \\    return found.handler(req);
+        \\  }
+        \\  return Response.text("Not Found", { status: 404 });
+        \\}
+        \\
+        ,
+        .good_draft =
+        \\import { routerMatch } from "zttp:router";
+        \\
+        \\function getMe(req: Request): Response {
+        \\  return Response.json({ route: "me" });
+        \\}
+        \\
+        \\function getUser(req: Request): Response {
+        \\  return Response.json({ route: "user", by: "id" });
+        \\}
+        \\
+        \\const routes = { "GET /users/me": getMe, "GET /users/:id": getUser };
+        \\
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) {
+        \\    return found.handler(req);
+        \\  }
+        \\  return Response.text("Not Found", { status: 404 });
+        \\}
+        \\
+        ,
+        .ask = "Fix the ZTS311 compiler error in handler.ts",
     },
     .{
         .id = "exported-open-type",

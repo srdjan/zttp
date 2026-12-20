@@ -418,6 +418,7 @@ capsule, the default proof profile then reports ZTS500.
 | `stringifyJson` of a value that JSON cannot carry, such as a function or a `Dict<number, string>` | ZTS213 | A string-keyed payload. Call a function rather than encoding it |
 | A member or index read on the `.value` of `requestJson(req)` | ZTS201 | `decodeJson` with a schema, or `isDict(v)` and `dictGet(v, key)` |
 | `JSON.parse`, `JSON.stringify`, and `JSON.tryParse` | ZTS629 | `parseJson` or `stringifyJson` from `zttp:json`, or `decodeJson` from `zttp:decode` |
+| A route key that an earlier key of the same route table always matches first, such as `{ "POST /:x": b, "POST /a": a }` | ZTS311 | Remove the route, or move it before the key that covers it. A more specific key before a more general one is fine |
 
 `requestBody(req)` returns `Bytes`. `requestText(req)` and `requestJson(req)`
 return a `Result`.

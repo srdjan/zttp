@@ -3759,7 +3759,7 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         "isDict",
         "boolean",
         3276,
-        "bb3b31a03e4ea1a8cfa55864c49a1f22e0f71167961f9f3f8d55a0f407af1f17",
+        "3a07eabc5c58e0eaabcaaaec93712fa5245a2fc16c47b4bc3f68b20dd7b5e34e",
     );
 
     const helper_source =
@@ -3777,7 +3777,7 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         "helper",
         "unknown",
         3280,
-        "b759d15f88f5165395809230871771382cb721cbf1bab81a546b1a2c3563e4fe",
+        "b30f433762ab460e182543b4a461415d22383f9567f13ef0263c94f455b38b14",
     );
 }
 

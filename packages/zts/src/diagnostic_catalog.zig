@@ -269,6 +269,7 @@ pub fn verifierCode(kind: handler_verifier.DiagnosticKind) []const u8 {
         .unchecked_optional_use => "ZTS308",
         .unchecked_optional_access => "ZTS309",
         .module_scope_mutation => "ZTS310",
+        .covered_route_key => "ZTS311",
     };
 }
 
@@ -442,6 +443,7 @@ fn verifierMetadata(kind: handler_verifier.DiagnosticKind) Metadata {
             .unchecked_optional_access,
             => .runtime_safety,
             .module_scope_mutation => .state_isolation,
+            .covered_route_key => .control_flow,
             .unused_variable, .unused_import => .canonical_form,
         },
         .risk = if (kind == .module_scope_mutation) .security_critical else .correctness,

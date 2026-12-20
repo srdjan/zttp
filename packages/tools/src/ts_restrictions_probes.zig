@@ -817,6 +817,9 @@ const refusal_rows_a = [_]RefusalRow{
     },
 };
 
+const route_probe_prefix = "import { routerMatch } from \"zttp:router\";\nfunction a(req: Request): Response {\n  return Response.text(\"a\");\n}\nfunction b(req: Request): Response {\n  return Response.text(\"b\");\n}\n";
+const route_probe_suffix = "\nfunction dispatch(req: Request): Response {\n  const found = routerMatch(routes, req);\n  if (found !== undefined) {\n    return found.handler(req);\n  }\n  return Response.text(\"none\");\n}";
+
 const refusal_rows_b = [_]RefusalRow{
     // ----- Records, Arrays, And Strings -----
     .{
@@ -1350,6 +1353,15 @@ const refusal_rows_b = [_]RefusalRow{
             r("JSON.tryParse", body("  const a = JSON.tryParse(\"1\");")),
         },
         .clean = c(top("import { parseJson } from \"zttp:json\";\nfunction g(): boolean {\n  const a = parseJson(\"1\");\n  return a.ok;\n}")),
+    },
+    .{
+        .key = "A route key that an earlier key of the same route table always matches first, such as `{ \"POST /:x\": b, \"POST /a\": a }`",
+        .refused = &.{
+            r("{ \"POST /:x\": b, \"POST /a\": a }", top(route_probe_prefix ++ "const routes = { \"POST /:x\": b, \"POST /a\": a };" ++ route_probe_suffix)),
+            r("{ \"POST /:x\": b, \"POST /a\": a }", top(route_probe_prefix ++ "const routes = { \"post /a\": b, \"POST /a\": a };" ++ route_probe_suffix)),
+            r("{ \"POST /:x\": b, \"POST /a\": a }", top(route_probe_prefix ++ "const routes = { \"POST /*\": b, \"POST /a\": a };" ++ route_probe_suffix)),
+        },
+        .clean = c(top(route_probe_prefix ++ "const routes = { \"GET /users/me\": a, \"GET /users/:id\": b };" ++ route_probe_suffix)),
     },
     // ----- U2a rows -----
     .{
