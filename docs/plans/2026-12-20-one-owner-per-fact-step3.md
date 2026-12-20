@@ -182,6 +182,10 @@ the policy hash are model-visible in `meta`. Each unit is accepted when
 | U2 | ZTS311 refuses a route key that an earlier key covers (`route_resolution.keyCovers`); the three covered tables failed before the fix; the policy hash moved to `3174dcd8...` (owner ran the regeneration) | `47577983` | `zig build test` red only on the replay; ten later routes passed |
 | U3 | `literal_node.Index` gives strict, the contract, and flow one literal rule; five const-chain tests failed before the fix; strict refuses a chain of more than 8 links; no pins moved; 158 calls | `ea2734e6` | `zig build test` red only on the replay (lead, empty cache); nine later routes passed; analyzer mutants 70 of 70 and precompile 3 of 3 killed; the runtime table waits for the re-record |
 | U4 | `literal_node` moves to the engine tier and owns the status rule for the contract, `handler_analyzer`, `path_generator`, and the type checker; ZTS203 refuses a literal status outside 100 to 599, a negated integer, or a float (Decision 11 (a)); the const-status, `{}`, spread, and range tests failed before the fix; the restriction hash moved to `611c3d46...`, the policy hash did not move; 151 calls | `93cd6ec1` | `zig build test` red only on the replay (lead, empty cache); nine later routes passed (implementer run); analyzer mutants 80 killed and 1 equivalent of 81, precompile 3 of 3; the lead corrected two mutant rows; the runtime table waits for the re-record |
+| OF-RR | The owner re-recorded the 13-case DeepSeek corpus (Decision 13 (a)); first-attempt green 7 of 13, reached green 11, intent 11; pins `health` true to false (ZTS056 first draft), `jwt-auth` and `cache-counter` false to true; coverage floor ZTS400, ZTS502, ZTS610, ZTS611 (ZTS500 left); `docs/evidence.json` republished | `4c4d4f80`, `864dbb74` | offline `test-expert-app` passed; `bash scripts/verify.sh` passed; full `test-analyzer-mutants`: analyzer 80 killed and 1 equivalent, precompile 3 of 3, runtime 4 of 4 |
+
+From OF-RR on, the replay is green, and each unit is accepted when
+`bash scripts/verify.sh` passes.
 
 ## Open items outside this step
 
@@ -191,8 +195,6 @@ the policy hash are model-visible in `meta`. Each unit is accepted when
 - A type literal admits a duplicate member.
 - `keyCovers` lets a key with more than 8 parameters cover later keys, but
   `matchRoute` never matches such a key. Only an unrealistic key reaches it.
-- The runtime table of `test-analyzer-mutants` cannot start while the replay
-  is red. Run the full gate after `OF-RR`.
 - ZTS203 does not refuse an out-of-range status inside a `const` init record,
   such as `const INIT = { status: 700 }`. Every status consumer reads that
   status as unknown, so no consumer records a wrong status.

@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: OF (one owner per analyzer fact, next-steps Step 3), revision 2, U1 to U4 done, OF-RR next (owner); the expert replay is red by plan until the OF-RR re-record
+Current wave: OF (one owner per analyzer fact, next-steps Step 3), revision 2, U1 to U4 and OF-RR done, U5 active
 
 ## Status
 
@@ -139,8 +139,9 @@ Current wave: OF (one owner per analyzer fact, next-steps Step 3), revision 2, U
   close that.
   The owner chose an early re-record window for U1, U2, and U4 (Decision 12
   (a)), because the restriction and policy hashes are model-visible. U1 is
-  done at `4b3477a4`, U2 at `47577983`, U3 at `ea2734e6`, and U4 at `93cd6ec1`. The next action is `OF-RR`: the owner re-records. Until then, `test-expert-app` is
-  red by plan and each unit runs the later verify routes by hand.
+  done at `4b3477a4`, U2 at `47577983`, U3 at `ea2734e6`, and U4 at `93cd6ec1`. The owner
+  re-recorded the replay (`OF-RR`, Decision 13 (a)) at `4c4d4f80` and `864dbb74`. The replay
+  is green again, and each unit runs `bash scripts/verify.sh`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -243,8 +244,8 @@ Current wave: OF (one owner per analyzer fact, next-steps Step 3), revision 2, U
 | 11 | OF-U2 | Done: U2 refuse a covered route key | 120 calls | no | RT-U2 | `packages/zts/src/route_resolution.zig`, `packages/zts/src/diagnostic_catalog.zig`, `packages/zts/src/restriction_registry.zig`, `docs/ts-restrictions.md` |
 | 11 | OF-U3 | Done: U3 one literal-node rule | 120 calls | no | RT-U2 | `packages/zts/src/strict_checker.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/flow_interp.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | 12 | OF-U4 | Done: U4 one Response status rule | 160 calls | no | OF-U1, OF-U3 | `packages/zts/src/literal_node.zig`, `packages/zts/src/path_generator.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_analyzer.zig`, `docs/ts-restrictions.md` |
-| 12 | OF-U5 | U5 route_resolution owns tables and bindings | 120 calls | no | OF-U2 | `packages/zts/src/route_resolution.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/effect_inference.zig` |
-| 13 | OF-RR | Owner re-record of the expert replay for U1, U2, and U4 (Decision 12 (a)) | measure | no | OF-U2, OF-U4 | `docs/evidence.json` |
+| 12 | OF-U5 | Active [sonnet]: U5 route_resolution owns tables and bindings | 160 calls | no | OF-U2 | `packages/zts/src/route_resolution.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/effect_inference.zig` |
+| 13 | OF-RR | Done: Owner re-record of the expert replay for U1, U2, and U4 (Decision 12 (a)) | measure | no | OF-U2, OF-U4 | `docs/evidence.json` |
 
 ## Module sub-DAGs
 
