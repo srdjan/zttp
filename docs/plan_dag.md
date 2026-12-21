@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6, W2-D3, W2-P9a1, and W2-P11a done; W2-P8a active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, and W2-P8a done; W2-P8b active (red window)
 
 ## Status
 
@@ -253,10 +253,10 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6, W2-D3, W
 | 8 | FR-V2 | Done: V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
 | 0 | SI-U6 | Done: U6 edit_simulate uses the check settings | 60 calls | no | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/check_context.zig` |
 | 1 | W2-D3 | Done: D3 delete the two REPL-only tools | 40 calls | no | SI-U6 | `packages/pi/src/tools/zts_expert_ast_rewrite.zig`, `packages/pi/src/tools/gen_tests.zig`, `packages/pi/src/tool_registry.zig`, `packages/pi/src/tools/repair_apply.zig` |
-| 0 | W2-P8a | Active [sonnet-implementer]: P8a one reserved-header predicate; the server drops reserved handler headers | 60 calls | no | none | `packages/zts/src/http.zig`, `packages/runtime/src/server_response.zig`, `packages/runtime/src/proof_adapter.zig` |
+| 0 | W2-P8a | Done: P8a one reserved-header predicate; the server drops reserved handler headers | 60 calls | no | none | `packages/zts/src/http.zig`, `packages/runtime/src/server_response.zig`, `packages/runtime/src/proof_adapter.zig` |
 | 0 | W2-P9a1 | Done: P9a1 the veto and the build refuse holes | 80 calls | no | none | `packages/pi/src/aggregate_proof.zig`, `packages/runtime/src/build_command.zig`, `packages/zts/src/contract_builder.zig` |
 | 0 | W2-P11a | Done: P11a the corpus case list | design | yes | none | `docs/plans/2026-12-21-wave-2-window.md`, `docs/plans/2026-12-21-wave-2-corpus-cases.md` |
-| 1 | W2-P8b | P8b Response init headers in the checker, flow, and runtime | 200 calls | no | W2-P8a, W2-P11a | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/zts/src/http.zig`, `packages/runtime/src/runtime_http.zig`, `docs/ts-restrictions.md` |
+| 1 | W2-P8b | Active [sonnet-implementer]: P8b Response init headers in the checker, flow, and runtime | 200 calls | no | W2-P8a, W2-P11a | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/zts/src/http.zig`, `packages/runtime/src/runtime_http.zig`, `docs/ts-restrictions.md` |
 | 2 | W2-P9a2 | P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b, W2-P9a1 | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
 | 3 | W2-P9 | Deferred: P9b batch fills and P9c skeletons wait for a recorded cost | L | no | W2-P9a2 | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/expert_workflow.zig` |
 | 3 | W2-P11b | P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/standin/hole_seeds.zig` |
