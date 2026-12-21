@@ -1,18 +1,21 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const CheckedPolicy = @import("serve_policy_types.zig").CheckedPolicy;
-const execution_spec = @import("execution_spec.zig");
+const types = @import("serve_policy_types.zig");
 
 /// The minimal runtime has no analyzer, so it serves no source handler.
 pub fn checkServeSource(
     _: std.mem.Allocator,
-    handler: execution_spec.HandlerSource,
+    source: types.ServeSource,
     _: ?[]const u8,
     _: ?[]const u8,
-) !?CheckedPolicy {
-    switch (handler) {
-        .file_path, .inline_code, .prepared_eval => {},
-        .embedded_bytecode, .appended_payload => return null,
+    _: types.Report,
+) !types.CheckedServe {
+    switch (source) {
+        .entry_file => {},
+        .handler => |handler| switch (handler) {
+            .checked_file, .inline_code, .prepared_eval => {},
+            .embedded_bytecode, .appended_payload => return .{},
+        },
     }
     if (!builtin.is_test) {
         std.debug.print(

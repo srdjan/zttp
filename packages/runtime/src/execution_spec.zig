@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const runtime_config_mod = @import("runtime_config.zig");
+const CheckedSource = @import("checked_source.zig").CheckedSource;
 
 pub const RuntimeConfig = runtime_config_mod.RuntimeConfig;
 
@@ -21,8 +22,9 @@ pub const HandlerSource = union(enum) {
     /// Inline JavaScript code
     inline_code: []const u8,
 
-    /// Path to JavaScript file
-    file_path: []const u8,
+    /// A source file that the check read. The bytes are what runs; no runtime
+    /// reads the path again. Borrows the carrier, which outlives the run.
+    checked_file: *const CheckedSource,
 
     /// Pre-compiled bytecode embedded at build time (via -Dhandler)
     embedded_bytecode: []const u8,
@@ -46,7 +48,7 @@ pub const ExecutionSpec = struct {
 };
 
 test "ExecutionSpec copies as data" {
-    const spec: ExecutionSpec = .{ .handler = .{ .file_path = "handler.ts" } };
+    const spec: ExecutionSpec = .{ .handler = .{ .inline_code = "handler.ts" } };
     const copy = spec;
-    try std.testing.expectEqualStrings("handler.ts", copy.handler.file_path);
+    try std.testing.expectEqualStrings("handler.ts", copy.handler.inline_code);
 }

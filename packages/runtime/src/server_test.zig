@@ -31,6 +31,8 @@ const server_response = @import("server_response.zig");
 const attest_well_known = @import("attest/well_known.zig");
 const pcc = @import("zttp_proof_checker");
 const unchecked = @import("unchecked_bytecode.zig");
+const CheckedSource = @import("checked_source.zig").CheckedSource;
+const zts = @import("zts");
 
 const Server = server.Server;
 const ServerConfig = server.ServerConfig;
@@ -738,7 +740,7 @@ test "Server.start retains typed prepared evaluation through its handler pool an
         .port = 0,
     });
     defer srv.deinit();
-    try std.testing.expectEqualStrings("<inline>", srv.handler_filename);
+    try std.testing.expectEqualStrings("<eval>", srv.handler_filename);
     try srv.start();
     var request = try getRequest(allocator, "/");
     defer request.deinit(allocator);
@@ -927,8 +929,10 @@ fn startAcceptanceCase(allocator: std.mem.Allocator, case: AcceptanceCase) !void
             try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = case.source });
             const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
             defer allocator.free(handler_path);
+            var checked = try CheckedSource.adopt(allocator, handler_path, try zts.file_io.readFile(allocator, handler_path, 1024 * 1024));
+            defer checked.deinit(allocator);
             var srv = try Server.init(allocator, .{
-                .handler = .{ .file_path = handler_path },
+                .handler = .{ .checked_file = &checked },
                 .log_requests = false,
                 .pool_size = 1,
                 .port = 0,
@@ -956,4 +960,32 @@ test "the load refuses a strict error in the handler and in an import, and loads
         std.debug.print("fault {s} in {s} loaded\n", .{ case.name, @tagName(case.row) });
         return error.FaultLoaded;
     }
+}
+
+test "Server.init runs the entry bytes that the check read, not the file on disk" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_body = "function handler(req: Request): Response { return Response.text(\"old\"); }";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = old_body });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+    var checked = try CheckedSource.adopt(allocator, handler_path, try allocator.dupe(u8, old_body));
+    defer checked.deinit(allocator);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "function handler(req: Request): Response { return Response.text(\"new\"); }" });
+
+    var srv = try Server.init(allocator, .{
+        .handler = .{ .checked_file = &checked },
+        .log_requests = false,
+        .pool_size = 1,
+        .port = 0,
+    });
+    defer srv.deinit();
+    try srv.start();
+
+    var req = try getRequest(allocator, "/");
+    defer req.deinit(allocator);
+    var resp = try srv.pool.?.executeHandler(req.asView());
+    defer resp.deinit();
+    try std.testing.expectEqualStrings("old", resp.body);
 }

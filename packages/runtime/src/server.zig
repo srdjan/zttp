@@ -15,6 +15,7 @@ const net = std.Io.net;
 const HandlerPool = engine.HandlerPool;
 const RuntimeConfig = engine.RuntimeConfig;
 const execution_spec = @import("execution_spec.zig");
+const CheckedSource = @import("checked_source.zig").CheckedSource;
 const http_parser = @import("http_parser.zig");
 const http_types = @import("http_types.zig");
 const HttpRequestView = http_types.HttpRequestView;
@@ -50,8 +51,6 @@ const parseRequestLineBorrowed = http_parser.parseRequestLineBorrowed;
 const parseHeadersFromLinesBorrowed = http_parser.parseHeadersFromLinesBorrowed;
 const parseQueryString = http_parser.parseQueryString;
 const splitHeaderLine = http_parser.splitHeaderLine;
-
-const readFilePosix = engine.readFile;
 
 const server_connection_pool_mod = @import("server_connection_pool.zig");
 const ConnectionPool = server_connection_pool_mod.ConnectionPool;
@@ -405,12 +404,9 @@ pub const Server = struct {
         var embedded_bytecode: ?[]const u8 = null;
         var runtime_dep_bytecodes: ?[]const []const u8 = null;
         const handler_code, const handler_filename = switch (cfg.handler) {
-            .inline_code => |code| .{ code, "<inline>" },
-            .prepared_eval => |source| .{ source.code, "<inline>" },
-            .file_path => |path| blk: {
-                const source = try readFilePosix(allocator, path, 10 * 1024 * 1024);
-                break :blk .{ source, path };
-            },
+            .inline_code => |code| .{ code, "<eval>" },
+            .prepared_eval => |source| .{ source.code, "<eval>" },
+            .checked_file => |source| .{ try allocator.dupe(u8, source.bytes), source.path },
             .embedded_bytecode => |bytecode| blk: {
                 // Embedded bytecode from build-time compilation
                 embedded_bytecode = bytecode;
@@ -435,7 +431,7 @@ pub const Server = struct {
             .pool = null,
             .handler_code = handler_code,
             .handler_filename = handler_filename,
-            .source_generation = if (cfg.handler == .file_path) .{
+            .source_generation = if (cfg.handler == .checked_file) .{
                 .allocator = allocator,
                 .code = handler_code,
                 .filename = handler_filename,
@@ -684,6 +680,9 @@ pub const Server = struct {
                 self.embedded_bytecode,
                 self.runtime_dep_bytecodes,
             );
+        // The pool generation owns a copy of the policy now. The view borrows
+        // the checked contract and policy, which live reload later frees.
+        self.config.runtime_config.dev_capability_policy = null;
         if (comptime runtime_config_mod.debug_hooks_enabled) {
             if (pool_rt_config.debug_panic_path) |path| {
                 if (self.pool) |*pool| {
@@ -2740,7 +2739,9 @@ test "source replacement keeps failed state and retires successful generations t
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "old.ts", .data = old_code });
     const initial_path = try tmp.dir.realPathFileAlloc(std.testing.io, "old.ts", allocator);
     defer allocator.free(initial_path);
-    var server = try Server.init(allocator, .{ .handler = .{ .file_path = initial_path }, .pool_size = 2 });
+    var checked = try CheckedSource.adopt(allocator, initial_path, try allocator.dupe(u8, old_code));
+    defer checked.deinit(allocator);
+    var server = try Server.init(allocator, .{ .handler = .{ .checked_file = &checked }, .pool_size = 2 });
     defer server.deinit();
     server.reload_active = true;
     server.pool = try HandlerPool.init(allocator, .{}, server.handler_code, initial_path, 2, 0);
@@ -2869,7 +2870,7 @@ test "source preparation failure no-pool and guard refusal preserve ownership" {
     try std.testing.expectError(error.GuardedGenerationSwapRefused, server.replaceSourceGeneration(&candidate));
     try std.testing.expect(server.pool.?.policy_generation == previous_policy);
     try std.testing.expect(candidate.source != null);
-    try std.testing.expectEqualStrings("<inline>", server.handler_filename);
+    try std.testing.expectEqualStrings("<eval>", server.handler_filename);
     try std.testing.expectEqualStrings("function handler(req: Request): Response { return Response.text('old'); }", server.pool.?.handler_code);
 }
 

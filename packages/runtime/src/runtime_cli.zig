@@ -237,6 +237,21 @@ pub fn serveCommandWithEnviron(
     argv: []const []const u8,
     environ: std.process.Environ,
 ) !void {
+    return serveWithReport(allocator, argv, environ, .proof_card);
+}
+
+/// `serve --test`, as `zttp test` runs it: the one check of the command prints
+/// the "Pre-test check failed" report when it refuses.
+pub fn testServeCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void {
+    return serveWithReport(allocator, argv, .empty, .pre_test);
+}
+
+fn serveWithReport(
+    allocator: std.mem.Allocator,
+    argv: []const []const u8,
+    environ: std.process.Environ,
+    report: serve_policy.Report,
+) !void {
     const debug_panic_path: ?[]const u8 = if (runtime_config_mod.debug_hooks_enabled)
         environ.getPosix("ZTTP_DEBUG_PANIC_PATH")
     else
@@ -265,9 +280,11 @@ pub fn serveCommandWithEnviron(
 
     // The check of `zttp check` runs before replay, fixture execution,
     // watching, or pool initialization can run the source.
-    var checked_policy = try serve_policy.checkServeSource(allocator, config.handler, request.project_start, request.sqlite_override);
-    defer if (checked_policy) |*policy| policy.deinit(allocator);
-    if (checked_policy) |*policy| applyCheckedServePolicy(&config, policy);
+    var checked = try serve_policy.checkServeSource(allocator, request.serveSource(), request.project_start, request.sqlite_override, report);
+    defer checked.deinit(allocator);
+    // A source file runs as the bytes that the check read, never as the path.
+    if (checked.source) |*source| config.handler = .{ .checked_file = source };
+    applyCheckedServePolicy(&config, &checked);
     if (feature_options.enable_live_reload) config.runtime_config.report_nonblocking_source_diagnostics = false;
 
     if (config.runtime_config.replay_file_path != null) {
@@ -299,7 +316,7 @@ pub fn serveCommandWithEnviron(
     // Start with proven live reload if --watch was requested
     if (feature_flags.watch_enabled) {
         const handler_path = switch (config.handler) {
-            .file_path => |path| path,
+            .checked_file => |source| source.path,
             else => {
                 std.log.err("--watch requires a file-based handler (not --eval or embedded)", .{});
                 std.process.exit(1);
@@ -324,6 +341,7 @@ pub fn serveCommandWithEnviron(
                 .project_start = request.project_start,
                 .sql_schema_path = config.runtime_config.sqlite_path,
             },
+            live_reload_mod.InitialCheck.take(&checked),
         );
         defer live_reload.deinit();
 
@@ -339,13 +357,12 @@ pub fn serveCommandWithEnviron(
     }
 }
 
-fn applyCheckedServePolicy(config: *ServerConfig, checked: *const serve_policy.CheckedPolicy) void {
-    config.runtime_config.dev_capability_policy = engine.contractRuntimePolicy(
-        &checked.contract,
-        &checked.policy,
-    );
+fn applyCheckedServePolicy(config: *ServerConfig, checked: *const serve_policy.CheckedServe) void {
+    const policy = if (checked.policy) |*configured| configured else return;
+    const contract = if (checked.contract) |*analyzed| analyzed else return;
+    config.runtime_config.dev_capability_policy = engine.contractRuntimePolicy(contract, policy);
     config.runtime_config.runtime_policy_index_required =
-        engine.contractRequiresRuntimePolicyIndex(&checked.contract);
+        engine.contractRequiresRuntimePolicyIndex(contract);
 }
 
 fn replayExitCode(err: anyerror) u8 {
@@ -397,6 +414,10 @@ fn formatAddressInUse(buf: []u8, port: u16) ![]const u8 {
 
 /// The `serve` flags that only the developer start reads.
 const ServeFeatureFlags = struct {
+    /// The source file that the command runs, from the command line or the
+    /// project entry. Null for `-e` and embedded handlers. The serve check reads
+    /// it once and returns the bytes that the runtime runs.
+    entry_path: ?[]const u8 = null,
     watch_enabled: bool = false,
     prove_enabled: bool = false,
     force_swap: bool = false,
@@ -412,6 +433,12 @@ const ServeRequest = struct {
     project_sqlite: ?[]u8,
     project_start: ?[]const u8,
     sqlite_override: ?[]const u8,
+
+    /// What the serve check reads: the entry file, or the handler as parsed.
+    fn serveSource(self: *const ServeRequest) serve_policy.ServeSource {
+        if (self.flags.entry_path) |path| return .{ .entry_file = path };
+        return .{ .handler = self.config.handler };
+    }
 
     pub fn deinit(self: *ServeRequest, allocator: std.mem.Allocator) void {
         freePreparedEval(allocator, &self.config);
@@ -502,8 +529,6 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
     var config = ServerConfig{
         .handler = if (has_embedded)
             .{ .embedded_bytecode = &embedded_handler.bytecode }
-        else if (project) |*cfg|
-            .{ .file_path = cfg.entry }
         else
             .{ .inline_code = "" },
         .runtime_config = .{},
@@ -521,7 +546,9 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
         }
     }
 
-    var flags = ServeFeatureFlags{};
+    var flags = ServeFeatureFlags{
+        .entry_path = if (has_embedded) null else if (project) |*cfg| cfg.entry else null,
+    };
     var handler_set = has_embedded or project != null;
     try applyServeFlags(allocator, argv, &config, &handler_set, &flags, null);
 
@@ -536,10 +563,10 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
     var project_sqlite: ?[]u8 = null;
     errdefer if (project_sqlite) |path| allocator.free(path);
     if (project) |*cfg| {
-        if (explicit_path == null and config.handler == .file_path) {
+        if (explicit_path == null and flags.entry_path != null) {
             const entry = try cfg.resolvedEntry(allocator);
             project_entry = entry;
-            config.handler = .{ .file_path = entry };
+            flags.entry_path = entry;
         }
         if (sqlite_override == null) {
             project_sqlite = try cfg.resolvedSqlitePath(allocator);
@@ -553,7 +580,7 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
         .project = project,
         .project_entry = project_entry,
         .project_sqlite = project_sqlite,
-        .project_start = if (config.handler == .file_path) explicit_path else null,
+        .project_start = if (flags.entry_path != null) explicit_path else null,
         .sqlite_override = sqlite_override,
     };
 }
@@ -582,6 +609,7 @@ fn applyServeFlags(
             const prepared = try shared.prepareInlineSource(allocator, raw_eval);
             freePreparedEval(allocator, config);
             config.handler = prepared;
+            flags.entry_path = null;
             handler_set.* = true;
         } else if (std.mem.eql(u8, arg, "-m") or std.mem.eql(u8, arg, "--memory")) {
             const value = try shared.takeArg(&i, argv, error.MissingMemoryValue);
@@ -621,7 +649,7 @@ fn applyServeFlags(
             flags.force_swap = true;
         } else if (!std.mem.startsWith(u8, arg, "-")) {
             freePreparedEval(allocator, config);
-            config.handler = .{ .file_path = arg };
+            flags.entry_path = arg;
             handler_set.* = true;
         } else {
             if (rejected) |slot| slot.* = arg;
@@ -1020,8 +1048,8 @@ test "parseServeArgs finds the handler path after --_debug-panic-path" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
 
-    const config = (try parseServeArgs(arena.allocator(), &.{ "--_debug-panic-path", "/x", "handler.ts" })).config;
-    try std.testing.expectEqualStrings("handler.ts", config.handler.file_path);
+    const request = try parseServeArgs(arena.allocator(), &.{ "--_debug-panic-path", "/x", "handler.ts" });
+    try std.testing.expectEqualStrings("handler.ts", request.flags.entry_path.?);
 }
 
 test "debug panic path flag is refused in ReleaseFast and ReleaseSmall configurations" {
@@ -1139,7 +1167,7 @@ test "serve refuses a handler that its configured policy does not allow" {
     defer allocator.free(handler_path);
     try std.testing.expectError(
         error.SourceRefused,
-        serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, handler_path, null),
+        serve_policy.checkServeSource(allocator, .{ .entry_file = handler_path }, handler_path, null, .proof_card),
     );
 }
 
@@ -1198,12 +1226,11 @@ test "serve installs the checked configured policy for a computed env key" {
 
     const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", allocator);
     defer allocator.free(handler_path);
-    var checked = (try serve_policy.checkServeSource(allocator, .{ .file_path = handler_path }, handler_path, null)) orelse
-        return error.TestExpectedPolicy;
+    var checked = try serve_policy.checkServeSource(allocator, .{ .entry_file = handler_path }, handler_path, null, .proof_card);
     defer checked.deinit(allocator);
 
     var config = ServerConfig{
-        .handler = .{ .file_path = handler_path },
+        .handler = .{ .checked_file = &checked.source.? },
         .runtime_config = .{},
     };
     applyCheckedServePolicy(&config, &checked);
@@ -1214,6 +1241,25 @@ test "serve installs the checked configured policy for a computed env key" {
     try std.testing.expect(installed.env.allows("APP_NAME"));
     try std.testing.expect(!installed.env.allows("OTHER_NAME"));
     try std.testing.expect(config.runtime_config.runtime_policy_index_required);
+}
+
+test "the serve check returns the entry bytes that it read" {
+    if (!feature_options.enable_live_reload) return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "function handler(req: Request): Response { return Response.text(\"old\"); }" });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+
+    var checked = try serve_policy.checkServeSource(allocator, .{ .entry_file = handler_path }, handler_path, null, .proof_card);
+    defer checked.deinit(allocator);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "function handler(req: Request): Response { return Response.text(\"new\"); }" });
+
+    const source = checked.source orelse return error.TestExpectedSource;
+    try std.testing.expectEqualStrings("function handler(req: Request): Response { return Response.text(\"old\"); }", source.bytes);
+    try std.testing.expectEqualStrings(handler_path, source.path);
 }
 
 test "parseCommonServeFlag: returns false for unrelated flag" {
@@ -1352,7 +1398,7 @@ test "parseServeArgs frees prepared eval and project without leaking across dupl
 
         var req = try parseServeArgs(allocator, &.{ "-e", valid_a, handler_path });
         defer req.deinit(allocator);
-        try std.testing.expectEqualStrings(handler_path, req.config.handler.file_path);
+        try std.testing.expectEqualStrings(handler_path, req.flags.entry_path.?);
         try std.testing.expect(req.project != null);
     }
 

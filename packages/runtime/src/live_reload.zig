@@ -24,6 +24,8 @@ const contract_diff = zts.contract_diff;
 const upgrade_verifier = zts_cli.upgrade_verifier;
 const HandlerContract = zts.HandlerContract;
 const HandlerPolicy = zts.HandlerPolicy;
+const CheckedServe = @import("serve_policy_types.zig").CheckedServe;
+const serve_policy = @import("serve_policy.zig");
 const deploy_manifest = zts_cli.deploy_manifest;
 const review_facts_mod = @import("proofs/review.zig");
 const spec_diagnostic = @import("proofs/spec_diagnostic.zig");
@@ -68,6 +70,40 @@ pub const LiveReloadConfig = struct {
     sql_schema_path: ?[]const u8 = null,
 };
 
+/// What the start check of `serve --watch` accepted. The watcher installs it as
+/// the initial proof and does not read or check the entry again, so the pool
+/// and the contract come from one read.
+pub const InitialCheck = struct {
+    /// The entry bytes that the check read. Borrowed from the carrier.
+    source: []const u8,
+    contract: ?HandlerContract,
+    policy: ?HandlerPolicy,
+    proof_trace_json: ?[]u8,
+    check_ms: u64,
+
+    /// Move the contract, the policy, and the trace out of `checked`.
+    pub fn take(checked: *CheckedServe) InitialCheck {
+        const initial: InitialCheck = .{
+            .source = if (checked.source) |entry| entry.bytes else "",
+            .contract = checked.contract,
+            .policy = checked.policy,
+            .proof_trace_json = checked.proof_trace_json,
+            .check_ms = checked.check_ms,
+        };
+        checked.contract = null;
+        checked.policy = null;
+        checked.proof_trace_json = null;
+        return initial;
+    }
+
+    fn deinit(self: *InitialCheck, allocator: std.mem.Allocator) void {
+        if (self.contract) |*contract| contract.deinit(allocator);
+        if (self.policy) |*policy| policy.deinit(allocator);
+        if (self.proof_trace_json) |trace| allocator.free(trace);
+        self.* = undefined;
+    }
+};
+
 pub const LiveReloadState = struct {
     allocator: std.mem.Allocator,
     server: *Server,
@@ -89,6 +125,8 @@ pub const LiveReloadState = struct {
     /// HUD repaint can show the per-property reasoning. Owned; replaced on
     /// each successful analysis.
     proof_trace_json: ?[]u8,
+    /// The start check, until `seedInitialProof` installs it. Owned.
+    initial: ?InitialCheck,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -97,6 +135,7 @@ pub const LiveReloadState = struct {
         watch_paths: []const []const u8,
         source_dirs: []const []const u8,
         config: LiveReloadConfig,
+        initial: InitialCheck,
     ) LiveReloadState {
         // Engage the contract/proof_cache read-lock on the server's request
         // path now that live reload may swap them concurrently. Set before the
@@ -114,6 +153,7 @@ pub const LiveReloadState = struct {
             .source_dirs = source_dirs,
             .last_ledger_sha = null,
             .proof_trace_json = null,
+            .initial = initial,
         };
     }
 
@@ -121,6 +161,7 @@ pub const LiveReloadState = struct {
         if (self.current_contract) |*c| c.deinit(self.allocator);
         if (self.current_source) |s| self.allocator.free(s);
         if (self.proof_trace_json) |ptj| self.allocator.free(ptj);
+        if (self.initial) |*initial| initial.deinit(self.allocator);
     }
 
     /// Run the watch-reload loop. Blocks until the server stops.
@@ -374,51 +415,34 @@ pub const LiveReloadState = struct {
         }
     }
 
+    /// Install the start check as the initial proof. It reads and checks nothing:
+    /// the pool runs the bytes that the check read, so its contract and policy
+    /// describe the code that serves.
     fn seedInitialProof(self: *LiveReloadState) void {
-        const source = zts.file_io.readFile(self.allocator, self.handler_path, 10 * 1024 * 1024) catch |err| {
-            printProve("Initial proof skipped: failed to read handler: {}\n", .{err});
-            return;
-        };
-        defer self.allocator.free(source);
+        var initial = self.initial orelse return;
+        self.initial = null;
+        defer if (initial.policy) |*policy| policy.deinit(self.allocator);
 
-        var timer = compat.Timer.start() catch null;
-        var analysis = self.runAnalysisFromSource(source) orelse {
-            printProve("Initial proof analysis failed.\n", .{});
-            return;
-        };
-        defer if (analysis.contract != null) analysis.deinitContract(self.allocator);
-        defer analysis.deinitDiagnostics(self.allocator);
-        defer analysis.deinitConfiguredPolicy(self.allocator);
-        defer if (analysis.proof_trace_json) |ptj| self.allocator.free(ptj);
-
-        const elapsed_ms = if (timer) |*t| t.read() / std.time.ns_per_ms else 0;
-        if (analysis.errors > 0) {
-            printProve("Initial proof failed at {s} ({d} error(s), {d}ms).\n", .{ analysis.failure_stage, analysis.errors, elapsed_ms });
-            printDiagnosticLines(analysis.diagnostics, source, self.handler_path);
-            printProve("Next: fix the {s} diagnostic above, then save again.\n", .{analysis.failure_stage});
-            return;
-        }
-
-        // Adopt the freshest proof trace only after compilation succeeded cleanly.
+        // Adopt the proof trace of the check.
         if (self.proof_trace_json) |old| self.allocator.free(old);
-        self.proof_trace_json = analysis.proof_trace_json;
-        analysis.proof_trace_json = null;
+        self.proof_trace_json = initial.proof_trace_json;
+        initial.proof_trace_json = null;
 
-        var contract = analysis.contract orelse {
+        var contract = initial.contract orelse {
             printProve("Initial proof skipped: no contract extracted.\n", .{});
             return;
         };
-        analysis.contract = null;
+        initial.contract = null;
 
         var sha_digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(source, &sha_digest, .{});
+        std.crypto.hash.sha2.Sha256.hash(initial.source, &sha_digest, .{});
         const sha_hex = std.fmt.bytesToHex(sha_digest, .lower);
 
         self.tryLogSwap(&contract, &sha_hex);
-        self.updateCurrentContract(contract, source);
-        self.installRuntimeContract(analysis.configuredPolicy());
-        if (self.current_contract) |*current| self.renderHud(current, null, elapsed_ms, &sha_hex);
-        printProve("Initial proof ready ({d}ms).\n", .{elapsed_ms});
+        self.updateCurrentContract(contract, initial.source);
+        self.installRuntimeContract(if (initial.policy) |*policy| policy else null);
+        if (self.current_contract) |*current| self.renderHud(current, null, initial.check_ms, &sha_hex);
+        printProve("Initial proof ready ({d}ms).\n", .{initial.check_ms});
     }
 
     fn updateCurrentContract(self: *LiveReloadState, new_contract: HandlerContract, source: ?[]const u8) void {
@@ -1172,4 +1196,30 @@ test "stamp of a lone handler directory changes when a sql schema changes" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "schema.sql", .data = "CREATE TABLE t (a INTEGER, b TEXT);" });
     const after = try computeStamp(std.testing.io, &.{}, &.{dir});
     try std.testing.expect(before != after);
+}
+
+test "watch start installs the contract of the bytes that the start check read" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try proof_ledger.chdirTmpForTest(&tmp);
+    defer allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "import { env } from \"zttp:env\";\nfunction handler(req: Request): Proof<Response, \"deterministic\"> { env(\"OLD_KEY\"); return Response.text(\"ok\"); }" });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+    var checked = try serve_policy.checkServeSource(allocator, .{ .entry_file = handler_path }, handler_path, null, .proof_card);
+    defer checked.deinit(allocator);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "import { env } from \"zttp:env\";\nfunction handler(req: Request): Proof<Response, \"deterministic\"> { env(\"NEW_KEY\"); return Response.text(\"ok\"); }" });
+
+    var server = try Server.init(allocator, .{ .handler = .{ .checked_file = &checked.source.? }, .pool_size = 1 });
+    defer server.deinit();
+    var live = LiveReloadState.init(allocator, &server, handler_path, &.{}, &.{}, .{}, InitialCheck.take(&checked));
+    defer live.deinit();
+    live.seedInitialProof();
+
+    const contract = live.current_contract orelse return error.TestExpectedContract;
+    try std.testing.expectEqual(@as(usize, 1), contract.env.literal.items.len);
+    try std.testing.expectEqualStrings("OLD_KEY", contract.env.literal.items[0]);
 }

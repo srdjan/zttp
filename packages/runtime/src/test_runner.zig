@@ -23,6 +23,7 @@ const HttpRequestView = @import("http_types.zig").HttpRequestView;
 const HttpHeader = @import("http_types.zig").HttpHeader;
 const HttpResponse = @import("http_types.zig").HttpResponse;
 const ExecutionSpec = @import("execution_spec.zig").ExecutionSpec;
+const CheckedSource = @import("checked_source.zig").CheckedSource;
 const handler_loader = @import("handler_loader.zig");
 const runtime_natives = @import("runtime_natives.zig");
 
@@ -102,7 +103,7 @@ pub fn runSuite(allocator: std.mem.Allocator, spec: ExecutionSpec) !Summary {
 
     const loaded = handler_loader.load(allocator, spec.handler) catch |err| {
         switch (err) {
-            error.UnsupportedHandlerSource => std.log.err("Handler tests require a file_path or inline_code handler source", .{}),
+            error.UnsupportedHandlerSource => std.log.err("Handler tests require a source handler", .{}),
             else => std.log.err("Handler tests failed to load handler: {}", .{err}),
         }
         return err;
@@ -857,4 +858,29 @@ test "handler tests run a typed prepared source and refuse a type error in it" {
         .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
         .runtime_config = .{ .test_file_path = test_path },
     }));
+}
+
+test "handler tests run the entry bytes that the check read, not the file on disk" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_body = "function handler(req: Request): Response { return Response.text(\"old\"); }";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = old_body });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "suite.jsonl", .data =
+        \\{"type":"test","name":"entry body"}
+        \\{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+        \\{"type":"expect","status":200,"body":"old"}
+    });
+    const handler_path = try allocator.print(".zig-cache/tmp/{s}/handler.ts", .{tmp.sub_path});
+    defer allocator.free(handler_path);
+    const test_path = try allocator.print(".zig-cache/tmp/{s}/suite.jsonl", .{tmp.sub_path});
+    defer allocator.free(test_path);
+    var checked = try CheckedSource.adopt(allocator, handler_path, try allocator.dupe(u8, old_body));
+    defer checked.deinit(allocator);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "function handler(req: Request): Response { return Response.text(\"new\"); }" });
+
+    try run(allocator, .{
+        .handler = .{ .checked_file = &checked },
+        .runtime_config = .{ .test_file_path = test_path },
+    });
 }

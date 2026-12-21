@@ -11,6 +11,9 @@ const analyzer = if (feature_options.enable_live_reload)
 else
     @import("serve_policy_unavailable.zig");
 
-pub const CheckedPolicy = @import("serve_policy_types.zig").CheckedPolicy;
+pub const types = @import("serve_policy_types.zig");
+pub const CheckedServe = types.CheckedServe;
+pub const ServeSource = types.ServeSource;
+pub const Report = types.Report;
 
 pub const checkServeSource = analyzer.checkServeSource;

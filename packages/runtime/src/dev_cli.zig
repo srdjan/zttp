@@ -38,6 +38,7 @@ test {
     // blocks (and the sibling files they transitively pull in, e.g. the
     // analyzer/serve paths) are collected by `zig build test-cli`.
     _ = @import("cli_templates.zig");
+    _ = @import("live_reload.zig");
     _ = @import("test_command.zig");
     _ = @import("init_command.zig");
     _ = @import("build_command.zig");

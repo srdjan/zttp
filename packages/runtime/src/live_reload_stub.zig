@@ -8,6 +8,14 @@ pub const Options = struct {
     sql_schema_path: ?[]const u8 = null,
 };
 
+/// The stub holds nothing: the minimal runtime refuses `--watch` and a source handler.
+pub const InitialCheck = struct {
+    pub fn take(checked: anytype) InitialCheck {
+        _ = checked;
+        return .{};
+    }
+};
+
 pub const LiveReloadState = struct {
     allocator: std.mem.Allocator,
 
@@ -18,7 +26,9 @@ pub const LiveReloadState = struct {
         watch_paths: []const []const u8,
         source_dirs: []const []const u8,
         options: Options,
+        initial: InitialCheck,
     ) LiveReloadState {
+        _ = initial;
         _ = server;
         _ = handler_path;
         _ = watch_paths;

@@ -5,7 +5,6 @@
 //! Callers own their diagnostics on the error path.
 
 const std = @import("std");
-const zq = @import("zts");
 const execution_spec = @import("execution_spec.zig");
 
 pub const LoadedHandler = struct {
@@ -13,7 +12,7 @@ pub const LoadedHandler = struct {
     prepared_eval: ?execution_spec.PreparedEvalSource = null,
     /// Owned buffer holding the handler source code. Free with `allocator.free`.
     code: []const u8,
-    /// Filename for error messages. Points into the config for `file_path`,
+    /// Filename for error messages. Points into the carrier for `checked_file`,
     /// or the static virtual-source identity "<eval>" for inline code.
     filename: []const u8,
     pub fn loadInto(self: LoadedHandler, runtime: *@import("handler_instance.zig").HandlerInstance) !void {
@@ -30,9 +29,9 @@ pub fn load(
     handler: execution_spec.HandlerSource,
 ) !LoadedHandler {
     return switch (handler) {
-        .file_path => |path| .{
-            .code = try zq.file_io.readFile(allocator, path, 100 * 1024 * 1024),
-            .filename = path,
+        .checked_file => |source| .{
+            .code = try allocator.dupe(u8, source.bytes),
+            .filename = source.path,
         },
         .inline_code => |code| .{
             .code = try allocator.dupe(u8, code),

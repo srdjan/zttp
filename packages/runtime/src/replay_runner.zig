@@ -17,6 +17,7 @@ const HttpRequestView = @import("http_types.zig").HttpRequestView;
 const HttpHeader = @import("http_types.zig").HttpHeader;
 const HttpResponse = @import("http_types.zig").HttpResponse;
 const ExecutionSpec = @import("execution_spec.zig").ExecutionSpec;
+const CheckedSource = @import("checked_source.zig").CheckedSource;
 const handler_loader = @import("handler_loader.zig");
 const runtime_natives = @import("runtime_natives.zig");
 
@@ -37,7 +38,7 @@ pub fn run(allocator: std.mem.Allocator, spec: ExecutionSpec) !void {
 
     const handler_source = handler_loader.load(allocator, spec.handler) catch |err| {
         switch (err) {
-            error.UnsupportedHandlerSource => std.log.err("Replay requires a file_path or inline_code handler source", .{}),
+            error.UnsupportedHandlerSource => std.log.err("Replay requires a source handler", .{}),
             else => std.log.err("Replay failed to load handler: {}", .{err}),
         }
         return err;
@@ -973,4 +974,26 @@ test "replay runs a typed prepared source and refuses a type error in it" {
         .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { const value: number = \"ok\"; return Response.text(value); }" } },
         .runtime_config = .{ .replay_file_path = trace_path, .enforce_arena_escape = false },
     }));
+}
+
+test "replay runs the entry bytes that the check read, not the file on disk" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = replay_exit_test_trace });
+    const old_body = "function handler(req: Request): Response { return Response.json({ ok: true }); }";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = old_body });
+    const trace_path = try replayExitTestPath(allocator, &tmp);
+    const handler_path = try std.fs.path.join(allocator, &.{ std.fs.path.dirname(trace_path).?, "handler.ts" });
+    var checked = try CheckedSource.adopt(allocator, handler_path, try allocator.dupe(u8, old_body));
+    defer checked.deinit(allocator);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "function handler(req: Request): Response { return Response.json({ ok: false }); }" });
+
+    try run(allocator, .{
+        .handler = .{ .checked_file = &checked },
+        .runtime_config = .{ .replay_file_path = trace_path },
+    });
 }

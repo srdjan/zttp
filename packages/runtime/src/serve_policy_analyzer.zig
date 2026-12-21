@@ -2,64 +2,118 @@ const std = @import("std");
 const zts_cli = @import("zts_cli");
 const zts = @import("zts");
 const builtin = @import("builtin");
-const CheckedPolicy = @import("serve_policy_types.zig").CheckedPolicy;
-const execution_spec = @import("execution_spec.zig");
+const types = @import("serve_policy_types.zig");
+const CheckedSource = @import("checked_source.zig").CheckedSource;
 const handler_loader = @import("handler_loader.zig");
+const cli_doctor = @import("cli_doctor.zig");
 
 const precompile = zts_cli.precompile;
 const check_context = zts_cli.check_context;
 
+/// The longest entry file that the check reads.
+const max_entry_bytes = 10 * 1024 * 1024;
+
 /// Run the check of `zttp check` on a source handler, with the project context
-/// that `zttp check` reads, and print what it prints in text mode. A check that
-/// counts any error prints the proof card and returns `error.SourceRefused`.
-/// A handler that is not source needs no check. A project policy that the
-/// check accepted comes back with the contract that the check built.
+/// that `zttp check` reads. A check that counts any error prints its report and
+/// returns `error.SourceRefused`. A source file is read here, once, and comes
+/// back in the result with the verdict, so the runtime runs the bytes that the
+/// check saw. A handler that is not source needs no check.
 pub fn checkServeSource(
     allocator: std.mem.Allocator,
-    handler: execution_spec.HandlerSource,
+    source: types.ServeSource,
     project_start: ?[]const u8,
     sql_schema_path: ?[]const u8,
-) !?CheckedPolicy {
-    switch (handler) {
-        .file_path, .inline_code, .prepared_eval => {},
-        .embedded_bytecode, .appended_payload => return null,
+    report: types.Report,
+) !types.CheckedServe {
+    return checkEntry(allocator, source, project_start, sql_schema_path, report) catch |err| {
+        if (report == .pre_test and err != error.SourceRefused and !builtin.is_test) {
+            std.debug.print("Pre-test check could not run: {}\n", .{err});
+            std.debug.print("Next: run `zttp check` for full diagnostics.\n", .{});
+            return error.SourceRefused;
+        }
+        return err;
+    };
+}
+
+fn checkEntry(
+    allocator: std.mem.Allocator,
+    source: types.ServeSource,
+    project_start: ?[]const u8,
+    sql_schema_path: ?[]const u8,
+    report: types.Report,
+) !types.CheckedServe {
+    switch (source) {
+        .entry_file => {},
+        .handler => |handler| switch (handler) {
+            .inline_code, .prepared_eval => {},
+            .embedded_bytecode, .appended_payload, .checked_file => return .{},
+        },
     }
     var context = try check_context.CheckContext.load(allocator, project_start, sql_schema_path);
     defer context.deinit(allocator);
 
-    // A file is read by the check, which prints a read failure. Source from `-e` is read here.
-    const loaded = switch (handler) {
-        .file_path => null,
-        else => try handler_loader.load(allocator, handler),
-    };
-    defer if (loaded) |source| allocator.free(source.code);
-    const target = if (loaded) |source| source.filename else handler.file_path;
+    var served: types.CheckedServe = .{};
+    errdefer served.deinit(allocator);
+    var timer = zts.compat.Timer.start() catch null;
+
+    // Source from `-e` is copied here. A file is read here, once.
+    var loaded: ?handler_loader.LoadedHandler = null;
+    defer if (loaded) |inline_source| allocator.free(inline_source.code);
+    switch (source) {
+        .entry_file => |path| {
+            const bytes = zts.file_io.readFile(allocator, path, max_entry_bytes) catch |err| {
+                if (!builtin.is_test) std.debug.print("Error reading handler file '{s}': {s}\n", .{ path, precompile.readFailureReason(err) });
+                if (err == error.FileNotFound) {
+                    if (!builtin.is_test) std.debug.print("Next: check the handler path, or run `serve` with no argument inside a project.\n", .{});
+                    return error.SourceRefused;
+                }
+                return err;
+            };
+            served.source = CheckedSource.adopt(allocator, path, bytes) catch |err| {
+                allocator.free(bytes);
+                return err;
+            };
+        },
+        .handler => |handler| loaded = try handler_loader.load(allocator, handler),
+    }
+    const target = if (served.source) |entry| entry.path else loaded.?.filename;
+    const bytes = if (served.source) |entry| entry.bytes else loaded.?.code;
+
     var options = context.options(false);
-    options.prepared_eval = handler == .prepared_eval;
+    options.prepared_eval = source == .handler and source.handler == .prepared_eval;
     options.repeat_strict_advisories_in_card = false;
 
-    var result = (if (loaded) |source|
-        precompile.runCheckOnlyFromSourceWithOptions(allocator, source.code, source.filename, options)
-    else
-        precompile.runCheckOnlyWithOptions(allocator, target, options)) catch |err| switch (err) {
+    var result = precompile.runCheckOnlyFromSourceWithOptions(allocator, bytes, target, options) catch |err| switch (err) {
         // The check printed the missing-schema line.
         error.MissingSqlSchema => return error.SourceRefused,
-        error.FileNotFound => {
-            if (!builtin.is_test) std.debug.print("Next: check the handler path, or run `serve` with no argument inside a project.\n", .{});
-            return error.SourceRefused;
-        },
         else => return err,
     };
     defer result.deinit(allocator);
 
+    if (result.totalErrors() > 0) {
+        if (!builtin.is_test) switch (report) {
+            .proof_card => check_context.printProofCard(allocator, &result, target),
+            .pre_test => {
+                std.debug.print("Pre-test check failed for {s}: {d} error(s)\n", .{ target, result.totalErrors() });
+                cli_doctor.printCheckStageFailures(&result, "  ");
+                cli_doctor.printCheckFailureSections(allocator, &result, target);
+                std.debug.print("Next: fix the errors above, then rerun `zttp test`.\n", .{});
+            },
+        };
+        return error.SourceRefused;
+    }
     if (!builtin.is_test) check_context.printProofCard(allocator, &result, target);
-    if (result.totalErrors() > 0) return error.SourceRefused;
+    served.check_ms = if (timer) |*t| t.read() / std.time.ns_per_ms else 0;
 
-    const policy_source = context.policy_source orelse return null;
-    if (handler != .file_path) return null;
-    var policy = try zts.handler_policy.parsePolicyJson(allocator, policy_source);
-    errdefer policy.deinit(allocator);
-    const contract = result.contract orelse return error.PolicyContextFailed;
+    // Only a file has a contract for a watcher or a project policy to install.
+    if (served.source == null) return served;
+    if (context.policy_source) |policy_source| {
+        served.policy = try zts.handler_policy.parsePolicyJson(allocator, policy_source);
+        if (result.contract == null) return error.PolicyContextFailed;
+    }
+    served.contract = result.contract;
     result.contract = null;
-    return .{ .contract = contract, .policy = policy };
+    served.proof_trace_json = result.proof_trace_json;
+    result.proof_trace_json = null;
+    return served;
 }

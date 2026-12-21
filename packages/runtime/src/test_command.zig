@@ -10,8 +10,6 @@ const project_config_mod = @import("project_config");
 const runtime_cli = @import("runtime_cli.zig");
 const cli_doctor = @import("cli_doctor.zig");
 const doctorPathExists = cli_doctor.doctorPathExists;
-const runDoctorAnalyzerForProject = cli_doctor.runDoctorAnalyzerForProject;
-const printCheckStageFailures = cli_doctor.printCheckStageFailures;
 
 pub fn testCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void {
     var explicit_test_path: ?[]const u8 = null;
@@ -57,30 +55,15 @@ pub fn testCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void
         return error.FileNotFound;
     }
 
-    const sqlite_path = try cfg.resolvedSqlitePath(allocator);
-    defer if (sqlite_path) |path| allocator.free(path);
-    var check = runDoctorAnalyzerForProject(allocator, cfg, entry, sqlite_path) catch |err| {
-        if (!builtin.is_test) {
-            std.debug.print("Pre-test check could not run: {}\n", .{err});
-            std.debug.print("Next: run `zttp check` for full diagnostics.\n", .{});
-        }
-        return error.CheckFailed;
-    };
-    defer check.deinit(allocator);
-    if (check.totalErrors() > 0) {
-        if (!builtin.is_test) {
-            std.debug.print("Pre-test check failed for {s}: {d} error(s)\n", .{ entry, check.totalErrors() });
-            printCheckStageFailures(&check, "  ");
-            cli_doctor.printCheckFailureSections(allocator, &check, entry);
-            std.debug.print("Next: fix the errors above, then rerun `zttp test`.\n", .{});
-        }
-        return error.CheckFailed;
-    }
-
+    // The serve check runs once, on the bytes that the tests then run. It prints
+    // the "Pre-test check failed" report when it refuses.
     var serve_args = [_][]const u8{ "--test", test_path };
     var serve_arena: std.heap.ArenaAllocator = .init(allocator);
     defer serve_arena.deinit();
-    try runtime_cli.serveCommand(serve_arena.allocator(), &serve_args);
+    runtime_cli.testServeCommand(serve_arena.allocator(), &serve_args) catch |err| switch (err) {
+        error.SourceRefused => return error.CheckFailed,
+        else => return err,
+    };
 }
 
 pub fn printTestHelp() !void {
