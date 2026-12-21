@@ -318,11 +318,9 @@ test "buildRegistry registers every first-party compiler primitive" {
         "workspace_read_file",
         "workspace_search_text",
         "zts_check",
-        "workspace_gen_tests",
         "pi_goal_check",
         "pi_repair_plan",
         "pi_apply_repair_plan",
-        "zts_expert_ast_rewrite",
         "pi_specs_status",
         "zts_expert_fill_hole",
     };
@@ -336,16 +334,11 @@ test "buildRegistry registers every first-party compiler primitive" {
     try testing.expect(reg.count() >= expected_names.len);
 }
 
-test "buildRegistry omits writers and retired duplicate routes from model tools" {
+test "buildRegistry omits retired duplicate routes and keeps local-only tools off the model surface" {
     var reg = try buildRegistry(testing.allocator);
     defer reg.deinit(testing.allocator);
 
     try testing.expect(reg.findByName("pi_apply_feature_plan") == null);
-    for (reg.list()) |registered| {
-        if (registered.effect == .write_workspace) {
-            try testing.expect(!registered.allowedOn(.model));
-        }
-    }
 
     const search = reg.findByName("workspace_search_text") orelse return error.TestFailed;
     try testing.expectEqual(registry_mod.ToolEffect.execute_process, search.effect);

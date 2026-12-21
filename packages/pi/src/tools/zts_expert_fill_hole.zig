@@ -20,8 +20,7 @@
 //! shrinks, not because the model got better.
 //!
 //! The tool never writes. It returns the proposed content and the veto verdict,
-//! the same contract `zts_expert_ast_rewrite` has, so the agent decides whether
-//! to commit.
+//! so the agent decides whether to commit.
 
 const std = @import("std");
 const zts = @import("zts");

@@ -1,22 +1,10 @@
 //! Shared deterministic application for compiler-native repair intents.
 //!
-//! Two dispatches, split by what the rewrite needs to see.
-//!
 //! `applyIntent` is source-only and line-local. It covers four canonicalize
 //! refactors (`replace_let_with_const`, `canonicalize_for_of_const`,
 //! `replace_arrow_with_function`, `replace_export_arrow_with_function`) plus
-//! the two insertion intents and the two span-local rewrites.
-//!
-//! `applyStatementIntent` covers the two whose construct spans more than the
-//! line it is reported on (`replace_chained_ternary_with_match`). That needs a fresh analysis pass to derive the
-//! construct's byte span, so they take a path as well as source and run through
-//! `canonicalize.applyStatementIntent`. They are a separate entry point rather
-//! than a branch inside `applyIntent` because `applyIntent`'s contract - pure,
-//! source in and source out, no compiler run - is what several callers rely on.
-//!
-//! `canonicalize_capability_key_alias` is in neither: it needs cross-line scope
-//! analysis, so the AST rewrite tool runs it through `canonicalize.collect`
-//! directly.
+//! the two insertion intents and the two span-local rewrites. Its contract is
+//! pure: source in, source out, no compiler run.
 
 const std = @import("std");
 const canonicalize = @import("zts_cli").canonicalize;
@@ -32,8 +20,8 @@ pub const Intent = struct {
 /// `packages/zts/src/repair_intent.zig`: the compiler emits the typed
 /// enum, this enum is what the apply pipeline actually executes.
 /// `canonicalize_capability_key_alias` is intentionally absent — that
-/// refactor requires file-level scope analysis the AST tool runs through
-/// `canonicalize.collect` rather than through this source-only dispatch.
+/// refactor requires file-level scope analysis that this source-only dispatch
+/// does not do.
 pub const RepairKind = enum {
     insert_guard_before_line,
     add_trailing_return,
@@ -48,39 +36,6 @@ pub const RepairKind = enum {
         return std.meta.stringToEnum(RepairKind, s);
     }
 };
-
-/// The intents whose construct spans more than the line the diagnostic reports,
-/// served by `applyStatementIntent`. Disjoint from `RepairKind` by construction:
-/// an intent belongs to exactly one apply path, and a caller that guesses wrong
-/// gets `UnsupportedRepairIntent` rather than a rewrite from the wrong family.
-pub const StatementKind = enum {
-    replace_chained_ternary_with_match,
-
-    pub fn fromString(s: []const u8) ?StatementKind {
-        return std.meta.stringToEnum(StatementKind, s);
-    }
-
-    fn asIntent(self: StatementKind) canonicalize.RepairIntent {
-        return switch (self) {
-            .replace_chained_ternary_with_match => .replace_chained_ternary_with_match,
-        };
-    }
-};
-
-/// Realize one span-keyed intent at `line` against `source`, analyzed as
-/// `path`. The path is what the analysis attributes diagnostics to and what
-/// selects TypeScript stripping, so it must be the file the source came from
-/// (or the virtual path a caller is simulating it under), not a placeholder.
-pub fn applyStatementIntent(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    path: []const u8,
-    intent_kind: []const u8,
-    line: u32,
-) ![]u8 {
-    const kind = StatementKind.fromString(intent_kind) orelse return error.UnsupportedRepairIntent;
-    return canonicalize.applyStatementIntent(allocator, source, path, kind.asIntent(), line);
-}
 
 pub fn applyIntent(
     allocator: std.mem.Allocator,

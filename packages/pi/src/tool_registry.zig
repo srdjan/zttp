@@ -13,12 +13,10 @@ const workspace_list_files_tool = @import("tools/workspace_list_files.zig");
 const workspace_read_file_tool = @import("tools/workspace_read_file.zig");
 const workspace_search_text_tool = @import("tools/workspace_search_text.zig");
 const zts_check_tool = @import("tools/zts_check.zig");
-const gen_tests_tool = @import("tools/gen_tests.zig");
 const pi_goal_check_tool = @import("tools/pi_goal_check.zig");
 const pi_goal_candidate_tool = @import("tools/pi_goal_candidate.zig");
 const pi_repair_plan_tool = @import("tools/pi_repair_plan.zig");
 const pi_apply_repair_plan_tool = @import("tools/pi_apply_repair_plan.zig");
-const ast_rewrite_tool = @import("tools/zts_expert_ast_rewrite.zig");
 const pi_specs_status_tool = @import("tools/pi_specs_status.zig");
 const fill_hole_tool = @import("tools/zts_expert_fill_hole.zig");
 
@@ -32,7 +30,6 @@ pub const Bundle = enum {
     analysis,
     build,
     repair,
-    authoring,
 };
 
 const workspace_bundle = [_]ToolDef{
@@ -61,10 +58,7 @@ const repair_bundle = [_]ToolDef{
     pi_goal_candidate_tool.tool,
     pi_repair_plan_tool.tool,
     pi_apply_repair_plan_tool.tool,
-    ast_rewrite_tool.tool,
 };
-
-const authoring_bundle = [_]ToolDef{gen_tests_tool.tool};
 
 pub fn bundleTools(bundle: Bundle) []const ToolDef {
     return switch (bundle) {
@@ -72,7 +66,6 @@ pub fn bundleTools(bundle: Bundle) []const ToolDef {
         .analysis => &analysis_bundle,
         .build => &build_bundle,
         .repair => &repair_bundle,
-        .authoring => &authoring_bundle,
     };
 }
 

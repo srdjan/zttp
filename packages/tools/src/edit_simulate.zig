@@ -54,11 +54,8 @@ pub const SimulatedViolation = struct {
     column: u32,
     introduced_by_patch: bool,
     /// The checker's typed repair primitive for this diagnostic, when it has
-    /// one. `zts_expert_ast_rewrite` takes exactly this value as its `intent`
-    /// argument, and its own end-to-end test describes the contract as "the
-    /// agent reads the diagnostic's repair_intent and invokes the matching AST
-    /// primitive" - but the diagnostic surface the agent reads never carried
-    /// it, so the argument had to be guessed. A tag, not an allocation: the
+    /// one. The diagnostic surface the agent reads carries it, so a caller
+    /// can act on it without guessing. A tag, not an allocation: the
     /// enum is copied by value and nothing here owns it.
     repair_intent: ?zts.RepairIntent = null,
 };
@@ -613,12 +610,8 @@ test "simulate refuses a configured policy it cannot load" {
 }
 
 test "a repairable diagnostic carries its repair intent to the caller" {
-    // `zts_expert_ast_rewrite` takes the intent as an argument and its own
-    // end-to-end test describes the contract as "the agent reads the
-    // diagnostic's repair_intent and invokes the matching AST primitive". The
-    // diagnostic surface the agent reads never carried it, so the argument had
-    // to be guessed, and across nineteen recorded corpus cases the tool was
-    // called zero times.
+    // The diagnostic surface the agent reads has to carry the repair intent,
+    // so the agent does not have to guess it.
     const source =
         \\export function handler(req: Request): Response {
         \\  let x = 1;

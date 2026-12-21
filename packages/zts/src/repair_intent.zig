@@ -30,12 +30,11 @@ pub const RepairIntent = enum {
     insert_guard_before_line,
     add_trailing_return,
 
-    // Variants emitted by the
-    // `zts_expert_ast_rewrite` tool when the model targets canonicalize
-    // refactors that the existing `replace_let_with_const` variant does not
-    // distinguish at the call site. Appended at the end so existing variants
-    // keep their `@intFromEnum` value; adding them to a rule's `.repair`
-    // changes `policyHash`, but merely defining the variants does not.
+    // Variants for canonicalize refactors that the existing
+    // `replace_let_with_const` variant does not distinguish at the call site.
+    // Appended at the end so existing variants keep their `@intFromEnum`
+    // value; adding them to a rule's `.repair` changes `policyHash`, but
+    // merely defining the variants does not.
     canonicalize_for_of_const,
     canonicalize_capability_key_alias,
 
@@ -67,7 +66,7 @@ pub const RepairIntent = enum {
 
     /// Parse a tag name back into a `RepairIntent`. Returns `null` for
     /// unknown strings; callers decide whether that is a hard error
-    /// (`zts_expert_ast_rewrite`) or a soft skip.
+    /// or a soft skip.
     pub fn fromString(s: []const u8) ?RepairIntent {
         return std.meta.stringToEnum(RepairIntent, s);
     }

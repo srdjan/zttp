@@ -24,12 +24,10 @@ comptime {
     _ = @import("tools/workspace_read_file.zig");
     _ = @import("tools/workspace_search_text.zig");
     _ = @import("tools/zts_check.zig");
-    _ = @import("tools/gen_tests.zig");
     _ = @import("tools/pi_goal_check.zig");
     _ = @import("tools/pi_goal_candidate.zig");
     _ = @import("tools/pi_repair_plan.zig");
     _ = @import("tools/pi_apply_repair_plan.zig");
-    _ = @import("tools/zts_expert_ast_rewrite.zig");
     _ = @import("tools/repair_apply.zig");
     _ = @import("repl.zig");
     _ = @import("commands.zig");
