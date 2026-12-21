@@ -16,6 +16,7 @@ const HandlerPool = engine.HandlerPool;
 const RuntimeConfig = engine.RuntimeConfig;
 const execution_spec = @import("execution_spec.zig");
 const CheckedSource = @import("checked_source.zig").CheckedSource;
+const ImportSet = @import("checked_source.zig").ImportSet;
 const http_parser = @import("http_parser.zig");
 const http_types = @import("http_types.zig");
 const HttpRequestView = http_types.HttpRequestView;
@@ -291,10 +292,16 @@ pub const Server = struct {
         code: []const u8,
         filename: []const u8,
         owns_filename: bool = false,
+        /// The imports that the check of `code` read. Owned.
+        imports: ?*ImportSet = null,
 
         fn deinit(self: *SourceGeneration) void {
             self.allocator.free(self.code);
             if (self.owns_filename) self.allocator.free(self.filename);
+            if (self.imports) |set| {
+                set.deinit(self.allocator);
+                self.allocator.destroy(set);
+            }
         }
     };
 
@@ -354,7 +361,7 @@ pub const Server = struct {
         const pool = if (self.pool) |*p| p else return error.NoHandlerPool;
         const source = candidate.source orelse return error.MissingHandlerSource;
         try activation.requireSourceSwap(self.generationIsGuarded(), null, candidate.configured_policy_checked);
-        const invalidated = try pool.reloadSourceGeneration(source.code, source.filename, candidate.policy, self.sourceServingSettings(if (candidate.contract) |*incoming| incoming else null));
+        const invalidated = try pool.reloadSourceGeneration(source.code, source.filename, source.imports, candidate.policy, self.sourceServingSettings(if (candidate.contract) |*incoming| incoming else null));
         // Pool preparation is the final fallible operation. It does not read
         // the retired source under runtime-init before any backing is freed.
         if (self.superseded_source) |*retired| retired.deinit();

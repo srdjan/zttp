@@ -12,6 +12,7 @@ const http_types = @import("http_types.zig");
 const embedded_handler = @import("embedded_handler");
 
 const runtime_config_mod = @import("runtime_config.zig");
+const ImportSet = @import("checked_source.zig").ImportSet;
 const RuntimeConfig = runtime_config_mod.RuntimeConfig;
 const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").RuntimePolicyGeneration;
 const openTraceFile = runtime_config_mod.openTraceFile;
@@ -302,12 +303,17 @@ pub const HandlerPool = struct {
     /// until the next reload cycle to avoid use-after-free on in-flight
     /// runtimes).
     ///
+    /// `imports` is the set of local import bytes that the check of `new_code`
+    /// read. It swaps with the code, and the caller keeps it alive until the
+    /// next reload, like `new_code`. Null reads imports from disk.
+    ///
     /// When `dev_policy` is supplied it swaps in the same generation update, so a
     /// new runtime never sees new code with the old dev policy or the reverse.
     pub fn reloadSourceGeneration(
         self: *Self,
         new_code: []const u8,
         new_filename: []const u8,
+        imports: ?*const ImportSet,
         dev_policy: ?zq.RuntimePolicy,
         serving: ?ServingSettings,
     ) !usize {
@@ -335,6 +341,7 @@ pub const HandlerPool = struct {
         self.handler_code = new_code;
         self.handler_filename = new_filename;
         self.prepared_eval = false;
+        self.config.imports = imports;
         if (serving) |settings| self.applyServingSettingsLocked(settings);
         self.cache.clear();
         self.embedded_bytecode = null;
@@ -1147,7 +1154,7 @@ test "a failed handler build does not prebuild" {
     defer pool.deinit();
     pool.setPoolingPolicy(.ephemeral);
     // HandlerPool.init prewarms, so switch to source that fails to load afterwards.
-    _ = try pool.reloadSourceGeneration("function handler(req: Request): Response { return ; ", "<broken>", null, null);
+    _ = try pool.reloadSourceGeneration("function handler(req: Request): Response { return ; ", "<broken>", null, null, null);
 
     var request = HttpRequestOwned{
         .method = try allocator.dupe(u8, "GET"),
@@ -3001,7 +3008,7 @@ test "reloadSourceGeneration swaps handler code and new requests use new handler
 
     // Reload with new handler
     const new_code = "function handler(req: Request): Response { return Response.text('v2'); }";
-    const invalidated = try pool.reloadSourceGeneration(new_code, "<handler>", null, null);
+    const invalidated = try pool.reloadSourceGeneration(new_code, "<handler>", null, null, null);
     try std.testing.expect(invalidated > 0);
 
     // Execute with new handler - should return v2
@@ -3042,6 +3049,7 @@ test "reloadSourceGeneration clears bytecode cache" {
     _ = try pool.reloadSourceGeneration(
         "function handler(req: Request): Response { return Response.text('cached-v2'); }",
         "<handler>",
+        null,
         null,
         null,
     );
@@ -3111,7 +3119,7 @@ test "fallible policy and handler swaps leave the active generation unchanged" {
 
     try std.testing.expectError(
         error.DuplicateEntry,
-        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('new'); }", "<new>", invalid, null),
+        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('new'); }", "<new>", null, invalid, null),
     );
     try std.testing.expectEqualStrings(old_code, pool.handler_code);
     try std.testing.expectEqualStrings("<old>", pool.handler_filename);
@@ -3140,7 +3148,7 @@ test "a guarded pool owns one index and refuses an unchecked reload" {
     try std.testing.expect(pool.policy_generation.policy.installed_index != null);
     try std.testing.expectError(
         error.GuardedGenerationSwapRefused,
-        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('unchecked'); }", "<new>", null, null),
+        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('unchecked'); }", "<new>", null, null, null),
     );
 }
 // Probe HandlerPool.init under FailingAllocator at every allocation site.
@@ -3397,10 +3405,10 @@ test "prepared evaluation caches bytecode and reload refuses an any annotation i
         try std.testing.expect(!pool.cache_disabled.load(.monotonic));
     }
     const refused_source = "function handler(req: Request): Response { const later: any = 1; return Response.text(\"never\"); }";
-    _ = try pool.reloadSourceGeneration(refused_source, "<inline>", null, null);
+    _ = try pool.reloadSourceGeneration(refused_source, "<inline>", null, null, null);
     try std.testing.expectEqual(@as(usize, 0), pool.cache.count());
     try std.testing.expectError(error.UnsupportedAnyType, pool.executeHandler(request.asView()));
-    _ = try pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text(\"reloaded\"); }", "<inline>", null, null);
+    _ = try pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text(\"reloaded\"); }", "<inline>", null, null, null);
     var response = try pool.executeHandler(request.asView());
     defer response.deinit();
     try std.testing.expectEqualStrings("reloaded", response.body);

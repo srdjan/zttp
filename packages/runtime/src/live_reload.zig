@@ -25,6 +25,9 @@ const upgrade_verifier = zts_cli.upgrade_verifier;
 const HandlerContract = zts.HandlerContract;
 const HandlerPolicy = zts.HandlerPolicy;
 const CheckedServe = @import("serve_policy_types.zig").CheckedServe;
+const checked_source = @import("checked_source.zig");
+const ImportSet = checked_source.ImportSet;
+const CaptureReader = checked_source.CaptureReader;
 const serve_policy = @import("serve_policy.zig");
 const deploy_manifest = zts_cli.deploy_manifest;
 const review_facts_mod = @import("proofs/review.zig");
@@ -196,18 +199,29 @@ pub const LiveReloadState = struct {
         defer context.deinit(self.allocator);
         const policy_source = context.policy_source;
 
+        // Each import is read once, into the set that the new generation runs.
+        const imports = self.allocator.create(ImportSet) catch return null;
+        imports.* = .{};
+        var capture: CaptureReader = .{ .set = imports, .set_allocator = self.allocator };
+        var options = context.options(true);
+        options.import_reader = .{ .context = &capture, .read = CaptureReader.read };
+
         var result = precompile.runCheckOnlyFromSourceWithOptions(
             self.allocator,
             source,
             self.handler_path,
-            context.options(true),
-        ) catch return null;
+            options,
+        ) catch {
+            freeImports(self.allocator, imports);
+            return null;
+        };
 
         const errors = result.totalErrors();
         var configured_policy: ?HandlerPolicy = null;
         if (errors == 0) {
             if (policy_source) |bytes| {
                 configured_policy = zts.handler_policy.parsePolicyJson(self.allocator, bytes) catch {
+                    freeImports(self.allocator, imports);
                     result.deinit(self.allocator);
                     return null;
                 };
@@ -217,6 +231,7 @@ pub const LiveReloadState = struct {
         // Deep-copy diagnostics first so that on failure here, `result.deinit`
         // still frees the contract (we have not stolen it yet).
         const diagnostics = ownDiagnostics(self.allocator, result.json_diagnostics.items) catch {
+            freeImports(self.allocator, imports);
             if (configured_policy) |*policy| policy.deinit(self.allocator);
             result.deinit(self.allocator);
             return null;
@@ -237,6 +252,7 @@ pub const LiveReloadState = struct {
             .diagnostics = diagnostics,
             .proof_trace_json = proof_trace_json,
             .configured_policy = configured_policy,
+            .imports = imports,
         };
     }
 
@@ -247,6 +263,8 @@ pub const LiveReloadState = struct {
         diagnostics: []Diagnostic,
         proof_trace_json: ?[]u8 = null,
         configured_policy: ?HandlerPolicy = null,
+        /// The imports that the check read. Moved into the new generation on a swap.
+        imports: ?*ImportSet = null,
 
         fn deinitContract(self: *AnalysisResult, allocator: std.mem.Allocator) void {
             if (self.contract) |*c| c.deinit(allocator);
@@ -257,6 +275,11 @@ pub const LiveReloadState = struct {
             for (self.diagnostics) |*d| d.deinit(allocator);
             allocator.free(self.diagnostics);
             self.diagnostics = &.{};
+        }
+
+        fn deinitImports(self: *AnalysisResult, allocator: std.mem.Allocator) void {
+            if (self.imports) |set| freeImports(allocator, set);
+            self.imports = null;
         }
 
         fn deinitConfiguredPolicy(self: *AnalysisResult, allocator: std.mem.Allocator) void {
@@ -303,6 +326,7 @@ pub const LiveReloadState = struct {
         defer if (analysis.contract != null) analysis.deinitContract(self.allocator);
         defer analysis.deinitDiagnostics(self.allocator);
         defer analysis.deinitConfiguredPolicy(self.allocator);
+        defer analysis.deinitImports(self.allocator);
         defer if (analysis.proof_trace_json) |ptj| self.allocator.free(ptj);
 
         const elapsed_ms = if (timer) |*t| t.read() / std.time.ns_per_ms else 0;
@@ -379,7 +403,7 @@ pub const LiveReloadState = struct {
                     if (verdict != .safe and verdict != .safe_with_additions) {
                         printProve("Verdict: {s}. Applying anyway (--force-swap).\n", .{verdict.toString()});
                     }
-                    if (self.doSwap(&new_code, &new_contract, analysis.configuredPolicy())) {
+                    if (self.doSwap(&new_code, &analysis.imports, &new_contract, analysis.configuredPolicy())) {
                         self.tryLogSwap(&new_contract, &sha_hex);
                         self.updateCurrentContract(new_contract, source_copy);
                         if (self.current_contract) |*current| self.renderHud(current, null, elapsed_ms, &sha_hex);
@@ -393,7 +417,7 @@ pub const LiveReloadState = struct {
                     new_contract.deinit(self.allocator);
                 }
             } else {
-                if (self.doSwap(&new_code, &new_contract, analysis.configuredPolicy())) {
+                if (self.doSwap(&new_code, &analysis.imports, &new_contract, analysis.configuredPolicy())) {
                     self.tryLogSwap(&new_contract, &sha_hex);
                     self.updateCurrentContract(new_contract, source_copy);
                     if (self.current_contract) |*current| self.renderHud(current, null, elapsed_ms, &sha_hex);
@@ -407,7 +431,7 @@ pub const LiveReloadState = struct {
                 return;
             };
             analysis.contract = null;
-            if (self.doSwap(&new_code, &new_contract, analysis.configuredPolicy())) {
+            if (self.doSwap(&new_code, &analysis.imports, &new_contract, analysis.configuredPolicy())) {
                 self.updateCurrentContract(new_contract, source_copy);
             } else {
                 new_contract.deinit(self.allocator);
@@ -600,6 +624,7 @@ pub const LiveReloadState = struct {
     fn doSwap(
         self: *LiveReloadState,
         new_code_ptr: *?[]const u8,
+        imports_ptr: *?*ImportSet,
         runtime_contract: ?*const HandlerContract,
         configured_policy: ?*const HandlerPolicy,
     ) bool {
@@ -614,6 +639,9 @@ pub const LiveReloadState = struct {
             return false;
         };
         defer candidate.deinit();
+        // The new generation owns its imports from here, with its code.
+        candidate.source.?.imports = imports_ptr.*;
+        imports_ptr.* = null;
         const invalidated = self.server.replaceSourceGeneration(&candidate) catch |err| {
             printSwapFailure(err, "install");
             return false;
@@ -625,6 +653,12 @@ pub const LiveReloadState = struct {
 
 // ---------------------------------------------------------------------------
 // Output formatting
+/// Free a set that `runAnalysisFromSource` allocated with `allocator`.
+fn freeImports(allocator: std.mem.Allocator, set: *ImportSet) void {
+    set.deinit(allocator);
+    allocator.destroy(set);
+}
+
 fn printSwapFailure(err: anyerror, stage: []const u8) void {
     switch (err) {
         error.UnsupportedRuntimeAuthority => printReload("New handler uses retired runtime authority. Live swap refused; the old handler stays active.\n", .{}),
@@ -1222,4 +1256,177 @@ test "watch start installs the contract of the bytes that the start check read" 
     const contract = live.current_contract orelse return error.TestExpectedContract;
     try std.testing.expectEqual(@as(usize, 1), contract.env.literal.items.len);
     try std.testing.expectEqualStrings("OLD_KEY", contract.env.literal.items[0]);
+}
+
+const import_test_handler = "import { word } from \"./dep.ts\"; function handler(req: Request): Proof<Response, \"deterministic\"> { return Response.text(word()); }";
+
+fn importTestDep(word: []const u8, buffer: []u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "export function word(): string {{ return \"{s}\"; }}", .{word}) catch unreachable;
+}
+
+fn bodyOfRequest(allocator: std.mem.Allocator, server: *Server) ![]u8 {
+    var req: @import("http_types.zig").HttpRequestOwned = .{
+        .method = try allocator.dupe(u8, "GET"),
+        .url = try allocator.dupe(u8, "/"),
+        .headers = .empty,
+        .body = null,
+    };
+    defer req.deinit(allocator);
+    var response = try server.pool.?.executeHandler(req.asView());
+    defer response.deinit();
+    return allocator.dupe(u8, response.body);
+}
+
+test "an ephemeral server builds each runtime from the import bytes that the check read" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try proof_ledger.chdirTmpForTest(&tmp);
+    defer allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+    var buffer: [128]u8 = undefined;
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = import_test_handler });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = importTestDep("old", &buffer) });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+
+    var checked = try serve_policy.checkServeSource(allocator, .{ .entry_file = handler_path }, handler_path, null, .proof_card);
+    defer checked.deinit(allocator);
+    var server = try Server.init(allocator, .{
+        .handler = .{ .checked_file = &checked.source.? },
+        .runtime_config = .{ .imports = &checked.imports },
+        .lifecycle_override = .ephemeral,
+        .log_requests = false,
+        .pool_size = 1,
+        .port = 0,
+    });
+    defer server.deinit();
+    try server.start();
+    server.pool.?.setPoolingPolicy(.ephemeral);
+
+    const first = try bodyOfRequest(allocator, &server);
+    defer allocator.free(first);
+    try std.testing.expectEqualStrings("old", first);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = importTestDep("new", &buffer) });
+    const second = try bodyOfRequest(allocator, &server);
+    defer allocator.free(second);
+    try std.testing.expectEqualStrings("old", second);
+    // A policy recycle builds the replacement runtime after the request, so the
+    // build that follows the rewrite serves the third request.
+    const third = try bodyOfRequest(allocator, &server);
+    defer allocator.free(third);
+    try std.testing.expectEqualStrings("old", third);
+}
+
+test "a watch reload swaps in an import edit and keeps the old generation when the check refuses" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try proof_ledger.chdirTmpForTest(&tmp);
+    defer allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+    var buffer: [128]u8 = undefined;
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = import_test_handler });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = importTestDep("old", &buffer) });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+
+    var checked = try serve_policy.checkServeSource(allocator, .{ .entry_file = handler_path }, handler_path, null, .proof_card);
+    defer checked.deinit(allocator);
+    var server = try Server.init(allocator, .{
+        .handler = .{ .checked_file = &checked.source.? },
+        .runtime_config = .{ .imports = &checked.imports },
+        .lifecycle_override = .ephemeral,
+        .log_requests = false,
+        .pool_size = 1,
+        .port = 0,
+    });
+    defer server.deinit();
+    try server.start();
+    server.pool.?.setPoolingPolicy(.ephemeral);
+    var live = LiveReloadState.init(allocator, &server, handler_path, &.{}, &.{}, .{}, InitialCheck.take(&checked));
+    defer live.deinit();
+    live.seedInitialProof();
+
+    const before = try bodyOfRequest(allocator, &server);
+    defer allocator.free(before);
+    try std.testing.expectEqualStrings("old", before);
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = importTestDep("new", &buffer) });
+    live.recompileAndSwap();
+    const swapped = try bodyOfRequest(allocator, &server);
+    defer allocator.free(swapped);
+    try std.testing.expectEqualStrings("new", swapped);
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = "export function word(): string { return 1; }" });
+    var refused = live.runAnalysisFromSource(import_test_handler) orelse return error.TestExpectedAnalysis;
+    defer refused.deinitContract(allocator);
+    defer refused.deinitDiagnostics(allocator);
+    defer refused.deinitConfiguredPolicy(allocator);
+    defer refused.deinitImports(allocator);
+    defer if (refused.proof_trace_json) |trace| allocator.free(trace);
+    try std.testing.expect(refused.errors > 0);
+    live.recompileAndSwap();
+    const kept = try bodyOfRequest(allocator, &server);
+    defer allocator.free(kept);
+    try std.testing.expectEqualStrings("new", kept);
+    const kept_again = try bodyOfRequest(allocator, &server);
+    defer allocator.free(kept_again);
+    try std.testing.expectEqualStrings("new", kept_again);
+}
+
+const ReadLog = struct {
+    paths: std.ArrayList([]u8) = .empty,
+
+    fn deinit(self: *ReadLog, allocator: std.mem.Allocator) void {
+        for (self.paths.items) |path| allocator.free(path);
+        self.paths.deinit(allocator);
+    }
+
+    fn read(context: *anyopaque, allocator: std.mem.Allocator, path: []const u8) anyerror![]u8 {
+        const self: *ReadLog = @ptrCast(@alignCast(context));
+        const copy = try std.testing.allocator.dupe(u8, path);
+        self.paths.append(std.testing.allocator, copy) catch |err| {
+            std.testing.allocator.free(copy);
+            return err;
+        };
+        return zts.file_io.readFile(allocator, path, 1024 * 1024);
+    }
+};
+
+test "the check reads each import once, also a file that two importers share" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old_cwd = try proof_ledger.chdirTmpForTest(&tmp);
+    defer allocator.free(old_cwd);
+    defer std.Io.Threaded.chdir(old_cwd) catch {};
+    const handler_source = "import { a } from \"./a.ts\"; import { b } from \"./b.ts\"; function handler(req: Request): Proof<Response, \"deterministic\"> { return Response.text([a(), b()].join(\"\")); }";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = handler_source });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.ts", .data = "import { shared } from \"./shared.ts\"; export function a(): string { return shared(); }" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "b.ts", .data = "import { shared } from \"./shared.ts\"; export function b(): string { return shared(); }" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "shared.ts", .data = "export function shared(): string { return \"s\"; }" });
+
+    var log: ReadLog = .{};
+    defer log.deinit(allocator);
+    var imports: checked_source.ImportSet = .{};
+    defer imports.deinit(allocator);
+    var capture: CaptureReader = .{
+        .set = &imports,
+        .set_allocator = allocator,
+        .inner = .{ .context = &log, .read = ReadLog.read },
+    };
+    var result = try precompile.runCheckOnlyFromSourceWithOptions(allocator, handler_source, "handler.ts", .{
+        .import_reader = .{ .context = &capture, .read = CaptureReader.read },
+    });
+    defer result.deinit(allocator);
+
+    try std.testing.expectEqual(@as(u32, 0), result.totalErrors());
+    try std.testing.expectEqual(@as(usize, 3), log.paths.items.len);
+    // The graph reads first and names a file by its joined relative path. The
+    // fault scan would name it by an absolute path, and it reads the stored bytes.
+    try std.testing.expectEqualStrings("a.ts", log.paths.items[0]);
+    try std.testing.expectEqualStrings("shared.ts", log.paths.items[1]);
+    try std.testing.expectEqualStrings("b.ts", log.paths.items[2]);
+    try std.testing.expectEqual(@as(usize, 3), imports.count());
 }

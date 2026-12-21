@@ -118,6 +118,23 @@ const applyEmbeddedCapabilityPolicy = runtime_config_mod.applyEmbeddedCapability
 // ============================================================================
 
 const readFilePosixForGraph = zq.file_io.readFileForModuleGraph;
+const SourceReader = zq.modules.module_graph.SourceReader;
+const ImportSet = @import("checked_source.zig").ImportSet;
+
+/// Serves the module graph of a runtime from the import bytes that the check
+/// read. A path outside the set refuses the build and is named in the log, so a
+/// file that changed or appeared after the check never runs unchecked.
+const CheckedImportReader = struct {
+    set: *const ImportSet,
+
+    fn read(context: *anyopaque, allocator: std.mem.Allocator, path: []const u8) zq.modules.module_graph.ReadFileError![]const u8 {
+        const self: *CheckedImportReader = @ptrCast(@alignCast(context));
+        const stored = self.set.get(allocator, path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.FileNotFound;
+        if (stored) |bytes| return allocator.dupe(u8, bytes);
+        if (!builtin.is_test) std.log.err("Import '{s}' was not read by the check; refusing to build the runtime", .{path});
+        return error.FileNotFound;
+    }
+};
 
 pub const HandlerInstance = struct {
     allocator: std.mem.Allocator,
@@ -625,10 +642,17 @@ pub const HandlerInstance = struct {
         var graph = zq.modules.ModuleGraph.init(self.allocator);
         defer graph.deinit();
 
+        var checked_imports: CheckedImportReader = undefined;
+        const reader: SourceReader = if (self.config.imports) |set| blk: {
+            checked_imports = .{ .set = set };
+            break :blk .{ .contextual = .{ .context = &checked_imports, .read = CheckedImportReader.read } };
+        } else .{ .plain = readFilePosixForGraph };
+
         (if (prepared_eval)
-            graph.buildPreparedEval(filename, entry_source, .{ .plain = readFilePosixForGraph })
+            graph.buildPreparedEval(filename, entry_source, reader)
         else
-            graph.build(filename, entry_source, readFilePosixForGraph)) catch |err| {
+            graph.buildWithReader(filename, entry_source, reader)) catch |err| {
+            if (builtin.is_test) return err;
             switch (err) {
                 error.CircularImport => std.log.err("Circular import detected starting from '{s}'", .{filename}),
                 error.ImportFileNotFound => std.log.err("Could not read an imported file from '{s}'", .{filename}),

@@ -285,6 +285,7 @@ fn serveWithReport(
     // A source file runs as the bytes that the check read, never as the path.
     if (checked.source) |*source| config.handler = .{ .checked_file = source };
     applyCheckedServePolicy(&config, &checked);
+    applyCheckedImports(&config, &checked);
     if (feature_options.enable_live_reload) config.runtime_config.report_nonblocking_source_diagnostics = false;
 
     if (config.runtime_config.replay_file_path != null) {
@@ -354,6 +355,15 @@ fn serveWithReport(
             reportServerError(err, config.port);
             std.process.exit(1);
         };
+    }
+}
+
+/// A source handler builds each runtime from the import bytes that the check
+/// read. Embedded bytecode has no source graph to build.
+fn applyCheckedImports(config: *ServerConfig, checked: *const serve_policy.CheckedServe) void {
+    switch (config.handler) {
+        .checked_file, .inline_code, .prepared_eval => config.runtime_config.imports = &checked.imports,
+        .embedded_bytecode, .appended_payload => {},
     }
 }
 

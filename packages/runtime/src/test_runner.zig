@@ -24,6 +24,7 @@ const HttpHeader = @import("http_types.zig").HttpHeader;
 const HttpResponse = @import("http_types.zig").HttpResponse;
 const ExecutionSpec = @import("execution_spec.zig").ExecutionSpec;
 const CheckedSource = @import("checked_source.zig").CheckedSource;
+const ImportSet = @import("checked_source.zig").ImportSet;
 const handler_loader = @import("handler_loader.zig");
 const runtime_natives = @import("runtime_natives.zig");
 
@@ -882,5 +883,40 @@ test "handler tests run the entry bytes that the check read, not the file on dis
     try run(allocator, .{
         .handler = .{ .checked_file = &checked },
         .runtime_config = .{ .test_file_path = test_path },
+    });
+}
+
+test "handler tests build every case from the import bytes that the check read" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const handler_body = "import { word } from \"./dep.ts\"; function handler(req: Request): Response { return Response.text(word()); }";
+    const old_dep = "export function word(): string { return \"old\"; }";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = handler_body });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = old_dep });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "suite.jsonl", .data =
+        \\{"type":"test","name":"first case"}
+        \\{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+        \\{"type":"expect","status":200,"body":"old"}
+        \\{"type":"test","name":"second case"}
+        \\{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+        \\{"type":"expect","status":200,"body":"old"}
+    });
+    const handler_path = try allocator.print(".zig-cache/tmp/{s}/handler.ts", .{tmp.sub_path});
+    defer allocator.free(handler_path);
+    const dep_path = try allocator.print(".zig-cache/tmp/{s}/dep.ts", .{tmp.sub_path});
+    defer allocator.free(dep_path);
+    const test_path = try allocator.print(".zig-cache/tmp/{s}/suite.jsonl", .{tmp.sub_path});
+    defer allocator.free(test_path);
+    var checked = try CheckedSource.adopt(allocator, handler_path, try allocator.dupe(u8, handler_body));
+    defer checked.deinit(allocator);
+    var imports: ImportSet = .{};
+    defer imports.deinit(allocator);
+    try imports.put(allocator, dep_path, old_dep);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = "export function word(): string { return \"new\"; }" });
+
+    try run(allocator, .{
+        .handler = .{ .checked_file = &checked },
+        .runtime_config = .{ .test_file_path = test_path, .imports = &imports },
     });
 }

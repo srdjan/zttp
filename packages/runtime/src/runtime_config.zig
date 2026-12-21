@@ -8,6 +8,7 @@ const embedded_handler = @import("embedded_handler");
 const fault_explain = @import("fault_explain.zig");
 const fetch_deadline = @import("fetch_deadline.zig");
 const runtime_http = @import("runtime_http.zig");
+const ImportSet = @import("checked_source.zig").ImportSet;
 
 const cost_meter = zq.CostMeter;
 
@@ -81,6 +82,11 @@ pub const RuntimeConfig = struct {
     /// owns and frees it; each runtime of the pool installs it. Null outside a
     /// pool, where the module creates a per-runtime store on first use.
     shared_rate_store: ?*zq.modules.ratelimit.RateStore = null,
+    /// The local imports that the check read. When set, a runtime builds its
+    /// module graph from these bytes only, and a path outside the set refuses the
+    /// build. Null reads each import from disk (the embedding API, `zttp-runtime`).
+    /// Borrowed: the owner outlives every runtime build that reads it.
+    imports: ?*const ImportSet = null,
     /// Test-only path that triggers a real panic at the guarded handler
     /// boundary for panic-isolation E2E coverage. Null in normal operation.
     debug_panic_path: ?[]const u8 = null,

@@ -18,6 +18,7 @@ const HttpHeader = @import("http_types.zig").HttpHeader;
 const HttpResponse = @import("http_types.zig").HttpResponse;
 const ExecutionSpec = @import("execution_spec.zig").ExecutionSpec;
 const CheckedSource = @import("checked_source.zig").CheckedSource;
+const ImportSet = @import("checked_source.zig").ImportSet;
 const handler_loader = @import("handler_loader.zig");
 const runtime_natives = @import("runtime_natives.zig");
 
@@ -995,5 +996,34 @@ test "replay runs the entry bytes that the check read, not the file on disk" {
     try run(allocator, .{
         .handler = .{ .checked_file = &checked },
         .runtime_config = .{ .replay_file_path = trace_path },
+    });
+}
+
+test "replay builds every trace group from the import bytes that the check read" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = replay_exit_test_trace ++ "\n" ++ replay_exit_test_trace });
+    const handler_body = "import { flag } from \"./dep.ts\"; function handler(req: Request): Response { return Response.json({ ok: flag() }); }";
+    const old_dep = "export function flag(): boolean { return true; }";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = handler_body });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = old_dep });
+    const trace_path = try replayExitTestPath(allocator, &tmp);
+    const directory = std.fs.path.dirname(trace_path).?;
+    const handler_path = try std.fs.path.join(allocator, &.{ directory, "handler.ts" });
+    const dep_path = try std.fs.path.join(allocator, &.{ directory, "dep.ts" });
+    var checked = try CheckedSource.adopt(allocator, handler_path, try allocator.dupe(u8, handler_body));
+    defer checked.deinit(allocator);
+    var imports: ImportSet = .{};
+    defer imports.deinit(allocator);
+    try imports.put(allocator, dep_path, old_dep);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = "export function flag(): boolean { return false; }" });
+
+    try run(allocator, .{
+        .handler = .{ .checked_file = &checked },
+        .runtime_config = .{ .replay_file_path = trace_path, .imports = &imports },
     });
 }

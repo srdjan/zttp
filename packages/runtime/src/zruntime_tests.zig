@@ -18,6 +18,7 @@ fn egressEndpoint(url: []const u8, out: []u8) []const u8 {
 // Import zts module
 const zq = @import("zts");
 const incident_log = @import("incident_log.zig");
+const checked_source = @import("checked_source.zig");
 const http = @import("runtime_http.zig");
 const trace_request_recorder = @import("trace_request_recorder.zig");
 
@@ -4189,6 +4190,66 @@ test "loadCodeNoHandler supports imported benchmark-style scripts" {
     const result = try rt.callGlobalFunction("run", &args);
     try std.testing.expect(result.isInt());
     try std.testing.expectEqual(@as(i32, 12), result.getInt());
+}
+
+test "a runtime builds its imports from the checked set, not from the file on disk" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var tmp_dir = std.testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    const old_dep = "export function addOne(value: number): number { return value + 1; }";
+    try tmp_dir.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = old_dep });
+    const main_source =
+        \\import { addOne } from "./dep.ts";
+        \\function run(iterations: number): number {
+        \\  return addOne(iterations);
+        \\}
+    ;
+    const entry_path = try std.fs.path.resolve(allocator, &.{ ".zig-cache", "tmp", tmp_dir.sub_path[0..], "main.ts" });
+    const dep_path = try std.fs.path.resolve(allocator, &.{ ".zig-cache", "tmp", tmp_dir.sub_path[0..], "dep.ts" });
+    var checked: checked_source.ImportSet = .{};
+    defer checked.deinit(allocator);
+    try checked.put(allocator, dep_path, old_dep);
+    try tmp_dir.dir.writeFile(std.testing.io, .{
+        .sub_path = "dep.ts",
+        .data = "export function addOne(value: number): number { return value + 100; }",
+    });
+
+    var rt = try HandlerInstance.init(allocator, .{ .imports = &checked });
+    defer rt.deinit();
+    try rt.loadCodeNoHandler(main_source, entry_path);
+
+    const args = [_]zq.JSValue{zq.JSValue.fromInt(10)};
+    const result = try rt.callGlobalFunction("run", &args);
+    try std.testing.expectEqual(@as(i32, 11), result.getInt());
+}
+
+test "a runtime import that the check did not read refuses the runtime build" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var tmp_dir = std.testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    try tmp_dir.dir.writeFile(std.testing.io, .{
+        .sub_path = "dep.ts",
+        .data = "export function addOne(value: number): number { return value + 1; }",
+    });
+    const main_source =
+        \\import { addOne } from "./dep.ts";
+        \\function run(iterations: number): number {
+        \\  return addOne(iterations);
+        \\}
+    ;
+    const entry_path = try std.fs.path.resolve(allocator, &.{ ".zig-cache", "tmp", tmp_dir.sub_path[0..], "main.ts" });
+    var checked: checked_source.ImportSet = .{};
+    defer checked.deinit(allocator);
+
+    var rt = try HandlerInstance.init(allocator, .{ .imports = &checked });
+    defer rt.deinit();
+    try std.testing.expectError(error.ImportFileNotFound, rt.loadCodeNoHandler(main_source, entry_path));
 }
 
 test "fetch preserves upstream response metadata and failure stages" {

@@ -3,7 +3,8 @@ const zts_cli = @import("zts_cli");
 const zts = @import("zts");
 const builtin = @import("builtin");
 const types = @import("serve_policy_types.zig");
-const CheckedSource = @import("checked_source.zig").CheckedSource;
+const checked_source = @import("checked_source.zig");
+const CheckedSource = checked_source.CheckedSource;
 const handler_loader = @import("handler_loader.zig");
 const cli_doctor = @import("cli_doctor.zig");
 
@@ -82,6 +83,10 @@ fn checkEntry(
     var options = context.options(false);
     options.prepared_eval = source == .handler and source.handler == .prepared_eval;
     options.repeat_strict_advisories_in_card = false;
+    // The graph, the fault scan, and the refusal reread read each import through
+    // this reader, so the set holds the bytes that the verdict came from.
+    var capture: checked_source.CaptureReader = .{ .set = &served.imports, .set_allocator = allocator };
+    options.import_reader = .{ .context = &capture, .read = checked_source.CaptureReader.read };
 
     var result = precompile.runCheckOnlyFromSourceWithOptions(allocator, bytes, target, options) catch |err| switch (err) {
         // The check printed the missing-schema line.
