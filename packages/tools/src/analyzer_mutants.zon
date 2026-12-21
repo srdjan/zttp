@@ -173,8 +173,8 @@
         .{
             .id = "contract-route-skips-third-post",
             .file = "packages/zts/src/contract_builder.zig",
-            .old = "            if (self.hasApiRoute(parsed.method, parsed.path)) continue;",
-            .new = "            if ((i == 2 and std.ascii.eqlIgnoreCase(parsed.method, \"POST\")) or self.hasApiRoute(parsed.method, parsed.path)) continue;",
+            .old = "            const method, const path = blk: {\n",
+            .new = "            if (self.api_routes.items.len == 2 and std.ascii.eqlIgnoreCase(parsed.method, \"POST\")) continue;\n            const method, const path = blk: {\n",
             .killed_by = .{"pipeline_tests.test.typed mixed route contract preserves every ordered route"},
             .equivalent = null,
         },
@@ -849,6 +849,47 @@
             .new = "            .unknown => 200,",
             .killed_by = .{
                 "pipeline_tests.test.contract status: a spread with no later status leaves the status unrecorded",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "route-resolution-declaration-lookup-kind-rule",
+            .file = "packages/zts/src/route_resolution.zig",
+            .old = "        if (binding.kind != .local and binding.kind != .global) return null;\n",
+            .new = "        if (false) return null;\n",
+            .killed_by = .{
+                "route_resolution.test.an upvalue and an argument never resolve to the function const with the same scope and slot",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "route-resolution-function-binding-mutation-check",
+            .file = "packages/zts/src/route_resolution.zig",
+            .old = "                if (self.bindingIsMutated(binding)) break :blk null;\n",
+            .new = "                if (self.bindingIsMutated(binding) and false) break :blk null;\n",
+            .killed_by = .{
+                "contract_builder.test.a route function that an assignment replaces sets routes_dynamic",
+                "contract_builder.test.a call to a function name that an assignment replaces fails the handler properties closed",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "route-resolution-route-entries-covered-key-is-refused",
+            .file = "packages/zts/src/route_resolution.zig",
+            .old = "            if (self.coveringKey(route_object, index) != null) return null;\n",
+            .new = "            if (self.coveringKey(route_object, index) != null) continue;\n",
+            .killed_by = .{
+                "contract_builder.test.a route table with a covered key lists no route and sets routes_dynamic",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "effect-inference-mutated-function-callee-is-unknown",
+            .file = "packages/zts/src/effect_inference.zig",
+            .old = "            // An assignment may replace the body that this name runs.\n            summary.unknown = true;\n",
+            .new = "            // An assignment may replace the body that this name runs.\n            summary.unknown = false;\n",
+            .killed_by = .{
+                "contract_builder.test.a call to a function name that an assignment replaces fails the handler properties closed",
             },
             .equivalent = null,
         },

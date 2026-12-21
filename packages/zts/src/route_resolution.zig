@@ -5,6 +5,11 @@
 //! This module owns that answer. An unresolved table entry or an unstable
 //! binding is explicit in `FunctionSet.unresolved`, so each proof analysis can
 //! fail closed for the property it decides.
+//!
+//! It also owns the route-table entries that the contract reads
+//! (`routeEntries`) and the resolution of a name to a function body
+//! (`resolveFunctionNode`). Only a `local` or `global` binding resolves, and
+//! `resolveFunctionNode` refuses a binding that an assignment mutates.
 
 const std = @import("std");
 const ir = @import("zts-engine").parser.ir;
@@ -110,20 +115,40 @@ pub const Resolver = struct {
             const table = self.resolveRouteTableForRoots(self.ir_view.getListIndex(call.args_start, 0)) orelse continue;
             const route_object = self.ir_view.getObject(table) orelse continue;
             for (0..route_object.properties_count) |later_index| {
+                const covering = self.coveringKey(route_object, later_index) orelse continue;
                 const later = self.propertyKey(route_object, later_index) orelse continue;
-                const later_text = self.keyText(later) orelse continue;
-                for (0..later_index) |earlier_index| {
-                    const earlier = self.propertyKey(route_object, earlier_index) orelse continue;
-                    const earlier_text = self.keyText(earlier) orelse continue;
-                    if (!keyCovers(earlier_text, later_text)) continue;
-                    if (!coveredContains(result.items, later)) {
-                        try result.append(allocator, .{ .key = later, .covering = earlier });
-                    }
-                    break;
+                if (!coveredContains(result.items, later)) {
+                    try result.append(allocator, .{ .key = later, .covering = covering });
                 }
             }
         }
         return result;
+    }
+
+    /// The first earlier key of `route_object` that covers the key at
+    /// `later_index`, or null when no earlier key does.
+    fn coveringKey(self: *const Resolver, route_object: Node.ObjectExpr, later_index: usize) ?NodeIndex {
+        const later = self.propertyKey(route_object, later_index) orelse return null;
+        const later_text = self.keyText(later) orelse return null;
+        for (0..later_index) |earlier_index| {
+            const earlier = self.propertyKey(route_object, earlier_index) orelse continue;
+            const earlier_text = self.keyText(earlier) orelse continue;
+            if (keyCovers(earlier_text, later_text)) return earlier;
+        }
+        return null;
+    }
+
+    /// The entries of the stable route table that `table_arg` names, for a
+    /// `routerMatch` call. Null when the table is not a literal or a stable
+    /// global, or when an earlier key of the table covers a later key: the
+    /// contract then lists no route.
+    pub fn routeEntries(self: *const Resolver, table_arg: NodeIndex) ?RouteEntries {
+        const table = self.resolveStableRouteTable(table_arg) orelse return null;
+        const route_object = self.ir_view.getObject(table) orelse return null;
+        for (0..route_object.properties_count) |index| {
+            if (self.coveringKey(route_object, index) != null) return null;
+        }
+        return .{ .resolver = self.*, .object = route_object };
     }
 
     fn propertyKey(self: *const Resolver, route_object: Node.ObjectExpr, index: usize) ?NodeIndex {
@@ -461,7 +486,12 @@ pub const Resolver = struct {
         return if (self.ir_view.getTag(declaration.init) == .object_literal) declaration.init else null;
     }
 
+    /// The declaration of `binding`. Only a `local` or `global` reference
+    /// names a declaration by scope and slot. An `upvalue` carries the scope
+    /// and slot of its closure, and an `argument` restarts at slot 0 in every
+    /// function, so neither names the declaration with the same key.
     fn findBindingDecl(self: *const Resolver, binding: ir.BindingRef) ?Node.VarDecl {
+        if (binding.kind != .local and binding.kind != .global) return null;
         const key = packBindingKey(binding.scope_id, binding.slot);
         for (0..self.ir_view.nodeCount()) |idx_usize| {
             const idx: NodeIndex = @intCast(idx_usize);
@@ -478,7 +508,7 @@ pub const Resolver = struct {
     /// only a name at the root of an assignment target (spec `LValue`), so an
     /// `untracked` answer here comes only from IR this resolver cannot read. It
     /// also counts, because a missed mutation is the unsound direction.
-    fn bindingIsMutated(self: *const Resolver, binding: ir.BindingRef) bool {
+    pub fn bindingIsMutated(self: *const Resolver, binding: ir.BindingRef) bool {
         for (0..self.ir_view.nodeCount()) |idx_usize| {
             const idx: NodeIndex = @intCast(idx_usize);
             if (self.ir_view.getTag(idx) != .assignment) continue;
@@ -703,7 +733,10 @@ pub const Resolver = struct {
         return (reference.kind == .upvalue or binding.kind == .upvalue) and reference.name_atom == binding.name_atom;
     }
 
-    fn resolveFunctionNode(self: *const Resolver, node: NodeIndex) ?NodeIndex {
+    /// The function body that `node` names: a function expression, an arrow,
+    /// a function declaration, or an identifier whose declaration initializes
+    /// it with one and that no assignment mutates.
+    pub fn resolveFunctionNode(self: *const Resolver, node: NodeIndex) ?NodeIndex {
         const tag = self.ir_view.getTag(node) orelse return null;
         return switch (tag) {
             .function_expr, .arrow_function => node,
@@ -712,11 +745,9 @@ pub const Resolver = struct {
                 break :blk if (declaration.init != null_node) declaration.init else null;
             },
             .identifier => blk: {
+                const declaration = self.functionDeclOfIdentifier(node) orelse break :blk null;
                 const binding = self.ir_view.getBinding(node) orelse break :blk null;
-                const declaration = self.findBindingDecl(binding) orelse break :blk null;
                 if (self.bindingIsMutated(binding)) break :blk null;
-                const init_tag = self.ir_view.getTag(declaration.init) orelse break :blk null;
-                if (init_tag != .function_expr and init_tag != .arrow_function) break :blk null;
                 break :blk declaration.init;
             },
             // exhaustive: other value shapes do not name one statically
@@ -725,17 +756,31 @@ pub const Resolver = struct {
         };
     }
 
+    /// True when `node` is an identifier whose declaration initializes it with
+    /// a function, and an assignment mutates that binding: the body that the
+    /// name runs is not known.
+    pub fn namesMutatedFunction(self: *const Resolver, node: NodeIndex) bool {
+        if (self.ir_view.getTag(node) != .identifier) return false;
+        if (self.functionDeclOfIdentifier(node) == null) return false;
+        const binding = self.ir_view.getBinding(node) orelse return false;
+        return self.bindingIsMutated(binding);
+    }
+
+    /// The declaration of the identifier `node` when its initializer is a
+    /// function expression or an arrow.
+    fn functionDeclOfIdentifier(self: *const Resolver, node: NodeIndex) ?Node.VarDecl {
+        const binding = self.ir_view.getBinding(node) orelse return null;
+        const declaration = self.findBindingDecl(binding) orelse return null;
+        const init_tag = self.ir_view.getTag(declaration.init) orelse return null;
+        if (init_tag != .function_expr and init_tag != .arrow_function) return null;
+        return declaration;
+    }
+
     fn resolveInitialFunctionNode(self: *const Resolver, node: NodeIndex) ?NodeIndex {
         const tag = self.ir_view.getTag(node) orelse return null;
         return switch (tag) {
             .function_expr, .arrow_function => node,
-            .identifier => blk: {
-                const binding = self.ir_view.getBinding(node) orelse break :blk null;
-                const declaration = self.findBindingDecl(binding) orelse break :blk null;
-                const init_tag = self.ir_view.getTag(declaration.init) orelse break :blk null;
-                if (init_tag != .function_expr and init_tag != .arrow_function) break :blk null;
-                break :blk declaration.init;
-            },
+            .identifier => if (self.functionDeclOfIdentifier(node)) |declaration| declaration.init else null,
             // exhaustive: an initial route entry can be only an inline
             // function or an identifier whose initializer is a function.
             else => null,
@@ -838,6 +883,31 @@ pub const Resolver = struct {
     }
 };
 
+/// One member of a route table. `key` is null for a key that is not a string
+/// literal and for a member that is not a property, such as a spread. `value`
+/// is the property value, or the member itself when `key` is null for a
+/// non-property member.
+pub const RouteEntry = struct {
+    key: ?[]const u8,
+    value: NodeIndex,
+};
+
+/// The members of a stable route table, in source order.
+pub const RouteEntries = struct {
+    resolver: Resolver,
+    object: Node.ObjectExpr,
+    index: u16 = 0,
+
+    pub fn next(self: *RouteEntries) ?RouteEntry {
+        if (self.index >= self.object.properties_count) return null;
+        const member = self.resolver.ir_view.getListIndex(self.object.properties_start, self.index);
+        self.index += 1;
+        if (self.resolver.ir_view.getTag(member) != .object_property) return .{ .key = null, .value = member };
+        const property = self.resolver.ir_view.getProperty(member) orelse return .{ .key = null, .value = member };
+        return .{ .key = self.resolver.keyText(property.key), .value = property.value };
+    }
+};
+
 /// A route key that an earlier key of the same table covers.
 pub const CoveredKey = struct {
     key: NodeIndex,
@@ -888,4 +958,34 @@ test "route key cover predicate" {
     try expectEqual(false, keyCovers("GET /a/*", "GET /a"));
     try expectEqual(false, keyCovers("GET /:x", "GET /*"));
     try expectEqual(false, keyCovers("GET/a", "GET/a"));
+}
+
+test "an upvalue and an argument never resolve to the function const with the same scope and slot" {
+    var constants = ir.ConstantPool.init(std.testing.allocator);
+    defer constants.deinit();
+    var store = ir.IRStore.init(std.testing.allocator);
+    defer store.deinit();
+    const loc: ir.SourceLocation = .{ .line = 1, .column = 1, .offset = 0 };
+    const body = try store.addOptValue(.expr_stmt, loc, null);
+    const function = try store.addFunction(.function_expr, loc, .{
+        .scope_id = 4,
+        .name_atom = 0,
+        .params_start = null_node,
+        .params_count = 0,
+        .body = body,
+        .flags = .{},
+    });
+    const declared: ir.BindingRef = .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .local };
+    _ = try store.addVarDecl(.var_decl, loc, .{ .binding = declared, .init = function, .kind = .@"const" });
+    const local = try store.addIdentifier(loc, declared);
+    const upvalue = try store.addIdentifier(loc, .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .upvalue });
+    const argument = try store.addIdentifier(loc, .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .argument });
+    const view = IrView.fromIRStore(&store, &constants);
+    var facts = module_facts_mod.ModuleFacts{ .allocator = std.testing.allocator };
+    defer facts.deinit();
+    const resolver = Resolver.init(view, null, &facts);
+
+    try std.testing.expectEqual(@as(?NodeIndex, function), resolver.resolveFunctionNode(local));
+    try std.testing.expectEqual(@as(?NodeIndex, null), resolver.resolveFunctionNode(upvalue));
+    try std.testing.expectEqual(@as(?NodeIndex, null), resolver.resolveFunctionNode(argument));
 }

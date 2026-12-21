@@ -39,6 +39,7 @@ const module_binding = @import("zts-engine").module_binding;
 const builtin_modules = @import("zts-engine").builtin_modules;
 const manifest_registry_mod = @import("manifest_registry.zig");
 const module_facts_mod = @import("module_facts.zig");
+const route_resolution = @import("route_resolution.zig");
 const module_manifest = @import("zts-engine").module_manifest;
 const bytecode = @import("zts-engine").bytecode;
 const type_checker_mod = @import("type_checker.zig");
@@ -1761,33 +1762,47 @@ pub const ContractBuilder = struct {
             return;
         }
 
+        const resolver = route_resolution.Resolver.init(self.ir_view, self.atoms, self.factsRef());
         const routes_arg = self.ir_view.getListIndex(call.args_start, 0);
-        const routes_obj = self.resolveObjectLiteralNode(routes_arg) orelse {
+        var entries = resolver.routeEntries(routes_arg) orelse {
             self.api_routes_dynamic = true;
             return;
         };
 
-        try self.extractApiRoutesFromObject(routes_obj);
-    }
+        while (entries.next()) |entry| {
+            const route_key = entry.key orelse {
+                self.api_routes_dynamic = true;
+                continue;
+            };
+            const parsed = parseRouteKey(route_key) orelse {
+                self.api_routes_dynamic = true;
+                continue;
+            };
 
-    fn resolveObjectLiteralNode(self: *const ContractBuilder, node_idx: NodeIndex) ?NodeIndex {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        switch (tag) {
-            .object_literal => return node_idx,
-            .identifier => {
-                const binding = self.ir_view.getBinding(node_idx) orelse return null;
-                return self.findObjectLiteralBinding(binding);
-            },
-            // exhaustive: null means no object literal was resolved, which leaves
-            // the fact unextracted rather than extracted wrongly.
-            else => return null,
+            const method, const path = blk: {
+                const m = try self.allocator.dupe(u8, parsed.method);
+                errdefer self.allocator.free(m);
+                const p = try self.allocator.dupe(u8, parsed.path);
+                break :blk .{ m, p };
+            };
+            var route = ApiRouteInfo{
+                .method = method,
+                .path = path,
+                .request_schema_refs = .empty,
+                .request_schema_dynamic = false,
+                .requires_bearer = false,
+                .requires_jwt = false,
+            };
+            errdefer route.deinit(self.allocator);
+            try self.appendPathParams(&route);
+
+            if (resolver.resolveFunctionNode(entry.value)) |fn_node| {
+                try self.populateApiRouteFacts(&route, fn_node);
+            } else {
+                self.api_routes_dynamic = true;
+            }
+            try self.api_routes.append(self.allocator, route);
         }
-    }
-
-    fn findObjectLiteralBinding(self: *const ContractBuilder, binding: ir.BindingRef) ?NodeIndex {
-        const init_node = self.findBindingInitNode(binding) orelse return null;
-        if (self.ir_view.getTag(init_node) == .object_literal) return init_node;
-        return null;
     }
 
     fn bindingMatchesDeclaration(reference: ir.BindingRef, declaration: ir.BindingRef) bool {
@@ -1811,115 +1826,6 @@ pub const ContractBuilder = struct {
             return decl.init;
         }
         return null;
-    }
-
-    fn findFunctionNodeByBinding(self: *const ContractBuilder, binding: ir.BindingRef) ?NodeIndex {
-        const node_count = self.ir_view.nodeCount();
-        for (0..node_count) |idx_usize| {
-            const idx: NodeIndex = @intCast(idx_usize);
-            const tag = self.ir_view.getTag(idx) orelse continue;
-            switch (tag) {
-                .function_decl => {
-                    const decl = self.ir_view.getVarDecl(idx) orelse continue;
-                    if (decl.init == null_node or !bindingMatchesDeclaration(binding, decl.binding)) continue;
-                    const init_tag = self.ir_view.getTag(decl.init) orelse continue;
-                    if (init_tag == .function_expr or init_tag == .arrow_function) return decl.init;
-                },
-                .var_decl => {
-                    const decl = self.ir_view.getVarDecl(idx) orelse continue;
-                    if (decl.init == null_node or !bindingMatchesDeclaration(binding, decl.binding)) continue;
-                    const init_tag = self.ir_view.getTag(decl.init) orelse continue;
-                    if (init_tag == .function_expr or init_tag == .arrow_function) return decl.init;
-                },
-                // exhaustive: only a declaration can bind a function to the slot being
-                // searched for. Other statement kinds bind nothing and are skipped.
-                else => {},
-            }
-        }
-        return null;
-    }
-
-    fn resolveFunctionNode(self: *const ContractBuilder, node_idx: NodeIndex) ?NodeIndex {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        switch (tag) {
-            .function_decl => {
-                const decl = self.ir_view.getVarDecl(node_idx) orelse return null;
-                return if (decl.init != null_node) decl.init else null;
-            },
-            .function_expr, .arrow_function => return node_idx,
-            .identifier => {
-                const binding = self.ir_view.getBinding(node_idx) orelse return null;
-                return self.findFunctionNodeByBinding(binding);
-            },
-            // exhaustive: null means the expression does not resolve to a function
-            // body this can read, so the caller extracts no facts from it rather
-            // than facts from the wrong node.
-            else => return null,
-        }
-    }
-
-    fn extractApiRoutesFromObject(self: *ContractBuilder, object_idx: NodeIndex) !void {
-        const obj = self.ir_view.getObject(object_idx) orelse return;
-
-        var i: u16 = 0;
-        while (i < obj.properties_count) : (i += 1) {
-            const prop_idx = self.ir_view.getListIndex(obj.properties_start, i);
-            const prop_tag = self.ir_view.getTag(prop_idx) orelse continue;
-            if (prop_tag == .object_spread) {
-                self.api_routes_dynamic = true;
-                continue;
-            }
-            if (prop_tag != .object_property) {
-                self.api_routes_dynamic = true;
-                continue;
-            }
-
-            const prop = self.ir_view.getProperty(prop_idx) orelse continue;
-            const route_key = self.getObjectPropertyKey(prop.key) orelse {
-                self.api_routes_dynamic = true;
-                continue;
-            };
-            const parsed = parseRouteKey(route_key) orelse {
-                self.api_routes_dynamic = true;
-                continue;
-            };
-
-            if (self.hasApiRoute(parsed.method, parsed.path)) continue;
-
-            const method, const path = blk: {
-                const m = try self.allocator.dupe(u8, parsed.method);
-                errdefer self.allocator.free(m);
-                const p = try self.allocator.dupe(u8, parsed.path);
-                break :blk .{ m, p };
-            };
-            var route = ApiRouteInfo{
-                .method = method,
-                .path = path,
-                .request_schema_refs = .empty,
-                .request_schema_dynamic = false,
-                .requires_bearer = false,
-                .requires_jwt = false,
-            };
-            errdefer route.deinit(self.allocator);
-            try self.appendPathParams(&route);
-
-            const route_fn = self.resolveFunctionNode(prop.value);
-            if (route_fn) |fn_node| {
-                try self.populateApiRouteFacts(&route, fn_node);
-            } else {
-                self.api_routes_dynamic = true;
-            }
-            try self.api_routes.append(self.allocator, route);
-        }
-    }
-
-    fn hasApiRoute(self: *const ContractBuilder, method: []const u8, path: []const u8) bool {
-        for (self.api_routes.items) |route| {
-            if (std.mem.eql(u8, route.method, method) and std.mem.eql(u8, route.path, path)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     fn populateApiRouteFacts(self: *ContractBuilder, route: *ApiRouteInfo, fn_node: NodeIndex) !void {
@@ -3717,6 +3623,95 @@ test "route object literal with spread marks api routes dynamic" {
     defer contract.deinit(std.testing.allocator);
 
     try std.testing.expect(contract.api.routes_dynamic);
+}
+
+test "a route table with a covered key lists no route and sets routes_dynamic" {
+    var contract = try buildTestContract(
+        \\import { routerMatch } from "zttp:router";
+        \\import { parseBearer } from "zttp:auth";
+        \\function postB(req) { return Response.text("b"); }
+        \\function postA(req) {
+        \\  const token = parseBearer("Bearer x");
+        \\  return Response.text("a");
+        \\}
+        \\const routes = { "POST /:x": postB, "POST /a": postA };
+        \\function handler(req) {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found === undefined) { return Response.text("not found", { status: 404 }); }
+        \\  return found.handler(req);
+        \\}
+    );
+    defer contract.deinit(std.testing.allocator);
+
+    try std.testing.expectEqual(@as(usize, 0), contract.api.routes.items.len);
+    try std.testing.expect(contract.api.routes_dynamic);
+}
+
+test "a route function that an assignment replaces sets routes_dynamic" {
+    // The checker refuses the assignment (ZTS310), and `zttp check --contract`
+    // still writes the contract of the refused source.
+    var contract = try buildTestContract(
+        \\import { routerMatch } from "zttp:router";
+        \\function a(req) { return Response.text("a"); }
+        \\function b(req) { return Response.text("b"); }
+        \\const routes = { "GET /a": a };
+        \\function handler(req) {
+        \\  a = b;
+        \\  const found = routerMatch(routes, req);
+        \\  if (found === undefined) { return Response.text("not found", { status: 404 }); }
+        \\  return found.handler(req);
+        \\}
+    );
+    defer contract.deinit(std.testing.allocator);
+
+    try std.testing.expect(contract.api.routes_dynamic);
+}
+
+test "a call to a function name that an assignment replaces fails the handler properties closed" {
+    // The checker refuses the assignment (ZTS310), and `zttp check --contract`
+    // still writes the contract of the refused source.
+    var contract = try buildTestContract(
+        \\function twice() { return 1; }
+        \\function other() { return 2; }
+        \\function swap() { twice = other; return 0; }
+        \\function handler(req) {
+        \\  const n = twice();
+        \\  return Response.text("ok");
+        \\}
+    );
+    defer contract.deinit(std.testing.allocator);
+
+    const props = contract.properties orelse return error.MissingProperties;
+    try std.testing.expect(!props.pure);
+}
+
+test "a stable literal route table lists each route in source order" {
+    var contract = try buildTestContract(
+        \\import { routerMatch } from "zttp:router";
+        \\import { parseBearer } from "zttp:auth";
+        \\function list(req) { return Response.text("list"); }
+        \\function create(req) {
+        \\  const token = parseBearer("Bearer x");
+        \\  return Response.json({ ok: true });
+        \\}
+        \\const routes = { "GET /orders": list, "POST /orders": create };
+        \\function handler(req) {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found === undefined) { return Response.text("not found", { status: 404 }); }
+        \\  return found.handler(req);
+        \\}
+    );
+    defer contract.deinit(std.testing.allocator);
+
+    const routes = contract.api.routes.items;
+    try std.testing.expectEqual(@as(usize, 2), routes.len);
+    try std.testing.expectEqualStrings("GET", routes[0].method);
+    try std.testing.expectEqualStrings("/orders", routes[0].path);
+    try std.testing.expectEqual(false, routes[0].requires_bearer);
+    try std.testing.expectEqualStrings("POST", routes[1].method);
+    try std.testing.expectEqualStrings("/orders", routes[1].path);
+    try std.testing.expectEqual(true, routes[1].requires_bearer);
+    try std.testing.expect(!contract.api.routes_dynamic);
 }
 
 test "sql registration populates query.operation skipping leading SQL comments" {

@@ -2739,7 +2739,8 @@ const ContractProjectionBuilder = struct {
         seen_functions: *std.AutoHashMapUnmanaged(NodeIndex, void),
         stack: *std.ArrayList(NodeIndex),
     ) std.mem.Allocator.Error!void {
-        const function_node = self.resolveFunctionNode(node) orelse return;
+        const resolver = route_resolution.Resolver.init(self.ir_view, self.atoms, self.facts);
+        const function_node = resolver.resolveFunctionNode(node) orelse return;
         const result = try seen_functions.getOrPut(self.allocator, function_node);
         if (result.found_existing) return;
         const function = self.ir_view.getFunction(function_node) orelse return;
@@ -2965,45 +2966,12 @@ const ContractProjectionBuilder = struct {
             }
         }
 
-        if (self.findFunctionNodeByBinding(binding)) |function| {
+        if (resolver.resolveFunctionNode(call.callee)) |function| {
             try self.pushReachableFunction(function, seen_functions, stack);
+        } else if (resolver.namesMutatedFunction(call.callee)) {
+            // An assignment may replace the body that this name runs.
+            summary.unknown = true;
         }
-    }
-
-    fn findFunctionNodeByBinding(self: *const ContractProjectionBuilder, binding: ir.BindingRef) ?NodeIndex {
-        const is_global = slotIsAtom(binding);
-        if (!is_global and binding.kind != .local) return null;
-        for (0..self.ir_view.nodeCount()) |index| {
-            const node: NodeIndex = @intCast(index);
-            const tag = self.ir_view.getTag(node) orelse continue;
-            if (tag != .function_decl and tag != .var_decl) continue;
-            const declaration = self.ir_view.getVarDecl(node) orelse continue;
-            if (declaration.init == null_node) continue;
-            const decl_is_global = slotIsAtom(declaration.binding);
-            if (is_global != decl_is_global) continue;
-            if (declaration.binding.scope_id != binding.scope_id or declaration.binding.slot != binding.slot) continue;
-            const init_tag = self.ir_view.getTag(declaration.init) orelse continue;
-            if (init_tag == .function_expr or init_tag == .arrow_function) return declaration.init;
-        }
-        return null;
-    }
-
-    fn resolveFunctionNode(self: *const ContractProjectionBuilder, node: NodeIndex) ?NodeIndex {
-        const tag = self.ir_view.getTag(node) orelse return null;
-        return switch (tag) {
-            .function_decl => blk: {
-                const declaration = self.ir_view.getVarDecl(node) orelse break :blk null;
-                break :blk if (declaration.init != null_node) declaration.init else null;
-            },
-            .function_expr, .arrow_function => node,
-            .identifier => blk: {
-                const binding = self.ir_view.getBinding(node) orelse break :blk null;
-                break :blk self.findFunctionNodeByBinding(binding);
-            },
-            // exhaustive: function targets are declarations, function
-            // expressions, arrows, or identifiers. Other forms resolve no target.
-            else => null,
-        };
     }
 
     fn isFunctionNode(self: *const ContractProjectionBuilder, node: NodeIndex) bool {
