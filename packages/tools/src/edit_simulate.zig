@@ -8,6 +8,7 @@ const std = @import("std");
 const zts = @import("zts");
 const precompile = @import("precompile.zig");
 const project_config_mod = @import("project_config");
+const CheckContext = @import("check_context.zig").CheckContext;
 const json_diag = precompile.json_diag;
 const file_io = zts.file_io;
 const writeJsonString = zts.writeJsonString;
@@ -34,8 +35,11 @@ pub const EditSimulateInput = struct {
     policy_source: ?[]const u8 = null,
     /// Optional ancestor boundary for project discovery (`zttp.json`).
     stop_at_dir: ?[]const u8 = null,
-    // When either is null, simulation discovers it the way `zts check` does,
-    // walking up from `file`. That walk is not purely file-rooted:
+    // When either of `sql_schema_path` and `policy_source` is null, simulation
+    // takes the project settings the way `zttp check` does, walking up from
+    // `file`: the schema, the policy, and `requiredProperties`. A value that
+    // the caller passes wins. A caller that passes both skips discovery and
+    // gets no `requiredProperties`. That walk is not purely file-rooted:
     // `project_config.findStartDir` reverts to process cwd for a path with no
     // dirent, which is the ordinary `--stdin-json` case for a handler that
     // does not exist on disk yet.
@@ -92,59 +96,39 @@ pub fn simulate(
     allocator: std.mem.Allocator,
     input: EditSimulateInput,
 ) !SimulateResult {
-    // When the caller passes no explicit schema, discover the project's paths
-    // from the edited file exactly as the CLI boundary (`run`,
-    // `zts check`) does. Without this, every in-process tool that simulates a
-    // zttp:sql handler (the repair-apply lane, review patch, ast rewrite,
-    // feature apply) throws MissingSqlSchema even though the project has a
-    // configured schema. A caller that already owns the schema and policy
-    // passes both and skips discovery.
-    var discovered: ProjectPaths = if (input.sql_schema_path == null or
+    // When the caller passes no schema or no policy, take the project's
+    // settings from the edited file as `zttp check` does: the schema, the
+    // policy, and `requiredProperties`. Without this, a zttp:sql handler
+    // throws MissingSqlSchema even though the project has a schema, and a
+    // fill that loses a required property is accepted. The in-process callers
+    // are the hole fill (`zts_expert_fill_hole`), the repair-apply lane
+    // (`pi_apply_repair_plan`), `canonicalize.simulateRepairsFromSource`, and
+    // the agent protocol `simulate` request. A caller that passes both a
+    // schema and a policy skips discovery and gets no `requiredProperties`.
+    var context: ?CheckContext = if (input.sql_schema_path == null or
         input.policy_source == null)
-        try discoverProjectPathsBounded(allocator, input.file, input.stop_at_dir)
-    else
-        .{};
-    defer discovered.deinit(allocator);
-    const schema_path = input.sql_schema_path orelse discovered.sqlite;
-    const discovered_policy_source: ?[]u8 = if (input.policy_source != null)
-        null
-    else if (discovered.policy) |path|
-        try file_io.readFile(allocator, path, 1024 * 1024)
+        try CheckContext.loadBounded(allocator, input.file, input.stop_at_dir, input.sql_schema_path)
     else
         null;
-    defer if (discovered_policy_source) |source| allocator.free(source);
-    const policy_source = input.policy_source orelse discovered_policy_source;
+    defer if (context) |*c| c.deinit(allocator);
+    var options: precompile.CheckOptions = if (context) |*c|
+        c.options(true)
+    else
+        .{ .sql_schema_path = input.sql_schema_path, .json_mode = true };
+    if (input.policy_source) |source| options.policy_source = source;
 
     // Analyze the proposed bytes under the original file identity. Writing
     // them to `/tmp` severed relative imports, so a valid sibling helper was
     // treated as an unknown external call and four Proof properties failed in
     // edit-simulate even though `zts check` accepted the same handler.
-    var new_check = try precompile.runCheckOnlyFromSourceWithOptions(
-        allocator,
-        input.content,
-        input.file,
-        .{
-            .sql_schema_path = schema_path,
-            .json_mode = true,
-            .policy_source = policy_source,
-        },
-    );
+    var new_check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, input.content, input.file, options);
     defer new_check.deinit(allocator);
 
     var baseline_counts: ?std.AutoHashMapUnmanaged(ViolationKey, u32) = null;
     defer if (baseline_counts) |*bk| bk.deinit(allocator);
 
     if (input.before) |before_content| {
-        var old_check = try precompile.runCheckOnlyFromSourceWithOptions(
-            allocator,
-            before_content,
-            input.file,
-            .{
-                .sql_schema_path = schema_path,
-                .json_mode = true,
-                .policy_source = policy_source,
-            },
-        );
+        var old_check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, before_content, input.file, options);
         defer old_check.deinit(allocator);
 
         baseline_counts = .empty;
@@ -622,7 +606,7 @@ test "simulate refuses a configured policy it cannot load" {
     const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", std.testing.allocator);
     defer std.testing.allocator.free(handler_path);
 
-    try std.testing.expectError(error.FileNotFound, simulate(std.testing.allocator, .{
+    try std.testing.expectError(error.PolicyContextFailed, simulate(std.testing.allocator, .{
         .file = handler_path,
         .content = source,
     }));
@@ -709,4 +693,43 @@ test "discoverProjectPaths marks found when zttp.json has neither sqlite nor pol
     try std.testing.expect(paths.found);
     try std.testing.expect(paths.sqlite == null);
     try std.testing.expect(paths.policy == null);
+}
+
+test "simulate counts the loss of a requiredProperties property as a new violation" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "src");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "zttp.json",
+        .data = "{\"entry\":\"src/handler.ts\",\"requiredProperties\":[\"read_only\"]}",
+    });
+    const before =
+        \\import { cacheSet } from "zttp:cache";
+        \\function handler(req: Request): Proof<Response, "cost_bounded"> {
+        \\  return Response.text("none");
+        \\}
+    ;
+    const after =
+        \\import { cacheSet } from "zttp:cache";
+        \\function handler(req: Request): Proof<Response, "cost_bounded"> {
+        \\  return Response.text(cacheSet("ns", "k", "v", 60) ? "yes" : "none");
+        \\}
+    ;
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/handler.ts", .data = before });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", std.testing.allocator);
+    defer std.testing.allocator.free(handler_path);
+
+    var result = try simulate(std.testing.allocator, .{
+        .file = handler_path,
+        .content = after,
+        .before = before,
+    });
+    defer result.deinit(std.testing.allocator);
+
+    try std.testing.expectEqual(@as(u32, 1), result.new_count);
+    try std.testing.expectEqualStrings("ZTS000", result.violations.items[0].code);
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties requires properties that the handler does not prove: read_only",
+        result.violations.items[0].message,
+    );
 }

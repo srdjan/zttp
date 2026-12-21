@@ -23,7 +23,17 @@ pub const CheckContext = struct {
         start_path: ?[]const u8,
         explicit_sql_schema: ?[]const u8,
     ) LoadError!CheckContext {
-        var analysis = project_config.discoverAnalysisContext(allocator, start_path, null) catch |err| return switch (err) {
+        return loadBounded(allocator, start_path, null, explicit_sql_schema);
+    }
+
+    /// `load`, with the walk toward the root stopped at `stop_at_dir`.
+    pub fn loadBounded(
+        allocator: std.mem.Allocator,
+        start_path: ?[]const u8,
+        stop_at_dir: ?[]const u8,
+        explicit_sql_schema: ?[]const u8,
+    ) LoadError!CheckContext {
+        var analysis = project_config.discoverAnalysisContext(allocator, start_path, stop_at_dir) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.PolicyContextFailed,
         };

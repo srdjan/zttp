@@ -974,6 +974,7 @@ test {
     // binary; this explicit reference does. Mirrors dev_cli.zig's anchor block
     // (see MEMORY.md "CLI test-collection closure").
     _ = check_context;
+    _ = edit_simulate;
     _ = describe_rule;
     _ = search_rules;
     _ = semantics_cli;

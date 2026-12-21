@@ -432,3 +432,37 @@ test "buildResult handles OOM on oversized refusal without double-free" {
     };
     try testing.checkAllAllocationFailures(testing.allocator, Case.run, .{ oversized, &verdict });
 }
+
+test "execute refuses a fill that loses a property the project requires" {
+    const allocator = testing.allocator;
+    var tmp = try IsolatedTmp.init(allocator, "fill-hole-required");
+    defer tmp.cleanup(allocator);
+    try tmp.writeFile(allocator, "zttp.json", "{ \"entry\": \"src/handler.ts\", \"requiredProperties\": [\"read_only\"] }\n");
+    try tmp.writeFile(allocator, "src/handler.ts",
+        \\import { cacheSet } from "zttp:cache";
+        \\function handler(req: Request): Proof<Response, "cost_bounded"> {
+        \\  return Response.text(hole());
+        \\}
+        \\
+    );
+
+    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
+    defer allocator.free(saved_cwd);
+    try std.Io.Threaded.chdir(tmp.abs_path);
+    defer std.Io.Threaded.chdir(saved_cwd) catch {};
+
+    // `  return Response.text(hole());` - the hole starts at column 24.
+    const input = "{\"path\":\"src/handler.ts\",\"line\":3,\"column\":24,\"expression\":\"cacheSet(\\\"ns\\\", \\\"k\\\", \\\"v\\\", 60) ? \\\"yes\\\" : \\\"none\\\"\"}";
+    var result = try execute(allocator, &.{input});
+    defer result.deinit(allocator);
+
+    try testing.expect(!result.ok);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\"ok\":false") != null);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\"new\":1") != null);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\\\"code\\\":\\\"ZTS000\\\"") == null);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\"code\":\"ZTS000\"") != null);
+    try testing.expect(std.mem.find(u8, result.llm_text, "zttp.json requiredProperties requires properties that the handler does not prove: read_only") != null);
+}
+
+const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
+const cwd_support = @import("../test_support/cwd.zig");
