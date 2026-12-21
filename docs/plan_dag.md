@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: none. Ring SI (check and run read the same inputs, next-steps Step 4) is done; the D-W2 window waits for its plan
+Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 active
 
 ## Status
 
@@ -147,15 +147,25 @@ Current wave: none. Ring SI (check and run read the same inputs, next-steps Step
   inputs. It takes over U3 of the 2026-12-05 improvements plan. The owner
   approved revision 2, after a Fable review and a Codex astra review, on
   2026-12-21 (Decisions 14 to 16, option (a)). U1 is done at `019df0d8`, U2 at
-  `44c69f52`, U3 at `77f0cf93`, U4 at `154439d1`, and U5 at `76e58703`. Ring `SI` is
-  complete.
+  `44c69f52`, U3 at `77f0cf93`, U4 at `154439d1`, and U5 at `76e58703`. The
+  Wave 2 research found that `edit_simulate` still omits `requiredProperties`,
+  so the [Wave 2 window plan](plans/2026-12-21-wave-2-window.md) reopens the
+  ring with U6.
+- Ring `W2` is the Wave 2 window, revision 2 of
+  [its plan](plans/2026-12-21-wave-2-window.md), after a Fable review and a
+  Codex astra review. It replaces `P8`, `P9`, and `P11` of the 2026-11-29
+  plan. The owner chose Decision 17 (a) (revise the specs before dispatch) and
+  approved Decisions 18 to 22 (option (a)) on 2026-12-21. The green units run
+  first. The replay is red by plan from `W2-P8b` until the owner re-records in
+  `W2-P11c`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
 ### Queued
 
-- Wave 2 (`W2-P8` to `W2-P11`) waits for owner decision `D-W2`. Decision 1 below
-  opens the `D-W2` window after the release and three consolidation steps.
+- `W2-P9` (batch fills and skeletons) and `W2-P10` wait for evidence
+  (Decisions 2 (a) and 19 (a)). Decision 4 runs after the window (Decision
+  20 (a)).
 - On 2026-12-18 the owner chose option (a) of the four next-steps decisions.
   No plan file specifies these units yet. A design unit goes to the owner
   before dispatch.
@@ -193,13 +203,19 @@ Current wave: none. Ring SI (check and run read the same inputs, next-steps Step
   the Foundation reset. `FR-F5` closes on its existing prerequisite.
 - A8 (applied 2026-12-18 by owner approval): next-steps Decision 2 (a) holds
   `W2-P10`, so `W2-P11` needs `W2-P8` and `W2-P9`, not `W2-P10`.
+- A9 (recorded 2026-12-21): shared files without an edge. `W2-P9a1` and
+  `W2-P9a2` can both edit `contract_builder.zig`, and `SI-U6` and `W2-D3` both
+  touch `edit_simulate.zig` (W2-D3 edits a comment that names the deleted
+  tool). The plan runs one unit at a time, so no conflict follows. The
+  proposed edges `W2-P9a2` needs `W2-P9a1` and `W2-D3` needs `SI-U6` await
+  owner approval.
 
 ## Rings
 
 | Ring | Title |
 |---|---|
 | FR | Foundation reset, revision 2, approved 2026-11-28 |
-| W2 | Post-reset Wave 2: one D-012 re-record window, not approved |
+| W2 | Wave 2 window: headers, typed holes, and the corpus, revision 2, approved 2026-12-21 |
 | W3 | Post-reset Wave 3: tracked backlog, not scheduled |
 | RT | One owner for Result use and statement totality, approved 2026-12-19 |
 | OF | One owner per analyzer fact (next-steps Step 3), approved 2026-12-20 |
@@ -235,11 +251,19 @@ Current wave: none. Ring SI (check and run read the same inputs, next-steps Step
 | 3 | FR-S7 | Done: S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/tools/src/analyzer_mutants.zon`, `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/tokenizer.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax_store.zig`, `scripts/zts-tiers.allow` |
 | 7 | FR-V1 | Done: V1 adversarial review and nine repairs | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | Done: V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
-| 9 | W2-P8 | Blocked [D-W2]: P8 Response custom headers with header taint flow | M-L | no | FR-V2 | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/pi/src/expert_codegen_record.zig` |
-| 9 | W2-P9 | Blocked [D-W2]: P9 typed-hole frames and batch fill_holes | L | no | FR-V2 | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig`, `packages/pi/src/tools/`, `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |
-| 10 | W2-P10 | Blocked [D-W2]: P10 statement and multi-file repair lane | M | no | W2-P8, W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |
-| 10 | W2-P11 | Blocked [D-W2]: P11 diagnostic catalog reach, corpus expansion, and one re-record | L | no | W2-P8, W2-P9 | `packages/zts/src/diagnostic_catalog.zig`, `packages/pi/src/expert_codegen_eval.zig`, `packages/pi/src/expert_codegen_record.zig` |
-| 10 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
+| 0 | SI-U6 | Active [sonnet]: U6 edit_simulate uses the check settings | 60 calls | no | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/check_context.zig` |
+| 0 | W2-D3 | D3 delete the two REPL-only tools | 40 calls | no | none | `packages/pi/src/tools/zts_expert_ast_rewrite.zig`, `packages/pi/src/tools/gen_tests.zig`, `packages/pi/src/tool_registry.zig`, `packages/pi/src/tools/repair_apply.zig` |
+| 0 | W2-P8a | P8a one reserved-header predicate; the server drops reserved handler headers | 60 calls | no | none | `packages/zts/src/http.zig`, `packages/runtime/src/server_response.zig`, `packages/runtime/src/proof_adapter.zig` |
+| 0 | W2-P9a1 | P9a1 the veto and the build refuse holes | 80 calls | no | none | `packages/pi/src/aggregate_proof.zig`, `packages/runtime/src/build_command.zig`, `packages/zts/src/contract_builder.zig` |
+| 0 | W2-P11a | P11a the corpus case list | design | yes | none | `docs/plans/2026-12-21-wave-2-window.md` |
+| 1 | W2-P8b | P8b Response init headers in the checker, flow, and runtime | 200 calls | no | W2-P8a, W2-P11a | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/zts/src/http.zig`, `packages/runtime/src/runtime_http.zig`, `docs/ts-restrictions.md` |
+| 2 | W2-P9a2 | P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
+| 3 | W2-P9 | Deferred: P9b batch fills and P9c skeletons wait for a recorded cost | L | no | W2-P9a2 | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/expert_workflow.zig` |
+| 3 | W2-P11b | P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/standin/hole_seeds.zig` |
+| 4 | W2-P11c | P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
+| 5 | W2-DOC | DOC website and changelog | docs | no | W2-P11c | `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
+| 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |
+| 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
 | 9 | W3-R13 | Deferred: R13 read and write split in sql.allow_queries, needs D-R13 | M-L | no | FR-V2 | `packages/proof-checker/src/residual.zig` |
 | 9 | W3-R14 | Deferred: R14 runtime lifecycle and CostMeter cleanup, needs D-R14 | S-M | no | FR-V2 | `packages/zts/src/cost_meter.zig` |
@@ -294,6 +318,5 @@ Current wave: none. Ring SI (check and run read the same inputs, next-steps Step
 | FR-T4 | T4-7 | Done: T4-7 predicate whitespace trim | T4-6 | `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/typed_frontend_tests.zig`, `packages/tools/src/analyzer_mutants.zon` |
 | FR-S2 | S2a | Done: S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | Done: S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
-| W2-P9 | P9a | Blocked [D-W2]: P9a contextual expectedType and unfilled hole refusal | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/aggregate_proof.zig` |
-| W2-P9 | P9b | Blocked [D-W2]: P9b atomic batch fill_holes | P9a | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
-| W2-P9 | P9c | Blocked [D-W2]: P9c contract-card and route skeletons | P9b | `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |
+| W2-P9 | P9b | Deferred: P9b atomic batch fill_holes | none | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
+| W2-P9 | P9c | Deferred: P9c contract-card and route skeletons | P9b | `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |

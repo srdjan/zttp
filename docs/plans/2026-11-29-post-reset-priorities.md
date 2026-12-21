@@ -65,6 +65,9 @@ window.
 
 ## Wave 2: next batched D-012 / F5 re-record window
 
+Superseded on 2026-12-21: the [Wave 2 window plan](2026-12-21-wave-2-window.md)
+replaces `P8`, `P9`, and `P11`. `P10` waits for evidence.
+
 All model-visible and hash-moving improvements batch into one owner-authorized
 DeepSeek re-record window (Decision `D-W2`) after Wave 1 closes, `P1` telemetry
 has populated real veto frequencies, and Foundation reset `F2`, `F3`, and `S3b`
