@@ -990,6 +990,24 @@ fn runBuild(
         }
     }
 
+    // A hole answers 501 at run time, so a signed artifact must not carry one.
+    // `zttp check` and `zttp serve` still accept a hole: the author is mid-edit.
+    if (compiled.contract) |*contract| {
+        const hole_count = contract.holes.items.len + contract.dependency_holes.items.len;
+        if (hole_count > 0) {
+            if (!builtin.is_test) {
+                std.debug.print("\nAborted: the handler holds {d} hole() call{s}. No binary was written.\n", .{
+                    hole_count,
+                    if (hole_count == 1) "" else "s",
+                });
+                for (contract.holes.items) |hole| std.debug.print("  {s}:{d}:{d}\n", .{ handler_path, hole.line, hole.column });
+                for (contract.dependency_holes.items) |hole| std.debug.print("  {s}:{d}:{d}\n", .{ hole.path, hole.line, hole.column });
+                std.debug.print("Fill each hole(), then build again.\n", .{});
+            }
+            return error.ProofAcceptanceFailed;
+        }
+    }
+
     if (request.required_properties.len > 0) {
         const compiled_properties: ?zts.HandlerProperties = if (compiled.contract) |contract| contract.properties else null;
         if (try project_config_mod.requiredPropertyProblem(zts.HandlerProperties, allocator, request.required_properties, compiled_properties, project_config_mod.handler_subject)) |message| {

@@ -141,6 +141,10 @@ pub fn prove(
     defer deinitDiagnostics(allocator, &baseline_diagnostics);
     var candidate_diagnostics: std.ArrayList(Diagnostic) = .empty;
     defer deinitDiagnostics(allocator, &candidate_diagnostics);
+    var baseline_holes: std.ArrayList(HoleSite) = .empty;
+    defer deinitHoleSites(allocator, &baseline_holes);
+    var candidate_holes: std.ArrayList(HoleSite) = .empty;
+    defer deinitHoleSites(allocator, &candidate_holes);
 
     var baseline_primary_properties: ?ui_payload.PropertiesSnapshot = null;
     var primary_properties: ?ui_payload.PropertiesSnapshot = null;
@@ -196,6 +200,7 @@ pub fn prove(
             const collected = collectCheckDiagnostics(
                 allocator,
                 &baseline_diagnostics,
+                &baseline_holes,
                 baseline.root,
                 before_path,
                 before_schema,
@@ -214,6 +219,7 @@ pub fn prove(
         const collected = collectCheckDiagnostics(
             allocator,
             &candidate_diagnostics,
+            &candidate_holes,
             candidate.root,
             after_path,
             after_schema,
@@ -238,6 +244,15 @@ pub fn prove(
             diagnostic.code,
             "aggregate proof rejected {s}: {s}: {s}",
             .{ diagnostic.file, diagnostic.code, diagnostic.message },
+        );
+    }
+
+    if (firstAddedHole(baseline_holes.items, candidate_holes.items)) |added| {
+        return rejectedFmt(
+            allocator,
+            "hole_added",
+            "aggregate proof rejected {s}: a change set may not add a hole(): {d} before, {d} after",
+            .{ added.file, added.before, added.after },
         );
     }
 
@@ -487,6 +502,7 @@ const Collected = struct {
 fn collectCheckDiagnostics(
     allocator: std.mem.Allocator,
     out: *std.ArrayList(Diagnostic),
+    holes: ?*std.ArrayList(HoleSite),
     materialized_root: []const u8,
     handler_path: []const u8,
     schema_path: ?[]const u8,
@@ -537,11 +553,74 @@ fn collectCheckDiagnostics(
     };
     defer check.deinit(allocator);
     try appendCheckDiagnostics(allocator, out, materialized_root, check.json_diagnostics.items);
+    if (holes) |sites| if (check.contract) |*contract| try appendHoleSites(allocator, sites, materialized_root, handler_path, contract);
     return .{
         .properties = if (check.properties) |properties| proof_enrichment.propertiesSnapshot(properties) else null,
         .has_handler = check.has_handler,
         .contract = if (keep_contract) takeContract(&check) else null,
     };
+}
+
+/// One `hole()` call site, with its file relative to the proof root.
+const HoleSite = struct {
+    file: []u8,
+    line: u32,
+    column: u32,
+};
+
+fn deinitHoleSites(allocator: std.mem.Allocator, sites: *std.ArrayList(HoleSite)) void {
+    for (sites.items) |site| allocator.free(site.file);
+    sites.deinit(allocator);
+}
+
+/// Record the `hole()` sites of the entry and of each imported module. A site
+/// that an earlier root already recorded stays single.
+fn appendHoleSites(
+    allocator: std.mem.Allocator,
+    out: *std.ArrayList(HoleSite),
+    materialized_root: []const u8,
+    handler_path: []const u8,
+    contract: *const zts.HandlerContract,
+) !void {
+    const entry = common.relativeToRoot(materialized_root, handler_path);
+    for (contract.holes.items) |hole| try appendHoleSite(allocator, out, entry, hole.line, hole.column);
+    for (contract.dependency_holes.items) |hole| {
+        const file = if (std.fs.path.isAbsolute(hole.path) and common.isPathInsideRoot(materialized_root, hole.path))
+            common.relativeToRoot(materialized_root, hole.path)
+        else
+            hole.path;
+        try appendHoleSite(allocator, out, file, hole.line, hole.column);
+    }
+}
+
+fn appendHoleSite(allocator: std.mem.Allocator, out: *std.ArrayList(HoleSite), file: []const u8, line: u32, column: u32) !void {
+    for (out.items) |site| {
+        if (site.line == line and site.column == column and std.mem.eql(u8, site.file, file)) return;
+    }
+    const owned = try allocator.dupe(u8, file);
+    errdefer allocator.free(owned);
+    try out.append(allocator, .{ .file = owned, .line = line, .column = column });
+}
+
+const AddedHole = struct { file: []const u8, before: usize, after: usize };
+
+/// The first file of the candidate whose hole count is above its baseline
+/// count. A file that the baseline does not have counts zero.
+fn firstAddedHole(baseline: []const HoleSite, candidate: []const HoleSite) ?AddedHole {
+    for (candidate) |site| {
+        const before = holesInFile(baseline, site.file);
+        const after = holesInFile(candidate, site.file);
+        if (after > before) return .{ .file = site.file, .before = before, .after = after };
+    }
+    return null;
+}
+
+fn holesInFile(sites: []const HoleSite, file: []const u8) usize {
+    var count: usize = 0;
+    for (sites) |site| {
+        if (std.mem.eql(u8, site.file, file)) count += 1;
+    }
+    return count;
 }
 
 fn appendCheckDiagnostics(
@@ -806,7 +885,7 @@ pub fn checkWorkspace(allocator: std.mem.Allocator, workspace_root: []const u8) 
     errdefer allocator.free(entry);
     var diagnostics: std.ArrayList(Diagnostic) = .empty;
     defer deinitDiagnostics(allocator, &diagnostics);
-    const collected = try collectCheckDiagnostics(allocator, &diagnostics, root, entry_path, paths.sqlite, policy_source, true);
+    const collected = try collectCheckDiagnostics(allocator, &diagnostics, null, root, entry_path, paths.sqlite, policy_source, true);
     const required = paths.required_properties;
     paths.required_properties = &.{};
     return .{ .checked = .{
@@ -1056,7 +1135,7 @@ fn collectForSource(allocator: std.mem.Allocator, source: []const u8, out: *std.
     defer allocator.free(root);
     const handler_path = try std.fs.path.join(allocator, &.{ root, "src/handler.ts" });
     defer allocator.free(handler_path);
-    _ = try collectCheckDiagnostics(allocator, out, root, handler_path, null, null, false);
+    _ = try collectCheckDiagnostics(allocator, out, null, root, handler_path, null, null, false);
 }
 
 test "a failed full analysis is recorded beside the fallback diagnostics" {
@@ -1418,4 +1497,85 @@ test "required properties refuse a candidate that has no property result" {
 
 test "an empty requiredProperties list refuses nothing" {
     try testing.expectEqual(@as(?[]u8, null), try project_config.requiredPropertyProblem(ui_payload.PropertiesSnapshot, testing.allocator, &.{}, null, candidate_subject));
+}
+
+/// Prove an edit of `edited` in a project of `files` (path and text pairs) whose entry is `src/handler.ts`.
+fn proveEditedFile(files: []const [2][]const u8, edited: []const u8, candidate_source: []const u8) !Result {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "src");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "zttp.json", .data = "{\"entry\":\"src/handler.ts\"}" });
+    for (files) |file| try tmp.dir.writeFile(testing.io, .{ .sub_path = file[0], .data = file[1] });
+    const root_z = try std.Io.Dir.realPathFileAlloc(tmp.dir, testing.io, ".", testing.allocator);
+    defer testing.allocator.free(root_z);
+    const root = try testing.allocator.dupe(u8, root_z);
+    defer testing.allocator.free(root);
+    var prepared = try change_set.prepare(testing.allocator, root, .{ .file = edited, .content = candidate_source });
+    defer prepared.deinit(testing.allocator);
+    var snapshot = try workspace_snapshot.Snapshot.capture(testing.allocator, &prepared);
+    defer snapshot.deinit(testing.allocator);
+    return prove(testing.allocator, &prepared, &snapshot);
+}
+
+const handler_with_one_hole =
+    "export function handler(req: Request): Response {\n  return hole();\n}\n";
+const handler_with_two_holes =
+    "function slug(s: string): string { return hole(); }\n" ++
+    "export function handler(req: Request): Response {\n" ++
+    "  if (req.method === \"GET\") { return Response.text(slug(\"x\")); }\n" ++
+    "  return hole();\n}\n";
+const handler_with_slug_filled =
+    "function slug(s: string): string { return s; }\n" ++
+    "export function handler(req: Request): Response {\n" ++
+    "  if (req.method === \"GET\") { return Response.text(slug(\"x\")); }\n" ++
+    "  return hole();\n}\n";
+const handler_importing_helper =
+    "import { greet } from \"./helper.ts\";\n" ++
+    "export function handler(req: Request): Response {\n  return Response.text(greet(\"x\"));\n}\n";
+
+test "aggregate proof rejects a change set that adds a hole to a handler with none" {
+    var result = try replaceHandlerAndProve(handler_without_imports, handler_with_one_hole);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqualStrings("hole_added", result.rejected.code);
+    try testing.expectEqualStrings(
+        "aggregate proof rejected src/handler.ts: a change set may not add a hole(): 0 before, 1 after",
+        result.rejected.message,
+    );
+}
+
+test "aggregate proof accepts a change set that fills one of two holes" {
+    var result = try replaceHandlerAndProve(handler_with_two_holes, handler_with_slug_filled);
+    defer result.deinit(testing.allocator);
+    try testing.expect(result == .accepted);
+}
+
+test "aggregate proof rejects a change set that adds a hole to an imported helper" {
+    var result = try proveEditedFile(
+        &.{
+            .{ "src/handler.ts", handler_importing_helper },
+            .{ "src/helper.ts", "export function greet(s: string): string { return s; }\n" },
+        },
+        "src/helper.ts",
+        "export function greet(s: string): string { return hole(); }\n",
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqualStrings("hole_added", result.rejected.code);
+    try testing.expectEqualStrings(
+        "aggregate proof rejected src/helper.ts: a change set may not add a hole(): 0 before, 1 after",
+        result.rejected.message,
+    );
+}
+
+test "aggregate proof accepts a handler edit beside a helper that already holds a hole" {
+    var result = try proveEditedFile(
+        &.{
+            .{ "src/handler.ts", handler_importing_helper },
+            .{ "src/helper.ts", "export function greet(s: string): string { return hole(); }\n" },
+        },
+        "src/handler.ts",
+        "import { greet } from \"./helper.ts\";\n" ++
+            "export function handler(req: Request): Response {\n  return Response.text(greet(\"y\"));\n}\n",
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expect(result == .accepted);
 }

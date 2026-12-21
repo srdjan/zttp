@@ -208,6 +208,13 @@ pub const entries = [_]Entry{
         .diff = .not_diffed,
         .diff_reason = "design: transient analysis output for an unfinished program",
     },
+    .{
+        .field = "dependency_holes",
+        .wire = .not_serialized,
+        .wire_reason = "hole() call sites of the imported modules, read by the build and the proof veto; the contract JSON does not emit them",
+        .diff = .not_diffed,
+        .diff_reason = "design: transient analysis output for an unfinished program",
+    },
     .{ .field = "behaviors", .wire = .serialized, .diff = .diffed },
     .{
         .field = "behaviors_exhaustive",
@@ -426,9 +433,9 @@ test "the census covers every HandlerContract field exactly once" {
         .serialized => serialized += 1,
         .not_serialized => not_serialized += 1,
     };
-    try std.testing.expectEqual(@as(usize, 37), entries.len);
+    try std.testing.expectEqual(@as(usize, 38), entries.len);
     try std.testing.expectEqual(@as(usize, 27), serialized);
-    try std.testing.expectEqual(@as(usize, 10), not_serialized);
+    try std.testing.expectEqual(@as(usize, 11), not_serialized);
 }
 
 test "the wire mirror table has one entry per ContractWire field" {

@@ -384,6 +384,13 @@ pub fn mergeDependencyContracts(
             }
             return err;
         }
+        // The union above drops the hole frames. Keep the sites, so that a
+        // build and a proof can refuse a hole in an imported module.
+        for (dependency.contract.holes.items) |hole| {
+            const path = try allocator.dupe(u8, dependency.path);
+            errdefer allocator.free(path);
+            try contract.dependency_holes.append(allocator, .{ .path = path, .line = hole.line, .column = hole.column });
+        }
         if (dependency.blocked_import) effects_complete = false;
         if (dependency.contract.properties) |properties| {
             dependency_properties = joinStructural(dependency_properties, properties);

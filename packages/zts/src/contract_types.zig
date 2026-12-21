@@ -1642,6 +1642,15 @@ pub const ScopeBinding = struct {
     }
 };
 
+/// One `hole()` call site of an imported module.
+pub const DependencyHole = struct {
+    /// Owned path of the module, as the module graph names it.
+    path: []const u8,
+    /// 1-based source line and column of the `hole()` call.
+    line: u32,
+    column: u32,
+};
+
 pub const HoleSummary = struct {
     /// Owned name of the function the hole sits in, or "<top-level>".
     function: []const u8,
@@ -1756,6 +1765,10 @@ pub const HandlerContract = struct {
     function_effect_capsules: std.ArrayList(EffectCapsuleSummary) = .empty,
     /// Every `hole()` call site in the handler. Empty for a finished program.
     holes: std.ArrayList(HoleSummary) = .empty,
+    /// Every `hole()` call site in the modules that the entry imports, found
+    /// before the contracts merge. Not serialized and not rendered: the
+    /// `holes` array stays the entry's own. Owned by the contract.
+    dependency_holes: std.ArrayList(DependencyHole) = .empty,
     behaviors: std.ArrayList(BehaviorPath) = .empty,
     behaviors_exhaustive: bool = false,
     /// Per-module worst-path cost bounds derived from path enumeration.
@@ -1862,6 +1875,8 @@ pub const HandlerContract = struct {
             @constCast(h).deinit(allocator);
         }
         self.holes.deinit(allocator);
+        for (self.dependency_holes.items) |site| allocator.free(site.path);
+        self.dependency_holes.deinit(allocator);
         var ext_it = self.extensions.iterator();
         while (ext_it.next()) |entry| {
             allocator.free(entry.key_ptr.*);

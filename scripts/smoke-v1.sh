@@ -258,6 +258,57 @@ writer_capsule_out=$(cd "$TMP_DIR/writer-capsule-app" && "$ZTTP" build -o "$TMP_
 grep -qF -- "handler.ts" <<<"$writer_capsule_out" || fail "build of a read_only helper over an imported writer did not name handler.ts: $writer_capsule_out"
 [ ! -e "$TMP_DIR/writer-capsule-app/writer-bin" ] || fail "refused build of a read_only helper over an imported writer wrote a binary"
 
+step "negative: build and compile refuse a hole in the handler, and check still accepts it"
+mkdir -p "$TMP_DIR/hole-app"
+cat > "$TMP_DIR/hole-app/handler.ts" <<'EOT'
+export function handler(req: Request): Response {
+  return hole();
+}
+EOT
+cat > "$TMP_DIR/hole-app/zttp.json" <<'EOT'
+{ "entry": "handler.ts", "port": 3000 }
+EOT
+hole_check_status=0
+hole_check_out=$(cd "$TMP_DIR/hole-app" && "$ZTTP" check 2>&1 </dev/null) || hole_check_status=$?
+[ "$hole_check_status" -eq 0 ] || fail "check of a handler with a hole exited $hole_check_status, expected 0: $hole_check_out"
+hole_status=0
+hole_out=$(cd "$TMP_DIR/hole-app" && "$ZTTP" build -o "$TMP_DIR/hole-app/hole-bin" --no-attest 2>&1 </dev/null) || hole_status=$?
+[ "$hole_status" -eq 1 ] || fail "build of a handler with a hole exited $hole_status, expected 1: $hole_out"
+grep -qF -- "Aborted: the handler holds 1 hole() call. No binary was written." <<<"$hole_out" || fail "build of a handler with a hole did not refuse by name: $hole_out"
+grep -qF -- "handler.ts:2:10" <<<"$hole_out" || fail "build of a handler with a hole did not name the site handler.ts:2:10: $hole_out"
+[ ! -e "$TMP_DIR/hole-app/hole-bin" ] || fail "refused build of a handler with a hole wrote a binary"
+hole_compile_status=0
+hole_compile_out=$(cd "$TMP_DIR/hole-app" && "$ZTTP" compile handler.ts -o "$TMP_DIR/hole-app/hole-compile-bin" --no-attest 2>&1 </dev/null) || hole_compile_status=$?
+[ "$hole_compile_status" -eq 1 ] || fail "compile of a handler with a hole exited $hole_compile_status, expected 1: $hole_compile_out"
+grep -qF -- "handler.ts:2:10" <<<"$hole_compile_out" || fail "compile of a handler with a hole did not name the site: $hole_compile_out"
+[ ! -e "$TMP_DIR/hole-app/hole-compile-bin" ] || fail "refused compile of a handler with a hole wrote a binary"
+
+step "negative: build refuses a hole in an imported module, under a narrow capsule, and names its file"
+mkdir -p "$TMP_DIR/dep-hole-app"
+cat > "$TMP_DIR/dep-hole-app/dep.ts" <<'EOT'
+export function greet(name: string): string {
+  return hole();
+}
+EOT
+cat > "$TMP_DIR/dep-hole-app/handler.ts" <<'EOT'
+import { greet } from "./dep.ts";
+export function handler(req: Request): Proof<Response, "injection_safe"> {
+  return Response.text(greet("x"));
+}
+EOT
+cat > "$TMP_DIR/dep-hole-app/zttp.json" <<'EOT'
+{ "entry": "handler.ts", "port": 3000 }
+EOT
+dep_hole_check_status=0
+dep_hole_check_out=$(cd "$TMP_DIR/dep-hole-app" && "$ZTTP" check 2>&1 </dev/null) || dep_hole_check_status=$?
+[ "$dep_hole_check_status" -eq 0 ] || fail "check of a handler that imports a hole exited $dep_hole_check_status, expected 0: $dep_hole_check_out"
+dep_hole_status=0
+dep_hole_out=$(cd "$TMP_DIR/dep-hole-app" && "$ZTTP" build -o "$TMP_DIR/dep-hole-app/dep-hole-bin" --no-attest 2>&1 </dev/null) || dep_hole_status=$?
+[ "$dep_hole_status" -eq 1 ] || fail "build of a handler that imports a hole exited $dep_hole_status, expected 1: $dep_hole_out"
+grep -qF -- "Aborted: the handler holds 1 hole() call. No binary was written." <<<"$dep_hole_out" || fail "build of a handler that imports a hole did not refuse by name: $dep_hole_out"
+grep -qF -- "dep.ts:2:10" <<<"$dep_hole_out" || fail "build of a handler that imports a hole did not name dep.ts:2:10: $dep_hole_out"
+[ ! -e "$TMP_DIR/dep-hole-app/dep-hole-bin" ] || fail "refused build of a handler that imports a hole wrote a binary"
+
 step "a capability read with a computed name in a dependency obeys the project policy"
 mkdir -p "$TMP_DIR/guard-app/src"
 cat > "$TMP_DIR/guard-app/src/dep.ts" <<'EOF'
