@@ -75,12 +75,12 @@ pub fn doctorCommand(allocator: std.mem.Allocator, argv: []const []const u8) !vo
         }
 
         if (entry_ok and policy_ready) {
-            if (runDoctorAnalyzerForProject(allocator, cfg, entry, sqlite_path)) |check_value| {
+            if (runDoctorAnalyzer(allocator, entry)) |check_value| {
                 var check = check_value;
                 defer check.deinit(allocator);
                 if (check.totalErrors() > 0) {
                     failures += 1;
-                    printDoctorCheckFailure(&check);
+                    printDoctorCheckFailure(allocator, &check, entry);
                 } else {
                     std.debug.print("[ok]   check    handler passes analyzer\n", .{});
                 }
@@ -173,18 +173,11 @@ pub fn printDoctorHelp() !void {
     try writeAllFd(std.c.STDOUT_FILENO, help);
 }
 
-pub fn runDoctorAnalyzerForProject(
-    allocator: std.mem.Allocator,
-    cfg: *const project_config_mod.ProjectConfig,
-    entry: []const u8,
-    sqlite_path: ?[]const u8,
-) !precompile.CheckResult {
-    const policy_source = try cfg.readPolicySource(allocator);
-    defer if (policy_source) |source| allocator.free(source);
-    return try precompile.runCheckOnlyWithOptions(allocator, entry, .{
-        .sql_schema_path = sqlite_path,
-        .policy_source = policy_source,
-    });
+/// The check of `zttp check`: the project settings of `entry` through `CheckContext`.
+pub fn runDoctorAnalyzer(allocator: std.mem.Allocator, entry: []const u8) !precompile.CheckResult {
+    var context = try zts_cli.check_context.CheckContext.load(allocator, entry, null);
+    defer context.deinit(allocator);
+    return try precompile.runCheckOnlyWithOptions(allocator, entry, context.options(false));
 }
 
 fn printDoctorAnalyzerError(err: anyerror) void {
@@ -192,9 +185,10 @@ fn printDoctorAnalyzerError(err: anyerror) void {
     std.debug.print("       next     run `zttp check` for full diagnostics after fixing the project paths\n", .{});
 }
 
-fn printDoctorCheckFailure(check: *const precompile.CheckResult) void {
+fn printDoctorCheckFailure(allocator: std.mem.Allocator, check: *const precompile.CheckResult, entry: []const u8) void {
     std.debug.print("[fail] check    handler analyzer found {d} error(s)\n", .{check.totalErrors()});
     printCheckStageFailures(check, "       ");
+    printCheckFailureSections(allocator, check, entry);
     std.debug.print("       next     run `zttp check` for full diagnostics\n", .{});
 }
 
@@ -213,12 +207,13 @@ pub fn printCheckStageFailures(check: *const precompile.CheckResult, prefix: []c
     if (spec_errors > 0) std.debug.print("{s}spec     {d} error(s)\n", .{ prefix, spec_errors });
 }
 
-/// Print the canonical, policy, and spec diagnostics that the stage counts
-/// above summarize. The other stages print their own lines during the check.
+/// Print the ZTS000, canonical, policy, and spec diagnostics that the stage
+/// counts above summarize. The other stages print their own lines during the check.
 pub fn printCheckFailureSections(allocator: std.mem.Allocator, check: *const precompile.CheckResult, path: []const u8) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     var aw: std.Io.Writer.Allocating = .fromArrayList(allocator, &buf);
+    precompile.formatDriverDiagnostics(&aw.writer, check);
     precompile.formatFailureSections(&aw.writer, check, path);
     buf = aw.toArrayList();
     if (buf.items.len > 0) std.debug.print("{s}", .{buf.items});

@@ -17,7 +17,7 @@ const doctorCommand = cli_doctor.doctorCommand;
 const printDoctorHelp = cli_doctor.printDoctorHelp;
 const cli_auth = @import("cli_auth.zig");
 const doctorPathExists = cli_doctor.doctorPathExists;
-const runDoctorAnalyzerForProject = cli_doctor.runDoctorAnalyzerForProject;
+const runDoctorAnalyzer = cli_doctor.runDoctorAnalyzer;
 const hasHelpFlag = cli_args.hasHelpFlag;
 const hasLongHelpFlag = cli_args.hasLongHelpFlag;
 const deployArgsRequestCloud = cli_args.deployArgsRequestCloud;
@@ -686,10 +686,7 @@ test "doctorCommand passes configured sqlite path into analyzer" {
     if (project) |*cfg| {
         const entry = try cfg.resolvedEntry(testing.allocator);
         defer testing.allocator.free(entry);
-        const sqlite_path = try cfg.resolvedSqlitePath(testing.allocator);
-        defer if (sqlite_path) |path| testing.allocator.free(path);
-
-        var check = try runDoctorAnalyzerForProject(testing.allocator, cfg, entry, sqlite_path);
+        var check = try runDoctorAnalyzer(testing.allocator, entry);
         defer check.deinit(testing.allocator);
         try testing.expectEqual(@as(usize, 0), check.totalErrors());
     } else {

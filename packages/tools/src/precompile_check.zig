@@ -504,10 +504,10 @@ pub fn formatFailureSections(writer: anytype, r: *const CheckResult, filename: [
     }
 }
 
-/// Format a structured proof card showing what the compiler proved.
-pub fn formatProofCard(writer: anytype, r: *const CheckResult, filename: []const u8) void {
-    writer.print("\ncheck: {s}\n\n", .{filename}) catch return;
-
+/// The driver diagnostics (ZTS000): a file that could not be read, and a
+/// `requiredProperties` refusal. The proof card prints them before its stages.
+/// The doctor and `zttp test` failure reports print them with the sections.
+pub fn formatDriverDiagnostics(writer: anytype, r: *const CheckResult) void {
     for (r.json_diagnostics.items) |d| {
         if (!std.mem.eql(u8, d.code, diagnostic_catalog.driverCode(.compiler_io_failure))) continue;
         writer.print("    {s} ({s}) {s}:{d}:{d}  {s}\n", .{
@@ -517,6 +517,13 @@ pub fn formatProofCard(writer: anytype, r: *const CheckResult, filename: []const
             writer.print("      help: {s}\n", .{suggestion}) catch return;
         }
     }
+}
+
+/// Format a structured proof card showing what the compiler proved.
+pub fn formatProofCard(writer: anytype, r: *const CheckResult, filename: []const u8) void {
+    writer.print("\ncheck: {s}\n\n", .{filename}) catch return;
+
+    formatDriverDiagnostics(writer, r);
 
     // Parse
     writeDotted(writer, "Parse", 24);

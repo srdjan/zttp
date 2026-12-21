@@ -650,6 +650,20 @@ out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP"
 [ "$rc" -eq 1 ] || fail "serve with an unproven required property exited $rc, expected 1: $out"
 grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "serve did not name the unproven property: $out"
 ! grep -qF -- "Pool ready" <<<"$out" || fail "serve with an unproven required property built a pool: $out"
+rc=0
+out=$(cd "$TMP_DIR/required-props-app" && "$ZTTP" doctor 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "doctor with an unproven required property exited $rc, expected 1: $out"
+grep -qF -- "ZTS000 (error)" <<<"$out" || fail "doctor did not print the ZTS000 line: $out"
+grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "doctor did not name the unproven property: $out"
+grep -qF -- "help: satisfy each property listed in zttp.json requiredProperties, or update requiredProperties" <<<"$out" || fail "doctor did not print the requiredProperties help: $out"
+! grep -qF -- "Doctor: OK" <<<"$out" || fail "doctor with an unproven required property reported OK: $out"
+rc=0
+out=$(cd "$TMP_DIR/required-props-app" && perl -e 'alarm 60; exec @ARGV' "$ZTTP" test fixture.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "test with an unproven required property exited $rc, expected 1: $out"
+grep -qF -- "ZTS000 (error)" <<<"$out" || fail "test did not print the ZTS000 line: $out"
+grep -qF -- "requires properties that the handler does not prove: deterministic" <<<"$out" || fail "test did not name the unproven property: $out"
+grep -qF -- "help: satisfy each property listed in zttp.json requiredProperties, or update requiredProperties" <<<"$out" || fail "test did not print the requiredProperties help: $out"
+! grep -qF -- "Results:" <<<"$out" || fail "test with an unproven required property ran its fixtures: $out"
 
 cat > "$TMP_DIR/required-props-app/src/id.ts" <<'TS'
 import { uuid } from "zttp:id";
