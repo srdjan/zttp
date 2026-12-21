@@ -116,6 +116,10 @@ includes a SQLite database with its `-wal` and `-shm` files, and a log file.
 The compile reads only the schema of a `.sqlite` file, so a schema change in
 that file does not reload the handler. Save the handler to reload it.
 
+A runtime runs the import bytes that the last accepted check read. An edit to an
+imported file outside the watched paths therefore takes effect at the next
+change to a watched path or at a restart.
+
 Without `--lifecycle`, only properties promoted from an accepted deployed
 certificate can relax the pool's recycling policy: `reuse` requires `read_only`,
 `deterministic`, and `state_isolated`; `ttl` requires `read_only` and `state_isolated`;

@@ -408,6 +408,13 @@ loaded project. A flag token in a value position does not set that flag. An ordi
 the nearest manifest of the handler. Otherwise it loads the nearer manifest, because that manifest
 can declare a different policy. `buildWatchSet` in `cli_shared.zig` keeps its own discovery and runs only with `--watch`.
 
+`checkServeSource` in `serve_policy_analyzer.zig` reads the entry once and returns a
+`CheckedServe`: the entry bytes (`CheckedSource`), the `ImportSet` of each local import that the
+check read through its `CaptureReader`, the contract, and the policy. `RuntimeConfig.imports`
+borrows the set, and `HandlerInstance` builds each module graph from it. An import outside the set
+refuses the runtime build. `HandlerPool.reloadSourceGeneration` swaps the set with the code, and the
+server frees it with its generation.
+
 ## Live Reload
 
 `zttp dev` watches handler and config files. On a valid save it recompiles
