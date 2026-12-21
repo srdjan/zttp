@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: none. Ring OF (one owner per analyzer fact, next-steps Step 3) is done; Step 4 waits for its design
+Current wave: SI (check and run read the same inputs, next-steps Step 4), revision 2, U1 active
 
 ## Status
 
@@ -143,6 +143,10 @@ Current wave: none. Ring OF (one owner per analyzer fact, next-steps Step 3) is 
   re-recorded the replay (`OF-RR`, Decision 13 (a)) at `4c4d4f80` and `864dbb74`, and
   `f950e9e2` moved the proof-ratchet skip rows to the new generations. U5 is done at
   `538b4250`. Ring `OF` is complete.
+- Ring `SI` is next-steps Step 4: the check and the runtime read the same
+  inputs. It takes over U3 of the 2026-12-05 improvements plan. The owner
+  approved revision 2, after a Fable review and a Codex astra review, on
+  2026-12-21 (Decisions 14 to 16, option (a)).
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -197,6 +201,7 @@ Current wave: none. Ring OF (one owner per analyzer fact, next-steps Step 3) is 
 | W3 | Post-reset Wave 3: tracked backlog, not scheduled |
 | RT | One owner for Result use and statement totality, approved 2026-12-19 |
 | OF | One owner per analyzer fact (next-steps Step 3), approved 2026-12-20 |
+| SI | Check and run read the same inputs (next-steps Step 4), approved 2026-12-21 |
 
 ## Items by level
 
@@ -247,6 +252,11 @@ Current wave: none. Ring OF (one owner per analyzer fact, next-steps Step 3) is 
 | 12 | OF-U4 | Done: U4 one Response status rule | 160 calls | no | OF-U1, OF-U3 | `packages/zts/src/literal_node.zig`, `packages/zts/src/path_generator.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_analyzer.zig`, `docs/ts-restrictions.md` |
 | 12 | OF-U5 | Done: U5 route_resolution owns tables and bindings | 160 calls | no | OF-U2 | `packages/zts/src/route_resolution.zig`, `packages/zts/src/contract_builder.zig`, `packages/zts/src/effect_inference.zig` |
 | 13 | OF-RR | Done: Owner re-record of the expert replay for U1, U2, and U4 (Decision 12 (a)) | measure | no | OF-U2, OF-U4 | `docs/evidence.json` |
+| 14 | SI-U1 | Active [sonnet]: U1 one checked entry per command | 140 calls | no | OF-RR, OF-U5 | `packages/runtime/src/execution_spec.zig`, `packages/runtime/src/server.zig`, `packages/runtime/src/serve_policy_analyzer.zig`, `packages/runtime/src/handler_loader.zig`, `packages/runtime/src/live_reload.zig`, `packages/runtime/src/test_command.zig` |
+| 15 | SI-U2 | U2 runtimes build from the checked import bytes | 160 calls | no | SI-U1 | `packages/runtime/src/handler_instance.zig`, `packages/runtime/src/runtime_pool.zig`, `packages/runtime/src/live_reload.zig`, `packages/tools/src/precompile_imports.zig` |
+| 15 | SI-U3 | U3 zttp doctor and zttp test use the check settings | 60 calls | no | SI-U1 | `packages/runtime/src/cli_doctor.zig`, `packages/tools/src/check_context.zig` |
+| 16 | SI-U4 | U4 the expert checks use the same settings | 80 calls | no | SI-U3 | `packages/pi/src/tools/common.zig`, `packages/pi/src/tools/zts_expert_holes.zig`, `packages/pi/src/tools/pi_specs_status.zig` |
+| 17 | SI-U5 | U5 record the rule in D-022 | docs | no | SI-U2, SI-U4 | `docs/decisions.md`, `docs/user-guide.md`, `docs/internals/architecture.md` |
 
 ## Module sub-DAGs
 
