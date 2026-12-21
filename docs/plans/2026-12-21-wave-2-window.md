@@ -1,7 +1,9 @@
 # Wave 2 window: headers, typed holes, and the corpus, 2026-12-21
 
 Status: revision 2, after a Fable review and a Codex astra review. The owner
-approved Decisions 18 to 22 (option (a)) on 2026-12-21. On 2026-12-21 the owner chose Decision 17 (a): revise the `P8`,
+approved Decisions 18 to 22 (option (a)) on 2026-12-21, and Decisions 23 to
+27 (option (a)) later the same day. Decision 23 replaces Decision 22. On
+2026-12-21 the owner chose Decision 17 (a): revise the `P8`,
 `P9`, and `P11` specs of the
 [post-reset priorities plan](2026-11-29-post-reset-priorities.md) against the
 current code, before any dispatch. This plan replaces those three rows. The
@@ -59,9 +61,13 @@ session record.
    `Set-Cookie`, a non-empty `Vary`, or a no-store, private, or no-cache
    `Cache-Control`. A handler that echoes a request `Origin` into
    `access-control-allow-origin` would serve the first caller's origin to
-   every caller. The same is probable today for a body that echoes another
-   request header; a self-contained build probe with two requests that differ
-   in that header confirms it.
+   every caller. Correction (lead, after the review): the server enables the
+   cache only for a handler that is `deterministic` and `read_only` and does
+   not read request state (`server.zig` `cache_properties`).
+   `contract_runtime.zig` sets `reads_request_state` for a route that reads a
+   request header or body, by name or by a dynamic key. Such a handler gets no
+   cache, so the echo defect cannot occur. This is a code reading. No serve
+   probe ran.
 9. `zttp test` fixtures can assert response headers (subset match, names
    case-insensitive), and an inline test in `test_runner.zig` does. No example
    fixture does.
@@ -131,8 +137,8 @@ analysis treats each header value as response content, and no handler can set
 a header that the server or the response helper owns. A hole frame reports the
 type of its position when the position states one. The veto refuses a change
 set that adds a hole, and a build refuses a handler that still holds one. The
-record corpus covers headers and a two-hole fill, and one re-record closes the
-window.
+record corpus covers headers and a hole in an annotated `const`, and one
+re-record closes the window.
 
 ## Units
 
@@ -151,18 +157,20 @@ failure outside the replay stops the unit. Each red unit also runs the later
 | Unit | Owner | Budget | Needs | Replay | Work |
 |---|---|---|---|---|---|
 | SI-U6 | Sonnet | 60 calls | none | green | `edit_simulate` uses the check settings |
-| W2-D3 | `zts_expert_ast_rewrite` and `workspace_gen_tests` are deleted, with their registry rows, the `authoring` bundle, `repair_apply.applyStatementIntent`, and `StatementKind`; a vacuous writer loop in an `app.zig` test is deleted, and `registry.zig` "the model surface rejects workspace writers" keeps the rule; `canonicalize.applyStatementIntent` now has no production caller and stays for P10; 989 lines deleted; the replay is unchanged and the policy hash is still `3174dcd8`; about 36 calls | `8e7c4a8a` | `bash scripts/verify.sh` passed on an empty cache (implementer and lead) |
-| W2-D3 | Sonnet | 40 calls | none | green | Delete the two REPL-only tools |
+| W2-D3 | Sonnet | 40 calls | SI-U6 | green | Delete the two REPL-only tools |
 | W2-P8a | Sonnet | 60 calls | none | green | One reserved-header predicate; the server drops reserved handler headers |
 | W2-P9a1 | Sonnet | 80 calls | none | green | The veto and the build refuse holes |
 | W2-P11a | Lead | design | none | green | The corpus case list, approved by the owner |
 | W2-P8b | Sonnet | 200 calls | W2-P8a, W2-P11a | red | Response init headers in the checker, flow, and runtime |
-| W2-P9a2 | Sonnet | 60 calls | W2-P8b | red | Hole frames report the type of their position |
+| W2-P9a2 | Sonnet | 60 calls | W2-P8b, W2-P9a1 | red | Hole frames report the type of their position |
 | W2-P11b | Sonnet | 80 calls | W2-P9a2 | red | The corpus cases of W2-P11a |
 | W2-P11c | Owner | re-record | W2-P11b | green | One DeepSeek re-record and the evidence publish |
 | W2-DOC | Lead | docs | W2-P11c | green | Website and changelog |
 
 W2-P9a2 needs W2-P8b only because both units can edit `type_checker.zig`.
+The edges W2-P9a2 needs W2-P9a1 (both edit `contract_builder.zig`) and W2-D3
+needs SI-U6 (both touch `edit_simulate.zig`) are audit finding A9, applied by
+Decision 26 (a).
 Budgets: SI-U4 used 48 calls for a similar settings change, and OF-U4 used 151
 calls for a checker rule with its pins. The other budgets are not measured.
 
@@ -192,16 +200,20 @@ calls for a checker rule with its pins. The other budgets are not measured.
 - One `pub` predicate in `packages/zts` answers whether a header name is
   reserved (Decision 18), case-insensitive. The server, the checker (W2-P8b),
   and the runtime copy (W2-P8b) use it.
-- `server_response.zig` drops a handler header whose name starts with `zttp-`
-  or `x-zttp-`, beside the framing names that it already drops. It keeps the
-  helper `Content-Type` and the headers that the server writes itself.
-- The proof cache does not store a response that carries a header other than
-  the helper's own (Decision 22). No handler can set one yet, so this changes
-  nothing that a user sees until W2-P8b.
-- Tests: the server test that builds a response (`server.zig`) shows that a
-  handler `Zttp-Attest` does not reach the wire, and a proof cache test shows
-  that a response with an extra header is not stored.
-- The lead runs the cache probe of P8 finding 8 and reports the result.
+- `server_response.zig` `buildDynamicResponseHeader` drops every header in
+  the response list whose name the predicate reserves. The predicate replaces
+  `isFramingHeader`, because it already names the three framing headers. Two
+  names in that list are not handler headers, so the server keeps them:
+  `content-type` (the helper writes it) and `x-zttp-proof-cache` (the proof
+  cache writes it on a hit). In W2-P8b the runtime copy refuses both names in
+  a handler init. No handler can set a header yet, so this changes nothing
+  that a user sees until W2-P8b.
+- The proof cache gets no new rule (Decision 23 (a)). P8 finding 8 shows that
+  a handler that reads request state gets no cache.
+- Tests: the server test "buildDynamicResponseHeader filters handler supplied
+  framing headers" (`server.zig`) also shows that a handler `Zttp-Attest`,
+  `x-zttp-other`, `keep-alive`, and `proxy-authenticate` do not reach the
+  wire, and that `Content-Type` and `X-Zttp-Proof-Cache` do.
 
 ### W2-P9a1: the veto and the build refuse holes
 
@@ -223,10 +235,13 @@ calls for a checker rule with its pins. The other budgets are not measured.
   because it fixes the header shapes and hole positions that the later units
   support. It gives the DeepSeek turn count of each case, measured from the
   OF-RR cassettes, and a stand-in check that each new seed can pass.
-- The list holds at least: a literal `headers` init, a const-bound init, a
-  secret in a header, a credential in a header, a two-hole case filled one
-  hole per turn with the current tool, and a hole in an annotated `const`. It
-  corrects the two prompts that describe several holes.
+- Done: the owner approved [the corpus cases](2026-12-21-wave-2-corpus-cases.md)
+  (Decision 27 (a)). The list holds a literal `headers` init, a const-bound
+  init, a secret beside a header, a credential beside a header, and a hole in
+  an annotated `const`. It corrects three prompts that describe several holes
+  (C1), and it seeds the policy of both sibling cases (C2, Decision 25 (a)).
+- A record case records one user turn, so no case can measure two fills with
+  the fill tool. The two-hole case leaves the window (Decision 24 (a)).
 
 ### W2-P8b: Response init headers
 
@@ -278,8 +293,11 @@ reports the count to the lead if the measured fallout does not fit the budget
 
 ### W2-P11b: the corpus cases
 
-- `record_corpus` gains the W2-P11a cases and the two prompt corrections. The
-  count literals, the seeds, and the stand-in checks follow.
+- `record_corpus` gains N1 to N5, C1, and C2 of
+  [the corpus cases](2026-12-21-wave-2-corpus-cases.md). The count moves from
+  13 to 18: the count literal, `validateCoverageObservation`, and the test
+  "measurement gate refuses an unsound run" follow. N1 to N4 pass the stand-in
+  checks before the owner re-records.
 
 ### W2-P11c: the re-record (owner)
 
@@ -340,13 +358,31 @@ reports the count to the lead if the measured fallout does not fit the budget
   - (b) Store it, and document that a handler must send `Vary` or
     `Cache-Control: private`. Not recommended: the safe result depends on the
     author.
+  - Replaced by Decision 23: its premise was wrong (P8 finding 8).
+
+The owner chose option (a) of Decisions 23 to 27 on 2026-12-21.
+
+- **Decision 23: the proof-cache rule in W2-P8a.** (a) Drop the rule, because
+  a handler that reads request state gets no cache. (b) Keep it as an extra
+  guard.
+- **Decision 24: the two-hole record case.** (a) Drop it from the window; N5
+  measures the annotated-const frame, and the stand-in gate keeps the
+  two-turn proof. (b) Add a follow-up prompt to the recorder. (c) Record two
+  holes in one turn. (d) Use a two-hole seed and a prompt that names one hole.
+- **Decision 25: the sibling-helper policy seed.** (a) Seed `zttp.json` and
+  `policy.json` in both sibling cases. (b) Seed only the hole case. (c) Remove
+  `no_secret_leakage` from the hole seed.
+- **Decision 26: audit finding A9.** (a) Add the edges W2-P9a2 needs W2-P9a1
+  and W2-D3 needs SI-U6. (b) Add neither.
+- **Decision 27: the corpus case list.** (a) Approve it. W2-P11b adds the
+  cases after W2-P8b, and no DeepSeek recording starts before W2-P11c.
+  (b) Revise it.
 
 ## Out of scope
 
 - `P10` waits for a recurring `model_retry` code (Decision 2 (a)).
-- The probable cache defect for a body that echoes a request header. The lead
-  reports the probe result in W2-P8a, and a fix goes to the owner as its own
-  decision.
+- A two-hole record case. It needs a recorder that records a second user
+  turn (Decision 24 (a)).
 - Response headers in the contract, in `zttp gen-tests`, and in
   `path_analyzer_version`.
 - Several `Set-Cookie` values in one response, and a typed result for the
@@ -358,3 +394,6 @@ reports the count to the lead if the measured fallout does not fit the budget
 | Unit | Result | Commit | Check |
 |---|---|---|---|
 | SI-U6 | `CheckContext.loadBounded` keeps the `stop_at_dir` bound; `edit_simulate.simulate` takes its schema, policy, and `requiredProperties` from it, so the hole fill, the repair-apply lane, `canonicalize.simulateRepairsFromSource`, and the agent protocol `simulate` request refuse a change that loses a required property; a load failure is now `PolicyContextFailed`; the `edit_simulate` tests were collected by no test root, and `test-zts-cli` now runs them (282 passed); two tests failed before the fix (filtered); the replay is unchanged (244 cases, 0 differences); 62 calls | `a05a396a` | `bash scripts/verify.sh` passed on an empty cache (implementer and lead) |
+| W2-D3 | `zts_expert_ast_rewrite` and `workspace_gen_tests` are deleted, with their registry rows, the `authoring` bundle, `repair_apply.applyStatementIntent`, and `StatementKind`; a vacuous writer loop in an `app.zig` test is deleted, and `registry.zig` "the model surface rejects workspace writers" keeps the rule; `canonicalize.applyStatementIntent` now has no production caller and stays for P10; 989 lines deleted; the replay is unchanged and the policy hash is still `3174dcd8`; about 36 calls | `8e7c4a8a` | `bash scripts/verify.sh` passed on an empty cache (implementer and lead) |
+| W2-P9a1 | `mergeDependencyContracts` keeps the `hole()` sites of each imported module in `HandlerContract.dependency_holes` (not serialized); the veto refuses a per-file hole count above the baseline (`hole_added`) and accepts the fill of one of two holes; `runBuild` refuses a hole in any module with an "Aborted:" message that names each site, for build, deploy, and compile; `zttp check` still accepts a hole; the lead added a test that an edit beside a helper that already holds a hole is accepted; the imported-module build case has no red record; the replay and the policy hash are unchanged; about 75 calls (budget 80) | `23452f85` | implementer verify failed at the `contract_schema` census pins, fixed; lead `bash scripts/verify.sh` passed on an empty cache |
+| W2-P11a | The case list in [the corpus cases](2026-12-21-wave-2-corpus-cases.md): five new cases (N1 `response-header`, N2 `shared-headers`, N3 `secret-near-header`, N4 `credential-near-header`, N5 `method-hole`), C1 (three hole prompts describe one hole), and C2 (a policy seed for both sibling cases); the count moves from 13 to 18; Fable and Codex astra reviewed it; the owner approved it (Decision 27 (a)) | this commit | N5 and the C2 hole case pass by stand-in probe; N1 to N4 wait for W2-P8b |

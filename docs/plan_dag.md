@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 and W2-D3 done, W2-P9a1 active
+Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6, W2-D3, W2-P9a1, and W2-P11a done; W2-P8a active
 
 ## Status
 
@@ -155,7 +155,8 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 and W2-D3
   [its plan](plans/2026-12-21-wave-2-window.md), after a Fable review and a
   Codex astra review. It replaces `P8`, `P9`, and `P11` of the 2026-11-29
   plan. The owner chose Decision 17 (a) (revise the specs before dispatch) and
-  approved Decisions 18 to 22 (option (a)) on 2026-12-21. The green units run
+  approved Decisions 18 to 22 and then 23 to 27 (option (a)) on 2026-12-21.
+  Decision 23 replaces Decision 22. The green units run
   first. The replay is red by plan from `W2-P8b` until the owner re-records in
   `W2-P11c`.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
@@ -164,8 +165,9 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 and W2-D3
 ### Queued
 
 - `W2-P9` (batch fills and skeletons) and `W2-P10` wait for evidence
-  (Decisions 2 (a) and 19 (a)). Decision 4 runs after the window (Decision
-  20 (a)).
+  (Decisions 2 (a) and 19 (a)). A two-hole record case waits for a recorder
+  that records a second user turn (Decision 24 (a)). Decision 4 runs after
+  the window (Decision 20 (a)).
 - On 2026-12-18 the owner chose option (a) of the four next-steps decisions.
   No plan file specifies these units yet. A design unit goes to the owner
   before dispatch.
@@ -203,12 +205,10 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 and W2-D3
   the Foundation reset. `FR-F5` closes on its existing prerequisite.
 - A8 (applied 2026-12-18 by owner approval): next-steps Decision 2 (a) holds
   `W2-P10`, so `W2-P11` needs `W2-P8` and `W2-P9`, not `W2-P10`.
-- A9 (recorded 2026-12-21): shared files without an edge. `W2-P9a1` and
-  `W2-P9a2` can both edit `contract_builder.zig`, and `SI-U6` and `W2-D3` both
-  touch `edit_simulate.zig` (W2-D3 edits a comment that names the deleted
-  tool). The plan runs one unit at a time, so no conflict follows. The
-  proposed edges `W2-P9a2` needs `W2-P9a1` and `W2-D3` needs `SI-U6` await
-  owner approval.
+- A9 (applied 2026-12-21 by owner approval, Decision 26 (a)): `W2-P9a2` needs
+  `W2-P9a1`, because both can edit `contract_builder.zig`. `W2-D3` needs
+  `SI-U6`, because both touch `edit_simulate.zig` (W2-D3 edits a comment that
+  names the deleted tool).
 
 ## Rings
 
@@ -252,12 +252,12 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 and W2-D3
 | 7 | FR-V1 | Done: V1 adversarial review and nine repairs | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | Done: V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
 | 0 | SI-U6 | Done: U6 edit_simulate uses the check settings | 60 calls | no | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/check_context.zig` |
-| 0 | W2-D3 | Done: D3 delete the two REPL-only tools | 40 calls | no | none | `packages/pi/src/tools/zts_expert_ast_rewrite.zig`, `packages/pi/src/tools/gen_tests.zig`, `packages/pi/src/tool_registry.zig`, `packages/pi/src/tools/repair_apply.zig` |
-| 0 | W2-P8a | P8a one reserved-header predicate; the server drops reserved handler headers | 60 calls | no | none | `packages/zts/src/http.zig`, `packages/runtime/src/server_response.zig`, `packages/runtime/src/proof_adapter.zig` |
-| 0 | W2-P9a1 | Active [sonnet]: P9a1 the veto and the build refuse holes | 80 calls | no | none | `packages/pi/src/aggregate_proof.zig`, `packages/runtime/src/build_command.zig`, `packages/zts/src/contract_builder.zig` |
-| 0 | W2-P11a | P11a the corpus case list | design | yes | none | `docs/plans/2026-12-21-wave-2-window.md` |
+| 1 | W2-D3 | Done: D3 delete the two REPL-only tools | 40 calls | no | SI-U6 | `packages/pi/src/tools/zts_expert_ast_rewrite.zig`, `packages/pi/src/tools/gen_tests.zig`, `packages/pi/src/tool_registry.zig`, `packages/pi/src/tools/repair_apply.zig` |
+| 0 | W2-P8a | Active [sonnet-implementer]: P8a one reserved-header predicate; the server drops reserved handler headers | 60 calls | no | none | `packages/zts/src/http.zig`, `packages/runtime/src/server_response.zig`, `packages/runtime/src/proof_adapter.zig` |
+| 0 | W2-P9a1 | Done: P9a1 the veto and the build refuse holes | 80 calls | no | none | `packages/pi/src/aggregate_proof.zig`, `packages/runtime/src/build_command.zig`, `packages/zts/src/contract_builder.zig` |
+| 0 | W2-P11a | Done: P11a the corpus case list | design | yes | none | `docs/plans/2026-12-21-wave-2-window.md`, `docs/plans/2026-12-21-wave-2-corpus-cases.md` |
 | 1 | W2-P8b | P8b Response init headers in the checker, flow, and runtime | 200 calls | no | W2-P8a, W2-P11a | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/zts/src/http.zig`, `packages/runtime/src/runtime_http.zig`, `docs/ts-restrictions.md` |
-| 2 | W2-P9a2 | P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
+| 2 | W2-P9a2 | P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b, W2-P9a1 | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
 | 3 | W2-P9 | Deferred: P9b batch fills and P9c skeletons wait for a recorded cost | L | no | W2-P9a2 | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/expert_workflow.zig` |
 | 3 | W2-P11b | P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/standin/hole_seeds.zig` |
 | 4 | W2-P11c | P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
