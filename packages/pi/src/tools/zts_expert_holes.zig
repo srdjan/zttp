@@ -62,16 +62,10 @@ pub fn renderFromSource(
     // importing `zttp:sql`, and the error left the tool as a bare error string
     // - so the one hole the model asked about never came back with a frame.
     // Both paths come from one walk, which avoids duplicate manifest reads.
-    var project_paths = try zts_cli.edit_simulate.discoverProjectPaths(allocator, source_path);
-    defer project_paths.deinit(allocator);
-    const sql_schema_path = project_paths.sqlite;
-    // The project policy, so an `env.public` name is judged here as the veto
-    // judges it (D-014).
-    const policy_source: ?[]u8 = if (project_paths.policy) |policy_path|
-        try zts.file_io.readFile(allocator, policy_path, 1024 * 1024)
-    else
-        null;
-    defer if (policy_source) |bytes| allocator.free(bytes);
+    // The project policy and `requiredProperties` too, so a name is judged here
+    // as `zttp check` judges it (D-014).
+    var context = try zts_cli.check_context.CheckContext.load(allocator, source_path, null);
+    defer context.deinit(allocator);
     // The analyzer's own failures are results, not Zig errors leaving the tool.
     // `MissingSqlSchema` must not escape `execute`: it would reach the caller as an
     // aborting error and the model as opaque text with no frames.
@@ -79,11 +73,7 @@ pub fn renderFromSource(
         allocator,
         source,
         relative,
-        .{
-            .sql_schema_path = sql_schema_path,
-            .json_mode = true,
-            .policy_source = policy_source,
-        },
+        common.checkOptions(&context, null),
     ) catch |err| {
         return registry_mod.ToolResult.errFmt(
             allocator,
@@ -260,3 +250,23 @@ test "a projection too large for one result comes back trimmed, not as an error"
     // projection for this source carries diagnostic objects here.
     try testing.expect(std.mem.find(u8, result.llm_text, "\"diagnostics\":[]") != null);
 }
+
+test "the hole publisher sees the project requiredProperties refusal" {
+    const allocator = testing.allocator;
+    var tmp = try IsolatedTmp.init(allocator, "holes-required");
+    defer tmp.cleanup(allocator);
+    try required_project.write(allocator, &tmp);
+    const absolute = try tmp.childPath(allocator, "src/handler.ts");
+    defer allocator.free(absolute);
+
+    const source = try zts.file_io.readFile(allocator, absolute, common.default_output_limit);
+    defer allocator.free(source);
+    var result = try renderFromSource(allocator, source, absolute, "src/handler.ts");
+    defer result.deinit(allocator);
+    try testing.expect(!result.ok);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\"code\":\"ZTS000\"") != null);
+    try testing.expect(std.mem.find(u8, result.llm_text, required_project.refusal) != null);
+}
+
+const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
+const required_project = @import("../test_support/required_properties_project.zig");

@@ -129,6 +129,21 @@ fn execute(
         try w.writeAll("[]");
     }
 
+    // A ZTS000 driver diagnostic (an unreadable file, a `requiredProperties`
+    // refusal) is not a spec diagnostic. Show it, or `"ok":false` has no reason.
+    var first_driver = true;
+    if (parsed.value == .object) if (parsed.value.object.get("diagnostics")) |list| if (list == .array) {
+        for (list.array.items) |item| {
+            if (item != .object) continue;
+            const code = item.object.get("code") orelse continue;
+            if (code != .string or !std.mem.eql(u8, code.string, "ZTS000")) continue;
+            try w.writeAll(if (first_driver) ",\"diagnostics\":[" else ",");
+            first_driver = false;
+            try writeJsonValue(w, item);
+        }
+    };
+    if (!first_driver) try w.writeByte(']');
+
     try w.writeAll("}\n");
 
     const text = try out.toOwnedSlice();
@@ -201,3 +216,45 @@ test "pi_specs_status runs in a workspace that has no build.zig" {
     try testing.expect(result.ok);
     try testing.expect(std.mem.find(u8, result.llm_text, "\"declared_specs\":[\"deterministic\"]") != null);
 }
+
+test "pi_specs_status shows the requiredProperties refusal" {
+    const allocator = testing.allocator;
+    var tmp = try IsolatedTmp.init(allocator, "specs-status-required");
+    defer tmp.cleanup(allocator);
+    try required_project.write(allocator, &tmp);
+
+    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
+    defer allocator.free(saved_cwd);
+    try std.Io.Threaded.chdir(tmp.abs_path);
+    defer std.Io.Threaded.chdir(saved_cwd) catch {};
+
+    var result = try execute(allocator, &.{"src/handler.ts"});
+    defer result.deinit(allocator);
+    try testing.expect(!result.ok);
+    try testing.expect(std.mem.startsWith(u8, result.llm_text, "{\"ok\":false,\"declared_specs\":[\"cost_bounded\"],\"spec_diagnostics\":[],\"diagnostics\":[{\"code\":\"ZTS000\""));
+    try testing.expect(std.mem.find(u8, result.llm_text, required_project.refusal) != null);
+}
+
+test "pi_specs_status output is unchanged when the project has no requiredProperties" {
+    const allocator = testing.allocator;
+    var tmp = try IsolatedTmp.init(allocator, "specs-status-plain");
+    defer tmp.cleanup(allocator);
+    try tmp.writeFile(allocator, "handler.ts",
+        \\function handler(req: Request): Proof<Response, "deterministic"> {
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    );
+
+    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
+    defer allocator.free(saved_cwd);
+    try std.Io.Threaded.chdir(tmp.abs_path);
+    defer std.Io.Threaded.chdir(saved_cwd) catch {};
+
+    var result = try execute(allocator, &.{"handler.ts"});
+    defer result.deinit(allocator);
+    try testing.expect(result.ok);
+    try testing.expectEqualStrings("{\"ok\":true,\"declared_specs\":[\"deterministic\"],\"spec_diagnostics\":[]}\n", result.llm_text);
+}
+
+const required_project = @import("../test_support/required_properties_project.zig");

@@ -103,3 +103,24 @@ test "zts_check reports a failing handler as not ok" {
     try testing.expect(std.mem.find(u8, result.llm_text, "\"exit_code\":1") != null);
     try testing.expect(std.mem.find(u8, result.llm_text, "success") != null);
 }
+
+test "zts_check refuses a handler that does not prove the project requiredProperties" {
+    const allocator = testing.allocator;
+    var tmp = try IsolatedTmp.init(allocator, "zts-check-required");
+    defer tmp.cleanup(allocator);
+    try required_project.write(allocator, &tmp);
+
+    const saved_cwd = try cwd_support.cwdPathAlloc(allocator);
+    defer allocator.free(saved_cwd);
+    try std.Io.Threaded.chdir(tmp.abs_path);
+    defer std.Io.Threaded.chdir(saved_cwd) catch {};
+
+    var result = try execute(allocator, &.{"src/handler.ts"});
+    defer result.deinit(allocator);
+    try testing.expect(!result.ok);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\"exit_code\":1") != null);
+    try testing.expect(std.mem.find(u8, result.llm_text, "\\\"code\\\":\\\"ZTS000\\\"") != null);
+    try testing.expect(std.mem.find(u8, result.llm_text, required_project.refusal) != null);
+}
+
+const required_project = @import("../test_support/required_properties_project.zig");

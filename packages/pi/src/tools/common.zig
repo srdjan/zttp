@@ -371,19 +371,22 @@ pub fn runProductionCheck(
     defer allocator.free(root);
     const absolute = try resolveInsideWorkspace(allocator, root, relative);
     defer allocator.free(absolute);
-    var paths = try zts_cli.edit_simulate.discoverProjectPaths(allocator, absolute);
-    defer paths.deinit(allocator);
-    const policy_source: ?[]u8 = if (paths.policy) |policy_path|
-        try zts.file_io.readFile(allocator, policy_path, 1024 * 1024)
-    else
-        null;
-    defer if (policy_source) |src| allocator.free(src);
-    return zts_cli.precompile.runCheckOnlyFromSourceWithOptions(allocator, source, relative, .{
-        .sql_schema_path = paths.sqlite,
-        .json_mode = true,
-        .policy_source = policy_source,
-        .observer = observer,
-    });
+    var context = try zts_cli.check_context.CheckContext.load(allocator, absolute, null);
+    defer context.deinit(allocator);
+    return zts_cli.precompile.runCheckOnlyFromSourceWithOptions(allocator, source, relative, checkOptions(&context, observer));
+}
+
+/// The options of one expert check: the settings of `zttp check` (schema,
+/// policy, `requiredProperties`) from `context`, in JSON mode. They borrow from
+/// `context`. Every expert check takes its settings here, so none can drift
+/// from the CLI.
+pub fn checkOptions(
+    context: *const zts_cli.check_context.CheckContext,
+    observer: ?zts_cli.precompile.CheckedObserver,
+) zts_cli.precompile.CheckOptions {
+    var options = context.options(true);
+    options.observer = observer;
+    return options;
 }
 
 /// Write each production diagnostic as a JSON object, separated by commas.
@@ -454,25 +457,13 @@ pub fn checkJsonOutcome(
     absolute: []const u8,
     relative: []const u8,
 ) !CommandOutcome {
-    var paths = zts_cli.edit_simulate.discoverProjectPaths(allocator, absolute) catch |err| switch (err) {
+    var context = zts_cli.check_context.CheckContext.load(allocator, absolute, null) catch |err| switch (err) {
         error.OutOfMemory => return err,
-        else => return checkFailureOutcome(allocator, relative, "project configuration could not be loaded"),
+        error.PolicyContextFailed => return checkFailureOutcome(allocator, relative, "configured capability policy could not be loaded"),
     };
-    defer paths.deinit(allocator);
-    const policy_source: ?[]u8 = if (paths.policy) |policy_path|
-        zts.file_io.readFile(allocator, policy_path, 1024 * 1024) catch |err| switch (err) {
-            error.OutOfMemory => return err,
-            else => return checkFailureOutcome(allocator, relative, "configured capability policy could not be loaded"),
-        }
-    else
-        null;
-    defer if (policy_source) |src| allocator.free(src);
+    defer context.deinit(allocator);
 
-    var result = zts_cli.precompile.runCheckOnlyWithOptions(allocator, relative, .{
-        .sql_schema_path = paths.sqlite,
-        .json_mode = true,
-        .policy_source = policy_source,
-    }) catch |err| switch (err) {
+    var result = zts_cli.precompile.runCheckOnlyWithOptions(allocator, relative, checkOptions(&context, null)) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => return checkFailureOutcome(allocator, relative, @errorName(err)),
     };
@@ -1298,3 +1289,25 @@ test "R7c census: tool diagnostics equal production over tests/corpus" {
     try testing.expectEqual(@as(usize, 186), tier_help);
     try testing.expectEqual(@as(usize, 15), tier_other);
 }
+
+test "runProductionCheck sees the project requiredProperties refusal" {
+    const allocator = testing.allocator;
+    var tmp = try IsolatedTmp.init(allocator, "production-check-required");
+    defer tmp.cleanup(allocator);
+    try required_project.write(allocator, &tmp);
+    const saved_cwd = try cwdPathAlloc(allocator);
+    defer allocator.free(saved_cwd);
+    try std.Io.Threaded.chdir(tmp.abs_path);
+    defer std.Io.Threaded.chdir(saved_cwd) catch {};
+
+    const source = try zts.file_io.readFile(allocator, "src/handler.ts", default_output_limit);
+    defer allocator.free(source);
+    var check = try runProductionCheck(allocator, source, "src/handler.ts", null);
+    defer check.deinit(allocator);
+    try testing.expectEqual(@as(usize, 1), check.json_diagnostics.items.len);
+    try testing.expectEqualStrings("ZTS000", check.json_diagnostics.items[0].code);
+    try testing.expectEqualStrings(required_project.refusal, check.json_diagnostics.items[0].message);
+}
+
+const required_project = @import("../test_support/required_properties_project.zig");
+const cwdPathAlloc = @import("../test_support/cwd.zig").cwdPathAlloc;
