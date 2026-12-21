@@ -989,3 +989,43 @@ test "Server.init runs the entry bytes that the check read, not the file on disk
     defer resp.deinit();
     try std.testing.expectEqualStrings("old", resp.body);
 }
+
+test "buildDynamicResponseHeader drops reserved handler headers and keeps the server's own" {
+    const allocator = std.testing.allocator;
+    var response = HttpResponse.init(allocator);
+    defer response.deinit();
+
+    response.status = 200;
+    response.body = "ok";
+    try response.putHeader("X-Test", "one");
+    try response.putHeader("Content-Type", "application/json");
+    try response.putHeader("X-Zttp-Proof-Cache", "hit");
+    try response.putHeader("Zttp-Attest", "forged");
+    try response.putHeader("zttp-proofs", "forged");
+    try response.putHeader("x-zttp-other", "1");
+    try response.putHeader("Keep-Alive", "timeout=5");
+    try response.putHeader("Upgrade", "h2c");
+    try response.putHeader("TE", "trailers");
+    try response.putHeader("Trailer", "x");
+    try response.putHeader("Proxy-Authenticate", "Basic");
+
+    const attestation = attest_header_strings.HeaderStrings{
+        .proofs_value = "pure",
+        .attest_value = "jws",
+    };
+
+    var buf: [512]u8 = undefined;
+    const len = try server_response.buildDynamicResponseHeader(&buf, &response, true, attestation);
+    try std.testing.expectEqualStrings(
+        "HTTP/1.1 200 OK\r\n" ++
+            "X-Test: one\r\n" ++
+            "Content-Type: application/json\r\n" ++
+            "X-Zttp-Proof-Cache: hit\r\n" ++
+            "Zttp-Proofs: pure\r\n" ++
+            "Zttp-Attest: jws\r\n" ++
+            "Content-Length: 2\r\n" ++
+            "Connection: keep-alive\r\n" ++
+            "\r\n",
+        buf[0..len],
+    );
+}

@@ -12,6 +12,7 @@ zts-base guard_catalog.zig
 zts-base identifier.zig
 zts-base json_utils.zig
 zts-base framed_hash.zig
+zts-base header_names.zig
 zts-base json_wire.zig
 zts-base known_globals.zig
 zts-base known_types.zig

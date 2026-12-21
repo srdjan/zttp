@@ -12,6 +12,7 @@ const http_types = @import("http_types.zig");
 const attest_header_strings = @import("attest/header_strings.zig");
 const attest_well_known = @import("attest/well_known.zig");
 const statusTextFor = @import("zts").statusTextFor;
+const isReservedHeaderName = @import("zts").isReservedHeaderName;
 
 const HttpResponse = http_types.HttpResponse;
 
@@ -106,14 +107,6 @@ pub fn appendHeaderLine(buf: []u8, pos: *usize, key: []const u8, value: []const 
     pos.* += line.len;
 }
 
-/// Handler-supplied response headers must not duplicate framing headers the
-/// server emits itself. Returns true when the header should NOT be relayed.
-pub fn isFramingHeader(name: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(name, "Content-Length") or
-        std.ascii.eqlIgnoreCase(name, "Connection") or
-        std.ascii.eqlIgnoreCase(name, "Transfer-Encoding");
-}
-
 pub fn appendContentLengthHeader(buf: []u8, pos: *usize, body_len: usize) !void {
     const line = std.fmt.bufPrint(buf[pos.*..], "Content-Length: {d}\r\n", .{body_len}) catch return error.BufferOverflow;
     pos.* += line.len;
@@ -146,7 +139,11 @@ pub fn buildDynamicResponseHeader(
     try appendStatusLine(buf, &pos, response.status, true);
 
     for (response.headers.items) |header| {
-        if (isFramingHeader(header.key)) continue;
+        // Two reserved names come from the response path itself: the helper writes
+        // Content-Type and the proof cache writes X-Zttp-Proof-Cache on a hit.
+        const written_by_server = std.ascii.eqlIgnoreCase(header.key, "content-type") or
+            std.ascii.eqlIgnoreCase(header.key, "x-zttp-proof-cache");
+        if (isReservedHeaderName(header.key) and !written_by_server) continue;
         try appendHeaderLine(buf, &pos, header.key, header.value);
     }
     pos = try appendAttestationHeaders(attestation_headers, buf, pos);

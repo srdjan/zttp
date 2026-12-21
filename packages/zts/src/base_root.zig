@@ -31,6 +31,9 @@ pub const json_wire = @import("json_wire.zig");
 /// Canonical HTTP reason phrases shared by response and wire paths.
 pub const status_text = @import("status_text.zig");
 
+/// The response header names that only the server may write.
+pub const header_names = @import("header_names.zig");
+
 /// Closed source-profile identifiers shared by contracts and compiler code.
 pub const profile_identity = @import("profile_identity.zig");
 
