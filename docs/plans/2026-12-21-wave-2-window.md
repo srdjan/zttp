@@ -151,6 +151,7 @@ failure outside the replay stops the unit. Each red unit also runs the later
 | Unit | Owner | Budget | Needs | Replay | Work |
 |---|---|---|---|---|---|
 | SI-U6 | Sonnet | 60 calls | none | green | `edit_simulate` uses the check settings |
+| W2-D3 | `zts_expert_ast_rewrite` and `workspace_gen_tests` are deleted, with their registry rows, the `authoring` bundle, `repair_apply.applyStatementIntent`, and `StatementKind`; a vacuous writer loop in an `app.zig` test is deleted, and `registry.zig` "the model surface rejects workspace writers" keeps the rule; `canonicalize.applyStatementIntent` now has no production caller and stays for P10; 989 lines deleted; the replay is unchanged and the policy hash is still `3174dcd8`; about 36 calls | `8e7c4a8a` | `bash scripts/verify.sh` passed on an empty cache (implementer and lead) |
 | W2-D3 | Sonnet | 40 calls | none | green | Delete the two REPL-only tools |
 | W2-P8a | Sonnet | 60 calls | none | green | One reserved-header predicate; the server drops reserved handler headers |
 | W2-P9a1 | Sonnet | 80 calls | none | green | The veto and the build refuse holes |
@@ -209,8 +210,9 @@ calls for a checker rule with its pins. The other budgets are not measured.
   which the hole count of any file grows (Decision 19). Filling one of two
   holes passes. A moved or renamed hole is refused, which is safe.
 - `zttp build`, `zttp deploy`, and `zttp compile` refuse a handler that holds a
-  `hole()` in any module of the import graph, with a ZTS000 driver diagnostic
-  that names each site. They share `buildArtifact`. `zttp check` and
+  `hole()` in any module of the import graph. The refusal takes the form of
+  the `requiredProperties` refusal in `runBuild` (an "Aborted:" message and
+  no binary) and names each site. They share `buildArtifact`. `zttp check` and
   `zttp serve` still accept a hole.
 - Tests first: a veto test for an added hole, a smoke-v1 build refusal, and a
   build refusal for a hole in an imported module.
@@ -355,3 +357,4 @@ reports the count to the lead if the measured fallout does not fit the budget
 
 | Unit | Result | Commit | Check |
 |---|---|---|---|
+| SI-U6 | `CheckContext.loadBounded` keeps the `stop_at_dir` bound; `edit_simulate.simulate` takes its schema, policy, and `requiredProperties` from it, so the hole fill, the repair-apply lane, `canonicalize.simulateRepairsFromSource`, and the agent protocol `simulate` request refuse a change that loses a required property; a load failure is now `PolicyContextFailed`; the `edit_simulate` tests were collected by no test root, and `test-zts-cli` now runs them (282 passed); two tests failed before the fix (filtered); the replay is unchanged (244 cases, 0 differences); 62 calls | `a05a396a` | `bash scripts/verify.sh` passed on an empty cache (implementer and lead) |

@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 active
+Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 and W2-D3 done, W2-P9a1 active
 
 ## Status
 
@@ -150,7 +150,7 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 active
   `44c69f52`, U3 at `77f0cf93`, U4 at `154439d1`, and U5 at `76e58703`. The
   Wave 2 research found that `edit_simulate` still omits `requiredProperties`,
   so the [Wave 2 window plan](plans/2026-12-21-wave-2-window.md) reopens the
-  ring with U6.
+  ring with U6. U6 is done at `a05a396a`.
 - Ring `W2` is the Wave 2 window, revision 2 of
   [its plan](plans/2026-12-21-wave-2-window.md), after a Fable review and a
   Codex astra review. It replaces `P8`, `P9`, and `P11` of the 2026-11-29
@@ -251,10 +251,10 @@ Current wave: W2 (Wave 2 window, revision 2), green units first; SI-U6 active
 | 3 | FR-S7 | Done: S7 one copy of each lexical rule | 60 calls | no | FR-D1, FR-T4 | `packages/tools/src/analyzer_mutants.zon`, `packages/zts/src/parser/lexical.zig`, `packages/zts/src/parser/tokenizer.zig`, `packages/zts/src/parser/type_syntax.zig`, `packages/zts/src/parser/type_syntax_parser.zig`, `packages/zts/src/parser/type_syntax_scan.zig`, `packages/zts/src/parser/type_syntax_store.zig`, `scripts/zts-tiers.allow` |
 | 7 | FR-V1 | Done: V1 adversarial review and nine repairs | review | no | FR-D2, FR-C1, FR-S5, FR-F4, FR-F3, FR-S4, FR-S7, FR-F5 | `docs/plans/2026-11-28-foundation-reset-plan.md` |
 | 8 | FR-V2 | Done: V2 docs and decisions | docs | no | FR-V1 | `docs/decisions.md`, `CONCEPTS.md`, `AGENTS.md`, `../ZTTP-WEBSITE/` |
-| 0 | SI-U6 | Active [sonnet]: U6 edit_simulate uses the check settings | 60 calls | no | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/check_context.zig` |
-| 0 | W2-D3 | D3 delete the two REPL-only tools | 40 calls | no | none | `packages/pi/src/tools/zts_expert_ast_rewrite.zig`, `packages/pi/src/tools/gen_tests.zig`, `packages/pi/src/tool_registry.zig`, `packages/pi/src/tools/repair_apply.zig` |
+| 0 | SI-U6 | Done: U6 edit_simulate uses the check settings | 60 calls | no | none | `packages/tools/src/edit_simulate.zig`, `packages/tools/src/check_context.zig` |
+| 0 | W2-D3 | Done: D3 delete the two REPL-only tools | 40 calls | no | none | `packages/pi/src/tools/zts_expert_ast_rewrite.zig`, `packages/pi/src/tools/gen_tests.zig`, `packages/pi/src/tool_registry.zig`, `packages/pi/src/tools/repair_apply.zig` |
 | 0 | W2-P8a | P8a one reserved-header predicate; the server drops reserved handler headers | 60 calls | no | none | `packages/zts/src/http.zig`, `packages/runtime/src/server_response.zig`, `packages/runtime/src/proof_adapter.zig` |
-| 0 | W2-P9a1 | P9a1 the veto and the build refuse holes | 80 calls | no | none | `packages/pi/src/aggregate_proof.zig`, `packages/runtime/src/build_command.zig`, `packages/zts/src/contract_builder.zig` |
+| 0 | W2-P9a1 | Active [sonnet]: P9a1 the veto and the build refuse holes | 80 calls | no | none | `packages/pi/src/aggregate_proof.zig`, `packages/runtime/src/build_command.zig`, `packages/zts/src/contract_builder.zig` |
 | 0 | W2-P11a | P11a the corpus case list | design | yes | none | `docs/plans/2026-12-21-wave-2-window.md` |
 | 1 | W2-P8b | P8b Response init headers in the checker, flow, and runtime | 200 calls | no | W2-P8a, W2-P11a | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/zts/src/http.zig`, `packages/runtime/src/runtime_http.zig`, `docs/ts-restrictions.md` |
 | 2 | W2-P9a2 | P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
