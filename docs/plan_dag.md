@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Next: ring EH (one directory for the evaluation harness, Decision 32 (a)); EH-E1 is active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Next: ring EH (one directory for the evaluation harness, Decision 32 (a)); EH-E1 done, EH-E2 active
 
 ## Status
 
@@ -245,8 +245,8 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 3 | FR-S1 | Done: S1 remove the AOT fast path | 80 calls | no | FR-T1a | `packages/zts/src/handler_analyzer.zig`, `packages/zts/src/bytecode.zig`, `packages/zts/src/bytecode_cache.zig`, `packages/zts/src/contract_types.zig`, `packages/runtime/src/self_extract.zig`, `packages/tools/src/bytecode_identity_golden.txt` |
 | 2 | FR-S5 | Done: S5 one Result classifier | 60 calls | no | FR-T2 | `packages/zts/src/module_facts.zig`, `packages/zts/src/bool_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/proof_ir.zig` |
 | 0 | FR-F4 | Done: F4 CLI feature removals | 160 calls | no | none | `docs/cli.md`, `CHANGELOG.md` |
-| 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
-| 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
+| 0 | FR-F2 | Done: F2 scripted model client | 90 calls | no | none | `packages/pi/src/eval/standin/`, `packages/pi/src/loop.zig`, `packages/pi/AGENTS.md`, `build/tooling.zig`, `build.zig` |
+| 1 | FR-F3 | Done: F3 one evidence record | 160 calls | yes | FR-F2 | `packages/pi/src/eval/expert_codegen_record.zig`, `packages/pi/src/eval/expert_evidence_identity.zig`, `docs/evidence.json`, `build/host_tests.zig`, `build/tooling.zig`, `tooling/release_check.zig` |
 | 0 | FR-F1 | Done: F1 zttp serve refuses what zttp check refuses | 360 calls | yes | none | `packages/runtime/src/`, `scripts/`, `docs/decisions.md` |
 | 1 | FR-F5 | Done: F5 remove 13 refused runtime registrations | measure | no | FR-F1 | `packages/zts/src/builtin_results.zig`, `packages/zts/src/known_globals.zig`, `packages/runtime/src/handler_instance.zig`, `packages/runtime/src/runtime_http.zig`, `packages/runtime/src/zruntime_tests.zig`, `packages/runtime/src/legacy_sub_num_fixture.zig` |
 | 2 | FR-T4 | Done: T4 frontend tests assert verdicts | 400 calls | no | FR-T2 | `packages/zts/src/typed_frontend_tests.zig`, `packages/zts/src/pipeline_tests.zig`, `packages/tools/src/analyzer_mutants.zon`, `tests/corpus/` |
@@ -267,13 +267,13 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 1 | W2-P8b | Done: P8b Response init headers in the checker, flow, and runtime | 200 calls | no | W2-P8a, W2-P11a | `packages/zts/src/type_checker.zig`, `packages/zts/src/flow_interp.zig`, `packages/zts/src/flow_checker.zig`, `packages/zts/src/http.zig`, `packages/runtime/src/runtime_http.zig`, `docs/ts-restrictions.md` |
 | 2 | W2-P9a2 | Done: P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b, W2-P9a1 | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
 | 3 | W2-P9 | Deferred: P9b batch fills and P9c skeletons wait for a recorded cost | L | no | W2-P9a2 | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/expert_workflow.zig` |
-| 3 | W2-P11b | Done: P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/standin/hole_seeds.zig` |
+| 3 | W2-P11b | Done: P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/eval/expert_codegen_record.zig`, `packages/pi/src/eval/standin/hole_seeds.zig` |
 | 4 | W2-P11c | Done: P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
 | 5 | W2-DOC | Done: DOC website and changelog | docs | no | W2-P11c | `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
-| 0 | EH-E1 | Active [sonnet]: E1 move the harness into src/eval/ | 120 calls | no | none | `packages/pi/src/simulator/`, `packages/pi/src/standin/`, `packages/pi/src/expert_codegen_record.zig`, `packages/runtime/src/proof_ratchet.zig`, `build/host_tests.zig` |
-| 1 | EH-E2 | E2 the eval boundary test | 40 calls | no | EH-E1 | `packages/pi/src/tests.zig`, `packages/pi/AGENTS.md` |
+| 0 | EH-E1 | Done: E1 move the harness into src/eval/ | 120 calls | no | none | `packages/pi/src/eval/simulator/`, `packages/pi/src/eval/standin/`, `packages/pi/src/eval/expert_codegen_record.zig`, `packages/runtime/src/proof_ratchet.zig`, `build/host_tests.zig` |
+| 1 | EH-E2 | Active [sonnet]: E2 the eval boundary test | 40 calls | no | EH-E1 | `packages/pi/src/tests.zig`, `packages/pi/AGENTS.md` |
 | 0 | EH-E3 | E3 two cleanups from the W2 reviews | 15 calls | no | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
-| 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |
+| 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
 | 9 | W3-R13 | Deferred: R13 read and write split in sql.allow_queries, needs D-R13 | M-L | no | FR-V2 | `packages/proof-checker/src/residual.zig` |
@@ -330,4 +330,4 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | FR-S2 | S2a | Done: S2a differential baseline of compile output | none | `packages/tools/src/` |
 | FR-S2 | merge | Done: S2 merge of the check and compile drivers | S2a | `packages/tools/src/precompile.zig`, `packages/tools/src/precompile_check_run.zig`, `packages/runtime/src/build_command.zig` |
 | W2-P9 | P9b | Deferred: P9b atomic batch fill_holes | none | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
-| W2-P9 | P9c | Deferred: P9c contract-card and route skeletons | P9b | `packages/pi/src/expert_workflow.zig`, `packages/pi/src/standin/hole_seeds.zig` |
+| W2-P9 | P9c | Deferred: P9c contract-card and route skeletons | P9b | `packages/pi/src/expert_workflow.zig`, `packages/pi/src/eval/standin/hole_seeds.zig` |
