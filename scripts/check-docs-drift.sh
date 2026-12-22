@@ -267,7 +267,7 @@ fi
 retired_types_hits="$({
   git ls-files -z |
     xargs -0 bash -c "$rg_scan_body" rg_scan -n -F -- 'zttp:types'
-} | grep -v -E '^(CHANGELOG\.md:|docs/(archive|plans|solutions)/|docs/(restrictions-to-proofs|ts-restrictions)\.md:|packages/pi/src/simulator/testdata/empirical/|packages/zts/src/(source_diagnostics|restriction_registry)\.zig:|packages/tools/src/precompile(_check_tests)?\.zig:|packages/tools/src/(ts_restrictions_probes\.zig|check_compile_parity_golden\.jsonl):|packages/pi/src/expert_persona\.zig:|scripts/check-docs-drift\.sh:|tests/corpus/[a-z]+/bad/)' || true)"
+} | grep -v -E '^(CHANGELOG\.md:|docs/(archive|plans|solutions)/|docs/(restrictions-to-proofs|ts-restrictions)\.md:|packages/pi/src/eval/simulator/testdata/empirical/|packages/zts/src/(source_diagnostics|restriction_registry)\.zig:|packages/tools/src/precompile(_check_tests)?\.zig:|packages/tools/src/(ts_restrictions_probes\.zig|check_compile_parity_golden\.jsonl):|packages/pi/src/expert_persona\.zig:|scripts/check-docs-drift\.sh:|tests/corpus/[a-z]+/bad/)' || true)"
 rg_scan_ok
 if [[ -n "${retired_types_hits//[[:space:]]/}" ]]; then
   printf '%s\n' "$retired_types_hits" >&2
@@ -338,7 +338,7 @@ fi
 removed_declaration_destructuring_hits="$({
   git ls-files -z -- '*.ts' '*.tsx' |
     xargs -0 bash -c "$rg_scan_body" rg_scan -n -U --pcre2 -- '(?s)\b(?:const|let|var)\s+(?:\{|\[)'
-} | grep -v -E '^(docs/|packages/pi/src/simulator/testdata/empirical/|tests/corpus/[a-z]+/bad/)' || true)"
+} | grep -v -E '^(docs/|packages/pi/src/eval/simulator/testdata/empirical/|tests/corpus/[a-z]+/bad/)' || true)"
 rg_scan_ok
 if [[ -n "${removed_declaration_destructuring_hits//[[:space:]]/}" ]]; then
   printf '%s\n' "$removed_declaration_destructuring_hits" >&2
@@ -351,7 +351,7 @@ fi
 removed_record_field_hits="$({
   git ls-files -z -- '*.ts' |
     xargs -0 bash -c "$rg_scan_body" rg_scan -n -U --pcre2 -- '(?s)(?:(?:=|return|\(|,)\s*\{\s*(?:\.\.\.[^,}]+,\s*)?(?:[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:,|\})|(?:return|Response\.json\(|=>|=)\s*\{(?:(?![{}()]).)*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:,|\})|\{\s*\[[^]]+\]\s*:)'
-} | grep -v -E '^(docs/|packages/pi/src/simulator/testdata/empirical/|tests/corpus/[a-z]+/bad/)' || true)"
+} | grep -v -E '^(docs/|packages/pi/src/eval/simulator/testdata/empirical/|tests/corpus/[a-z]+/bad/)' || true)"
 rg_scan_ok
 if [[ -n "${removed_record_field_hits//[[:space:]]/}" ]]; then
   printf '%s\n' "$removed_record_field_hits" >&2
@@ -364,7 +364,7 @@ fi
 removed_expression_form_hits="$({
   git ls-files -z -- '*.ts' '*.tsx' |
     xargs -0 bash -c "$rg_scan_body" rg_scan -n -U --pcre2 -- '(?m)(?:\?\.\s*[\[(]|(?:^|[=(:,;!?{}\[])\s*\+\s*(?:[A-Za-z_$]|\()|(?:\b[A-Za-z_$][A-Za-z0-9_$]*|\)|\])\s+in\s+(?:[A-Za-z_$]|\(|\{|\[))'
-} | grep -v -E '^(docs/|packages/pi/src/simulator/testdata/empirical/|tests/corpus/[a-z]+/bad/)' | grep -v -E ':[[:space:]]*(//|\*)' || true)"
+} | grep -v -E '^(docs/|packages/pi/src/eval/simulator/testdata/empirical/|tests/corpus/[a-z]+/bad/)' | grep -v -E ':[[:space:]]*(//|\*)' || true)"
 rg_scan_ok
 if [[ -n "${removed_expression_form_hits//[[:space:]]/}" ]]; then
   printf '%s\n' "$removed_expression_form_hits" >&2

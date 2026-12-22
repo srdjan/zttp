@@ -3,15 +3,15 @@ const testing = std.testing;
 
 const artifact = @import("artifact.zig");
 const model_client = @import("model_client.zig");
-const compaction = @import("../compaction.zig");
-const context_budget = @import("../context_budget.zig");
-const local_client = @import("../providers/local/client.zig");
-const deepseek_client = @import("../providers/deepseek/client.zig");
-const chat_completions = @import("../providers/chat_completions.zig");
-const model_request = @import("../providers/model_request.zig");
-const models = @import("../providers/models.zig");
-const transcript_mod = @import("../transcript.zig");
-const turn = @import("../turn.zig");
+const compaction = @import("../../compaction.zig");
+const context_budget = @import("../../context_budget.zig");
+const local_client = @import("../../providers/local/client.zig");
+const deepseek_client = @import("../../providers/deepseek/client.zig");
+const chat_completions = @import("../../providers/chat_completions.zig");
+const model_request = @import("../../providers/model_request.zig");
+const models = @import("../../providers/models.zig");
+const transcript_mod = @import("../../transcript.zig");
+const turn = @import("../../turn.zig");
 
 /// A synthetic non-streaming Chat Completions cassette. The local replay
 /// requires a `request_sha256` in the header, which `bindLocalCassette` adds.

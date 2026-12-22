@@ -7,7 +7,7 @@ no key, and is what `scripts/verify.sh` runs. Recording is the opposite: it spen
 time, and for a hosted provider it sends handler source off the machine.
 
 This page states how to record the eighteen current DeepSeek cases. The corpus
-lives in `packages/pi/src/expert_codegen_record.zig`.
+lives in `packages/pi/src/eval/expert_codegen_record.zig`.
 
 ## When a re-record is owed
 
@@ -129,7 +129,7 @@ Registered models: `deepseek-v4-flash` (default) and `deepseek-v4-pro`.
 `DEEPSEEK_BASE_URL` selects a different HTTPS root for a gateway; it must carry
 no credential.
 
-Artifacts: `packages/pi/src/simulator/testdata/empirical/deepseek/codegen/`.
+Artifacts: `packages/pi/src/eval/simulator/testdata/empirical/deepseek/codegen/`.
 
 ### Local artifacts
 

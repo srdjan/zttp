@@ -6,7 +6,7 @@
 //! call is needed to test that guarantee.
 
 const std = @import("std");
-const expert_workflow = @import("expert_workflow.zig");
+const expert_workflow = @import("../expert_workflow.zig");
 
 pub const EvalCase = struct {
     name: []const u8,

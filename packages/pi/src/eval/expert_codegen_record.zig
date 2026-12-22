@@ -11,30 +11,30 @@
 const std = @import("std");
 const zts = @import("zts");
 const project_config = @import("project_config");
-const local = @import("providers/local/client.zig");
-const deepseek = @import("providers/deepseek/client.zig");
-const model_request = @import("providers/model_request.zig");
-const registry_mod = @import("registry/registry.zig");
+const local = @import("../providers/local/client.zig");
+const deepseek = @import("../providers/deepseek/client.zig");
+const model_request = @import("../providers/model_request.zig");
+const registry_mod = @import("../registry/registry.zig");
 const flow_artifact = @import("simulator/artifact.zig");
 const flow_promotion = @import("simulator/promotion.zig");
 const flow_recorder = @import("simulator/recorder.zig");
 const simulator_model_client = @import("simulator/model_client.zig");
-const transcript_mod = @import("transcript.zig");
-const loop = @import("loop.zig");
-const app = @import("app.zig");
-const agent = @import("agent.zig");
-const agent_admission = @import("agent_admission.zig");
-const agent_bootstrap = @import("agent_bootstrap.zig");
+const transcript_mod = @import("../transcript.zig");
+const loop = @import("../loop.zig");
+const app = @import("../app.zig");
+const agent = @import("../agent.zig");
+const agent_admission = @import("../agent_admission.zig");
+const agent_bootstrap = @import("../agent_bootstrap.zig");
 const codegen = @import("expert_codegen_eval.zig");
-const codegen_types = @import("expert_codegen_types.zig");
+const codegen_types = @import("../expert_codegen_types.zig");
 const evidence_identity = @import("expert_evidence_identity.zig");
 const security_probes = @import("expert_security_probes.zig");
-const expert_persona = @import("expert_persona.zig");
-const models = @import("providers/models.zig");
-const TextBuffer = @import("text_buffer.zig").TextBuffer;
-const IsolatedTmp = @import("test_support/tmp.zig").IsolatedTmp;
-const cwdPathAlloc = @import("test_support/cwd.zig").cwdPathAlloc;
-const EnvOverride = @import("test_support/env.zig").EnvOverride;
+const expert_persona = @import("../expert_persona.zig");
+const models = @import("../providers/models.zig");
+const TextBuffer = @import("../text_buffer.zig").TextBuffer;
+const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
+const cwdPathAlloc = @import("../test_support/cwd.zig").cwdPathAlloc;
+const EnvOverride = @import("../test_support/env.zig").EnvOverride;
 
 const testing = std.testing;
 
@@ -146,8 +146,8 @@ fn resolveCurrentCaseStepsForTest(
 
 /// Where committed empirical flow artifacts live, relative to the repo root (the
 /// cwd when the recorder runs via `zig build`).
-pub const local_empirical_flow_root = "packages/pi/src/simulator/testdata/empirical/local/codegen";
-pub const deepseek_empirical_flow_root = "packages/pi/src/simulator/testdata/empirical/deepseek/codegen";
+pub const local_empirical_flow_root = "packages/pi/src/eval/simulator/testdata/empirical/local/codegen";
+pub const deepseek_empirical_flow_root = "packages/pi/src/eval/simulator/testdata/empirical/deepseek/codegen";
 
 // Runtime and evaluation defaults share one authority. The local cutover is a
 // one-line change only after its structural E2E and full corpus both complete.
@@ -359,7 +359,7 @@ const CorpusReplayClient = struct {
         return self.flow.asModelClient();
     }
 
-    fn asSummarizer(self: *CorpusReplayClient) ?@import("compaction.zig").Summarizer {
+    fn asSummarizer(self: *CorpusReplayClient) ?@import("../compaction.zig").Summarizer {
         return self.flow.asSummarizer();
     }
 

@@ -665,7 +665,7 @@ const census_roots = [_][]const u8{
     "examples",
     "tests",
     "packages/tools/tests/fixtures",
-    "packages/pi/src/simulator/testdata",
+    "packages/pi/src/eval/simulator/testdata",
 };
 
 /// Directories of deliberately malformed sources, not handlers.
@@ -782,7 +782,7 @@ fn collectCorpus(allocator: std.mem.Allocator) !Corpus {
 /// skip that no row names fails, and so does a row that no skip matches.
 const NamedSkip = struct { path: []const u8, err: []const u8, reason: []const u8 };
 
-const pi_testdata = "packages/pi/src/simulator/testdata/empirical/deepseek/codegen/";
+const pi_testdata = "packages/pi/src/eval/simulator/testdata/empirical/deepseek/codegen/";
 const flow_corpus = "packages/tools/tests/fixtures/flow_precision/corpus/";
 const strict_061 = "the helper exports a return type that exposes a raw string (ZTS061), so the strict check refuses it compiled alone";
 const seeded_public_env = "the census reads the handler without its seeded policy.json, which marks APP_NAME public, so the env value reaches the response as a secret (ZTS400) under an authored no_secret_leakage claim";

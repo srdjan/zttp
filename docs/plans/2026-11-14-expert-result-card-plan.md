@@ -37,7 +37,7 @@ each one, or I checked it myself.
 4. pi cannot import the runtime test runner, because
    `packages/runtime/build.zig` imports `pi_app`. The corpus intent check starts
    the `zttp` binary instead
-   (`packages/pi/src/expert_codegen_eval.zig#runIntentCheckCaptured`).
+   ([expert_codegen_eval.zig runIntentCheckCaptured](https://github.com/srdjan/zttp/blob/v0.28.0/packages/pi/src/expert_codegen_eval.zig)).
 5. `zttp test` reads `tests/handler.test.jsonl` under the project root when no
    path is given, and it needs `zttp.json`
    (`packages/runtime/src/test_command.zig#testCommand`). It prints a `PASS` or
@@ -61,7 +61,7 @@ each one, or I checked it myself.
    a gate. `scripts/module-boundary.allow` permits `pi contract_diff`.
 9. Ten recorded `trace.json` files hold an approval preview digest, and
    `simulator/runner.zig` compares it at each approval.
-   `packages/pi/src/simulator/observation.zig#approvalPreviewDigest` hashes only `proof_id`,
+   [observation.zig approvalPreviewDigest](https://github.com/srdjan/zttp/blob/v0.28.0/packages/pi/src/simulator/observation.zig) hashes only `proof_id`,
    the changes, and `system_proven`.
 10. `TurnEndReason` has no member for a turn that proposes no change set. That
     turn reads `approved` (`packages/pi/src/session/events.zig#TurnEndReason`).

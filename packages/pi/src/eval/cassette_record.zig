@@ -69,7 +69,7 @@ pub fn serializeCassette(
 
 /// Write a captured body to disk as a cassette. Intermediate directories
 /// are created on demand. The caller chooses the path; convention is
-/// `packages/pi/src/simulator/testdata/empirical/<provider>/codegen/<scenario>.jsonl`.
+/// `packages/pi/src/eval/simulator/testdata/empirical/<provider>/codegen/<scenario>.jsonl`.
 pub fn writeCassette(
     allocator: std.mem.Allocator,
     path: []const u8,
@@ -81,7 +81,7 @@ pub fn writeCassette(
 
     // Parent dirs are the caller's responsibility; tests stage them via
     // `std.testing.tmpDir`, and the production recorder binary creates
-    // `packages/pi/src/simulator/testdata/empirical/<provider>/codegen/` once on first use.
+    // `packages/pi/src/eval/simulator/testdata/empirical/<provider>/codegen/` once on first use.
     try file_io.writeFile(allocator, path, serialized);
 }
 

@@ -1,7 +1,7 @@
 //! Data gates for the deterministic stand-in range.
 
 const std = @import("std");
-const expert_workflow = @import("expert_workflow.zig");
+const expert_workflow = @import("../expert_workflow.zig");
 
 const testing = std.testing;
 
@@ -56,8 +56,8 @@ test "stand-in gate: every test in the stand-in roots is reachable through the p
 const unseeded_rules = @import("unseeded_rules");
 const defect_seeds = @import("standin/defect_seeds.zig");
 const hole_seeds = @import("standin/hole_seeds.zig");
-const pi_goal_candidate = @import("tools/pi_goal_candidate.zig");
-const prove_probe = @import("test_support/prove_probe.zig");
+const pi_goal_candidate = @import("../tools/pi_goal_candidate.zig");
+const prove_probe = @import("../test_support/prove_probe.zig");
 const zts = @import("zts");
 const edit_simulate = @import("zts_cli").edit_simulate;
 

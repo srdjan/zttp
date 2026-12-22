@@ -57,8 +57,8 @@ The defect is what the condition means. `matching` is empty exactly when no
 published page carries the identity being published, which is the state every
 corpus identity is in the first time it is published. And the identity is not a
 stable name. `corpusVersion()` returns `headlineInputIdentity().bytes`
-(`packages/pi/src/expert_codegen_record.zig`), and that identity is
-built from each case's name, prompt, seed files and mode (`packages/pi/src/expert_codegen_record.zig`). Edit one
+(`packages/pi/src/eval/expert_codegen_record.zig`), and that identity is
+built from each case's name, prompt, seed files and mode (`packages/pi/src/eval/expert_codegen_record.zig`). Edit one
 prompt and the identity moves. The repository's own workflow for a corpus
 defect is to edit the case, re-record, and republish, and the third step ran
 into this floor.

@@ -7,8 +7,8 @@ const std = @import("std");
 const artifact = @import("artifact.zig");
 const recorder_mod = @import("recorder.zig");
 const runner_mod = @import("runner.zig");
-const model_request = @import("../providers/model_request.zig");
-const registry_mod = @import("../registry/registry.zig");
+const model_request = @import("../../providers/model_request.zig");
+const registry_mod = @import("../../registry/registry.zig");
 const Workspace = @import("workspace.zig").Workspace;
 
 pub fn validateAndPromote(

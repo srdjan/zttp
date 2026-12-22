@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const framed_hash = @import("zts").framed_hash;
-const TextBuffer = @import("../text_buffer.zig").TextBuffer;
+const TextBuffer = @import("../../text_buffer.zig").TextBuffer;
 pub const contract = @import("artifact_contract.zig");
 
 pub const schema_version = contract.schema_version;

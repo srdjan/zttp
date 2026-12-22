@@ -1,12 +1,12 @@
 # Advertised rules that the defect-seed suite does not verify, and why.
 #
-# `packages/pi/src/standin/defect_seeds.zig` pairs a veto-clean baseline with a
+# `packages/pi/src/eval/standin/defect_seeds.zig` pairs a veto-clean baseline with a
 # draft that introduces exactly one diagnostic code, and the stand-in gate
 # re-derives each outcome through the production proof. A rule that no seed covers is
 # a rule nothing in this repository has ever been observed enforcing.
 #
 # One row per (code, reason slug), with the finding above it. Enforced in both
-# directions by the stand-in gate in packages/pi/src/standin_range_tests.zig,
+# directions by the stand-in gate in packages/pi/src/eval/standin_range_tests.zig,
 # which runs under `zig build test-standin`: an advertised rule that is neither
 # seeded nor listed fails, and so does a row for a code that a seed now
 # verifies. The list only ratchets down.

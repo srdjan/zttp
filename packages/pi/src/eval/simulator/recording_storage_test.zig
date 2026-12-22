@@ -1,7 +1,7 @@
 const std = @import("std");
 const artifact = @import("artifact.zig");
 const storage = @import("recording_storage.zig");
-const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
+const IsolatedTmp = @import("../../test_support/tmp.zig").IsolatedTmp;
 const zts = @import("zts");
 
 const testing = std.testing;

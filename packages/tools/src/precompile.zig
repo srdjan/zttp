@@ -3744,7 +3744,7 @@ const sibling_helper_handler =
     \\
 ;
 
-// The seed of the corpus case `sibling-helper` in packages/pi/src/expert_codegen_record.zig.
+// The seed of the corpus case `sibling-helper` in packages/pi/src/eval/expert_codegen_record.zig.
 const sibling_helper_seed =
     \\import { env } from "zttp:env";
     \\

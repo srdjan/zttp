@@ -38,10 +38,10 @@ runtime process remains separate.
 `test-standin` compiles with its filters pinned to the literal `stand-in`
 (the `standin_only` row in `host_test_roots`, applied at `build/host_tests.zig`), so a
 test in that root whose name omits the token never runs.
-A gate in `packages/pi/src/standin_range_tests.zig` enforces the naming rule the
+A gate in `packages/pi/src/eval/standin_range_tests.zig` enforces the naming rule the
 filter depends on. See "Adding A Test Root" for the rule behind it.
 The tests in that root drive each seed through the real loop and veto with a scripted
-`loop.ModelClient` in `packages/pi/src/standin_tests.zig`. No server or socket takes part. The
+`loop.ModelClient` in `packages/pi/src/eval/standin_tests.zig`. No server or socket takes part. The
 success path of the local client over a loopback socket has its own test in
 `packages/pi/src/providers/local/client.zig`.
 
@@ -424,8 +424,8 @@ binary needs none of them.
 |---|---|---|
 | `ZTTP_ZIG_EXE` | `tooling/verification_routes.zig` | Path of the Zig compiler. `build/tooling.zig` sets it to `b.graph.zig_exe` for the route tests. A test run outside the build has no value, and the test then fails with `MissingProbeCompiler`. |
 | `ZTTP_WRITE_BYTECODE_GOLDEN` | `packages/tools/src/bytecode_identity_golden.zig` | Any value rewrites `bytecode_identity_golden.txt`. See `test-bytecode-identity`. |
-| `ZTTP_CODEGEN_LOCAL_RUNTIME` | `packages/pi/src/expert_codegen_record.zig` | Declares the local server stack as `name@version` for a recording, for example `rapid-mlx@0.12.11`. A malformed value, or any value with the DeepSeek provider, is an error. |
-| `ZTTP_CODEGEN_MODEL_REVISION` | `packages/pi/src/expert_codegen_record.zig` | Declares the model revision of a recording. It takes precedence over the revision that the code reads from the Hugging Face cache. |
+| `ZTTP_CODEGEN_LOCAL_RUNTIME` | `packages/pi/src/eval/expert_codegen_record.zig` | Declares the local server stack as `name@version` for a recording, for example `rapid-mlx@0.12.11`. A malformed value, or any value with the DeepSeek provider, is an error. |
+| `ZTTP_CODEGEN_MODEL_REVISION` | `packages/pi/src/eval/expert_codegen_record.zig` | Declares the model revision of a recording. It takes precedence over the revision that the code reads from the Hugging Face cache. |
 | `ZTTP_DEBUG_PANIC_PATH` | `packages/runtime/src/runtime_pool.zig` | Request path that panics on purpose, to test panic recovery. Only debug and safe builds read it. `zttp serve --_debug-panic-path` sets the same hook, and `scripts/test-panic-isolation.sh` uses that flag. |
 | `ZTTP_PROBE_ALLOWED` | `packages/runtime/src/zruntime_tests.zig` | Set by one test, with the value `visible`, as an env key that a handler may read. Do not set it by hand. |
 | `ZTTP_PROBE_DENIED` | `packages/runtime/src/zruntime_tests.zig` | Set by the same test, with the value `secret`, as an env key that the policy denies. Do not set it by hand. |
@@ -636,7 +636,7 @@ there does not surface as a failure, it surfaces as a pass. Run `zig build
 test-proof-swallow`.
 
 Adding an advertised rule needs either a seed in
-`packages/pi/src/standin/defect_seeds.zig` that is observed tripping it, or a
+`packages/pi/src/eval/standin/defect_seeds.zig` that is observed tripping it, or a
 row in `scripts/unseeded-rules.allow` giving the reason a seed cannot reach it,
 and a row for a code a seed now verifies fails the same gate. Both directions
 run inside `zig build test-standin`. This one is not about a build edge: it is
@@ -646,7 +646,7 @@ code path constructs.
 
 A root that pins its own test filter needs a gate that enforces the naming rule
 the filter depends on. `test-standin` is the only one today: it filters on the
-literal `stand-in`, and `packages/pi/src/standin_range_tests.zig` reads both
+literal `stand-in`, and `packages/pi/src/eval/standin_range_tests.zig` reads both
 stand-in roots, rejects any column-zero `test "` declaration whose name omits
 the token, and asserts a floor on how many declarations it scanned.
 

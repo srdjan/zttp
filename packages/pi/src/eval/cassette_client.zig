@@ -25,10 +25,10 @@ const zts = @import("zts");
 const file_io = zts.file_io;
 const loop = @import("../loop.zig");
 const transcript_mod = @import("../transcript.zig");
-const propose_change_set = @import("propose_change_set.zig");
-const local_client = @import("local/client.zig");
-const deepseek_client = @import("deepseek/client.zig");
-const models = @import("models.zig");
+const propose_change_set = @import("../providers/propose_change_set.zig");
+const local_client = @import("../providers/local/client.zig");
+const deepseek_client = @import("../providers/deepseek/client.zig");
+const models = @import("../providers/models.zig");
 
 const max_cassette_bytes: usize = 16 * 1024 * 1024;
 const max_sse_sidecar_bytes: usize = 16 * 1024 * 1024;

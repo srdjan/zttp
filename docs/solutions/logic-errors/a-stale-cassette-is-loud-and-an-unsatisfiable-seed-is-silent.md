@@ -2,7 +2,7 @@
 title: A stale cassette is loud and an unsatisfiable seed is silent
 date: 2026-09-20
 category: logic-errors
-module: packages/pi/src/expert_codegen_record.zig (codegen corpus holes-mode seeds), packages/zts/src/flow_checker.zig (unknown-label sink clearing)
+module: packages/pi/src/eval/expert_codegen_record.zig (codegen corpus holes-mode seeds), packages/zts/src/flow_checker.zig (unknown-label sink clearing)
 problem_type: logic_error
 component: testing_framework
 severity: high
@@ -54,8 +54,8 @@ first-draft pass against the floor of 14 that
 default. The page named the case and called it a property of the case rather
 than a sample (`docs/convergence.md:32-35`).
 
-The case is a `.mode = .holes` entry (`packages/pi/src/expert_codegen_record.zig`,
-mode at `packages/pi/src/expert_codegen_record.zig`). Hole mode, per the `Mode` doc comment at `packages/pi/src/expert_codegen_record.zig`, "seeds a
+The case is a `.mode = .holes` entry (`packages/pi/src/eval/expert_codegen_record.zig`,
+mode at `packages/pi/src/eval/expert_codegen_record.zig`). Hole mode, per the `Mode` doc comment at `packages/pi/src/eval/expert_codegen_record.zig`, "seeds a
 skeleton whose response expressions are `hole()` and asks for them to be filled
 one at a time", against whole-file mode, which "hands the agent an empty
 workspace and asks for a handler". The skeleton carries the handler signature,

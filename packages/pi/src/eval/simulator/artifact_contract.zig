@@ -1,9 +1,9 @@
 //! Versioned wire contract for fail-closed flow-cassette artifacts.
 
 const std = @import("std");
-const models = @import("../providers/models.zig");
-const context_budget = @import("../context_budget.zig");
-const codegen_types = @import("../expert_codegen_types.zig");
+const models = @import("../../providers/models.zig");
+const context_budget = @import("../../context_budget.zig");
+const codegen_types = @import("../../expert_codegen_types.zig");
 
 pub const schema_version: u32 = 2;
 

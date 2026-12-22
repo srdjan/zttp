@@ -2811,7 +2811,7 @@ test "noChangeNotice: an applied turn and a denied turn print nothing" {
 }
 
 const cwd_support = @import("test_support/cwd.zig");
-const codegen_eval = @import("expert_codegen_eval.zig");
+const codegen_eval = @import("eval/expert_codegen_eval.zig");
 const tools_common = @import("tools/common.zig");
 const zts_cli = @import("zts_cli");
 const change_transaction = @import("change_transaction.zig");

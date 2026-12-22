@@ -24,8 +24,8 @@ tags:
   - probes
   - async-ordering
 binds:
-  - packages/pi/src/standin/defect_seeds.zig
-  - packages/pi/src/standin_range_tests.zig
+  - packages/pi/src/eval/standin/defect_seeds.zig
+  - packages/pi/src/eval/standin_range_tests.zig
   - packages/pi/src/aggregate_proof.zig
   - packages/pi/src/test_support/prove_probe.zig
 proves: zig build test-standin
@@ -39,7 +39,7 @@ The deterministic stand-in in `packages/pi` is a scripted responder that takes t
 place of a live model, so the expert loop can be driven offline. On 2026-08-04 it
 got defect seeds: handler drafts written to fail the compiler veto on purpose, so
 the rejection half of the loop became reachable without spending model turns.
-`packages/pi/src/standin/defect_seeds.zig` declares each seed's outcome as a
+`packages/pi/src/eval/standin/defect_seeds.zig` declares each seed's outcome as a
 `VetoClass`. One of the three classes is `salvaged`: the draft trips a
 canonical-band diagnostic, `canonicalize.normalizeSource` clears it inside
 `aggregate_proof.prove`, the canonicalized bytes are applied, and the turn still counts as
@@ -91,7 +91,7 @@ reported salvage over a run that contained none.
 
 The fix is to compute the claim and compare against it. Run the production
 proof over the bad draft inside the test, take the normalized candidate, and
-require the bytes on disk to equal it (`packages/pi/src/standin_tests.zig`, test
+require the bytes on disk to equal it (`packages/pi/src/eval/standin_tests.zig`, test
 "stand-in seeded arm: a canonical slip is salvaged without a retry"):
 
 ```zig
@@ -141,7 +141,7 @@ exact and still blind.
 
 The seeds now differ from the baseline in a second, non-canonical way, so the
 applied bytes carry the draft's own content
-(`packages/pi/src/standin/defect_seeds.zig`):
+(`packages/pi/src/eval/standin/defect_seeds.zig`):
 
 ```zig
 // Before: canonicalizes back to the baseline exactly.
@@ -338,7 +338,7 @@ The synthesizer probe, second attempt. `if (!has_env_import)` to
 `if (has_env_import or !has_env_import)`. The file compiles, the branch is still
 always taken, and the test
 "stand-in gate: every generated env source gets the answer its shape implies" in
-`packages/pi/src/standin_range_tests.zig` fails on:
+`packages/pi/src/eval/standin_range_tests.zig` fails on:
 
 ```zig
 try testing.expectEqual(@as(usize, 1), countOccurrences(proposed, "import { env } from \"zttp:env\";"));

@@ -3,14 +3,14 @@
 const std = @import("std");
 const zts = @import("zts");
 const artifact = @import("artifact.zig");
-const loop = @import("../loop.zig");
-const agent = @import("../agent.zig");
-const agent_admission = @import("../agent_admission.zig");
+const loop = @import("../../loop.zig");
+const agent = @import("../../agent.zig");
+const agent_admission = @import("../../agent_admission.zig");
 const model_client = @import("model_client.zig");
-const model_request = @import("../providers/model_request.zig");
+const model_request = @import("../../providers/model_request.zig");
 const observation = @import("observation.zig");
-const registry_mod = @import("../registry/registry.zig");
-const transcript_mod = @import("../transcript.zig");
+const registry_mod = @import("../../registry/registry.zig");
+const transcript_mod = @import("../../transcript.zig");
 const Workspace = @import("workspace.zig").Workspace;
 
 pub const RunResult = struct {
@@ -161,7 +161,7 @@ pub const Runner = struct {
             self.flow_case.manifest.approvals,
             self.flow_case.trace.approvals,
         );
-        const resolved_model = try @import("../providers/models.zig").resolveForProvider(
+        const resolved_model = try @import("../../providers/models.zig").resolveForProvider(
             self.request_config.provider,
             self.request_config.model,
         );

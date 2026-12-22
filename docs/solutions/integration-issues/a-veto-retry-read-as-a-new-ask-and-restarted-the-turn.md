@@ -179,7 +179,7 @@ compiler-authored repair note" does the same for the repair note.
 
 **A gate holds the two copies together in both directions.** The test is
 "stand-in gate: continuation prefixes match the messages the loop authors" in
-`packages/pi/src/standin_range_tests.zig`. It builds the authored list from the
+`packages/pi/src/eval/standin_range_tests.zig`. It builds the authored list from the
 exports, asserts a floor, then walks each set against the other:
 
 ```zig

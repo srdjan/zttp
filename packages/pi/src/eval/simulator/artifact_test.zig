@@ -1,7 +1,7 @@
 const std = @import("std");
 const artifact = @import("artifact.zig");
-const TextBuffer = @import("../text_buffer.zig").TextBuffer;
-const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
+const TextBuffer = @import("../../text_buffer.zig").TextBuffer;
+const IsolatedTmp = @import("../../test_support/tmp.zig").IsolatedTmp;
 
 const testing = std.testing;
 

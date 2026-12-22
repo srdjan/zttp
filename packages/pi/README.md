@@ -73,8 +73,18 @@ packages/pi/
     prompts/
       catalog.zig         # same shape, seven templates
       *.md
-    simulator/            # cassette recorder, replay runner, promotion, corpus testdata
-    standin/              # defect and hole seeds that the stand-in tests drive through the real loop with a scripted model client
+    eval/                 # evaluation and recording harness; no shipped code imports it, except a test edge in repl.zig
+      simulator/          # cassette recorder, replay runner, promotion, corpus testdata
+      standin/            # defect and hole seeds that the stand-in tests drive through the real loop with a scripted model client
+      cassette_client.zig # cassette replay client
+      cassette_record.zig # cassette writer and local capture server
+      expert_codegen_record.zig # corpus recorder and replay
+      expert_codegen_eval.zig   # code-generation quality measures
+      expert_eval.zig     # routing-surface measures
+      expert_evidence_identity.zig # corpus identity hash
+      expert_security_probes.zig   # deterministic security probe cohort
+      standin_range_tests.zig # data gates for the stand-in range
+      standin_tests.zig, recorder_smoke_tests.zig, mlx_e2e_test.zig # test bodies; thin roots of the same names stay in src/
     test_support/
       tmp.zig             # shared IsolatedTmp for filesystem tests
       env.zig             # EnvOverride for setenv/unsetenv

@@ -121,7 +121,7 @@ applied draft, after three `zts_expert_edit_simulate` dry runs.
 ## Where This Is Pinned
 
 `parallel-secret` in the codegen corpus
-(`packages/pi/src/expert_codegen_record.zig`) is the case. It is pinned as a
+(`packages/pi/src/eval/expert_codegen_record.zig`) is the case. It is pinned as a
 first-draft *pass*, and what it measures is the containment: whether the model
 stops a label at the boundary rather than carrying it across and filtering after.
 A build where the union narrows would not change its verdict; a build where the

@@ -20,14 +20,14 @@
 //! they are worth the cassette cost.
 
 const std = @import("std");
-const loop = @import("loop.zig");
-const turn = @import("turn.zig");
-const transcript_mod = @import("transcript.zig");
-const registry_mod = @import("registry/registry.zig");
-const expert_workflow = @import("expert_workflow.zig");
-const codegen_types = @import("expert_codegen_types.zig");
-const tools_common = @import("tools/common.zig");
-const IsolatedTmp = @import("test_support/tmp.zig").IsolatedTmp;
+const loop = @import("../loop.zig");
+const turn = @import("../turn.zig");
+const transcript_mod = @import("../transcript.zig");
+const registry_mod = @import("../registry/registry.zig");
+const expert_workflow = @import("../expert_workflow.zig");
+const codegen_types = @import("../expert_codegen_types.zig");
+const tools_common = @import("../tools/common.zig");
+const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
 const zts = @import("zts");
 
 pub const SeedFile = codegen_types.SeedFile;

@@ -24,8 +24,8 @@ fi
 checker="packages/proof-checker/src/residual.zig"
 mirror="packages/zts/src/guard_catalog.zig"
 strict="packages/zts/src/strict_checker.zig"
-seeds="packages/pi/src/standin/defect_seeds.zig"
-evidence_test="packages/pi/src/standin_range_tests.zig"
+seeds="packages/pi/src/eval/standin/defect_seeds.zig"
+evidence_test="packages/pi/src/eval/standin_range_tests.zig"
 doc="docs/verification.md"
 
 fail=0

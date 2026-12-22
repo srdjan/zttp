@@ -7,18 +7,18 @@
 
 const std = @import("std");
 const zts = @import("zts");
-const TextBuffer = @import("../text_buffer.zig").TextBuffer;
+const TextBuffer = @import("../../text_buffer.zig").TextBuffer;
 const artifact = @import("artifact.zig");
 const observation = @import("observation.zig");
 const recording_storage = @import("recording_storage.zig");
-const capture_sink = @import("../providers/capture_sink.zig");
-const propose_change_set = @import("../providers/propose_change_set.zig");
-const cassette_client = @import("../providers/cassette_client.zig");
-const cassette_record = @import("../providers/cassette_record.zig");
-const context_budget = @import("../context_budget.zig");
-const model_request = @import("../providers/model_request.zig");
-const loop = @import("../loop.zig");
-const transcript_mod = @import("../transcript.zig");
+const capture_sink = @import("../../providers/capture_sink.zig");
+const propose_change_set = @import("../../providers/propose_change_set.zig");
+const cassette_client = @import("../cassette_client.zig");
+const cassette_record = @import("../cassette_record.zig");
+const context_budget = @import("../../context_budget.zig");
+const model_request = @import("../../providers/model_request.zig");
+const loop = @import("../../loop.zig");
+const transcript_mod = @import("../../transcript.zig");
 
 /// Safe, metadata-only progress emitted after a model exchange is fully
 /// captured. Prompt, response, tool arguments, and workspace bytes are never

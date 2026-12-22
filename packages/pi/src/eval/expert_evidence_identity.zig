@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const framed_hash = @import("zts").framed_hash;
-const codegen_types = @import("expert_codegen_types.zig");
+const codegen_types = @import("../expert_codegen_types.zig");
 
 fn TypedIdentity(comptime domain: []const u8) type {
     return struct {

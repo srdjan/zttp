@@ -126,7 +126,7 @@ pub const FamilySet = struct {
 /// when a policy names it.
 ///
 /// `env`, `egress`, and `cache` each have a seed in
-/// `packages/pi/src/standin/defect_seeds.zig`. `sql` does not, and evidence is
+/// `packages/pi/src/eval/standin/defect_seeds.zig`. `sql` does not, and evidence is
 /// not its only obstacle: a policy file spells a SQL allowance as a bare name
 /// in `allow_queries`, with no operation, so a configured SQL policy would
 /// admit one name for both a read and a write and lose the split the sink

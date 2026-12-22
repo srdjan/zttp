@@ -43,7 +43,7 @@ These are from a code survey and two reviews on 2026-11-14 at commit
 1. Any new tool, persona line, catalog entry, or host text in every request
    changes `packages/pi/src/session/protocol_identity.zig#current` or the
    per-call digests that
-   `validateSnapshot` of `packages/pi/src/simulator/model_client.zig#Client`
+   `validateSnapshot` of [model_client.zig Client](https://github.com/srdjan/zttp/blob/v0.28.0/packages/pi/src/simulator/model_client.zig)
    checks.
    That identity includes the diagnostic catalog hash
    (`packages/zts/src/diagnostic_catalog.zig#catalogHash`). Such a change

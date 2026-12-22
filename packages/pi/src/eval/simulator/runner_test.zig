@@ -3,10 +3,10 @@ const testing = std.testing;
 
 const artifact = @import("artifact.zig");
 const model_client = @import("model_client.zig");
-const model_request = @import("../providers/model_request.zig");
-const registry_mod = @import("../registry/registry.zig");
+const model_request = @import("../../providers/model_request.zig");
+const registry_mod = @import("../../registry/registry.zig");
 const runner = @import("runner.zig");
-const transcript_mod = @import("../transcript.zig");
+const transcript_mod = @import("../../transcript.zig");
 
 /// A synthetic non-streaming Chat Completions cassette. The local replay
 /// requires a `request_sha256` in the header, which `bindLocalCassette` adds.
@@ -283,13 +283,13 @@ test "flow runner continues a real multi-Turn transcript and preserves exact wor
 test "approval validator rejects digest mismatch without advancing its cursor" {
     var rewrite = "replace_let_with_const".*;
     const rewrite_trace = [_][]u8{rewrite[0..]};
-    const changes = [_]@import("../loop.zig").ChangePreview{.{
+    const changes = [_]@import("../../loop.zig").ChangePreview{.{
         .file = "handler.ts",
         .before = "old\n",
         .after = "new\n",
         .rewrite_trace = &rewrite_trace,
     }};
-    const expected_preview = @import("../loop.zig").ChangeSetApprovalPreview{
+    const expected_preview = @import("../../loop.zig").ChangeSetApprovalPreview{
         .proof_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         .changes = &changes,
         .system_proven = false,

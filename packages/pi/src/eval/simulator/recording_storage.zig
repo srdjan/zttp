@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const artifact = @import("artifact.zig");
-const TextBuffer = @import("../text_buffer.zig").TextBuffer;
+const TextBuffer = @import("../../text_buffer.zig").TextBuffer;
 
 const stage_name = ".promotion-staging";
 const pointer_temp_name = ".case.json.tmp";

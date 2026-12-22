@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const artifact = @import("artifact.zig");
-const loop = @import("../loop.zig");
-const transcript_mod = @import("../transcript.zig");
-const TextBuffer = @import("../text_buffer.zig").TextBuffer;
+const loop = @import("../../loop.zig");
+const transcript_mod = @import("../../transcript.zig");
+const TextBuffer = @import("../../text_buffer.zig").TextBuffer;
 
 pub fn approvalPreviewDigest(
     allocator: std.mem.Allocator,

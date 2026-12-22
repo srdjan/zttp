@@ -6,13 +6,13 @@
 
 const std = @import("std");
 const artifact = @import("artifact.zig");
-const loop = @import("../loop.zig");
-const transcript_mod = @import("../transcript.zig");
-const cassette_client = @import("../providers/cassette_client.zig");
-const chat_completions = @import("../providers/chat_completions.zig");
-const model_request = @import("../providers/model_request.zig");
-const context_budget = @import("../context_budget.zig");
-const compaction = @import("../compaction.zig");
+const loop = @import("../../loop.zig");
+const transcript_mod = @import("../../transcript.zig");
+const cassette_client = @import("../cassette_client.zig");
+const chat_completions = @import("../../providers/chat_completions.zig");
+const model_request = @import("../../providers/model_request.zig");
+const context_budget = @import("../../context_budget.zig");
+const compaction = @import("../../compaction.zig");
 
 pub const Script = struct {
     provider: artifact.Provider,

@@ -35,7 +35,7 @@ copy	http-client	packages/runtime/src/outbound_io.zig	Names the type only in a d
 rule	fd-full-write	packages/zts/src/file_io.zig	std.c.write(
 copy	fd-full-write	packages/pi/src/session/events.zig	A test writes a partial frame on purpose.
 copy	fd-full-write	packages/pi/src/session/reconstructor.zig	A test writes a partial frame on purpose.
-copy	fd-full-write	packages/pi/src/simulator/recorder.zig	writeDiagnosticLine is a production full-write loop over an injectable write function. Its default, writeDiagnosticBytes, is one std.c.write. The loop is injectable so that a test can inject a short write.
+copy	fd-full-write	packages/pi/src/eval/simulator/recorder.zig	writeDiagnosticLine is a production full-write loop over an injectable write function. Its default, writeDiagnosticBytes, is one std.c.write. The loop is injectable so that a test can inject a short write.
 copy	fd-full-write	packages/runtime/bench/benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
 copy	fd-full-write	packages/runtime/bench/compile_benchmark.zig	A benchmark tool writes its usage text to stdout once, best effort.
 copy	fd-full-write	packages/runtime/src/build_command.zig	One best-effort stderr write of the verification summary before the error return.
