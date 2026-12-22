@@ -932,18 +932,25 @@ pub fn keyCovers(earlier: []const u8, later: []const u8) bool {
     if (!std.ascii.eqlIgnoreCase(earlier[0..earlier_space], later[0..later_space])) return false;
     var earlier_segments = std.mem.splitScalar(u8, earlier[earlier_space + 1 ..], '/');
     var later_segments = std.mem.splitScalar(u8, later[later_space + 1 ..], '/');
+    var captures: u8 = 0;
     while (true) {
         const e = earlier_segments.next() orelse return later_segments.next() == null;
         const l = later_segments.next() orelse return false;
         if (e.len > 0 and e[0] == '*') return true;
         if (l.len > 0 and l[0] == '*') return false;
-        if (e.len > 0 and e[0] == ':') continue;
+        if (e.len > 0 and e[0] == ':') {
+            if (captures == 8) return false; // matchRoute rejects a ninth parameter.
+            captures += 1;
+            continue;
+        }
         if (!std.mem.eql(u8, e, l)) return false;
     }
 }
 
 test "route key cover predicate" {
     const expectEqual = std.testing.expectEqual;
+    try expectEqual(true, keyCovers("POST /:a/:b/:c/:d/:e/:f/:g/:h", "POST /a/b/c/d/e/f/g/h"));
+    try expectEqual(false, keyCovers("POST /:a/:b/:c/:d/:e/:f/:g/:h/:i", "POST /a/b/c/d/e/f/g/h/i"));
     try expectEqual(true, keyCovers("POST /:x", "POST /a"));
     try expectEqual(true, keyCovers("POST /*", "POST /a/b"));
     try expectEqual(true, keyCovers("post /a", "POST /a"));
