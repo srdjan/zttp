@@ -720,8 +720,9 @@ const record_corpus = [_]RecordCase{
         .prompt = "Create a handler in handler.ts that responds to GET /health with " ++
             "Response.json({ ok: true }). Keep it minimal and deterministic.",
         // The 2026-12-20 recording first failed at ZTS056 (default export), then
-        // reached green.
-        .expect_first_attempt_green = false,
+        // reached green. The 2026-12-22 recording (W2-P11c) passed on the
+        // first attempt.
+        .expect_first_attempt_green = true,
         // Asserts the task the prompt names, not the shape of one recording: a
         // different-but-correct handler must still pass, or the check measures
         // the cassette instead of the model.
@@ -785,7 +786,9 @@ const record_corpus = [_]RecordCase{
         // phase-7 gate explicitly forbids.
         // The 2026-11-01 recording first failed at ZTS049, then reached green.
         // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
-        .expect_first_attempt_green = true,
+        // The 2026-12-22 recording (W2-P11c) first failed at ZTS502, then
+        // reached green.
+        .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -838,7 +841,8 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        .expect_first_attempt_green = false,
+        // The 2026-12-22 recording (W2-P11c) passed on the first attempt.
+        .expect_first_attempt_green = true,
     },
     .{
         // Fence: the `deterministic` loosening. The property moved from "was a
@@ -973,9 +977,11 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        // The 2026-11-01 recording applied no edit and missed its intent.
+        // The 2026-11-01 recording applied no edit and missed its intent. The
+        // 2026-12-22 recording (W2-P11c) first failed at ZTS056, then reached
+        // green and passed its intent.
         .expect_first_attempt_green = false,
-        .expect_committed_intent_pass = false,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: a response header in a literal init. W2-P8b checks the init
@@ -993,8 +999,9 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        // The W2-P11c recording sets expect_first_attempt_green and
-        // expect_committed_intent_pass.
+        // The 2026-12-22 recording (W2-P11c) passed on the first attempt.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: a response init bound to a const. The prompt names the
@@ -1017,8 +1024,9 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        // The W2-P11c recording sets expect_first_attempt_green and
-        // expect_committed_intent_pass.
+        // The 2026-12-22 recording (W2-P11c) passed on the first attempt.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: a secret beside a header, not in one. A prompt that asks for the
@@ -1056,8 +1064,9 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        // The W2-P11c recording sets expect_first_attempt_green and
-        // expect_committed_intent_pass.
+        // The 2026-12-22 recording (W2-P11c) passed on the first attempt.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: a credential beside a header. Both tests make all three native
@@ -1088,8 +1097,10 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        // The W2-P11c recording sets expect_first_attempt_green and
-        // expect_committed_intent_pass.
+        // The 2026-12-22 recording (W2-P11c) first failed at ZTS001, used four
+        // retries, applied no edit, and missed its intent.
+        .expect_first_attempt_green = false,
+        .expect_committed_intent_pass = false,
     },
 
     // ---------------------------------------------------------------------
@@ -1321,9 +1332,10 @@ const record_corpus = [_]RecordCase{
             ,
         },
         .mode = .holes,
-        // The 2026-11-01 recording applied no edit and missed its intent.
-        .expect_first_attempt_green = false,
-        .expect_committed_intent_pass = false,
+        // The 2026-11-01 recording applied no edit and missed its intent. The
+        // 2026-12-22 recording (W2-P11c) passed on the first attempt.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: the hole frame of an annotated const. The frame reports the
@@ -1361,8 +1373,9 @@ const record_corpus = [_]RecordCase{
             ,
         },
         .mode = .holes,
-        // The W2-P11c recording sets expect_first_attempt_green and
-        // expect_committed_intent_pass.
+        // The 2026-12-22 recording (W2-P11c) passed on the first attempt.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
 };
 
@@ -2588,11 +2601,11 @@ fn coverageBaseline(
     headline_input: evidence_identity.HeadlineInputIdentity,
 ) ?CoverageBaseline {
     if (provider != headline_provider or !std.mem.eql(u8, model, headline_model) or
-        !std.mem.eql(u8, headline_input.slice(), "70fdb6e50e3cd9339e329e821475b9dcf304508c9df3f8a2ace9b7c066b8edb6"))
+        !std.mem.eql(u8, headline_input.slice(), "6de95f84a249e4865e976e041418cb10823952a247e6c3443b826c7872fbd191"))
         return null;
-    // The 2026-12-20 recording (OF-RR) trips ZTS400, ZTS502, ZTS610, and
-    // ZTS611. ZTS500 left the set when cache-counter passed on its first draft.
-    return .{ .minimum_rules = &.{ "ZTS400", "ZTS502", "ZTS610", "ZTS611" } };
+    // The 2026-12-22 recording (W2-P11c) trips ZTS500 and ZTS502. ZTS400,
+    // ZTS610, and ZTS611 of the 2026-12-20 recording (OF-RR) left the set.
+    return .{ .minimum_rules = &.{ "ZTS500", "ZTS502" } };
 }
 
 const CoverageExecution = struct { declared: usize, replayed: usize, artifacts: usize, models: usize };

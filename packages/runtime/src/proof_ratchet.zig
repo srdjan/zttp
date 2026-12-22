@@ -785,16 +785,19 @@ const NamedSkip = struct { path: []const u8, err: []const u8, reason: []const u8
 const pi_testdata = "packages/pi/src/simulator/testdata/empirical/deepseek/codegen/";
 const flow_corpus = "packages/tools/tests/fixtures/flow_precision/corpus/";
 const strict_061 = "the helper exports a return type that exposes a raw string (ZTS061), so the strict check refuses it compiled alone";
+const seeded_public_env = "the census reads the handler without its seeded policy.json, which marks APP_NAME public, so the env value reaches the response as a secret (ZTS400) under an authored no_secret_leakage claim";
 
 const known_skips = [_]NamedSkip{
     .{ .path = "examples/autoloop/handler.ts", .err = "NoProofEvidence", .reason = "the repair demo keeps an optional env read unchecked (ZTS308), so the verifier fails and no evidence exists" },
     .{ .path = "examples/handler/utils.ts", .err = "HandlerNotFound", .reason = "a helper module with no handler function" },
     .{ .path = "examples/sql/sql-crud.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
-    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/58cb62fa9a3053cd2f5245556450592f4d35d3f83becf8f04dc0089ba574ad5c/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
-    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/58cb62fa9a3053cd2f5245556450592f4d35d3f83becf8f04dc0089ba574ad5c/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
-    .{ .path = pi_testdata ++ "sibling-helper/generations/ee5671d70f27f649d8500fdf7b2032e1c1fa5745fbd3ea8cba2cf7b5e22e95fc/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
-    .{ .path = pi_testdata ++ "sibling-helper/generations/ee5671d70f27f649d8500fdf7b2032e1c1fa5745fbd3ea8cba2cf7b5e22e95fc/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
-    .{ .path = pi_testdata ++ "sql-users/generations/8c86e56c4e86c724637d98ae43d5dabed1ab01008a1ba7643987b25f12f91385/expected/handler.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
+    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/b9b506e4e55a08176ec9f9ce3084fe18b5ec878dde9dd7f1cefe90aa907a8318/expected/handler.ts", .err = "SpecDiagnosticsRefused", .reason = seeded_public_env },
+    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/b9b506e4e55a08176ec9f9ce3084fe18b5ec878dde9dd7f1cefe90aa907a8318/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sibling-helper-holes/generations/b9b506e4e55a08176ec9f9ce3084fe18b5ec878dde9dd7f1cefe90aa907a8318/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sibling-helper/generations/3db18039b4c45a8ce10e14102f4ed421cff31baac7b73ad9999bff16c59187a6/expected/handler.ts", .err = "SpecDiagnosticsRefused", .reason = seeded_public_env },
+    .{ .path = pi_testdata ++ "sibling-helper/generations/3db18039b4c45a8ce10e14102f4ed421cff31baac7b73ad9999bff16c59187a6/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sibling-helper/generations/3db18039b4c45a8ce10e14102f4ed421cff31baac7b73ad9999bff16c59187a6/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
+    .{ .path = pi_testdata ++ "sql-users/generations/8b4b9f90779dd46aba25fd1ca0aad67c90531756de60f47401af2beb3fa6bc21/expected/handler.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
     .{ .path = "packages/tools/tests/fixtures/expert/canonicalize_mixed.ts", .err = "SoundModeViolation", .reason = "a deliberate strict fixture: a never-reassigned let (ZTS604) and a computed capability resource (ZTS602)" },
     .{ .path = flow_corpus ++ "sibling-helper-holes/handler.ts", .err = "SpecDiagnosticsRefused", .reason = "the fixture leaks an env value into the response (ZTS400) under an authored no_secret_leakage claim" },
     .{ .path = flow_corpus ++ "sibling-helper-holes/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },

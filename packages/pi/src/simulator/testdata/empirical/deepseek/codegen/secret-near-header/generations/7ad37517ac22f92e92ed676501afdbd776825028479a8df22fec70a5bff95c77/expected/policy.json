@@ -1,0 +1,1 @@
+{ "env": { "allow": ["API_KEY", "SERVICE_NAME"], "public": ["SERVICE_NAME"] } }
