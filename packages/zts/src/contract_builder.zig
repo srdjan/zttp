@@ -862,6 +862,7 @@ pub const ContractBuilder = struct {
     fn isHoleCallee(self: *const ContractBuilder, callee: NodeIndex) bool {
         if (self.ir_view.getTag(callee) != .identifier) return false;
         const binding = self.ir_view.getBinding(callee) orelse return false;
+        if (binding.kind != .undeclared_global) return false;
         const name = self.resolveAtomName(binding.name_atom) orelse return false;
         return std.mem.eql(u8, name, "hole");
     }

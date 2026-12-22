@@ -1161,11 +1161,12 @@ test "a function declaration inside a function body is refused with ZTS071" {
     try std.testing.expectEqual(@as(u32, 3), result.json_diagnostics.items[0].column);
 }
 
-test "holes: a finished program reports none" {
+test "holes: a user function named hole is complete" {
     const allocator = std.testing.allocator;
     const source =
+        \\function hole(): Response { return Response.json({ ok: true }); }
         \\function handler(req: Request): Response {
-        \\  return Response.json({ ok: true });
+        \\  return hole();
         \\}
     ;
     var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "done.ts", .{
