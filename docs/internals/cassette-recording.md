@@ -6,7 +6,7 @@ by `zig build test-expert-app`. Replay is deterministic, needs no network and
 no key, and is what `scripts/verify.sh` runs. Recording is the opposite: it spends real model
 time, and for a hosted provider it sends handler source off the machine.
 
-This page states how to record the thirteen current DeepSeek cases. The corpus
+This page states how to record the eighteen current DeepSeek cases. The corpus
 lives in `packages/pi/src/expert_codegen_record.zig`.
 
 ## When a re-record is owed
@@ -79,7 +79,7 @@ ZTTP_CODEGEN_RECORD=1 ZTTP_CODEGEN_PROVIDER=deepseek \
   zig build test-expert-app -Dtest-filter="record codegen baseline corpus"
 ```
 
-The recording run must select all thirteen cases. `ZTTP_CODEGEN_ONLY` and
+The recording run must select all eighteen cases. `ZTTP_CODEGEN_ONLY` and
 `ZTTP_CODEGEN_LIMIT` cannot activate the current corpus.
 
 ### Environment
@@ -139,7 +139,7 @@ saved sessions also remain historical and must refuse stale protocol identities.
 
 ## Which corpus this repository records
 
-The recording target is one thirteen-case DeepSeek headline corpus. The local
+The recording target is one eighteen-case DeepSeek headline corpus. The local
 provider remains available for interactive use. This release does not record
 a separate local corpus.
 
@@ -149,7 +149,7 @@ Use `ZTTP_CODEGEN_LIMIT=1` only for a small pipeline validation. Discard those
 artifacts. Then run the complete corpus with only the limit changed.
 
 `ZTTP_CODEGEN_ONLY=<name>` is also diagnostic only. It cannot replace the
-complete thirteen-case recording required after a protocol or language change.
+complete eighteen-case recording required after a protocol or language change.
 
 A corpus must not be half re-recorded against two models: the replay asserts
 that every cassette names the same model, because two would publish one row
