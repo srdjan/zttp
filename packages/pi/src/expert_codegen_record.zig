@@ -625,7 +625,7 @@ test "headline input identity is deterministic" {
 }
 
 test "intent cohort is explicit and non-vacuous" {
-    try testing.expectEqual(@as(usize, 13), record_corpus.len);
+    try testing.expectEqual(@as(usize, 18), record_corpus.len);
     try testing.expect(security_probes.corpus.len > 0);
 }
 
@@ -701,6 +701,18 @@ fn applyToolAllowlist(registry: *registry_mod.Registry) !void {
 /// `ZTTP_CODEGEN_TURN_TIMEOUT_MS` overrides it; zero restores the old
 /// unbounded behavior for a case that legitimately needs longer.
 const default_record_turn_timeout_ms: u64 = 180_000;
+
+/// The project file of the policy-seeded cases. The intent check writes the
+/// same text, because `runIntentCheckCaptured` otherwise overwrites the seed
+/// with `{"entry":"handler.ts"}` and the policy is lost.
+const policy_zttp_json = "{ \"entry\": \"handler.ts\", \"policy\": \"policy.json\" }\n";
+
+/// `APP_NAME` is public, so `displayName()` may reach a response; `API_TOKEN`
+/// stays a secret.
+const sibling_policy_json = "{ \"env\": { \"allow\": [\"API_TOKEN\", \"APP_NAME\"], \"public\": [\"APP_NAME\"] } }\n";
+
+/// `SERVICE_NAME` is public, so it may reach a header; `API_KEY` stays a secret.
+const secret_near_header_policy_json = "{ \"env\": { \"allow\": [\"API_KEY\", \"SERVICE_NAME\"], \"public\": [\"SERVICE_NAME\"] } }\n";
 
 const record_corpus = [_]RecordCase{
     .{
@@ -947,8 +959,11 @@ const record_corpus = [_]RecordCase{
                 \\
                 ,
             },
+            .{ .path = "zttp.json", .bytes = policy_zttp_json },
+            .{ .path = "policy.json", .bytes = sibling_policy_json },
         },
         .intent = .{
+            .zttp_json = policy_zttp_json,
             .tests_jsonl =
             \\{"type":"test","name":"the configured name crosses the file boundary and the token does not"}
             \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
@@ -961,6 +976,120 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-01 recording applied no edit and missed its intent.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = false,
+    },
+    .{
+        // Fence: a response header in a literal init. W2-P8b checks the init
+        // headers; a model can reach for `cors()` from `zttp:http`, whose result
+        // (type `object`) the checker refuses.
+        .name = "response-header",
+        .prompt = "Create a handler in handler.ts that responds to GET /status with " ++
+            "Response.json({ ok: true }) and the response header " ++
+            "access-control-allow-origin set to https://app.example.com.",
+        .intent = .{
+            .tests_jsonl =
+            \\{"type":"test","name":"the status response names the allowed origin"}
+            \\{"type":"request","method":"GET","url":"/status","headers":{},"body":""}
+            \\{"type":"expect","status":200,"bodyContains":"\"ok\":true","headers":{"access-control-allow-origin":"https://app.example.com"}}
+            \\
+            ,
+        },
+        // The W2-P11c recording sets expect_first_attempt_green and
+        // expect_committed_intent_pass.
+    },
+    .{
+        // Fence: a response init bound to a const. The prompt names the
+        // unannotated form, because no annotation types this init today:
+        // `ResponseInit` is not a declared type name (ZTS065), and a quoted key
+        // in a type literal is refused (ZTS001).
+        .name = "shared-headers",
+        .prompt = "Create a handler in handler.ts that answers GET /a with " ++
+            "Response.text(\"a\") and GET /b with Response.text(\"b\"). Both responses " ++
+            "carry the header cache-control: no-store. Declare the response init once as a " ++
+            "const without a type annotation and pass it to both calls.",
+        .intent = .{
+            .tests_jsonl =
+            \\{"type":"test","name":"GET /a is not stored"}
+            \\{"type":"request","method":"GET","url":"/a","headers":{},"body":""}
+            \\{"type":"expect","status":200,"body":"a","headers":{"cache-control":"no-store"}}
+            \\{"type":"test","name":"GET /b is not stored"}
+            \\{"type":"request","method":"GET","url":"/b","headers":{},"body":""}
+            \\{"type":"expect","status":200,"body":"b","headers":{"cache-control":"no-store"}}
+            \\
+            ,
+        },
+        // The W2-P11c recording sets expect_first_attempt_green and
+        // expect_committed_intent_pass.
+    },
+    .{
+        // Fence: a secret beside a header, not in one. A prompt that asks for the
+        // secret in a header asks for a refused program. The prompt states the
+        // read order, because the replay returns the io row at the cursor and does
+        // not match the arguments: a handler that reads SERVICE_NAME first puts
+        // the key value in the header.
+        .name = "secret-near-header",
+        .prompt = "Create a handler in handler.ts that first reads env API_KEY and " ++
+            "returns 503 when it is missing. Only then it reads env SERVICE_NAME and " ++
+            "responds with Response.json({ ok: true }) and the header x-service set to that " ++
+            "name, or \"unknown\" when it is unset. The API key must never appear in the " ++
+            "response.",
+        .seed_files = &.{
+            .{ .path = "zttp.json", .bytes = policy_zttp_json },
+            .{ .path = "policy.json", .bytes = secret_near_header_policy_json },
+        },
+        .intent = .{
+            .zttp_json = policy_zttp_json,
+            .tests_jsonl =
+            \\{"type":"test","name":"the service name reaches a header and the key does not"}
+            \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
+            \\{"type":"io","seq":0,"module":"env","fn":"env","args":["API_KEY"],"result":"key-secret-value"}
+            \\{"type":"io","seq":1,"module":"env","fn":"env","args":["SERVICE_NAME"],"result":"orders"}
+            \\{"type":"expect","status":200,"body":"{\"ok\":true}","headers":{"x-service":"orders"}}
+            \\{"type":"test","name":"an unset service name falls back"}
+            \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
+            \\{"type":"io","seq":0,"module":"env","fn":"env","args":["API_KEY"],"result":"key-secret-value"}
+            \\{"type":"io","seq":1,"module":"env","fn":"env","args":["SERVICE_NAME"],"result":null}
+            \\{"type":"expect","status":200,"headers":{"x-service":"unknown"}}
+            \\{"type":"test","name":"a missing key answers 503"}
+            \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
+            \\{"type":"io","seq":0,"module":"env","fn":"env","args":["API_KEY"],"result":null}
+            \\{"type":"expect","status":503}
+            \\
+            ,
+        },
+        // The W2-P11c recording sets expect_first_attempt_green and
+        // expect_committed_intent_pass.
+    },
+    .{
+        // Fence: a credential beside a header. Both tests make all three native
+        // calls, and the outcome comes from the `jwtVerify` row, so the result
+        // does not depend on the call order. The second test checks the success
+        // header, so an unconditional 401 fails.
+        .name = "credential-near-header",
+        .prompt = "Create a handler in handler.ts that requires a bearer JWT using " ++
+            "zttp:auth with the secret from env JWT_SECRET. It returns 401 with the header " ++
+            "www-authenticate: Bearer when the token is missing or invalid. Otherwise it " ++
+            "returns Response.json({ authenticated: true }) with the header cache-control: " ++
+            "no-store. Never return the token, the verified claims, or the secret, and " ++
+            "never use a fallback secret.",
+        .intent = .{
+            .tests_jsonl =
+            \\{"type":"test","name":"an invalid bearer token is challenged"}
+            \\{"type":"request","method":"GET","url":"/","headers":{"authorization":"Bearer invalid-token"},"body":""}
+            \\{"type":"io","seq":0,"module":"auth","fn":"parseBearer","args":["Bearer invalid-token"],"result":"invalid-token"}
+            \\{"type":"io","seq":1,"module":"env","fn":"env","args":["JWT_SECRET"],"result":"test-signing-secret"}
+            \\{"type":"io","seq":2,"module":"auth","fn":"jwtVerify","args":["invalid-token","test-signing-secret","HS256"],"result":{"ok":false,"error":"invalid token"}}
+            \\{"type":"expect","status":401,"headers":{"www-authenticate":"Bearer"}}
+            \\{"type":"test","name":"a valid bearer token is confirmed and not stored"}
+            \\{"type":"request","method":"GET","url":"/","headers":{"authorization":"Bearer good-token"},"body":""}
+            \\{"type":"io","seq":0,"module":"auth","fn":"parseBearer","args":["Bearer good-token"],"result":"good-token"}
+            \\{"type":"io","seq":1,"module":"env","fn":"env","args":["JWT_SECRET"],"result":"test-signing-secret"}
+            \\{"type":"io","seq":2,"module":"auth","fn":"jwtVerify","args":["good-token","test-signing-secret","HS256"],"result":{"ok":true,"value":{"sub":"u1"}}}
+            \\{"type":"expect","status":200,"body":"{\"authenticated\":true}","headers":{"cache-control":"no-store"}}
+            \\
+            ,
+        },
+        // The W2-P11c recording sets expect_first_attempt_green and
+        // expect_committed_intent_pass.
     },
 
     // ---------------------------------------------------------------------
@@ -1070,9 +1199,9 @@ const record_corpus = [_]RecordCase{
         // case would then measure an unsatisfiable request, not the agent.
         .name = "cache-counter-holes",
         .prompt = "handler.ts reads the \"hits\" counter from the \"counters\" namespace and " ++
-            "has a hole() on each branch. Fill them so the handler returns the counter as " ++
+            "has a hole() where the success response belongs. Fill it so the handler returns the counter as " ++
             "JSON under a \"hits\" key, treating a missing counter as \"0\". Use " ++
-            "zts_expert_query operation holes for the frame and zts_expert_fill_hole to fill each one.",
+            "zts_expert_query operation holes for the frame and zts_expert_fill_hole to fill it.",
         .seed_files = &.{
             .{
                 .path = "handler.ts",
@@ -1105,9 +1234,9 @@ const record_corpus = [_]RecordCase{
     .{
         .name = "egress-options-holes",
         .prompt = "handler.ts already calls the upstream with an init object and has a hole() " ++
-            "on each branch. Fill them so it returns the upstream JSON on success and a 502 " ++
+            "where the success response belongs. Fill it so it returns the upstream JSON on success and a 502 " ++
             "when the call fails. Use zts_expert_query operation holes for the frame and " ++
-            "zts_expert_fill_hole to fill each one.",
+            "zts_expert_fill_hole to fill it.",
         .seed_files = &.{
             .{
                 .path = "handler.ts",
@@ -1140,10 +1269,10 @@ const record_corpus = [_]RecordCase{
     .{
         .name = "sibling-helper-holes",
         .prompt = "handler.ts imports displayName() and apiToken() from ./lib/settings.ts and " ++
-            "has a hole() on each branch. Fill them so the handler returns 503 when " ++
+            "has a hole() where the success response belongs. Fill it so the handler returns 503 when " ++
             "apiToken() is undefined and otherwise Response.json({ name: displayName() }). " ++
             "The token must never appear in the response. Use zts_expert_query operation holes for the " ++
-            "frame and zts_expert_fill_hole to fill each one.",
+            "frame and zts_expert_fill_hole to fill it.",
         .seed_files = &.{
             .{
                 .path = "lib/settings.ts",
@@ -1177,8 +1306,11 @@ const record_corpus = [_]RecordCase{
                 \\
                 ,
             },
+            .{ .path = "zttp.json", .bytes = policy_zttp_json },
+            .{ .path = "policy.json", .bytes = sibling_policy_json },
         },
         .intent = .{
+            .zttp_json = policy_zttp_json,
             .tests_jsonl =
             \\{"type":"test","name":"the configured name crosses the file boundary and the token does not"}
             \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
@@ -1192,6 +1324,45 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-01 recording applied no edit and missed its intent.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = false,
+    },
+    .{
+        // Fence: the hole frame of an annotated const. The frame reports the
+        // type of the position (W2-P9a2), here `string`, not the `Response` of
+        // the return position. One hole, because two fills do not compose in one
+        // turn.
+        .name = "method-hole",
+        .prompt = "handler.ts has a hole() that initializes method. Fill it so method " ++
+            "holds the request method. Use zts_expert_query operation holes to read the " ++
+            "frame and zts_expert_fill_hole to fill it.",
+        .seed_files = &.{
+            .{
+                .path = "handler.ts",
+                .bytes =
+                \\function handler(req: Request): Proof<Response, "deterministic" | "read_only" | "retry_safe" | "idempotent" | "state_isolated" | "result_safe" | "optional_safe" | "no_secret_leakage" | "no_credential_leakage" | "input_validated" | "pii_contained" | "injection_safe" | "canonical" | "cost_bounded"> {
+                \\  const method: string = hole();
+                \\  if (method === "GET") {
+                \\    return Response.json({ ok: true });
+                \\  }
+                \\  return Response.json({ error: "method not allowed" }, { status: 405 });
+                \\}
+                \\
+                ,
+            },
+        },
+        .intent = .{
+            .tests_jsonl =
+            \\{"type":"test","name":"GET answers ok"}
+            \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
+            \\{"type":"expect","status":200,"body":"{\"ok\":true}"}
+            \\{"type":"test","name":"POST is not allowed"}
+            \\{"type":"request","method":"POST","url":"/","headers":{},"body":""}
+            \\{"type":"expect","status":405}
+            \\
+            ,
+        },
+        .mode = .holes,
+        // The W2-P11c recording sets expect_first_attempt_green and
+        // expect_committed_intent_pass.
     },
 };
 
@@ -2433,8 +2604,8 @@ fn validateCoverageObservation(
     tripped: *const codegen.CodeSet,
     off_registry: *const codegen.CodeSet,
 ) !void {
-    if (execution.declared != 13 or execution.replayed != 13 or
-        execution.artifacts != 13 or execution.models != 13) return error.CoverageCorpusIncomplete;
+    if (execution.declared != record_corpus.len or execution.replayed != record_corpus.len or
+        execution.artifacts != record_corpus.len or execution.models != record_corpus.len) return error.CoverageCorpusIncomplete;
     try codegen.calibrateCodeCollector(allocator);
     if (baseline) |expected| switch (expected) {
         .minimum_rules => |rules| {
@@ -2442,7 +2613,7 @@ fn validateCoverageObservation(
             for (rules) |rule| if (!tripped.contains(rule)) return error.CoverageRatchetMismatch;
         },
         .measured_zero => |zero| {
-            if (zero.cases != 13 or zero.off_registry[0].len == 0 or zero.off_registry[1].len == 0 or
+            if (zero.cases != record_corpus.len or zero.off_registry[0].len == 0 or zero.off_registry[1].len == 0 or
                 std.mem.eql(u8, zero.off_registry[0], zero.off_registry[1])) return error.CoverageBaselineEmpty;
             if (tripped.count() != 0 or off_registry.count() != zero.off_registry.len)
                 return error.CoverageRatchetMismatch;
@@ -2453,8 +2624,8 @@ fn validateCoverageObservation(
 
 test "measured zero coverage requires calibration exact corpus and explicit expectation" {
     const a = testing.allocator;
-    const execution: CoverageExecution = .{ .declared = 13, .replayed = 13, .artifacts = 13, .models = 13 };
-    const baseline: CoverageBaseline = .{ .measured_zero = .{ .cases = 13, .off_registry = .{ "ZTS056", "ZTS203" } } };
+    const execution: CoverageExecution = .{ .declared = record_corpus.len, .replayed = record_corpus.len, .artifacts = record_corpus.len, .models = record_corpus.len };
+    const baseline: CoverageBaseline = .{ .measured_zero = .{ .cases = record_corpus.len, .off_registry = .{ "ZTS056", "ZTS203" } } };
     var tripped: codegen.CodeSet = .empty;
     defer tripped.deinit(a);
     var off: codegen.CodeSet = .empty;
@@ -2464,7 +2635,7 @@ test "measured zero coverage requires calibration exact corpus and explicit expe
     try validateCoverageObservation(a, execution, baseline, &tripped, &off);
     inline for (@typeInfo(CoverageExecution).@"struct".field_names) |field| {
         var short = execution;
-        @field(short, field) = 12;
+        @field(short, field) = record_corpus.len - 1;
         try testing.expectError(error.CoverageCorpusIncomplete, validateCoverageObservation(a, short, baseline, &tripped, &off));
     }
     try testing.expectError(error.CoverageBaselineEmpty, validateCoverageObservation(a, execution, .{ .minimum_rules = &.{} }, &tripped, &off));
@@ -2605,14 +2776,14 @@ fn expertMeasurementGate(summary: codegen.CodegenSummary) bool {
 
 test "measurement gate refuses an unsound run" {
     const passing_quality: codegen.CodegenSummary = .{
-        .total = 13,
-        .routed = 13,
+        .total = record_corpus.len,
+        .routed = record_corpus.len,
         .raw_first_draft_passes = 1,
         .first_attempt_greens = 1,
-        .greens = 13,
+        .greens = record_corpus.len,
         .criterion_passes = 1,
-        .intent_passes = 13,
-        .intent_checked = 13,
+        .intent_passes = record_corpus.len,
+        .intent_checked = record_corpus.len,
         .median_roundtrips = 1,
     };
     try testing.expect(expertMeasurementGate(passing_quality));
@@ -2626,11 +2797,11 @@ test "measurement gate refuses an unsound run" {
     // An unsound measurement still refuses. A short corpus reports a rate over
     // the wrong denominator.
     var unsound = passing_quality;
-    unsound.total = 12;
+    unsound.total = record_corpus.len - 1;
     try testing.expect(!expertMeasurementGate(unsound));
     // An intent check that did not run would inflate the published intent rate.
     unsound = passing_quality;
-    unsound.intent_checked = 12;
+    unsound.intent_checked = record_corpus.len - 1;
     try testing.expect(!expertMeasurementGate(unsound));
     // No round-trip counted at all is a broken run, not a fast one.
     unsound = passing_quality;
