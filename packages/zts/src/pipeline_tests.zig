@@ -7654,6 +7654,219 @@ test "response init: a header value with a line break is ZTS203" {
     , "Response.text header 'x-a' has a value with a CR, LF, or NUL", 1, 90);
 }
 
+test "response init: a spread binding is not a header name" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const mode = { foo: "one" };
+        \\  return Response.text("x", { headers: { ...mode, mode: "two" } });
+        \\}
+    );
+}
+
+test "response init: a spread header collides with another spelling" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const base = { "X-Mode": "one" };
+        \\  return Response.text("x", { headers: { ...base, "x-mode": "two" } });
+        \\}
+    , "Response.text header names 'X-Mode' and 'x-mode' differ only in case", 3, 51);
+}
+
+test "response init: a spread status must be in range" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { ...{ status: 700 }, headers: { mode: "two" } });
+        \\}
+    , "status must be an integer from 100 to 599", 2, 44);
+}
+
+test "response init: a nested spread preserves a named status" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const init = { status: 700 };
+        \\  return Response.text("x", { ...{ ...init, headers: { mode: "two" } }, headers: { a: "b" } });
+        \\}
+    , "status must be an integer from 100 to 599", 2, 26);
+}
+
+test "response init: a later status replaces a spread status" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { ...{ status: 700 }, status: 200 });
+        \\}
+    );
+}
+
+test "response init: a spread header cannot contain CR" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { headers: { ...{ "x-tag": "one\rtwo" }, mode: "two" } });
+        \\}
+    , "Response.text header 'x-tag' has a value with a CR, LF, or NUL", 2, 56);
+}
+
+test "response init: a spread header cannot contain LF" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { headers: { ...{ "x-tag": "one\ntwo" }, mode: "two" } });
+        \\}
+    , "Response.text header 'x-tag' has a value with a CR, LF, or NUL", 2, 56);
+}
+
+test "response init: a spread header cannot contain NUL" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { headers: { ...{ "x-tag": "one\0two" }, mode: "two" } });
+        \\}
+    , "Response.text header 'x-tag' has a value with a CR, LF, or NUL", 2, 56);
+}
+
+test "response init: a later header replaces the same spread key" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { headers: { ...{ mode: "one\ntwo" }, mode: "two" } });
+        \\}
+    );
+}
+
+test "response init: an init spread preserves literal headers" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const init = { headers: { mode: "one\ntwo" } };
+        \\  return Response.text("x", { ...init, status: 201 });
+        \\}
+    , "Response.text header 'mode' has a value with a CR, LF, or NUL", 2, 35);
+}
+
+test "response init: a named headers record supplied by an init spread keeps its literal values" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const headers = { mode: "one\ntwo" };
+        \\  const init = { headers: headers };
+        \\  return Response.text("x", { ...init, status: 200 });
+        \\}
+    , "Response.text header 'mode' has a value with a CR, LF, or NUL", 2, 27);
+}
+
+test "response init: a nested spread takes the last value of an exact header key" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const base = { mode: "a\nb" };
+        \\  const newer = { ...base, mode: "x" };
+        \\  return Response.text("x", { headers: { ...newer, tag: "t" } });
+        \\}
+    );
+}
+
+test "response init: a conditional spread can collide with a header" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const base = req.method === "GET" ? { "X-Mode": "test" } : { a: "a" };
+        \\  return Response.text("x", { headers: { ...base, "x-mode": "test" } });
+        \\}
+    , "Response.text header names 'X-Mode' and 'x-mode' differ only in case", 3, 51);
+}
+
+test "response init: a spread init only reports a reserved header once" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const base = { headers: { connection: "wrong" } };
+        \\  return Response.text("x", { ...base, status: 200 });
+        \\}
+    , "Response.text header 'connection' is set by the response helper or the server", 3, 34);
+}
+
+test "response init: a later headers record replaces a spread headers record" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const base = { headers: { connection: "wrong" } };
+        \\  return Response.text("x", { ...base, headers: { mode: "t" } });
+        \\}
+    );
+}
+
+test "response init: a named init retains a spread status" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { const init = { ...{ status: 700 }, headers: { a: "b" } }; return Response.text("x", init); }
+    , "status must be an integer from 100 to 599", 1, 72);
+}
+
+test "response init: a named headers record retains a spread literal" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { const h = { ...{ a: "x\ny" }, b: "b" }; return Response.text("x", { headers: h }); }
+    , "Response.text header 'a' has a value with a CR, LF, or NUL", 1, 64);
+}
+
+test "response init: a write to a spread source replaces its initial status" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response { const init = { status: 700 }; init.status = 201; return Response.text("x", { ...init, headers: { foo: "ok" } }); }
+    );
+}
+
+test "response init: a write through an alias replaces the initial header value" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response { const base = { foo: "bad\nvalue" }; const h = base; h.foo = "ok"; return Response.text("x", { headers: { ...base, bar: "ok" } }); }
+    );
+}
+
+test "response init: a write through an alias leaves other headers intact" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { const base = { foo: "ok", tag: "bad\nvalue" }; const h = base; h.foo = "good"; return Response.text("x", { headers: { ...base, bar: "ok" } }); }
+    , "Response.text header 'tag' has a value with a CR, LF, or NUL", 1, 75);
+}
+
+test "response init: a nested write replaces a header in a spread init" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const init = { headers: { foo: "bad\nvalue" } };
+        \\  init.headers.foo = "ok";
+        \\  return Response.text("x", { ...init, status: 201 });
+        \\}
+    );
+}
+
+test "response init: a nested write replaces a header in a named init" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const init = { headers: { foo: "bad\nvalue" } };
+        \\  init.headers.foo = "ok";
+        \\  return Response.text("x", init);
+        \\}
+    );
+}
+
+test "response init: a nested write leaves sibling values checked" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const init = { headers: { foo: "bad\nvalue", tag: "bad\ntag" } };
+        \\  init.headers.foo = "ok";
+        \\  return Response.text("x", init);
+        \\}
+    , "Response.text header 'tag' has a value with a CR, LF, or NUL", 2, 53);
+}
+
+test "response init: writing the source does not replace a copied status" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const base = { status: 700 };
+        \\  const init = { ...base, headers: { foo: "ok" } };
+        \\  base.status = 201;
+        \\  return Response.text("x", init);
+        \\}
+    , "status must be an integer from 100 to 599", 2, 26);
+}
+
+test "response init: writing the source does not replace a copied header" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const h = { foo: "bad\nvalue" };
+        \\  const base = { ...h, a: "good" };
+        \\  h.foo = "ok";
+        \\  return Response.text("x", { headers: base });
+        \\}
+    , "Response.text header 'foo' has a value with a CR, LF, or NUL", 2, 20);
+}
+
 test "response init: each unsupported member of an init literal gets a diagnostic" {
     const Probe = struct {
         fn run(session: Session) anyerror!void {

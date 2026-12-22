@@ -349,6 +349,8 @@ pub const TypeChecker = struct {
     /// The `const` initializers of the module, built on first use by the
     /// `Response` status range check (`literal_node.zig`).
     literals: ?status_rule.Index = null,
+    /// A const binding fixes the record identity, not the values of its fields.
+    written_fields: std.ArrayListUnmanaged(struct { object: NodeIndex, name: []const u8, offset: u32 }) = .empty,
     /// One canonical `unknown[]` for unresolved array elements. Deep repeated
     /// inference must not consume one pool node for the same type each time.
     unknown_array_type: TypeIndex = null_type_idx,
@@ -406,6 +408,7 @@ pub const TypeChecker = struct {
     pub fn deinit(self: *TypeChecker) void {
         if (self.owned_import_facts) |*facts| facts.deinit();
         if (self.literals) |*index| index.deinit(self.allocator);
+        self.written_fields.deinit(self.allocator);
         for (self.diagnostics.items) |diag| {
             if (diag.allocated) {
                 self.allocator.free(diag.message);
@@ -7417,13 +7420,14 @@ pub const TypeChecker = struct {
             if (self.firstNonRecordInit(self.inferType(second), 0)) |bad| {
                 self.reportResponseArgType(second, method, "init must be a record", bad, response_init_record_help_text);
             }
-            return self.checkResponseInitType(second, method);
+            return self.checkResponseInitType(second, method, null);
         }
         const literal = self.ir_view.getObject(second) orelse return;
         for (0..literal.properties_count) |i| {
             const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
             if (self.ir_view.getTag(member) == .object_spread) {
-                if (self.ir_view.getOptValue(member)) |operand| self.checkResponseInitType(operand, method);
+                const operand = self.ir_view.getOptValue(member) orelse continue;
+                self.checkResponseInitType(operand, method, literal);
                 continue;
             }
             const property = self.ir_view.getProperty(member) orelse continue;
@@ -7446,18 +7450,65 @@ pub const TypeChecker = struct {
         }
     }
 
+    fn literalIndex(self: *TypeChecker) ?*const status_rule.Index {
+        if (self.literals == null) {
+            if (status_rule.Index.build(self.allocator, self.ir_view)) |built| {
+                self.literals = built;
+            } else |_| {
+                self.markAllocationFailure();
+                return null;
+            }
+        }
+        return if (self.literals) |*index| index else null;
+    }
+
+    /// A leading spread supplies a value only if no later key replaces it.
+    /// Follow nested spreads through the same const bindings as status literals.
+    fn responseField(self: *TypeChecker, into: ?Node.ObjectExpr, operand: NodeIndex, name: []const u8) ?NodeIndex {
+        if (into) |outer| {
+            if (self.explicitValue(outer, name) != null) return null;
+        }
+        const index = self.literalIndex() orelse return null;
+        var current = operand;
+        var copied_at: u32 = std.math.maxInt(u32);
+        // A chain longer than the module's node count must revisit a node.
+        for (0..self.ir_view.nodeCount()) |_| {
+            const node = index.resolve(self.ir_view, current) orelse return null;
+            if (self.ir_view.getTag(node) != .object_literal) return null;
+            for (self.written_fields.items) |write| {
+                if (write.object == node and write.offset < copied_at and std.mem.eql(u8, write.name, name)) return null;
+            }
+            const literal = self.ir_view.getObject(node) orelse return null;
+            if (self.explicitValue(literal, name)) |value| return value;
+            if (literal.properties_count == 0) return null;
+            const first = self.ir_view.getListIndex(literal.properties_start, 0);
+            if (self.ir_view.getTag(first) != .object_spread) return null;
+            // Once copied, a field no longer follows writes to its source.
+            copied_at = (self.ir_view.getLoc(first) orelse return null).offset;
+            current = self.ir_view.getOptValue(first) orelse return null;
+        }
+        return null;
+    }
+
+    fn explicitValue(self: *const TypeChecker, literal: Node.ObjectExpr, name: []const u8) ?NodeIndex {
+        for (0..literal.properties_count) |i| {
+            const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
+            if (self.ir_view.getTag(member) != .object_property) continue;
+            const property = self.ir_view.getProperty(member) orelse continue;
+            const key = self.propertyKeyName(property.key) orelse continue;
+            if (std.mem.eql(u8, name, key)) return property.value;
+        }
+        return null;
+    }
+
     /// Report ZTS203 when `node` is a literal status that the runtime does not
     /// send as written: the shared status rule (`literal_node.zig`) refuses an
     /// integer outside 100 to 599, a negated integer, and a float. The
     /// contract and the analyzers then never record a status that differs from
     /// the response.
     fn checkStatusRange(self: *TypeChecker, node: NodeIndex) void {
-        if (self.literals == null) {
-            if (status_rule.Index.build(self.allocator, self.ir_view)) |built| {
-                self.literals = built;
-            } else |_| return self.markAllocationFailure();
-        }
-        if (self.literals.?.statusValue(self.ir_view, node) != .refused) return;
+        const index = self.literalIndex() orelse return;
+        if (index.statusValue(self.ir_view, node) != .refused) return;
         self.addDiagnostic(.{
             .severity = .err,
             .kind = .arg_type_mismatch,
@@ -7469,13 +7520,33 @@ pub const TypeChecker = struct {
 
     /// Report ZTS203 when the type of `node` has a member that is not `status`,
     /// or a `status` member that is not a number.
-    fn checkResponseInitType(self: *TypeChecker, node: NodeIndex, method: []const u8) void {
-        const fault = self.firstResponseInitFault(self.inferType(node), 0) orelse return;
-        switch (fault) {
+    fn checkResponseInitType(self: *TypeChecker, node: NodeIndex, method: []const u8, into: ?Node.ObjectExpr) void {
+        if (self.firstResponseInitFault(self.inferType(node), into, 0)) |fault| return switch (fault) {
             .member => |name| self.reportResponseInitMember(node, method, name),
             .status => |bad| self.reportResponseInitStatus(node, method, bad),
             .headers => |headers_fault| self.reportHeadersFault(node, method, headers_fault),
+        };
+        if (self.responseField(into, node, response_init_status)) |status| self.checkStatusRange(status);
+        if (self.responseField(into, node, response_init_headers)) |headers| {
+            _ = self.checkHeaderRecord(headers, method, null);
         }
+    }
+
+    fn checkHeaderRecord(self: *TypeChecker, value: NodeIndex, method: []const u8, into: ?Node.ObjectExpr) TypeIndex {
+        const idx = self.resolvedType(self.inferType(value));
+        if (self.headersTypeFault(idx, into, 0)) |fault| {
+            self.reportHeadersFault(value, method, fault);
+            return idx;
+        }
+        const pool = self.env.pool;
+        const fields = pool.getRecordFields(idx);
+        for (fields, 0..) |field, i| {
+            const name = pool.getName(field.name_start, field.name_len);
+            if (self.replacedField(fields[i + 1 ..], name)) continue;
+            const supplied = self.responseField(into, value, name) orelse continue;
+            self.checkHeaderLiteral(supplied, name, method);
+        }
+        return idx;
     }
 
     /// Judge the `headers` member of a literal init. A record literal gets one
@@ -7483,15 +7554,16 @@ pub const TypeChecker = struct {
     /// expression is judged by its type and gets one diagnostic.
     fn checkResponseHeaders(self: *TypeChecker, value: NodeIndex, method: []const u8) void {
         if (self.ir_view.getTag(value) != .object_literal) {
-            if (self.headersTypeFault(self.inferType(value), 0)) |fault| self.reportHeadersFault(value, method, fault);
+            _ = self.checkHeaderRecord(value, method, null);
             return;
         }
         const literal = self.ir_view.getObject(value) orelse return;
+        var spread_type = null_type_idx;
         for (0..literal.properties_count) |i| {
             const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
             if (self.ir_view.getTag(member) == .object_spread) {
                 if (self.ir_view.getOptValue(member)) |operand| {
-                    if (self.headersTypeFault(self.inferType(operand), 0)) |fault| self.reportHeadersFault(operand, method, fault);
+                    spread_type = self.checkHeaderRecord(operand, method, literal);
                 }
                 continue;
             }
@@ -7501,33 +7573,62 @@ pub const TypeChecker = struct {
                 self.reportHeadersFault(property.key, method, fault);
                 continue;
             }
-            if (self.earlierHeaderName(literal, i, name)) |first| {
+            if (self.earlierHeaderName(literal, i, name, spread_type)) |first| {
                 self.reportHeadersFault(property.key, method, .{ .duplicate = .{ .first = first, .second = name } });
                 continue;
             }
-            if (self.ir_view.getTag(property.value) == .lit_string) {
-                const text = self.getLiteralString(property.value) orelse "";
-                if (!header_names.isValidValue(text)) {
-                    self.reportHeadersFault(property.value, method, .{ .bad_value = name });
-                    continue;
-                }
-            }
+            self.checkHeaderLiteral(property.value, name, method);
             if (self.firstNonStringHeader(self.inferType(property.value), 0)) |got| {
                 self.reportHeadersFault(property.value, method, .{ .non_string = .{ .name = name, .got = got } });
             }
         }
     }
 
+    fn checkHeaderLiteral(self: *TypeChecker, value: NodeIndex, name: []const u8, method: []const u8) void {
+        if (self.ir_view.getTag(value) != .lit_string) return;
+        const text = self.getLiteralString(value) orelse return;
+        if (!header_names.isValidValue(text)) self.reportHeadersFault(value, method, .{ .bad_value = name });
+    }
+
     /// The name of a member before index `before` of `literal` that equals
     /// `name` when case is ignored, or null.
-    fn earlierHeaderName(self: *const TypeChecker, literal: Node.ObjectExpr, before: usize, name: []const u8) ?[]const u8 {
+    fn earlierHeaderName(self: *const TypeChecker, literal: Node.ObjectExpr, before: usize, name: []const u8, spread_type: TypeIndex) ?[]const u8 {
         for (0..before) |j| {
             const member = self.ir_view.getListIndex(literal.properties_start, @intCast(j));
+            if (self.ir_view.getTag(member) == .object_spread) {
+                if (self.spreadHeaderName(spread_type, name, 0)) |earlier| return earlier;
+                continue;
+            }
             const property = self.ir_view.getProperty(member) orelse continue;
             const earlier = self.propertyKeyName(property.key) orelse continue;
             if (std.ascii.eqlIgnoreCase(earlier, name)) return earlier;
         }
         return null;
+    }
+
+    fn spreadHeaderName(self: *const TypeChecker, idx: TypeIndex, name: []const u8, depth: u8) ?[]const u8 {
+        if (depth >= 16) return null;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(idx);
+        for (pool.getRecordFields(resolved)) |field| {
+            const earlier = pool.getName(field.name_start, field.name_len);
+            if (!std.mem.eql(u8, earlier, name) and std.ascii.eqlIgnoreCase(earlier, name)) return earlier;
+        }
+        for (pool.getUnionMembers(resolved)) |member| {
+            if (self.spreadHeaderName(member, name, depth + 1)) |earlier| return earlier;
+        }
+        for (pool.getIntersectionMembers(resolved)) |member| {
+            if (self.spreadHeaderName(member, name, depth + 1)) |earlier| return earlier;
+        }
+        return null;
+    }
+
+    /// Record inference retains fields in source order, including overrides.
+    fn replacedField(self: *const TypeChecker, later: []const type_pool_mod.RecordField, name: []const u8) bool {
+        for (later) |field| {
+            if (std.mem.eql(u8, self.env.pool.getName(field.name_start, field.name_len), name)) return true;
+        }
+        return false;
     }
 
     /// The fault of a header name by itself: not an HTTP token, or reserved.
@@ -7540,7 +7641,7 @@ pub const TypeChecker = struct {
     /// The first fault of a type that must be a record of required string
     /// members. Null when the type is such a record or holds an error that
     /// the checker reported already.
-    fn headersTypeFault(self: *const TypeChecker, idx: TypeIndex, depth: u8) ?HeadersFault {
+    fn headersTypeFault(self: *const TypeChecker, idx: TypeIndex, into: ?Node.ObjectExpr, depth: u8) ?HeadersFault {
         if (idx == null_type_idx or depth >= 16) return .unresolved;
         const pool = self.env.pool;
         const tag = pool.getTag(idx) orelse return .unresolved;
@@ -7549,9 +7650,14 @@ pub const TypeChecker = struct {
                 const fields = pool.getRecordFields(idx);
                 for (fields, 0..) |field, i| {
                     const name = pool.getName(field.name_start, field.name_len);
+                    if (self.replacedField(fields[i + 1 ..], name)) continue;
+                    if (into) |literal| {
+                        if (self.explicitValue(literal, name) != null) continue;
+                    }
                     if (headerNameFault(name)) |fault| break :blk fault;
                     for (fields[0..i]) |earlier| {
                         const earlier_name = pool.getName(earlier.name_start, earlier.name_len);
+                        if (std.mem.eql(u8, earlier_name, name)) continue;
                         if (std.ascii.eqlIgnoreCase(earlier_name, name)) break :blk .{ .duplicate = .{ .first = earlier_name, .second = name } };
                     }
                     if (field.optional) break :blk .{ .optional = name };
@@ -7561,20 +7667,20 @@ pub const TypeChecker = struct {
             },
             .t_union => blk: {
                 for (pool.getUnionMembers(idx)) |member| {
-                    if (self.headersTypeFault(member, depth + 1)) |fault| break :blk fault;
+                    if (self.headersTypeFault(member, into, depth + 1)) |fault| break :blk fault;
                 }
                 break :blk null;
             },
             .t_intersection => blk: {
                 for (pool.getIntersectionMembers(idx)) |member| {
-                    if (self.headersTypeFault(member, depth + 1)) |fault| break :blk fault;
+                    if (self.headersTypeFault(member, into, depth + 1)) |fault| break :blk fault;
                 }
                 break :blk null;
             },
             .t_ref => blk: {
                 const resolved = self.env.resolveRef(idx);
                 if (resolved == idx) break :blk .unresolved;
-                break :blk self.headersTypeFault(resolved, depth + 1);
+                break :blk self.headersTypeFault(resolved, into, depth + 1);
             },
             .t_dict => .dict,
             .t_unknown_type, .t_generic_param, .t_generic_app => .unresolved,
@@ -7678,16 +7784,21 @@ pub const TypeChecker = struct {
     /// The first member of `idx` that is not `status`, or the type of a
     /// `status` member that is not a number. Null when `idx` has neither, or
     /// when the checker cannot resolve `idx`.
-    fn firstResponseInitFault(self: *const TypeChecker, idx: TypeIndex, depth: u8) ?ResponseInitFault {
+    fn firstResponseInitFault(self: *const TypeChecker, idx: TypeIndex, into: ?Node.ObjectExpr, depth: u8) ?ResponseInitFault {
         if (idx == null_type_idx or depth >= 16) return null;
         const pool = self.env.pool;
         const tag = pool.getTag(idx) orelse return null;
         return switch (tag) {
             .t_record => blk: {
-                for (pool.getRecordFields(idx)) |field| {
+                const fields = pool.getRecordFields(idx);
+                for (fields, 0..) |field, i| {
                     const name = pool.getName(field.name_start, field.name_len);
+                    if (self.replacedField(fields[i + 1 ..], name)) continue;
+                    if (into) |literal| {
+                        if (self.explicitValue(literal, name) != null) continue;
+                    }
                     if (std.mem.eql(u8, name, response_init_headers)) {
-                        if (self.headersTypeFault(field.type_idx, depth + 1)) |fault| break :blk .{ .headers = fault };
+                        if (self.headersTypeFault(field.type_idx, null, depth + 1)) |fault| break :blk .{ .headers = fault };
                         continue;
                     }
                     if (!std.mem.eql(u8, name, response_init_status)) break :blk .{ .member = name };
@@ -7697,21 +7808,21 @@ pub const TypeChecker = struct {
             },
             .t_union => blk: {
                 for (pool.getUnionMembers(idx)) |member| {
-                    if (self.firstResponseInitFault(member, depth + 1)) |fault| break :blk fault;
+                    if (self.firstResponseInitFault(member, into, depth + 1)) |fault| break :blk fault;
                 }
                 break :blk null;
             },
             .t_intersection => blk: {
                 for (pool.getIntersectionMembers(idx)) |member| {
-                    if (self.firstResponseInitFault(member, depth + 1)) |fault| break :blk fault;
+                    if (self.firstResponseInitFault(member, into, depth + 1)) |fault| break :blk fault;
                 }
                 break :blk null;
             },
-            .t_nullable => self.firstResponseInitFault(pool.getNullableInner(idx), depth + 1),
+            .t_nullable => self.firstResponseInitFault(pool.getNullableInner(idx), into, depth + 1),
             .t_ref => blk: {
                 const resolved = self.env.resolveRef(idx);
                 if (resolved == idx) break :blk null;
-                break :blk self.firstResponseInitFault(resolved, depth + 1);
+                break :blk self.firstResponseInitFault(resolved, into, depth + 1);
             },
             // A type with no record members names no member to refuse. A type
             // that this walk cannot resolve is admitted.
@@ -10293,12 +10404,35 @@ pub const TypeChecker = struct {
         return .index_any;
     }
 
+    /// A write to init.headers.foo changes the same record as a write through
+    /// a const binding for init.headers.
+    fn writtenRecord(self: *TypeChecker, receiver: NodeIndex) ?NodeIndex {
+        const index = self.literalIndex() orelse return null;
+        const node = index.resolve(self.ir_view, receiver) orelse return null;
+        const tag = self.ir_view.getTag(node) orelse return null;
+        if (tag == .object_literal) return node;
+        if (tag != .member_access and tag != .computed_access) return null;
+        const member = self.ir_view.getMember(node) orelse return null;
+        const slot = self.writeSlotOf(tag, member) orelse return null;
+        if (slot != .field) return null;
+        const value = self.responseField(null, member.object, slot.field) orelse return null;
+        return index.resolve(self.ir_view, value);
+    }
+
     /// Refuse a write `o.f = v`, `o["f"] = v`, or `xs[i] = v` whose value does
     /// not fit the slot, and a write to the length of a tuple.
     fn reportContainerWrite(self: *TypeChecker, node: NodeIndex, asgn: Node.AssignExpr) void {
         const target_tag = self.ir_view.getTag(asgn.target) orelse return;
         const member = self.ir_view.getMember(asgn.target) orelse return;
         const slot = self.writeSlotOf(target_tag, member) orelse return;
+        if (slot == .field) {
+            if (self.writtenRecord(member.object)) |object_node| {
+                if (self.written_fields.addOne(self.allocator)) |write| {
+                    const loc = self.ir_view.getLoc(node);
+                    write.* = .{ .object = object_node, .name = slot.field, .offset = if (loc) |l| l.offset else 0 };
+                } else |_| return self.markAllocationFailure();
+            }
+        }
         const receiver = self.inferType(member.object);
         if (receiver == null_type_idx) return;
         if (slot == .field and std.mem.eql(u8, slot.field, "length") and self.holdsBuiltinLength(receiver)) {
