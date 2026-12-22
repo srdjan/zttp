@@ -2,11 +2,13 @@
 
 const std = @import("std");
 
-const temp_root = "/tmp";
 const name_prefix = "zttp-flow-simulator-";
 const creation_attempts = 16;
 
 pub const Workspace = struct {
+    /// The parent that production callers pass to `create`.
+    pub const temp_root = "/tmp";
+
     allocator: std.mem.Allocator,
     io: std.Io,
     parent: std.Io.Dir,
@@ -14,10 +16,11 @@ pub const Workspace = struct {
     abs_path: [:0]u8,
     previous_cwd: ?[]u8 = null,
 
-    /// Creates a private directory without removing or reusing an existing path.
+    /// Creates a private directory under `parent_abs` without removing or reusing
+    /// an existing path.
     /// The returned workspace owns `abs_path` and both directory handles.
-    pub fn create(allocator: std.mem.Allocator, io: std.Io) !Workspace {
-        var parent = try std.Io.Dir.openDirAbsolute(io, temp_root, .{});
+    pub fn create(allocator: std.mem.Allocator, io: std.Io, parent_abs: []const u8) !Workspace {
+        var parent = try std.Io.Dir.openDirAbsolute(io, parent_abs, .{});
         errdefer parent.close(io);
 
         for (0..creation_attempts) |_| {
@@ -147,7 +150,7 @@ test "deinit removes the workspace and abandon leaves it for inspection" {
     defer io_backend.deinit();
     const io = io_backend.io();
 
-    var removed = try Workspace.create(testing.allocator, io);
+    var removed = try Workspace.create(testing.allocator, io, Workspace.temp_root);
     const removed_path = try testing.allocator.dupeSentinel(u8, removed.abs_path, 0);
     defer testing.allocator.free(removed_path);
     try removed.restoreFile("handler.ts", "export default 1;\n");
@@ -157,7 +160,7 @@ test "deinit removes the workspace and abandon leaves it for inspection" {
         std.Io.Dir.cwd().statFile(io, removed_path, .{ .follow_symlinks = false }),
     );
 
-    var kept = try Workspace.create(testing.allocator, io);
+    var kept = try Workspace.create(testing.allocator, io, Workspace.temp_root);
     try kept.restoreFile("handler.ts", "export default 1;\n");
     const kept_path = kept.abandon();
     defer testing.allocator.free(kept_path);
@@ -170,7 +173,7 @@ test "deinit removes the workspace and abandon leaves it for inspection" {
     const handler = try kept_dir.statFile(io, "handler.ts", .{ .follow_symlinks = false });
     try testing.expectEqual(std.Io.File.Kind.file, handler.kind);
 
-    var parent = try std.Io.Dir.openDirAbsolute(io, temp_root, .{});
+    var parent = try std.Io.Dir.openDirAbsolute(io, Workspace.temp_root, .{});
     defer parent.close(io);
     try parent.deleteTree(io, std.fs.path.basename(kept_path));
 }

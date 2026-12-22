@@ -586,12 +586,15 @@ test "simulator recorder promotes and replays a compacted two-Turn flow" {
     defer tree.cleanup(testing.allocator);
     try tree.mkdir(testing.allocator, "workspace");
     try tree.mkdir(testing.allocator, "case");
+    try tree.mkdir(testing.allocator, "inspect");
     try tree.writeFile(testing.allocator, "workspace/handler.ts", "keep exact bytes\n");
 
     const workspace_path = try tree.childPath(testing.allocator, "workspace");
     defer testing.allocator.free(workspace_path);
     const case_path = try tree.childPath(testing.allocator, "case");
     defer testing.allocator.free(case_path);
+    const inspect_path = try tree.childPath(testing.allocator, "inspect");
+    defer testing.allocator.free(inspect_path);
     var io_backend = std.Io.Threaded.init(testing.allocator, .{ .environ = .empty });
     defer io_backend.deinit();
     const workspace_abs = try std.Io.Dir.realPathFileAbsoluteAlloc(
@@ -712,10 +715,18 @@ test "simulator recorder promotes and replays a compacted two-Turn flow" {
             testing.allocator,
             &recorder,
             case_abs,
+            inspect_path,
             &registry,
             mismatched_config,
         ),
     );
+    // The failed validation keeps exactly one artifact, and it is under the
+    // test tree, which the cleanup removes.
+    var inspect_dir = try std.Io.Dir.openDirAbsolute(io_backend.io(), inspect_path, .{ .iterate = true });
+    defer inspect_dir.close(io_backend.io());
+    var kept = inspect_dir.iterate();
+    try testing.expect((try kept.next(io_backend.io())) != null);
+    try testing.expectEqual(@as(?std.Io.Dir.Entry, null), try kept.next(io_backend.io()));
     var absent = artifact.loadCase(testing.allocator, case_abs);
     defer absent.deinit();
     switch (absent) {
@@ -727,6 +738,7 @@ test "simulator recorder promotes and replays a compacted two-Turn flow" {
         testing.allocator,
         &recorder,
         case_abs,
+        inspect_path,
         &registry,
         request_config,
     );

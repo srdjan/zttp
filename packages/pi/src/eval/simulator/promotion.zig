@@ -11,16 +11,19 @@ const model_request = @import("../../providers/model_request.zig");
 const registry_mod = @import("../../registry/registry.zig");
 const Workspace = @import("workspace.zig").Workspace;
 
+/// Validates in a new directory under `validation_parent_abs`. A failed validation
+/// leaves that directory in place for inspection.
 pub fn validateAndPromote(
     allocator: std.mem.Allocator,
     recorder: *recorder_mod.Recorder,
     durable_case_root_abs: []const u8,
+    validation_parent_abs: []const u8,
     registry: *const registry_mod.Registry,
     request_config: model_request.Config,
 ) !artifact.Sha256Hex {
     var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
     defer io_backend.deinit();
-    var validation_workspace = try Workspace.create(allocator, io_backend.io());
+    var validation_workspace = try Workspace.create(allocator, io_backend.io(), validation_parent_abs);
     // A validation failure is the one case where the artifact must outlive the
     // run: the recorded responses and trace are the only evidence of why the
     // replay diverged, and deleting them leaves an operator with a category

@@ -18,6 +18,7 @@ const registry_mod = @import("../registry/registry.zig");
 const flow_artifact = @import("simulator/artifact.zig");
 const flow_promotion = @import("simulator/promotion.zig");
 const flow_recorder = @import("simulator/recorder.zig");
+const flow_workspace = @import("simulator/workspace.zig");
 const simulator_model_client = @import("simulator/model_client.zig");
 const transcript_mod = @import("../transcript.zig");
 const loop = @import("../loop.zig");
@@ -2316,6 +2317,7 @@ fn recordLiveCase(
         allocator,
         &recorder,
         case_root_abs,
+        flow_workspace.Workspace.temp_root,
         context.registry,
         context.request_config,
     );

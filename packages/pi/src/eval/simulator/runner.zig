@@ -142,7 +142,7 @@ pub const Runner = struct {
 
         var io_backend = std.Io.Threaded.init(self.allocator, .{ .environ = .empty });
         defer io_backend.deinit();
-        var workspace = try Workspace.create(self.allocator, io_backend.io());
+        var workspace = try Workspace.create(self.allocator, io_backend.io(), Workspace.temp_root);
         const result = self.runInWorkspace(&workspace);
         try workspace.deinit();
         return result;
