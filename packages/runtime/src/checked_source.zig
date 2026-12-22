@@ -33,11 +33,13 @@ pub const CheckedSource = struct {
 /// The bytes of each local import that one check read, keyed by one absolute
 /// normalized path. The module graph and the fault scan name one file with two
 /// path forms (a joined relative path and a resolved absolute path), so every
-/// insert and every lookup normalizes with `std.fs.path.resolve` first.
+/// insert and lookup resolves against the working directory at capture time.
 pub const ImportSet = struct {
+    cwd: ?[:0]const u8 = null,
     files: std.StringHashMapUnmanaged([]const u8) = .empty,
 
     pub fn deinit(self: *ImportSet, allocator: std.mem.Allocator) void {
+        if (self.cwd) |cwd| allocator.free(cwd);
         var it = self.files.iterator();
         while (it.next()) |entry| {
             allocator.free(entry.key_ptr.*);
@@ -53,7 +55,13 @@ pub const ImportSet = struct {
 
     /// Store a copy of `bytes` for `path`. The first copy of a file stays.
     pub fn put(self: *ImportSet, allocator: std.mem.Allocator, path: []const u8, bytes: []const u8) !void {
-        const key = try std.fs.path.resolve(allocator, &.{path});
+        const cwd = self.cwd orelse blk: {
+            var io: std.Io.Threaded = .init_single_threaded;
+            const dir = try std.process.currentPathAlloc(io.io(), allocator);
+            self.cwd = dir;
+            break :blk dir;
+        };
+        const key = try std.fs.path.resolve(allocator, &.{ cwd, path });
         errdefer allocator.free(key);
         const slot = try self.files.getOrPut(allocator, key);
         if (slot.found_existing) {
@@ -66,7 +74,8 @@ pub const ImportSet = struct {
 
     /// The stored bytes of `path`, borrowed from the set.
     pub fn get(self: *const ImportSet, allocator: std.mem.Allocator, path: []const u8) !?[]const u8 {
-        const key = try std.fs.path.resolve(allocator, &.{path});
+        const cwd = self.cwd orelse return null;
+        const key = try std.fs.path.resolve(allocator, &.{ cwd, path });
         defer allocator.free(key);
         return self.files.get(key);
     }
@@ -105,13 +114,15 @@ test "an import set finds a file by a relative and by an absolute path" {
     const allocator = std.testing.allocator;
     var set: ImportSet = .{};
     defer set.deinit(allocator);
-    const absolute = try std.fs.path.resolve(allocator, &.{"src/lib.ts"});
+    const cwd = try std.process.currentPathAlloc(std.testing.io, allocator);
+    defer allocator.free(cwd);
+    const absolute = try std.fs.path.join(allocator, &.{ cwd, "src/lib.ts" });
     defer allocator.free(absolute);
 
     try set.put(allocator, "src/./lib.ts", "export const a = 1;");
 
-    try std.testing.expectEqualStrings("export const a = 1;", (try set.get(allocator, "src/lib.ts")).?);
-    try std.testing.expectEqualStrings("export const a = 1;", (try set.get(allocator, absolute)).?);
+    try std.testing.expectEqualStrings("export const a = 1;", try set.get(allocator, "src/lib.ts") orelse return error.MissingRelativeImport);
+    try std.testing.expectEqualStrings("export const a = 1;", try set.get(allocator, absolute) orelse return error.MissingAbsoluteImport);
     try std.testing.expect((try set.get(allocator, "src/other.ts")) == null);
 }
 
@@ -120,9 +131,14 @@ test "an import set keeps the first bytes of a file" {
     var set: ImportSet = .{};
     defer set.deinit(allocator);
 
-    try set.put(allocator, "lib.ts", "old");
+    const cwd = try std.process.currentPathAlloc(std.testing.io, allocator);
+    defer allocator.free(cwd);
+    const absolute = try std.fs.path.join(allocator, &.{ cwd, "lib.ts" });
+    defer allocator.free(absolute);
+    try set.put(allocator, absolute, "old");
+    try std.testing.expectEqualStrings("old", try set.get(allocator, "lib.ts") orelse return error.MissingRelativeImport);
     try set.put(allocator, "./lib.ts", "new");
 
     try std.testing.expectEqual(@as(usize, 1), set.count());
-    try std.testing.expectEqualStrings("old", (try set.get(allocator, "lib.ts")).?);
+    try std.testing.expectEqualStrings("old", try set.get(allocator, "lib.ts") orelse return error.MissingRelativeImport);
 }
