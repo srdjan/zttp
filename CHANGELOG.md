@@ -14,6 +14,25 @@ For releases prior to v0.16 see git tags and
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `zttp check` refuses three more forms. An object literal that names one key
+  twice gets ZTS033. A route key that an earlier key of the same route table
+  always matches first gets ZTS311. A literal Response status outside 100 to
+  599, a negated status, or a float status gets ZTS203, also in
+  `Response.redirect`. Remove the duplicate key, remove or move the covered
+  route key, and use an integer status from 100 to 599.
+- `zttp build`, `zttp deploy`, and `zttp compile` refuse a handler that holds a
+  `hole()` in any module, and write no binary. The expert veto refuses an edit
+  that adds a hole. Fill each hole before you build. `zttp check` and
+  `zttp serve` still accept a hole.
+- `zttp doctor`, `zttp test`, the expert check tools, and the expert edit
+  simulation use the settings of `zttp check`, including `requiredProperties`.
+  A handler that does not prove a listed property now fails them. Make the
+  handler hold each listed property, or remove the property from the list.
+- A strict const chain of more than 8 links is ZTS602. Bind the literal closer
+  to its use.
+
 ### Added
 
 - A handler can set response headers. The init of `Response.json`, `text`,
@@ -32,6 +51,36 @@ For releases prior to v0.16 see git tags and
   come before the server's own.
 - The policy hash moves, because `flow_analyzer_version` is now 12. ZTS401 and
   the response flow messages say "response body or header".
+- `zttp serve`, `zttp dev`, `zttp test`, `serve --replay`, and the `--watch`
+  start run the entry bytes and the local import bytes that the check read. A
+  runtime import that the check did not read refuses the runtime build, and the
+  error names the path. A `--watch` reload checks the new handler and its
+  imports before it swaps them in. An edit to an import outside the watched
+  paths takes effect at the next change to a watched path or at a restart.
+- The contract records a const Response status, for example 201 for
+  `{ status: CREATED }`, and 200 for an init with no status and no spread. Both
+  were null.
+- A hole frame reports the type of its position: the declared return type for
+  a `return` operand, the annotation for the initializer of an annotated
+  `const` or `let`, and `unknown` in every other position. Before, each hole
+  reported the return type of its function.
+- The codegen corpus has 18 cases. The new cases cover response headers, a
+  typed hole, and the policy seeds of the two sibling cases. In
+  `docs/evidence.json`, 13 of 18 first drafts pass unchanged, 17 reach green,
+  and 17 pass their intent tests.
+
+### Fixed
+
+- A value narrows after an `if`/`else` whose arms both return, so a later read
+  no longer gets a false ZTS309.
+- An env name that a const holds, through up to 8 const links, is public when
+  the policy lists it, so its read no longer gets a false ZTS400. The contract
+  reads such an env name and egress URL too.
+
+### Removed
+
+- The REPL-only expert tools `zts_expert_ast_rewrite` and `workspace_gen_tests`.
+  No model turn could reach them.
 
 ## [0.28.0] - 2026-12-18
 
