@@ -25,7 +25,6 @@ const Permitted = struct {
 const permitted = [_]Permitted{
     .{ .importer = "packages/pi/src/tests.zig", .target = "", .reason = "test root: a module root must stay in src/ and only imports the harness" },
     .{ .importer = "packages/pi/src/cassette_tests.zig", .target = "", .reason = "test root: a module root must stay in src/ and only imports the harness" },
-    .{ .importer = "packages/pi/src/simulator_tests.zig", .target = "", .reason = "test root: a module root must stay in src/ and only imports the harness" },
     .{ .importer = "packages/pi/src/recorder_smoke_tests.zig", .target = "", .reason = "test root: a module root must stay in src/ and only imports the harness" },
     .{ .importer = "packages/pi/src/standin_tests.zig", .target = "", .reason = "test root: a module root must stay in src/ and only imports the harness" },
     .{ .importer = "packages/pi/src/mlx_e2e_test.zig", .target = "", .reason = "test root: a module root must stay in src/ and only imports the harness" },
@@ -33,7 +32,7 @@ const permitted = [_]Permitted{
 };
 
 // Measured on 2026-12-22 with `find packages/pi/src -name '*.zig'`.
-const min_files_outside_eval = 102;
+const min_files_outside_eval = 101;
 const min_files_inside_eval = 27;
 
 const testing = std.testing;

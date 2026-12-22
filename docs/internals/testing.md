@@ -31,8 +31,8 @@ The same step remains callable for focused work. Other roots can use the
 precompiler without running the CHECK suite again.
 
 The aggregate runs `test-agent-protocol` in place of its `test-canonicalize`
-subset. It runs `test-expert-app` in place of its `test-cassette` and
-`test-simulator` subsets. The named steps remain callable. The standalone
+subset. It runs `test-expert-app` in place of its `test-cassette` subset. The
+named steps remain callable. The standalone
 runtime process remains separate.
 
 `test-standin` compiles with its filters pinned to the literal `stand-in`
@@ -61,8 +61,8 @@ relative path collects none of their tests. The table entry is what runs them.
 `test-recorder-smoke` captures a loopback response, stores its request digest, and replays the stored bytes through production APIs.
 The dedicated unfiltered step needs no provider credential. Full-flow simulator tests separately enforce request checkpoint matching.
 
-`test-cassette` covers provider response parsing and assembly. `test-simulator`
-covers the versioned full-flow contract: strict loading, request checkpoint
+`test-cassette` covers provider response parsing and assembly. The simulator
+tests in `test-expert-app` cover the versioned full-flow contract: strict loading, request checkpoint
 validation, approvals, multi-Turn transcript and workspace continuity, exact
 final state, and crash-safe promotion. Both run without credentials. Simulator
 fixtures marked `deterministic_harness` prove the full-flow machinery, not model
@@ -77,7 +77,7 @@ does not contain synthetic replacements for that evidence.
 soft and hard boundaries, whole- and split-turn cuts, closed tool pairs,
 standalone summary validation, settings precedence and rejection, v4 checkpoint
 resume/fork, and one-shot overflow recovery. `test-cassette` verifies the four
-provider summary request shapes and cache controls. `test-simulator` verifies
+provider summary request shapes and cache controls. The simulator tests verify
 provider-neutral request checkpoints and hard admission. New checkpoints
 record the complete `estimated_logical_input_v2` component budget, normalized
 provider-reported input, and the active compaction cut ID. Version 2 uses a

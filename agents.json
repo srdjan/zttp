@@ -297,16 +297,6 @@
       "requiredWhen": "after recorder changes"
     },
     {
-      "task": "test-simulator",
-      "route": "manual",
-      "reason": "subset-of-test-expert-app",
-      "intent": "verify",
-      "effect": "local-write",
-      "approval": "none",
-      "does": "runs the focused offline full-flow simulator",
-      "requiredWhen": "after simulator or fail-closed flow changes; aggregate coverage is in test-expert-app"
-    },
-    {
       "task": "test-standin",
       "route": "aggregate",
       "intent": "verify",

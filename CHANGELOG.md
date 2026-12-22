@@ -81,6 +81,8 @@ For releases prior to v0.16 see git tags and
 
 - The REPL-only expert tools `zts_expert_ast_rewrite` and `workspace_gen_tests`.
   No model turn could reach them.
+- The `zig build test-simulator` step. It did not compile, and `test-expert-app`
+  already runs every simulator test that it named.
 
 ## [0.28.0] - 2026-12-18
 
