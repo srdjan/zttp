@@ -2,7 +2,7 @@
 
 # packages/pi
 
-This area owns the expert loop, provider adapters, stand-in seeds with their scripted model client, veto, transcripts, and change receipts.
+This area owns the expert loop, provider adapters, the evaluation harness in `src/eval/` (stand-in seeds with their scripted model client, the simulator, and the recorder), veto, transcripts, and change receipts.
 
 The area reaches `zts` through approved module surfaces. `zig build test-module-boundary` enforces this boundary.
 
@@ -16,6 +16,9 @@ The area reaches `zts` through approved module surfaces. `zig build test-module-
 
 - **Every enabled stand-in guard family has rejecting and property-preserving evidence.**
   The gate must observe each declared veto class. Proved by `zig build test-standin`.
+
+- **Shipped pi code imports nothing from `src/eval/`.**
+  The test roots in `src/` and the `repl.zig` card-test edge to `eval/expert_codegen_eval.zig` are the only permitted importers. Proved by `zig build test-expert-app`.
 
 ## Decisions that bind here
 

@@ -76,6 +76,7 @@ comptime {
     _ = @import("skills/catalog.zig");
     _ = @import("prompts/catalog.zig");
     _ = @import("test_support/lockdown.zig");
+    _ = @import("test_support/eval_boundary.zig");
     _ = @import("eval/simulator/artifact.zig");
     _ = @import("eval/simulator/artifact_test.zig");
     _ = @import("eval/simulator/model_client_test.zig");
