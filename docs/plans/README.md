@@ -7,7 +7,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
-| [One directory for the evaluation harness, 2026-12-22](2026-12-22-eval-harness-directory.md) | Approved 2026-12-22; units E1 to E3 in plan DAG ring `EH` | Owner chose Decision 32 (a) on 2026-12-22 |
+| [One directory for the evaluation harness, 2026-12-22](2026-12-22-eval-harness-directory.md) | Done 2026-12-22: units E1 to E3 of plan DAG ring `EH`, last at `851cb3de` | Owner chose Decision 32 (a) on 2026-12-22 |
 | [Wave 2 window, 2026-12-21](2026-12-21-wave-2-window.md) | Done 2026-12-22: ring `W2`, last unit W2-DOC at `68c35fbf`; W2-P9 and W2-P10 deferred | Owner chose Decisions 17 to 30 (a) |
 | [Wave 2 corpus cases, 2026-12-21](2026-12-21-wave-2-corpus-cases.md) | Done 2026-12-22: the 18-case list that W2-P11b and W2-P11c recorded | Owner chose Decision 27 (a) on 2026-12-21 |
 | [Check and run read the same inputs, step 4, 2026-12-20](2026-12-20-check-and-run-read-the-same-inputs-step4.md) | Done 2026-12-21: units U1 to U6 of plan DAG ring `SI`, U6 at `a05a396a` | Owner chose Decisions 14 to 16 (a) on 2026-12-21 |

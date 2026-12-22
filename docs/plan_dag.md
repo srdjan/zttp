@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Next: ring EH (one directory for the evaluation harness, Decision 32 (a)); EH-E1 done, EH-E2 active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. No ring is active
 
 ## Status
 
@@ -166,6 +166,8 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   [its plan](plans/2026-12-22-eval-harness-directory.md). The owner chose
   Decision 32 (a) on 2026-12-22: the harness moves into `packages/pi/src/eval/`
   and a test keeps shipped pi code out of it, not into a separate package.
+  E1 is done at `8094498f`, E2 at `f0591938`, and E3 at `851cb3de`. Ring `EH` is
+  complete.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -271,8 +273,8 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 4 | W2-P11c | Done: P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
 | 5 | W2-DOC | Done: DOC website and changelog | docs | no | W2-P11c | `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
 | 0 | EH-E1 | Done: E1 move the harness into src/eval/ | 120 calls | no | none | `packages/pi/src/eval/simulator/`, `packages/pi/src/eval/standin/`, `packages/pi/src/eval/expert_codegen_record.zig`, `packages/runtime/src/proof_ratchet.zig`, `build/host_tests.zig` |
-| 1 | EH-E2 | Active [sonnet]: E2 the eval boundary test | 40 calls | no | EH-E1 | `packages/pi/src/tests.zig`, `packages/pi/AGENTS.md` |
-| 0 | EH-E3 | E3 two cleanups from the W2 reviews | 15 calls | no | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
+| 1 | EH-E2 | Done: E2 the eval boundary test | 40 calls | no | EH-E1 | `packages/pi/src/tests.zig`, `packages/pi/AGENTS.md` |
+| 0 | EH-E3 | Done: E3 two cleanups from the W2 reviews | 15 calls | no | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
