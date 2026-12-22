@@ -401,6 +401,37 @@ test "B6: handler returning a non-Response primitive yields 500, not silent empt
     try std.testing.expect(std.mem.find(u8, resp.body, "exhaustive_returns") != null);
 }
 
+// The checker refuses a reserved name (ZTS203). A typed value can still carry one through width subtyping, so the helper throws at run time and the pool reports HandlerError, which the server answers as 500.
+test "a reserved Response init header name fails the request" {
+    const allocator = std.heap.c_allocator;
+    const bytes = try unchecked.uncheckedBytecodeForTest(
+        allocator,
+        "function handler(req: Request): Response { return Response.json({ ok: true }, { headers: { \"transfer-encoding\": \"chunked\" } }); }",
+        &.{"ZTS203"},
+    );
+    defer allocator.free(bytes);
+    var pool = try HandlerPool.initWithEmbedded(allocator, .{}, "", "<server-test>", 1, 0, bytes);
+    defer pool.deinit();
+    var req = try getRequest(allocator, "/");
+    defer req.deinit(allocator);
+    try std.testing.expectError(error.HandlerError, pool.executeHandler(req.asView()));
+}
+
+test "a Response init header value with a line break fails the request" {
+    const allocator = std.heap.c_allocator;
+    const bytes = try unchecked.uncheckedBytecodeForTest(
+        allocator,
+        "function handler(req: Request): Response { return Response.html(\"<p>x</p>\", { headers: { \"x-a\": \"b\\r\\nset-cookie: c=d\" } }); }",
+        &.{"ZTS203"},
+    );
+    defer allocator.free(bytes);
+    var pool = try HandlerPool.initWithEmbedded(allocator, .{}, "", "<server-test>", 1, 0, bytes);
+    defer pool.deinit();
+    var req = try getRequest(allocator, "/");
+    defer req.deinit(allocator);
+    try std.testing.expectError(error.HandlerError, pool.executeHandler(req.asView()));
+}
+
 test "the 500 body names the compiler's claims" {
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings(

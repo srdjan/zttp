@@ -1030,10 +1030,15 @@ pub const FlowInterp = struct {
         } else {
             try self.weakWriteSite(st, header_site, @backingInt(object.Atom.@"content-type"), .{ .html_type = std.mem.eql(u8, row.name, "html") });
         }
-        // Helper init.headers is discarded by the runtime. Only status is
-        // consumed; copied response-header fields remain mutable afterwards.
-        // The type checker refuses every init member other than status
-        // (`type_checker.zig` `checkResponseInit`), so typed source names none.
+        // The helpers copy each own string member of init.headers into the
+        // response headers (`http.zig` `withInitHeaders`). The write takes the
+        // deep flow of the whole init.headers value into the unnamed cell, so a
+        // member that width subtyping hides from the declared type keeps its
+        // labels. Copied response-header fields remain mutable afterwards.
+        if (!redirect and args.len > 1) {
+            const init_headers = try self.storedRead(st, argAt(args, 1), .{ .name = @backingInt(object.Atom.headers) });
+            try self.weakWriteSite(st, header_site, null, Value.flowing(try self.deepFlow(st, &.{init_headers})));
+        }
         return response;
     }
 
@@ -4204,8 +4209,8 @@ fn sinkDiagnostic(event: SinkEvent, label: DiagnosticLabel) report_types.Diagnos
     const url = event.sink == .egress_url or event.sink == .egress_headers;
     const message = switch (event.sink) {
         .response_html, .response_other, .response_init => switch (label) {
-            .secret => "secret data flows into response body",
-            .credential => "credential data flows into response body",
+            .secret => "secret data flows into response body or header",
+            .credential => "credential data flows into response body or header",
             .input => "unvalidated user input in Response.html (potential XSS)",
         },
         .log => switch (label) {
@@ -4298,8 +4303,8 @@ const secret: LabelSet = .{ .secret = true };
 
 test "response diagnostic guidance follows the exposed label" {
     const cases = .{
-        .{ DiagnosticLabel.secret, "secret data flows into response body", "env values are secret unless the policy lists the name in env.public; do not return them in responses" },
-        .{ DiagnosticLabel.credential, "credential data flows into response body", "auth tokens and JWT payloads should not be returned to clients" },
+        .{ DiagnosticLabel.secret, "secret data flows into response body or header", "env values are secret unless the policy lists the name in env.public; do not return them in responses" },
+        .{ DiagnosticLabel.credential, "credential data flows into response body or header", "auth tokens and JWT payloads should not be returned to clients" },
         .{ DiagnosticLabel.input, "unvalidated user input in Response.html (potential XSS)", "escape the input with escapeHtml() from zttp:text" },
     };
     inline for (.{ InputSink.response_html, InputSink.response_other, InputSink.response_init }) |sink| {
@@ -4560,7 +4565,7 @@ test "typed alias write is visible through the original name" {
     , &.{}, .{ .no_secret_leakage = false }, .{
         .kind = .secret_in_response,
         .code = "ZTS400",
-        .message = "secret data flows into response body",
+        .message = "secret data flows into response body or header",
         .line = 8,
         .column = 23,
         .witness = .env_present,
@@ -5254,7 +5259,7 @@ test "typed branch join retains an env source" {
     , &.{}, .{ .no_secret_leakage = false }, .{
         .kind = .secret_in_response,
         .code = "ZTS400",
-        .message = "secret data flows into response body",
+        .message = "secret data flows into response body or header",
         .line = 7,
         .column = 23,
     });
@@ -6378,7 +6383,7 @@ test "typed env policy lists only the exact public name" {
     try expectTypedFlowReport(source, &.{"port"}, .{ .no_secret_leakage = false }, .{
         .kind = .secret_in_response,
         .code = "ZTS400",
-        .message = "secret data flows into response body",
+        .message = "secret data flows into response body or header",
         .line = 5,
         .column = 23,
         .witness = .env_present,
@@ -6431,7 +6436,7 @@ test "typed env policy lists the public name that a const holds" {
     try expectTypedFlowReport(source, &.{"OTHER"}, .{ .no_secret_leakage = false }, .{
         .kind = .secret_in_response,
         .code = "ZTS400",
-        .message = "secret data flows into response body",
+        .message = "secret data flows into response body or header",
         .line = 6,
         .column = 23,
         .witness = .env_present,
@@ -8515,10 +8520,10 @@ test "response HTML checks read mutable body and current possible format" {
     }
 }
 
-test "helper responses transmit status and ignore init header fields" {
-    const ignored = try probeReport("import { env } from \"zttp:env\"; function handler(req) { return Response.text(\"public\", { headers: { authorization: env(\"SECRET_KEY\") } }); }");
-    try testing.expect(!ignored.cleared);
-    try testing.expect(ignored.properties.no_secret_leakage);
+test "helper responses transmit status and init header fields" {
+    const leaked = try probeReport("import { env } from \"zttp:env\"; function handler(req) { return Response.text(\"public\", { headers: { authorization: env(\"SECRET_KEY\") } }); }");
+    try testing.expect(!leaked.cleared);
+    try testing.expect(!leaked.properties.no_secret_leakage);
     for ([_][]const u8{
         "function handler(req) { return Response.text(\"public\", { status: 200 + env(\"SECRET_KEY\").length }); }",
         "function handler(req) { const r = Response.text(\"public\"); r.headers.authorization = env(\"SECRET_KEY\"); return r; }",
@@ -8532,6 +8537,18 @@ test "helper responses transmit status and ignore init header fields" {
         try testing.expect(!p.cleared);
         try testing.expect(!p.properties.no_secret_leakage);
     }
+}
+
+test "a header member hidden by width subtyping keeps its secret label" {
+    const hidden = try probeReport("import { env } from \"zttp:env\"; function reply(h: { a: string }): Response { return Response.json({ ok: true }, { headers: h }); } function handler(req) { const wide = { a: \"x\", b: env(\"SECRET_KEY\") }; return reply(wide); }");
+    try testing.expect(!hidden.cleared);
+    try testing.expect(!hidden.properties.no_secret_leakage);
+}
+
+test "a helper response with a constant header keeps injection_safe for a user_input body" {
+    const safe = try probeReport("function handler(req) { return Response.json({ q: req.url }, { headers: { \"cache-control\": \"no-store\" } }); }");
+    try testing.expect(!safe.cleared);
+    try testing.expect(safe.properties.injection_safe);
 }
 
 test "literal non HTML content types retain structural response precision" {

@@ -14,6 +14,25 @@ For releases prior to v0.16 see git tags and
 
 ## [Unreleased]
 
+### Added
+
+- A handler can set response headers. The init of `Response.json`, `text`,
+  `html`, and `rawJson` accepts `headers`, a record of required `string`
+  members, for example `{ headers: { "cache-control": "no-store" } }`.
+  `zttp check` refuses a reserved name (`content-type`, the framing and
+  hop-by-hop names, and the `proxy-`, `zttp-`, and `x-zttp-` prefixes), a
+  name that is not an HTTP token, an optional or non-string member, and a
+  `Dict` with ZTS203. The flow analysis treats a header value as response
+  content, so a secret in a header gets ZTS400.
+
+### Changed
+
+- The server drops a reserved handler header, and the response helper refuses
+  one at run time with a 500. A handler `Zttp-Attest` header can no longer
+  come before the server's own.
+- The policy hash moves, because `flow_analyzer_version` is now 12. ZTS401 and
+  the response flow messages say "response body or header".
+
 ## [0.28.0] - 2026-12-18
 
 ### Highlights

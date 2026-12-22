@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"Response.json header name 'x a' is not an HTTP token","file":"check/bad/response_header_bad_name.ts","line":3,"column":53,"suggestion":"Use only letters, digits, and these marks in a header name: ! # $ % & ' * + - . ^ _ ` | ~","repair_intent":null}

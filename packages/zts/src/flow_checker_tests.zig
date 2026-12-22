@@ -1721,7 +1721,7 @@ test "env.public matches the name exactly, so a different case is still secret" 
         &.{.{
             .kind = .secret_in_response,
             .code = "ZTS400",
-            .message = "secret data flows into response body",
+            .message = "secret data flows into response body or header",
             .line = 5,
             .column = 23,
         }},
@@ -2364,7 +2364,7 @@ fn expectTypedSecretLeak(source: []const u8, line: u32, column: u32) !void {
         &.{.{
             .kind = .secret_in_response,
             .code = "ZTS400",
-            .message = "secret data flows into response body",
+            .message = "secret data flows into response body or header",
             .line = line,
             .column = column,
         }},

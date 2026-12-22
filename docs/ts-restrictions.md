@@ -410,7 +410,13 @@ capsule, the default proof profile then reports ZTS500.
 
 | Refused form | Code | Write instead |
 |---|---|---|
-| A Response init member other than `status`, such as `headers` | ZTS203 | `{ status: 201 }`. Response headers are not supported |
+| A Response init member other than `status` and `headers` | ZTS203 | `{ status: 201, headers: { "cache-control": "no-store" } }`. A Response init supports only `status` and `headers` |
+| A Response init `headers` member that is not a record of string members, or whose names the checker cannot see, such as a string or a Dict | ZTS203 | An object literal, such as `{ headers: { "x-a": "b" } }`. Bind a header init to an unannotated `const`, because a type annotation cannot hold a hyphenated name |
+| A Response header whose value is optional or is not a string, such as the number 1 | ZTS203 | Convert the value, for example `String(n)`. Handle an absent value first, for example `name ?? "unknown"` |
+| A Response header name that is not an HTTP token, such as a name with a space | ZTS203 | A name of letters, digits, hyphens, and underscores, such as `"x-a"` |
+| A reserved Response header name: `content-type`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`, `upgrade`, `te`, `trailer`, `proxy-`, `zttp-`, or `x-zttp-` (the last three are name prefixes) | ZTS203 | Remove the header. The helper sets the content type, and the server sets the framing and proof headers |
+| Two Response header names that differ only in case, such as "x-a" and "X-A" | ZTS203 | Keep one name |
+| A Response header value that is a literal with a CR, LF, or NUL | ZTS203 | A value on one line |
 | A Response init that is not a record, or a `status` that is not a number | ZTS203 | `Response.text("x", { status: 404 })` |
 | `Response.redirect(url, { status: 301 })` | ZTS203 | `Response.redirect(url, 301)` |
 | A literal `status` that is an integer outside 100 to 599, a negated integer, or a float, such as `{ status: 700 }`, `{ status: -1 }`, `{ status: 200.5 }`, or `Response.redirect(url, 700)` | ZTS203 | An integer literal from 100 to 599, such as `{ status: 201 }` |

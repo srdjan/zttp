@@ -3848,7 +3848,7 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         "isDict",
         "boolean",
         3276,
-        "3a07eabc5c58e0eaabcaaaec93712fa5245a2fc16c47b4bc3f68b20dd7b5e34e",
+        "5486deabd04d4f132850a480592ab6f6b1937ef803e70455aa5735cf43570155",
     );
 
     const helper_source =
@@ -3866,7 +3866,7 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         "helper",
         "unknown",
         3280,
-        "b30f433762ab460e182543b4a461415d22383f9567f13ef0263c94f455b38b14",
+        "9629f70da11e51fa6597a739ff19ce805a99c555e8033ec768488d7ecc9eb7bc",
     );
 }
 
@@ -4522,7 +4522,7 @@ fn credentialProofTrace(arena: std.mem.Allocator, source: []const u8) !std.json.
     const trace = json.object.get("no_credential_leakage") orelse return error.MissingTrace;
     try testing.expectEqualDeep(@as(?std.json.Value, .{ .bool = false }), trace.object.get("holds"));
     try testing.expectEqualDeep(
-        @as(?std.json.Value, .{ .string = "credential data flows into response body" }),
+        @as(?std.json.Value, .{ .string = "credential data flows into response body or header" }),
         trace.object.get("summary"),
     );
     return trace.object;
@@ -7459,28 +7459,29 @@ test "result shape: an andThen callback declared to return unknown is ZTS203" {
 // Response init: the runtime reads `status` and sends no other member
 // ---------------------------------------------------------------------------
 
-test "response init: a headers member of a Response.json init is ZTS203" {
-    try expectOneArgMismatch(
-        \\function handler(req: Request): Response { return Response.json({ ok: true }, { status: 201, headers: { a: "b" } }); }
-    , "Response.json does not support the init member 'headers'");
+/// `source` must report exactly one ZTS203 with `message` at `line` and `column`.
+fn expectOneArgMismatchAt(source: []const u8, comptime message: []const u8, comptime line: u32, comptime column: u32) !void {
+    const Probe = struct {
+        fn run(session: Session) anyerror!void {
+            const diagnostics = session.resolved.typeDiagnostics();
+            try testing.expectEqual(@as(usize, 1), diagnostics.len);
+            try testing.expectEqual(type_checker_mod.DiagnosticKind.arg_type_mismatch, diagnostics[0].kind);
+            try testing.expectEqualStrings(message, diagnostics[0].message);
+            const location = session.parsed.ir_view.getLoc(diagnostics[0].node) orelse return error.TestUnexpectedResult;
+            try testing.expectEqual(line, location.line);
+            try testing.expectEqual(column, location.column);
+        }
+    };
+    try withSession(testing.allocator, source, Probe.run);
 }
 
-test "response init: a headers member of a Response.text init is ZTS203" {
-    try expectOneArgMismatch(
-        \\function handler(req: Request): Response { return Response.text("x", { headers: { a: "b" } }); }
-    , "Response.text does not support the init member 'headers'");
-}
-
-test "response init: a headers member of a Response.html init is ZTS203" {
-    try expectOneArgMismatch(
-        \\function handler(req: Request): Response { return Response.html("<p>x</p>", { status: 200, headers: { a: "b" } }); }
-    , "Response.html does not support the init member 'headers'");
-}
-
-test "response init: a headers member of a Response.rawJson init is ZTS203" {
-    try expectOneArgMismatch(
-        \\function handler(req: Request): Response { return Response.rawJson("{}", { status: 200, headers: { a: "b" } }); }
-    , "Response.rawJson does not support the init member 'headers'");
+test "response init: a headers member is accepted on every helper" {
+    try expectNoTypeDiagnostic(
+        \\function a(req: Request): Response { return Response.json({ ok: true }, { status: 201, headers: { a: "b" } }); }
+        \\function b(req: Request): Response { return Response.text("x", { headers: { "cache-control": "no-store" } }); }
+        \\function c(req: Request): Response { return Response.html("<p>x</p>", { status: 200, headers: { a: "b" } }); }
+        \\function d(req: Request): Response { return Response.rawJson("{}", { status: 200, headers: { a: "b" } }); }
+    );
 }
 
 test "response init: a member that is not status is ZTS203" {
@@ -7495,55 +7496,162 @@ test "response init: a quoted member name is ZTS203" {
     , "Response.text does not support the init member 'Content-Type'");
 }
 
-test "response init: a headers member of a named init record is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: a headers member of a named init record is accepted" {
+    try expectNoTypeDiagnostic(
         \\function handler(req: Request): Response {
-        \\  const init = { status: 201, headers: { a: "b" } };
+        \\  const init = { status: 201, headers: { "cache-control": "no-store" } };
         \\  return Response.text("x", init);
         \\}
-    , "Response.text does not support the init member 'headers'");
+    );
 }
 
-test "response init: a headers member of a spread operand is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: a named init record is shared by two helpers" {
+    try expectNoTypeDiagnostic(
+        \\function a(req: Request): Response {
+        \\  const init = { headers: { "cache-control": "no-store" } };
+        \\  return Response.text("a", init);
+        \\}
+        \\function b(req: Request): Response {
+        \\  const init = { headers: { "cache-control": "no-store" } };
+        \\  return Response.json({ b: true }, init);
+        \\}
+    );
+}
+
+test "response init: a helper function that returns an init is accepted" {
+    try expectNoTypeDiagnostic(
+        \\function noStore() { return { headers: { "cache-control": "no-store" } }; }
+        \\function handler(req: Request): Response { return Response.text("x", noStore()); }
+    );
+}
+
+test "response init: a headers member of a spread operand is accepted" {
+    try expectNoTypeDiagnostic(
         \\function handler(req: Request): Response {
         \\  const base = { headers: { a: "b" } };
         \\  return Response.json({ ok: true }, { ...base, status: 201 });
         \\}
-    , "Response.json does not support the init member 'headers'");
+    );
 }
 
-test "response init: a headers member of a declared parameter type is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: a headers member of a declared parameter type is accepted" {
+    try expectNoTypeDiagnostic(
         \\function reply(init: { status: number; headers: { a: string } }): Response { return Response.text("x", init); }
-    , "Response.text does not support the init member 'headers'");
+    );
 }
 
-test "response init: a headers member of a named record type is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: an optional headers member of a declared type is accepted" {
+    try expectNoTypeDiagnostic(
+        \\function reply(init: { headers?: { a: string } }): Response { return Response.text("x", init); }
+    );
+}
+
+test "response init: a headers member of a named record type is accepted" {
+    try expectNoTypeDiagnostic(
         \\type Init = { status: number; headers: { a: string } };
         \\function reply(init: Init): Response { return Response.text("x", init); }
-    , "Response.text does not support the init member 'headers'");
+    );
 }
 
-test "response init: a headers member of one branch of a conditional init is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: a headers member of one branch of a conditional init is accepted" {
+    try expectNoTypeDiagnostic(
         \\function handler(req: Request): Response {
         \\  return Response.text("x", req.method === "GET" ? { status: 200 } : { status: 404, headers: { a: "b" } });
         \\}
-    , "Response.text does not support the init member 'headers'");
+    );
 }
 
-test "response init: a headers member behind an optional call is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: a headers member behind an optional call is accepted" {
+    try expectNoTypeDiagnostic(
         \\function handler(req: Request): Response { return Response?.text("x", { headers: { a: "b" } }); }
-    , "Response.text does not support the init member 'headers'");
+    );
 }
 
-test "response init: a headers member behind a string literal key is ZTS203" {
-    try expectOneArgMismatch(
+test "response init: a headers member behind a string literal key is accepted" {
+    try expectNoTypeDiagnostic(
         \\function handler(req: Request): Response { return Response["text"]("x", { headers: { a: "b" } }); }
-    , "Response.text does not support the init member 'headers'");
+    );
+}
+
+test "response init: a header value of string type is accepted" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request, name: string): Response { return Response.text("x", { headers: { "x-service": name } }); }
+    );
+}
+
+test "response init: a headers member that is not a record is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { return Response.text("x", { headers: 5 }); }
+    , "Response.text init member 'headers' must be a record of string members, got 'number'", 1, 81);
+}
+
+test "response init: a headers member of a Dict type is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function reply(h: Dict<string, string>): Response { return Response.text("x", { headers: h }); }
+    , "Response.text init member 'headers' cannot be a Dict, because its names are unknown at check time", 1, 90);
+}
+
+test "response init: a headers member of an unresolved type is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function reply(h: unknown): Response { return Response.text("x", { headers: h }); }
+    , "Response.text init member 'headers' has a type that the checker cannot resolve", 1, 77);
+}
+
+test "response init: an optional header member is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function reply(h: { a?: string }): Response { return Response.text("x", { headers: h }); }
+    , "Response.text header 'a' must be a required string member, not optional", 1, 84);
+}
+
+test "response init: a header value that is not a string is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { return Response.text("x", { headers: { "x-count": 1 } }); }
+    , "Response.text header 'x-count' must be a string, got 'number'", 1, 94);
+}
+
+test "response init: a header value that may be undefined is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function reply(name: string | undefined): Response { return Response.text("x", { headers: { "x-service": name } }); }
+    , "Response.text header 'x-service' must be a string, got 'string | undefined'", 1, 106);
+}
+
+test "response init: a header member of a declared type that is not a string is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function reply(h: { a: number }): Response { return Response.text("x", { headers: h }); }
+    , "Response.text header 'a' must be a string, got 'number'", 1, 83);
+}
+
+test "response init: a header name that is not an HTTP token is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { return Response.text("x", { headers: { "bad name": "b" } }); }
+    , "Response.text header name 'bad name' is not an HTTP token", 1, 83);
+}
+
+test "response init: a reserved header name is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { return Response.text("x", { headers: { "Content-Type": "text/html" } }); }
+    , "Response.text header 'Content-Type' is set by the response helper or the server", 1, 83);
+}
+
+test "response init: a reserved header name of a typed value is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response {
+        \\  const h = { "x-zttp-proof-cache": "hit" };
+        \\  return Response.text("x", { headers: h });
+        \\}
+    , "Response.text header 'x-zttp-proof-cache' is set by the response helper or the server", 3, 40);
+}
+
+test "response init: two header names that differ only in case are ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { return Response.text("x", { headers: { "X-A": "1", "x-a": "2" } }); }
+    , "Response.text header names 'X-A' and 'x-a' differ only in case", 1, 95);
+}
+
+test "response init: a header value with a line break is ZTS203" {
+    try expectOneArgMismatchAt(
+        \\function handler(req: Request): Response { return Response.text("x", { headers: { "x-a": "b\r\nx-b: c" } }); }
+    , "Response.text header 'x-a' has a value with a CR, LF, or NUL", 1, 90);
 }
 
 test "response init: each unsupported member of an init literal gets a diagnostic" {
@@ -7551,12 +7659,12 @@ test "response init: each unsupported member of an init literal gets a diagnosti
         fn run(session: Session) anyerror!void {
             const diagnostics = session.resolved.typeDiagnostics();
             try testing.expectEqual(@as(usize, 2), diagnostics.len);
-            try testing.expectEqualStrings("Response.text does not support the init member 'headers'", diagnostics[0].message);
+            try testing.expectEqualStrings("Response.text does not support the init member 'cookie'", diagnostics[0].message);
             try testing.expectEqualStrings("Response.text does not support the init member 'statusText'", diagnostics[1].message);
         }
     };
     try withSession(testing.allocator,
-        \\function handler(req: Request): Response { return Response.text("x", { status: 201, headers: { a: "b" }, statusText: "Made" }); }
+        \\function handler(req: Request): Response { return Response.text("x", { status: 201, cookie: "a=b", statusText: "Made" }); }
     , Probe.run);
 }
 

@@ -930,6 +930,39 @@ test "non-Response return 500 is proof-explained against exhaustive_returns" {
     try std.testing.expect(std.mem.find(u8, response.body, "did not claim exhaustive_returns") != null);
 }
 
+fn expectResponseHeader(response: http_types.HttpResponse, key: []const u8, expected: []const u8) !void {
+    var found: ?[]const u8 = null;
+    for (response.headers.items) |header| {
+        if (ascii.eqlIgnoreCase(header.key, key)) found = header.value;
+    }
+    try std.testing.expectEqualStrings(expected, found orelse return error.TestHeaderMissing);
+}
+
+test "a Response init header is sent by every helper" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const rt = try HandlerInstance.init(allocator, .{});
+    defer rt.deinit();
+
+    try rt.loadCode(
+        \\function handler(req: Request): Response {
+        \\  return Response.text("x", { status: 201, headers: { "Access-Control-Allow-Origin": "https://app.example.com", "cache-control": "no-store" } });
+        \\}
+    , "<init-header>");
+
+    var request = try makeTestRequest(allocator, "GET", "/", null);
+    defer request.deinit(allocator);
+    var response = try rt.executeHandler(request.asView());
+    defer response.deinit();
+
+    try std.testing.expectEqual(@as(u16, 201), response.status);
+    try expectResponseHeader(response, "access-control-allow-origin", "https://app.example.com");
+    try expectResponseHeader(response, "cache-control", "no-store");
+    try expectResponseHeader(response, "content-type", "text/plain; charset=utf-8");
+}
+
 // unchecked-bytecode guard: the checker refuses a non-Response return (ZTS601); the runtime still reports and logs a soundness incident.
 test "non-Response return on path claiming exhaustive_returns reports and logs a soundness incident" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

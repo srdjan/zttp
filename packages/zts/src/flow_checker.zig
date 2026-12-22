@@ -14,7 +14,8 @@ const ir = engine.parser.ir;
 /// stored-data read as a varying source (`module_binding.exportVaries`). Version 10 clears
 /// `deterministic` for a response that a control decision on a varying value reaches.
 /// Version 11 invokes fluent-match callbacks with the retained subject value.
-pub const flow_analyzer_version: u32 = 11;
+/// Version 12 writes the flow of a Response helper `init.headers` into the response headers.
+pub const flow_analyzer_version: u32 = 12;
 
 pub const RepairIntent = report_types.RepairIntent;
 pub const Severity = report_types.Severity;

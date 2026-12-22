@@ -88,10 +88,31 @@ Response.html("<h1>Hello</h1>");
 ```
 
 `Response.text`, `Response.json`, `Response.html`, and `Response.rawJson` take an optional init record as the second argument.
-The init supports only `status`, and `status` is a number.
-Response headers are not supported.
-The check refuses every other init member, `headers` included, with ZTS203.
+The init supports `status` and `headers`, and `status` is a number.
+The check refuses every other init member with ZTS203.
 The check also refuses an init that is not a record, such as `Response.text("x", 404)`, and a `status` that is not a number.
+
+`headers` is a record of required `string` members:
+
+```ts
+Response.json({ ok: true }, { headers: { "access-control-allow-origin": "https://app.example.com" } });
+
+const noStore = { headers: { "cache-control": "no-store" } };
+Response.text("a", noStore);
+```
+
+A header name with a hyphen needs a quoted key, and a type annotation cannot hold a quoted key.
+Write the init as an object literal, or bind it to a `const` without a type annotation.
+The check refuses, with ZTS203, a `headers` value whose names it cannot see, such as a `Dict`, and an optional or non-string member.
+It also refuses a name that is not an HTTP token, two names that differ only in case, a value that holds CR, LF, or NUL, and a reserved name.
+The reserved names are `content-type`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`, `upgrade`, `te`, `trailer`, and every name that starts with `proxy-`, `zttp-`, or `x-zttp-`.
+The helper sets the content type.
+The result of `cors()` from `zttp:http` has the type `object`, so it cannot be a `headers` value.
+
+The flow analysis treats a header value as response content.
+A secret in a header gets ZTS400, and a credential gets ZTS401.
+A value can carry more members than its declared type shows.
+At run time the helper refuses a reserved or invalid header that reaches it this way, and the request answers 500.
 `Response.redirect` takes a URL and an optional status number, and it takes no init record.
 The check refuses `Response.redirect(url, { status: 301 })` with ZTS203.
 

@@ -181,11 +181,7 @@ pub fn getHeaderValueCaseInsensitive(
     return value;
 }
 
-pub fn validateHeaderPair(name: []const u8, value: []const u8) bool {
-    if (!http_parser.isValidHeaderName(name)) return false;
-    if (std.mem.findAny(u8, value, "\r\n\x00") != null) return false;
-    return true;
-}
+pub const validateHeaderPair = zq.isValidHeaderPair;
 
 pub fn setHeaderValue(
     ctx: *zq.Context,

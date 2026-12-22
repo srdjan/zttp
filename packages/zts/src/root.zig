@@ -178,6 +178,8 @@ pub const StringTable = string.StringTable;
 pub const createString = string.createString;
 pub const statusTextFor = base.status_text.forCode;
 pub const isReservedHeaderName = base.header_names.isReserved;
+pub const isHeaderToken = base.header_names.isToken;
+pub const isValidHeaderPair = base.header_names.isValidPair;
 pub const Parser = parser.Parser;
 /// Read-only view over a parsed IR store, for walking a program without
 /// holding the parser.

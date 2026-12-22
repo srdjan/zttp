@@ -96,7 +96,7 @@ owner decisions live in
 
 | Slot | Work | Status | Dependency | Next action | Completion evidence |
 | --- | --- | --- | --- | --- | --- |
-| `P8` | Response custom headers (`D-019`) with header taint flow | Scheduled (Wave 2) | Wave 1; owner decision `D-W2` | Admit `headers` in `Response` init, track header value taint in `FlowInterp`, and bump `flow_analyzer_version` from `11` to `12` | Custom response headers pass `zts check`, secrets in header values fail `ZTS400`, and `zig build test-zts` passes |
+| `P8` | Response custom headers (`D-019`) with header taint flow | On main, not released (W2-P8a and W2-P8b); the corpus re-record is W2-P11c | Wave 1; owner decision `D-W2` | None for P8. The re-record of W2-P11c turns the replay green again | Custom response headers pass `zts check`, secrets in header values fail `ZTS400`, and `zig build test-zts` passes |
 | `P9` | Contract-card typed-hole frames, contextual `expectedTypeForHole`, and batch `fill_holes` | Scheduled (Wave 2) | Wave 1; Foundation reset `F2`; owner decision `D-W2` | Propagate contextual `expectedTypeForHole`, refuse unfilled `hole()` in `aggregate_proof.prove`, add atomic batch `fill_holes`, and synthesize contract-card skeletons in `expert_workflow.zig` | Contextual non-return hole types, unfilled-hole refusal, atomic multi-hole fills, and 0-veto contract-scaffold seeds pass (`zig build test-zts`, `zig build test-standin`) |
 | `P10` | Materialized-snapshot statement and multi-file repair lane | Scheduled (Wave 2) | `P1`, `P4`, `P8`, `P9`; owner decision `D-W2` | Wire `applyStatementIntent`, pass `requiredProperties` in `loop.zig`, and run multi-file repairs against materialized `Snapshot` paths ordered by `P1` telemetry | Statement and multi-file `.compiler_repair` seeds pass with 0 model retries (`zig build test-standin`, `zig build test-expert-app`) |
 | `P11` | Frontend diagnostic catalog reach, post-`F3` corpus expansion, and single `D-012` re-record | Scheduled (Wave 2) | `P8` to `P10`; Foundation reset `F3`, `S3b`; owner decision `D-W2` | Report frontend/type reach via `diagnostic_catalog.zig`, expand `record_corpus`, fold in `S3b` semantics cleanup, and run one DeepSeek re-record | Expanded replay and `bash scripts/verify.sh` pass cleanly with `rule_registry` invariants intact |
@@ -144,9 +144,6 @@ and the Runtime And Product Work table below.
   handler accepts multipart input.
 - There is no scrape-able `/metrics` endpoint. `/_health` and `/_readiness`
   return bare status codes.
-- A handler cannot set a response header. A Response init accepts only `status`,
-  and `zts check` refuses every other member with ZTS203. Header support needs
-  flow analysis that reads header values and a re-record of the codegen corpus.
 - Windows is not supported.
 - Proof receipts have no identity binding. `zttp verify <url>` checks a
   signature against the key the endpoint supplies, so only `--trust-key`

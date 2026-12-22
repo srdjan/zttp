@@ -24,6 +24,7 @@ const intrinsic_lowering = @import("intrinsic_lowering.zig");
 const ir = @import("zts-engine").parser.ir;
 const ScopeAnalyzer = @import("zts-engine").parser.ScopeAnalyzer;
 const json_utils = @import("zts-base").json_utils;
+const header_names = @import("zts-base").header_names;
 const isMutatingArrayMethod = @import("mutating_methods.zig").isMutatingArrayMethod;
 
 /// Help for a ZTS200 or ZTS203 whose source type has an absent case (A3, Decision 40).
@@ -31,7 +32,21 @@ const undefined_source_help_text = "the value may be undefined: check it first, 
 const mismatch_help_text = "Change the value or the declared type so that the two types match.";
 const arg_type_help_text = "Pass a value of the parameter type, or change the parameter type.";
 /// Help for a ZTS203 on a member of a `Response` helper init.
-const response_init_help_text = "A Response init supports only `status`. Response headers are not supported. Remove this member.";
+const response_init_help_text = "A Response init supports only `status` and `headers`. Remove this member.";
+/// Help for a ZTS203 on a `headers` member that is not a record of string members.
+const response_headers_record_help_text = "Write headers as a record with string values, for example `{ headers: { \"cache-control\": \"no-store\" } }`.";
+/// Help for a ZTS203 on a `headers` member of type Dict or of an unresolved type.
+const response_headers_names_help_text = "Write the header names in an object literal, for example `{ headers: { \"x-a\": value } }`. A Dict or an unknown type hides the names from the check.";
+/// Help for a ZTS203 on a header member that is optional or not a string.
+const response_header_value_help_text = "Give each header a required `string` value. Handle an absent value first, for example `name ?? \"unknown\"`.";
+/// Help for a ZTS203 on a header name that is not an HTTP token.
+const response_header_name_help_text = "Use only letters, digits, and these marks in a header name: ! # $ % & ' * + - . ^ _ ` | ~";
+/// Help for a ZTS203 on a header name that the server or the response helper owns.
+const response_header_reserved_help_text = "Remove this header. The helper sets the content type, the server sets the framing and proof headers, and `proxy-`, `zttp-`, and `x-zttp-` names are reserved.";
+/// Help for a ZTS203 on two header names that differ only in case.
+const response_header_duplicate_help_text = "Header names are not case-sensitive. Keep one of the two names.";
+/// Help for a ZTS203 on a header value with a CR, LF, or NUL.
+const response_header_line_help_text = "Remove the line break or NUL from the value. A header value is one line.";
 /// Help for a ZTS203 on a `Response` helper init that is not a record.
 const response_init_record_help_text = "Pass the status in an init record, for example `{ status: 404 }`, or remove this argument.";
 /// Help for a ZTS203 on a `status` member that is not a number.
@@ -42,14 +57,38 @@ const response_redirect_status_help_text = "Pass the status as a number, for exa
 const response_status_range_help_text = "Write the status as an integer literal from 100 to 599, for example `{ status: 201 }`.";
 /// Help for a ZTS203 on the first argument of `Response.text`, `Response.html`, and `Response.redirect`.
 const response_string_help_text = "Pass a string, for example `Response.text(String(n))`. The runtime sends an empty body, or an empty `Location`, for any other value.";
-/// The one member that a `Response` helper reads from its init.
+/// The members that a `Response` helper reads from its init.
 const response_init_status = "status";
-/// What the type of a `Response` helper init holds that the runtime does not read.
+const response_init_headers = "headers";
+/// What is wrong with a `headers` member of a `Response` helper init.
+const HeadersFault = union(enum) {
+    /// The type is not a record, for example a number or `undefined`.
+    not_record: TypeIndex,
+    /// The checker cannot resolve the type.
+    unresolved,
+    /// The type is a Dict, whose names the checker cannot see.
+    dict,
+    /// A header member that is optional.
+    optional: []const u8,
+    /// A header member whose type is not a string.
+    non_string: struct { name: []const u8, got: TypeIndex },
+    /// A name that is not an HTTP token.
+    bad_name: []const u8,
+    /// A name that the server or the response helper owns.
+    reserved: []const u8,
+    /// Two names that differ only in case.
+    duplicate: struct { first: []const u8, second: []const u8 },
+    /// A literal value with a CR, LF, or NUL.
+    bad_value: []const u8,
+};
+/// What the type of a `Response` helper init holds that the runtime does not accept.
 const ResponseInitFault = union(enum) {
-    /// The name of a member that is not `status`.
+    /// The name of a member that is not `status` or `headers`.
     member: []const u8,
     /// The type of a `status` member that is not a number.
     status: TypeIndex,
+    /// A `headers` member that the check refuses.
+    headers: HeadersFault,
 };
 const result_shape_fallback = "a Result argument has the wrong type";
 const object = @import("zts-engine").object;
@@ -7346,13 +7385,11 @@ pub const TypeChecker = struct {
     /// `Response.json(body, init)`: refuse a second argument that the runtime
     /// does not read.
     ///
-    /// The helpers `json`, `text`, `html`, and `rawJson` read `init.status` and
-    /// nothing else (`http.zig` `statusFromInitObject`), and flow analysis
-    /// models the same (`flow_interp.zig` `makeResponse`). A `headers` member
-    /// passed this check and the runtime dropped it, so the response lacked a
-    /// header that the source named. The init parameter is the closed record
-    /// `{ status?: number }`, and an argument with another member does not
-    /// match it: ZTS203.
+    /// The helpers `json`, `text`, `html`, and `rawJson` read `init.status`
+    /// and `init.headers` and nothing else (`http.zig`), and flow analysis
+    /// models the same (`flow_interp.zig` `makeResponse`). An init with
+    /// another member does not match: ZTS203. The `headers` member must be a
+    /// record of required string members (`checkResponseHeaders`).
     ///
     /// The runtime reads the init only when it is a record, and reads `status`
     /// only when it is a number (`http.zig` `normalizeStatus`). `redirect`
@@ -7393,6 +7430,10 @@ pub const TypeChecker = struct {
             // The parser refuses a computed key and a numeric key (ZTS001). A
             // key with no readable name is not `status`, so it is refused too.
             const name = self.propertyKeyName(property.key) orelse "";
+            if (std.mem.eql(u8, name, response_init_headers)) {
+                self.checkResponseHeaders(property.value, method);
+                continue;
+            }
             if (!std.mem.eql(u8, name, response_init_status)) {
                 self.reportResponseInitMember(property.key, method, name);
                 continue;
@@ -7433,7 +7474,205 @@ pub const TypeChecker = struct {
         switch (fault) {
             .member => |name| self.reportResponseInitMember(node, method, name),
             .status => |bad| self.reportResponseInitStatus(node, method, bad),
+            .headers => |headers_fault| self.reportHeadersFault(node, method, headers_fault),
         }
+    }
+
+    /// Judge the `headers` member of a literal init. A record literal gets one
+    /// diagnostic at each faulty member, where the edit is. Any other
+    /// expression is judged by its type and gets one diagnostic.
+    fn checkResponseHeaders(self: *TypeChecker, value: NodeIndex, method: []const u8) void {
+        if (self.ir_view.getTag(value) != .object_literal) {
+            if (self.headersTypeFault(self.inferType(value), 0)) |fault| self.reportHeadersFault(value, method, fault);
+            return;
+        }
+        const literal = self.ir_view.getObject(value) orelse return;
+        for (0..literal.properties_count) |i| {
+            const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
+            if (self.ir_view.getTag(member) == .object_spread) {
+                if (self.ir_view.getOptValue(member)) |operand| {
+                    if (self.headersTypeFault(self.inferType(operand), 0)) |fault| self.reportHeadersFault(operand, method, fault);
+                }
+                continue;
+            }
+            const property = self.ir_view.getProperty(member) orelse continue;
+            const name = self.propertyKeyName(property.key) orelse "";
+            if (headerNameFault(name)) |fault| {
+                self.reportHeadersFault(property.key, method, fault);
+                continue;
+            }
+            if (self.earlierHeaderName(literal, i, name)) |first| {
+                self.reportHeadersFault(property.key, method, .{ .duplicate = .{ .first = first, .second = name } });
+                continue;
+            }
+            if (self.ir_view.getTag(property.value) == .lit_string) {
+                const text = self.getLiteralString(property.value) orelse "";
+                if (!header_names.isValidValue(text)) {
+                    self.reportHeadersFault(property.value, method, .{ .bad_value = name });
+                    continue;
+                }
+            }
+            if (self.firstNonStringHeader(self.inferType(property.value), 0)) |got| {
+                self.reportHeadersFault(property.value, method, .{ .non_string = .{ .name = name, .got = got } });
+            }
+        }
+    }
+
+    /// The name of a member before index `before` of `literal` that equals
+    /// `name` when case is ignored, or null.
+    fn earlierHeaderName(self: *const TypeChecker, literal: Node.ObjectExpr, before: usize, name: []const u8) ?[]const u8 {
+        for (0..before) |j| {
+            const member = self.ir_view.getListIndex(literal.properties_start, @intCast(j));
+            const property = self.ir_view.getProperty(member) orelse continue;
+            const earlier = self.propertyKeyName(property.key) orelse continue;
+            if (std.ascii.eqlIgnoreCase(earlier, name)) return earlier;
+        }
+        return null;
+    }
+
+    /// The fault of a header name by itself: not an HTTP token, or reserved.
+    fn headerNameFault(name: []const u8) ?HeadersFault {
+        if (!header_names.isToken(name)) return .{ .bad_name = name };
+        if (header_names.isReserved(name)) return .{ .reserved = name };
+        return null;
+    }
+
+    /// The first fault of a type that must be a record of required string
+    /// members. Null when the type is such a record or holds an error that
+    /// the checker reported already.
+    fn headersTypeFault(self: *const TypeChecker, idx: TypeIndex, depth: u8) ?HeadersFault {
+        if (idx == null_type_idx or depth >= 16) return .unresolved;
+        const pool = self.env.pool;
+        const tag = pool.getTag(idx) orelse return .unresolved;
+        return switch (tag) {
+            .t_record => blk: {
+                const fields = pool.getRecordFields(idx);
+                for (fields, 0..) |field, i| {
+                    const name = pool.getName(field.name_start, field.name_len);
+                    if (headerNameFault(name)) |fault| break :blk fault;
+                    for (fields[0..i]) |earlier| {
+                        const earlier_name = pool.getName(earlier.name_start, earlier.name_len);
+                        if (std.ascii.eqlIgnoreCase(earlier_name, name)) break :blk .{ .duplicate = .{ .first = earlier_name, .second = name } };
+                    }
+                    if (field.optional) break :blk .{ .optional = name };
+                    if (self.firstNonStringHeader(field.type_idx, depth + 1)) |got| break :blk .{ .non_string = .{ .name = name, .got = got } };
+                }
+                break :blk null;
+            },
+            .t_union => blk: {
+                for (pool.getUnionMembers(idx)) |member| {
+                    if (self.headersTypeFault(member, depth + 1)) |fault| break :blk fault;
+                }
+                break :blk null;
+            },
+            .t_intersection => blk: {
+                for (pool.getIntersectionMembers(idx)) |member| {
+                    if (self.headersTypeFault(member, depth + 1)) |fault| break :blk fault;
+                }
+                break :blk null;
+            },
+            .t_ref => blk: {
+                const resolved = self.env.resolveRef(idx);
+                if (resolved == idx) break :blk .unresolved;
+                break :blk self.headersTypeFault(resolved, depth + 1);
+            },
+            .t_dict => .dict,
+            .t_unknown_type, .t_generic_param, .t_generic_app => .unresolved,
+            // An error type has a diagnostic already. `never` has no value.
+            .t_error, .t_never => null,
+            .t_boolean,
+            .t_number,
+            .t_string,
+            .t_null,
+            .t_bytes,
+            .t_undefined,
+            .t_void,
+            .t_array,
+            .t_tuple,
+            .t_function,
+            .t_literal_string,
+            .t_literal_number,
+            .t_literal_bool,
+            .t_template_literal,
+            .t_nullable,
+            => .{ .not_record = idx },
+        };
+    }
+
+    /// The first type in `idx` that is not a string, where a header value
+    /// belongs. Null when `idx` is a string type or holds an error that the
+    /// checker reported already.
+    fn firstNonStringHeader(self: *const TypeChecker, idx: TypeIndex, depth: u8) ?TypeIndex {
+        if (idx == null_type_idx or depth >= 16) return idx;
+        const pool = self.env.pool;
+        const tag = pool.getTag(idx) orelse return idx;
+        return switch (tag) {
+            .t_string, .t_literal_string, .t_template_literal, .t_error, .t_never => null,
+            .t_union => blk: {
+                for (pool.getUnionMembers(idx)) |member| {
+                    if (self.firstNonStringHeader(member, depth + 1)) |bad| break :blk bad;
+                }
+                break :blk null;
+            },
+            .t_ref => blk: {
+                const resolved = self.env.resolveRef(idx);
+                if (resolved == idx) break :blk idx;
+                break :blk self.firstNonStringHeader(resolved, depth + 1);
+            },
+            .t_boolean,
+            .t_number,
+            .t_null,
+            .t_bytes,
+            .t_undefined,
+            .t_void,
+            .t_array,
+            .t_tuple,
+            .t_function,
+            .t_literal_number,
+            .t_literal_bool,
+            .t_nullable,
+            .t_record,
+            .t_dict,
+            .t_unknown_type,
+            .t_intersection,
+            .t_generic_param,
+            .t_generic_app,
+            => idx,
+        };
+    }
+
+    fn reportHeadersFault(self: *TypeChecker, node: NodeIndex, method: []const u8, fault: HeadersFault) void {
+        var buf: [1024]u8 = undefined;
+        const text = switch (fault) {
+            .not_record => |got| self.allocator.print("Response.{s} init member 'headers' must be a record of string members, got '{s}'", .{ method, self.env.pool.formatType(self.env.pool.widenLiteral(got), &buf) }),
+            .unresolved => self.allocator.print("Response.{s} init member 'headers' has a type that the checker cannot resolve", .{method}),
+            .dict => self.allocator.print("Response.{s} init member 'headers' cannot be a Dict, because its names are unknown at check time", .{method}),
+            .optional => |name| self.allocator.print("Response.{s} header '{s}' must be a required string member, not optional", .{ method, name }),
+            .non_string => |bad| self.allocator.print("Response.{s} header '{s}' must be a string, got '{s}'", .{ method, bad.name, self.env.pool.formatType(self.env.pool.widenLiteral(bad.got), &buf) }),
+            .bad_name => |name| self.allocator.print("Response.{s} header name '{s}' is not an HTTP token", .{ method, name }),
+            .reserved => |name| self.allocator.print("Response.{s} header '{s}' is set by the response helper or the server", .{ method, name }),
+            .duplicate => |pair| self.allocator.print("Response.{s} header names '{s}' and '{s}' differ only in case", .{ method, pair.first, pair.second }),
+            .bad_value => |name| self.allocator.print("Response.{s} header '{s}' has a value with a CR, LF, or NUL", .{ method, name }),
+        };
+        const help = switch (fault) {
+            .not_record => response_headers_record_help_text,
+            .unresolved, .dict => response_headers_names_help_text,
+            .optional, .non_string => response_header_value_help_text,
+            .bad_name => response_header_name_help_text,
+            .reserved => response_header_reserved_help_text,
+            .duplicate => response_header_duplicate_help_text,
+            .bad_value => response_header_line_help_text,
+        };
+        if (text) |msg| {
+            self.addDiagnostic(.{
+                .severity = .err,
+                .kind = .arg_type_mismatch,
+                .node = node,
+                .message = msg,
+                .help = help,
+                .allocated = true,
+            });
+        } else |_| self.markAllocationFailure();
     }
 
     /// The first member of `idx` that is not `status`, or the type of a
@@ -7447,6 +7686,10 @@ pub const TypeChecker = struct {
             .t_record => blk: {
                 for (pool.getRecordFields(idx)) |field| {
                     const name = pool.getName(field.name_start, field.name_len);
+                    if (std.mem.eql(u8, name, response_init_headers)) {
+                        if (self.headersTypeFault(field.type_idx, depth + 1)) |fault| break :blk .{ .headers = fault };
+                        continue;
+                    }
                     if (!std.mem.eql(u8, name, response_init_status)) break :blk .{ .member = name };
                     if (self.firstNonNumberStatus(field.type_idx, depth + 1)) |bad| break :blk .{ .status = bad };
                 }

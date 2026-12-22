@@ -2,6 +2,7 @@
 //! Shared by the threaded server's buffer-based request parser.
 
 const std = @import("std");
+const zts = @import("zts");
 const http_types = @import("http_types.zig");
 const HttpHeader = http_types.HttpHeader;
 const QueryParam = http_types.QueryParam;
@@ -302,24 +303,9 @@ fn parseTransferEncodingValue(value: []const u8) !TransferEncoding {
     return error.UnsupportedTransferEncoding;
 }
 
-/// RFC 7230 tchar: the characters a header field-name may contain. Anything
-/// else - a space before the colon most of all - makes the line malformed.
-fn isTokenChar(c: u8) bool {
-    return switch (c) {
-        'a'...'z', 'A'...'Z', '0'...'9' => true,
-        '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' => true,
-        else => false,
-    };
-}
-
-/// True when every byte of `name` is a tchar and there is at least one.
-pub fn isValidHeaderName(name: []const u8) bool {
-    if (name.len == 0) return false;
-    for (name) |c| {
-        if (!isTokenChar(c)) return false;
-    }
-    return true;
-}
+/// True when every byte of `name` is an RFC 7230 tchar and there is at least one. The definition
+/// lives in `zts-base` `header_names.zig`, shared with the type checker and the response helpers.
+pub const isValidHeaderName = zts.isHeaderToken;
 
 /// Split `Name: value`. The field-name is taken verbatim and is NOT trimmed,
 /// because a space before the colon is not whitespace to tolerate - RFC 7230

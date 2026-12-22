@@ -1,1 +1,1 @@
-{"ok":true,"policy_version":"2026.04.2","policy_hash":"3174dcd8d4c05f66689aeb5a229024668c28f11f4d45ce2ed3fc9d577d94fd67","checked_files":["packages/tools/tests/fixtures/expert/clean_handler.ts"],"violations":[]}
+{"ok":true,"policy_version":"2026.04.2","policy_hash":"a13c7b8b530cc050fb4ef8b7fb58e24427177335acd52fe4160d3cac2da8c936","checked_files":["packages/tools/tests/fixtures/expert/clean_handler.ts"],"violations":[]}

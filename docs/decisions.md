@@ -228,16 +228,18 @@ Check parity, 2026-11-01: the owner opened that window, and the [check parity pl
 
 ## Handler API
 
-### D-019 Response headers wait for the next codegen corpus re-record
+### D-019 Response headers are a record of string members, and the server owns the reserved names
 
 - Status: standing
 - Decided: 2026-11-10
-- Binds: packages/zts/src/type_checker.zig, packages/zts/src/flow_checker.zig, docs/roadmap.md
+- Binds: packages/zts/src/type_checker.zig, packages/zts/src/flow_checker.zig, packages/zts/src/header_names.zig, docs/roadmap.md
 - Gate: none
 
-A handler cannot set a response header. A Response init accepts only a number `status`, and `zts check` refuses every other member with ZTS203. On 2026-11-10 the owner chose option (b) of Decision 5 of the [receipt archive plan](plans/2026-11-10-receipt-archive-and-schema-input-plan.md).
+On 2026-11-10 the owner chose option (b) of Decision 5 of the [receipt archive plan](plans/2026-11-10-receipt-archive-and-schema-input-plan.md): header support waits for the next re-record of the codegen corpus, because it moves the policy hash. The [Wave 2 window plan](plans/2026-12-21-wave-2-window.md) delivers it, with the shape that the owner chose in its Decision 18 (a) on 2026-12-21.
 
-Header support lands with the next re-record of the codegen corpus. That work honors `headers` in a Response init. The flow analysis treats each header value as response content, so a secret in a header is a leak. `flow_analyzer_version` moves from 10 to 11, which moves the policy hash and breaks the corpus replay. The work and the re-record therefore land together. Until then, the ZTS203 refusal stands.
+The init of `Response.json`, `text`, `html`, and `rawJson` accepts `headers`. Its type must resolve to a record of required `string` members. `zts check` refuses, with ZTS203, an unresolved type, a `Dict`, an optional or non-string member, a name that is not an HTTP token, two names that differ only in case, a literal value with CR, LF, or NUL, and a reserved name. `header_names.isReserved` is the one list of reserved names: `content-type`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`, `upgrade`, `te`, `trailer`, and the prefixes `proxy-`, `zttp-`, and `x-zttp-`. The server drops a reserved handler header, and the helper refuses one at run time, so a value that width subtyping widened cannot set it.
+
+The flow analysis treats the whole `headers` value as response content, so a secret in a header is a leak (ZTS400). `flow_analyzer_version` moves from 11 to 12, which moves the policy hash and breaks the corpus replay until the re-record of that plan.
 
 ## Expert
 

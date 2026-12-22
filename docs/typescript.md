@@ -502,16 +502,23 @@ Mutable arrays (`T[]`), mutable record fields, and mutable tuples (`tuple -> tup
 
 ### Response Init
 
-`Response.json`, `Response.text`, `Response.html`, and `Response.rawJson` take an optional init record as the second argument. The init supports only `status`, and `status` is a number. Response headers are not supported. The check refuses every other member with ZTS203. It also refuses, with ZTS203, an init that is not a record and a `status` that is not a number. The runtime sends the default status for those values.
+`Response.json`, `Response.text`, `Response.html`, and `Response.rawJson` take an optional init record as the second argument. The init supports `status` and `headers`, and `status` is a number. The check refuses every other member with ZTS203. It also refuses, with ZTS203, an init that is not a record and a `status` that is not a number. The runtime sends the default status for those values.
 
 ```ts
 Response.json({ ok: true }, { status: 201 });                             // accepted
-Response.json({ ok: true }, { status: 201, headers: { "x-id": "1" } });   // ZTS203: Response.json does not support the init member 'headers'
+Response.json({ ok: true }, { status: 201, headers: { "x-id": "1" } });   // accepted
+Response.json({ ok: true }, { statusText: "Created" });                   // ZTS203: Response.json does not support the init member 'statusText'
 Response.json({ ok: true }, { status: "201" });                           // ZTS203: Response.json init member 'status' must be a number, got 'string'
 Response.text("not found", 404);                                          // ZTS203: Response.text init must be a record, got 'number'
+Response.json({ ok: true }, { headers: { "transfer-encoding": "x" } });   // ZTS203: Response.json header 'transfer-encoding' is set by the response helper or the server
+Response.json({ ok: true }, { headers: { "x a": "1" } });                 // ZTS203: Response.json header name 'x a' is not an HTTP token
 ```
 
-The check reads an init literal member by member, and it reads the record type of a spread operand. For every other init, it reads the type of the value. The check does not refuse an init or a status when it cannot find the type. A call through `Response?.json` follows the same rule.
+The type of `headers` must resolve to a record of required `string` members. The check refuses, with ZTS203, a type that it cannot resolve, a `Dict`, an optional or non-string member, two names that differ only in case, a literal value that holds CR, LF, or NUL, and a reserved name. The reserved names are `content-type`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`, `upgrade`, `te`, `trailer`, and every name that starts with `proxy-`, `zttp-`, or `x-zttp-`. A quoted key in a type literal is ZTS001, so a hyphenated header name cannot appear in an annotation. Write the init as an object literal, or bind it to a `const` without an annotation.
+
+The check reads an init literal member by member, and it reads the record type of a spread operand. For every other init, it reads the type of the value. The check does not refuse an init or a status when it cannot find the type, but it refuses a `headers` member whose type it cannot resolve. A call through `Response?.json` follows the same rule.
+
+Record assignability is width subtyping, so a value can carry a header member that its declared type does not show. The flow analysis reads every member of the `headers` value, so a secret in a hidden member still gets ZTS400. At run time the helper copies each string member and refuses a reserved name or an invalid header with an error, and the request answers 500.
 
 `Response.redirect` takes a URL and an optional status number. It takes no init record. The check refuses a second argument that is not a number with ZTS203.
 

@@ -18,6 +18,7 @@ const helpers = @import("builtins/helpers.zig");
 const json_mod = @import("modules/data/json_mod.zig");
 const statusTextFor = @import("zts-base").status_text.forCode;
 const json_utils = @import("zts-base").json_utils;
+const header_names = @import("zts-base").header_names;
 
 // ============================================================================
 // Function Component Callback
@@ -189,6 +190,41 @@ pub fn createResponseFromString(
     return resp_obj.toValue();
 }
 
+/// Copy each own enumerable string member of `args[1].headers` into the headers
+/// object of `response`, after the content type. A reserved name, a name that is
+/// not an HTTP token, a value with CR, LF, or NUL, and a non-string value throw,
+/// so the request answers 500. The type checker refuses these in source; a typed
+/// value that width subtyping widened can still carry one (P8 finding 4).
+fn withInitHeaders(ctx: *context.Context, response: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
+    if (args.len < 2 or !args[1].isObject()) return response;
+    const pool = ctx.hidden_class_pool orelse return response;
+    const init = object.JSObject.fromValue(args[1]);
+    const headers_atom = try ctx.atoms.intern("headers");
+    const init_headers = init.getProperty(pool, headers_atom) orelse return response;
+    if (!init_headers.isObject()) return response;
+    const source = object.JSObject.fromValue(init_headers);
+    const response_obj = object.JSObject.fromValue(response);
+    const target_val = response_obj.getProperty(pool, object.Atom.headers) orelse return response;
+    const target = object.JSObject.fromValue(target_val);
+
+    const ra = ctx.requestAllocator();
+    const keys = try source.getOwnEnumerableKeys(ra, pool);
+    defer ra.free(keys);
+    for (keys) |key| {
+        const name = util.atomToString(key, &ctx.atoms) orelse continue;
+        const member = source.getOwnProperty(pool, key) orelse continue;
+        if (member.isUndefined() or member.isNull()) continue;
+        const text = helpers.getStringDataCtx(member, ctx) orelse
+            return util.throwError(ctx, "TypeError", "Response headers must be object<string,string>");
+        if (header_names.isReserved(name))
+            return util.throwError(ctx, "TypeError", "Response header name is reserved for the server");
+        if (!header_names.isValidPair(name, text))
+            return util.throwError(ctx, "TypeError", "Response header is not a valid HTTP header");
+        try ctx.setPropertyChecked(target, try ctx.atoms.intern(name), try ctx.createString(text));
+    }
+    return response;
+}
+
 fn normalizeStatus(default_status: u16, status_val: value.JSValue) u16 {
     if (!status_val.isInt()) return default_status;
     const raw = status_val.getInt();
@@ -223,7 +259,7 @@ pub fn responseJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
         status = statusFromInitObject(ctx, init, status);
     }
 
-    return createResponseFromString(ctx, json_js, status, "application/json");
+    return withInitHeaders(ctx, try createResponseFromString(ctx, json_js, status, "application/json"), args);
 }
 
 /// Response.rawJson(jsonString) - Create JSON response from pre-serialized string
@@ -244,7 +280,7 @@ pub fn responseRawJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const valu
         status = statusFromInitObject(ctx, init, status);
     }
 
-    return createResponse(ctx, json_str, status, "application/json");
+    return withInitHeaders(ctx, try createResponse(ctx, json_str, status, "application/json"), args);
 }
 
 /// Response.text(text) - Create text response
@@ -262,7 +298,7 @@ pub fn responseText(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
         status = statusFromInitObject(ctx, init, status);
     }
 
-    return createResponse(ctx, text, status, "text/plain; charset=utf-8");
+    return withInitHeaders(ctx, try createResponse(ctx, text, status, "text/plain; charset=utf-8"), args);
 }
 
 /// Response.html(html) - Create HTML response
@@ -280,7 +316,7 @@ pub fn responseHtml(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
         status = statusFromInitObject(ctx, init, status);
     }
 
-    return createResponse(ctx, html, status, "text/html; charset=utf-8");
+    return withInitHeaders(ctx, try createResponse(ctx, html, status, "text/html; charset=utf-8"), args);
 }
 
 /// Response.redirect(url, status?) - Create redirect response

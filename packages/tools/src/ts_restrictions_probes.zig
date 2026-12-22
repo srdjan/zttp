@@ -1291,12 +1291,65 @@ const refusal_rows_b = [_]RefusalRow{
 
     // ----- Request, Response, And JSON -----
     .{
-        .key = "A Response init member other than `status`, such as `headers`",
+        .key = "A Response init member other than `status` and `headers`",
         .refused = &.{
-            r("headers", body("  const a = Response.text(\"x\", { headers: { a: \"b\" } });")),
-            r("status", body("  const a = Response.text(\"x\", { status: 200, headers: { a: \"b\" } });")),
+            r("status", body("  const a = Response.text(\"x\", { status: 200, cache: \"no\" });")),
+            r("headers", body("  const a = Response.text(\"x\", { headers: { \"x-a\": \"b\" }, cache: \"no\" });")),
         },
-        .clean = c(body("  const a = Response.text(\"x\", { status: 201 });")),
+        .clean = c(body("  const a = Response.text(\"x\", { status: 201, headers: { \"x-a\": \"b\" } });")),
+    },
+    .{
+        .key = "A Response init `headers` member that is not a record of string members, or whose names the checker cannot see, such as a string or a Dict",
+        .refused = &.{
+            r("headers", body("  const a = Response.text(\"x\", { headers: \"x\" });")),
+            r("headers", body("  const d: Dict<string> = {};\n  const a = Response.text(\"x\", { headers: d });")),
+        },
+        .clean = c(body("  const init = { headers: { \"cache-control\": \"no-store\" } };\n  const a = Response.text(\"x\", init);")),
+    },
+    .{
+        .key = "A Response header whose value is optional or is not a string, such as the number 1",
+        .refused = &.{
+            r("", body("  const a = Response.text(\"x\", { headers: { \"x-a\": 1 } });")),
+        },
+        .clean = c(body("  const a = Response.text(\"x\", { headers: { \"x-a\": String(1) } });")),
+    },
+    .{
+        .key = "A Response header name that is not an HTTP token, such as a name with a space",
+        .refused = &.{
+            r("", body("  const a = Response.text(\"x\", { headers: { \"x a\": \"b\" } });")),
+        },
+        .clean = c(body("  const a = Response.text(\"x\", { headers: { \"x-a\": \"b\" } });")),
+    },
+    .{
+        .key = "A reserved Response header name: `content-type`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`, `upgrade`, `te`, `trailer`, `proxy-`, `zttp-`, or `x-zttp-` (the last three are name prefixes)",
+        .refused = &.{
+            r("content-type", body("  const a = Response.text(\"x\", { headers: { \"content-type\": \"1\" } });")),
+            r("content-length", body("  const a = Response.text(\"x\", { headers: { \"content-length\": \"1\" } });")),
+            r("connection", body("  const a = Response.text(\"x\", { headers: { connection: \"1\" } });")),
+            r("transfer-encoding", body("  const a = Response.text(\"x\", { headers: { \"transfer-encoding\": \"1\" } });")),
+            r("keep-alive", body("  const a = Response.text(\"x\", { headers: { \"keep-alive\": \"1\" } });")),
+            r("upgrade", body("  const a = Response.text(\"x\", { headers: { upgrade: \"1\" } });")),
+            r("te", body("  const a = Response.text(\"x\", { headers: { te: \"1\" } });")),
+            r("trailer", body("  const a = Response.text(\"x\", { headers: { trailer: \"1\" } });")),
+            r("proxy-", body("  const a = Response.text(\"x\", { headers: { \"proxy-a\": \"1\" } });")),
+            r("zttp-", body("  const a = Response.text(\"x\", { headers: { \"zttp-a\": \"1\" } });")),
+            r("x-zttp-", body("  const a = Response.text(\"x\", { headers: { \"x-zttp-a\": \"1\" } });")),
+        },
+        .clean = c(body("  const a = Response.text(\"x\", { headers: { \"x-request-id\": \"1\" } });")),
+    },
+    .{
+        .key = "Two Response header names that differ only in case, such as \"x-a\" and \"X-A\"",
+        .refused = &.{
+            r("", body("  const a = Response.text(\"x\", { headers: { \"x-a\": \"1\", \"X-A\": \"2\" } });")),
+        },
+        .clean = c(body("  const a = Response.text(\"x\", { headers: { \"x-a\": \"1\", \"x-b\": \"2\" } });")),
+    },
+    .{
+        .key = "A Response header value that is a literal with a CR, LF, or NUL",
+        .refused = &.{
+            r("", body("  const a = Response.text(\"x\", { headers: { \"x-a\": \"1\\r\\n2\" } });")),
+        },
+        .clean = c(body("  const a = Response.text(\"x\", { headers: { \"x-a\": \"1 2\" } });")),
     },
     .{
         .key = "A Response init that is not a record, or a `status` that is not a number",

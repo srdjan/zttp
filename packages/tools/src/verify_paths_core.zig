@@ -210,7 +210,7 @@ test "writeJsonEnvelope surfaces ZTS400 for a flow violation" {
     try std.testing.expect(!outcome.ok);
     try std.testing.expect(std.mem.find(u8, s, "\"ok\":false") != null);
     try std.testing.expect(std.mem.find(u8, s, "\"ZTS400\"") != null);
-    try std.testing.expect(std.mem.find(u8, s, "secret data flows into response body") != null);
+    try std.testing.expect(std.mem.find(u8, s, "secret data flows into response body or header") != null);
 }
 
 test "writeJsonEnvelope canonical diagnostics make ok false" {

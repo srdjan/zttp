@@ -147,6 +147,17 @@
             .equivalent = null,
         },
         .{
+            .id = "flow-interp-helper-init-headers-write",
+            .file = "packages/zts/src/flow_interp.zig",
+            .old = "            try self.weakWriteSite(st, header_site, null, Value.flowing(try self.deepFlow(st, &.{init_headers})));\n",
+            .new = "            _ = init_headers;\n",
+            .killed_by = .{
+                "flow_interp.test.helper responses transmit status and init header fields",
+                "flow_interp.test.a header member hidden by width subtyping keeps its secret label",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "path-generator-callback-record-constraint",
             .file = "packages/zts/src/path_generator.zig",
             .old = "                if (!self.isRequestParam(discriminant)) return out.append(self.allocator, null);\n",

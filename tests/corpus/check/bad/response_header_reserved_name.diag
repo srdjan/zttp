@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"Response.json header 'transfer-encoding' is set by the response helper or the server","file":"check/bad/response_header_reserved_name.ts","line":3,"column":53,"suggestion":"Remove this header. The helper sets the content type, the server sets the framing and proof headers, and `proxy-`, `zttp-`, and `x-zttp-` names are reserved.","repair_intent":null}

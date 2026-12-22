@@ -563,7 +563,7 @@ const flow_meta = [_]struct {
     .{
         .kind = .credential_in_response,
         .code = "ZTS401",
-        .description = "A value labeled {credential} reaches a Response body.",
+        .description = "A value labeled {credential} reaches a Response body or header.",
         .example = "const token = jwtSign(claims, secret); return Response.json({ token: token });",
         .help = "Return only opaque session ids; never echo credentials issued by the handler.",
         .repair = null,

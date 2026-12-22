@@ -3288,7 +3288,7 @@ test "CHECK imported assertion conditions preserve labels and effects" {
     try std.testing.expect(!returned_secret_properties.no_secret_leakage);
     try std.testing.expectEqual(@as(u32, 1), returned_secret.flow_errors);
     try std.testing.expectEqualStrings("ZTS400", returned_secret.json_diagnostics.items[0].code);
-    try std.testing.expectEqualStrings("secret data flows into response body", returned_secret.json_diagnostics.items[0].message);
+    try std.testing.expectEqualStrings("secret data flows into response body or header", returned_secret.json_diagnostics.items[0].message);
 
     const varying_source =
         "import { assert as invariant } from \"zttp:core\";\n" ++
@@ -9142,7 +9142,7 @@ test "CHECK nominal construction preserves a secret label" {
     const properties = contract.properties orelse return error.TestUnexpectedResult;
     try std.testing.expect(!properties.no_secret_leakage);
     try std.testing.expectEqualStrings("ZTS400", result.json_diagnostics.items[0].code);
-    try std.testing.expectEqualStrings("secret data flows into response body", result.json_diagnostics.items[0].message);
+    try std.testing.expectEqualStrings("secret data flows into response body or header", result.json_diagnostics.items[0].message);
     try std.testing.expectEqual(@as(u32, 8), result.json_diagnostics.items[0].line);
     try std.testing.expectEqual(@as(u32, 23), result.json_diagnostics.items[0].column);
 }

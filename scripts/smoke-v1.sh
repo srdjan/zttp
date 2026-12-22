@@ -28,6 +28,8 @@ DEPLOY_PORT=$((BASE_PORT + 2))
 IMPORTS_PORT=$((BASE_PORT + 3))
 GUARD_PORT=$((BASE_PORT + 4))
 WATCH_PORT=$((BASE_PORT + 5))
+HEADERS_PORT=$((BASE_PORT + 6))
+HIDDEN_PORT=$((BASE_PORT + 7))
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zttp-smoke.XXXXXX")
 APP_NAME="smoke-app"
@@ -181,6 +183,53 @@ imports_pid=$!
 imports_body=$(wait_for_http "http://127.0.0.1:$IMPORTS_PORT/" 25) || { stop_bg "$imports_pid" "$TMP_DIR/imports-app/imports-bin"; fail "binary with file imports did not respond on /"; }
 stop_bg "$imports_pid" "$TMP_DIR/imports-app/imports-bin"
 [ "$imports_body" = '{"message":"Hello, world!"}' ] || fail "binary with file imports served unexpected body: $imports_body"
+
+step "a Response init header is served, asserted by a fixture, and a hidden reserved header answers 500"
+mkdir -p "$TMP_DIR/headers-app"
+cat > "$TMP_DIR/headers-app/handler.ts" <<'TS'
+function handler(req: Request): Proof<Response, "deterministic"> {
+    return Response.json({ ok: true }, { headers: { "access-control-allow-origin": "https://app.example.com" } });
+}
+TS
+cat > "$TMP_DIR/headers-app/fixture.jsonl" <<'JSONL'
+{"type":"test","name":"sets the header"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"expect","status":200,"headers":{"access-control-allow-origin":"https://app.example.com"}}
+JSONL
+cat > "$TMP_DIR/headers-app/hidden.ts" <<'TS'
+const init = { headers: { a: String(1), "transfer-encoding": "chunked" } };
+
+function send(h: { a: string }): Response {
+    return Response.json({ ok: true }, { headers: h });
+}
+
+function handler(req: Request): Proof<Response, "deterministic"> {
+    return send(init.headers);
+}
+TS
+headers_check_status=0
+headers_check_out=$(cd "$TMP_DIR/headers-app" && "$ZTTP" check hidden.ts 2>&1 </dev/null) || headers_check_status=$?
+[ "$headers_check_status" -eq 0 ] || fail "check refused the width-subtyped header handler, exit $headers_check_status: $headers_check_out"
+printf '{"entry":"handler.ts"}\n' > "$TMP_DIR/headers-app/zttp.json"
+test_out=$(cd "$TMP_DIR/headers-app" && "$ZTTP" test fixture.jsonl 2>&1 </dev/null) || fail "test did not pass a fixture that asserts the response header: $test_out"
+grep -qF -- "Results: 1 passed, 0 failed" <<<"$test_out" || fail "test did not report the header fixture as passed: $test_out"
+(cd "$TMP_DIR/headers-app" && "$ZTTP" serve handler.ts -p "$HEADERS_PORT" >/dev/null 2>&1 </dev/null) &
+headers_pid=$!
+wait_for_http "http://127.0.0.1:$HEADERS_PORT/" 25 >/dev/null || { stop_bg "$headers_pid" "serve handler.ts -p $HEADERS_PORT"; fail "serve did not answer for the header handler"; }
+headers_response=$(/usr/bin/curl -si --max-time 2 "http://127.0.0.1:$HEADERS_PORT/" </dev/null) || { stop_bg "$headers_pid" "serve handler.ts -p $HEADERS_PORT"; fail "curl failed on the header handler"; }
+stop_bg "$headers_pid" "serve handler.ts -p $HEADERS_PORT"
+grep -qi '^HTTP/1.1 200' <<<"$headers_response" || fail "the header handler did not answer 200: $headers_response"
+grep -qi '^access-control-allow-origin: https://app.example.com' <<<"$headers_response" || fail "the response lacks the init header: $headers_response"
+(cd "$TMP_DIR/headers-app" && "$ZTTP" serve hidden.ts -p "$HIDDEN_PORT" >/dev/null 2>&1 </dev/null) &
+hidden_pid=$!
+hidden_status=""
+for _ in $(seq 1 25); do
+    hidden_status=$(/usr/bin/curl -s -o /dev/null --max-time 2 -w '%{http_code}' "http://127.0.0.1:$HIDDEN_PORT/" </dev/null 2>/dev/null) || hidden_status=""
+    [ -z "$hidden_status" ] || [ "$hidden_status" = 000 ] || break
+    sleep 0.2
+done
+stop_bg "$hidden_pid" "serve hidden.ts -p $HIDDEN_PORT"
+[ "$hidden_status" = 500 ] || fail "a reserved header hidden by width subtyping answered ${hidden_status:-nothing}, expected 500"
 
 step "negative: a handler with no capsule answers for its dependency under the default profile"
 mkdir -p "$TMP_DIR/default-profile-app"
