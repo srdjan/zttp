@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed; Decision 4 (move the evaluation harness) needs a plan
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Next: ring EH (one directory for the evaluation harness, Decision 32 (a)); EH-E1 is active
 
 ## Status
 
@@ -162,6 +162,10 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   for `W2-DOC` on 2026-12-22: the website "Measured" card states the v0.28.0
   record. `W2-DOC` is done at `68c35fbf` (changelog) and `1f0175f` in
   `../ZTTP-WEBSITE`. The window is closed; `W2-P9` and `W2-P10` stay deferred.
+- Ring `EH` is next-steps Decision 4: one directory for the evaluation harness,
+  [its plan](plans/2026-12-22-eval-harness-directory.md). The owner chose
+  Decision 32 (a) on 2026-12-22: the harness moves into `packages/pi/src/eval/`
+  and a test keeps shipped pi code out of it, not into a separate package.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -170,8 +174,7 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 - `W2-P9` (batch fills and skeletons) and `W2-P10` wait for evidence
   (Decisions 2 (a) and 19 (a)). A two-hole record case waits for a recorder
   that records a second user turn (Decision 24 (a)). Decision 4 runs after
-  the window (Decision 20 (a)); the window closed on 2026-12-22, and its plan
-  goes to the owner before dispatch.
+  the window (Decision 20 (a)); it is ring `EH`.
 - On 2026-12-18 the owner chose option (a) of the four next-steps decisions.
   No plan file specifies these units yet. A design unit goes to the owner
   before dispatch.
@@ -224,6 +227,7 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | RT | One owner for Result use and statement totality, approved 2026-12-19 |
 | OF | One owner per analyzer fact (next-steps Step 3), approved 2026-12-20 |
 | SI | Check and run read the same inputs (next-steps Step 4), approved 2026-12-21 |
+| EH | One directory for the evaluation harness (next-steps Decision 4), approved 2026-12-22 |
 
 ## Items by level
 
@@ -266,6 +270,9 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 3 | W2-P11b | Done: P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/standin/hole_seeds.zig` |
 | 4 | W2-P11c | Done: P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
 | 5 | W2-DOC | Done: DOC website and changelog | docs | no | W2-P11c | `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
+| 0 | EH-E1 | Active [sonnet]: E1 move the harness into src/eval/ | 120 calls | no | none | `packages/pi/src/simulator/`, `packages/pi/src/standin/`, `packages/pi/src/expert_codegen_record.zig`, `packages/runtime/src/proof_ratchet.zig`, `build/host_tests.zig` |
+| 1 | EH-E2 | E2 the eval boundary test | 40 calls | no | EH-E1 | `packages/pi/src/tests.zig`, `packages/pi/AGENTS.md` |
+| 0 | EH-E3 | E3 two cleanups from the W2 reviews | 15 calls | no | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |

@@ -7,7 +7,11 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
-| [One owner per analyzer fact, step 3, 2026-12-20](2026-12-20-one-owner-per-fact-step3.md) | Revision 2, approved 2026-12-20; units U1 to U5 in plan DAG ring `OF` | Owner chose Decisions 8 to 11 (a) on 2026-12-20 |
+| [One directory for the evaluation harness, 2026-12-22](2026-12-22-eval-harness-directory.md) | Approved 2026-12-22; units E1 to E3 in plan DAG ring `EH` | Owner chose Decision 32 (a) on 2026-12-22 |
+| [Wave 2 window, 2026-12-21](2026-12-21-wave-2-window.md) | Done 2026-12-22: ring `W2`, last unit W2-DOC at `68c35fbf`; W2-P9 and W2-P10 deferred | Owner chose Decisions 17 to 30 (a) |
+| [Wave 2 corpus cases, 2026-12-21](2026-12-21-wave-2-corpus-cases.md) | Done 2026-12-22: the 18-case list that W2-P11b and W2-P11c recorded | Owner chose Decision 27 (a) on 2026-12-21 |
+| [Check and run read the same inputs, step 4, 2026-12-20](2026-12-20-check-and-run-read-the-same-inputs-step4.md) | Done 2026-12-21: units U1 to U6 of plan DAG ring `SI`, U6 at `a05a396a` | Owner chose Decisions 14 to 16 (a) on 2026-12-21 |
+| [One owner per analyzer fact, step 3, 2026-12-20](2026-12-20-one-owner-per-fact-step3.md) | Done 2026-12-20: units U1 to U5 of plan DAG ring `OF`, last at `538b4250` | Owner chose Decisions 8 to 13 (a) on 2026-12-20 |
 | [One owner for Result use and totality, 2026-12-19](2026-12-19-one-owner-result-use-and-totality.md) | Done 2026-12-20: units U1a, U0, U1b, and U2 of plan DAG ring `RT`, last at `655ea0ab` | Owner chose Decisions 4 to 6 (a) on 2026-12-19 |
 | [Architecture governance, 2026-12-04](2026-12-04-architecture-governance.md) | Active from 2026-12-04 on the branch `governance/entropy`: task pool, progress, and owner decisions P1 to P5 of the entropy reduction rounds | The owner asked on 2026-12-04 for rounds without a stop between them; owner decisions wait in the plan; commit on the branch, no push |
 | [Post-reset priorities schedule, 2026-11-29](2026-11-29-post-reset-priorities.md) | Wave 1 (`P1` to `P7`, including `P6b` invariance) complete on local `main` (2026-11-29); Wave 2 `D-012`/`F5` window (`P8` to `P11`) and Wave 3 backlog remain queued | Owner authorized Wave 1 execution on 2026-11-29 (including `D-P4` / `D-021`); Wave 2 and Wave 3 remain unapproved until promoted |
