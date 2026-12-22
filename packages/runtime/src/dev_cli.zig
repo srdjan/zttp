@@ -1,7 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const project_config_mod = @import("project_config");
 const zts_cli = @import("zts_cli");
 const proofs_cli = @import("proofs_cli.zig");
 const shared = @import("cli_shared.zig");
@@ -17,7 +16,6 @@ const doctorCommand = cli_doctor.doctorCommand;
 const printDoctorHelp = cli_doctor.printDoctorHelp;
 const cli_auth = @import("cli_auth.zig");
 const doctorPathExists = cli_doctor.doctorPathExists;
-const runDoctorAnalyzer = cli_doctor.runDoctorAnalyzer;
 const hasHelpFlag = cli_args.hasHelpFlag;
 const hasLongHelpFlag = cli_args.hasLongHelpFlag;
 const deployArgsRequestCloud = cli_args.deployArgsRequestCloud;
@@ -635,6 +633,34 @@ test "doctorPathExists accepts relative paths" {
     try testing.expect(!doctorPathExists(io, "examples/handler/missing.ts"));
 }
 
+test "doctor checks the selected manifest even when the entry has a nearer manifest" {
+    const testing = std.testing;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "src");
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "zttp.json",
+        .data =
+        \\{"entry":"src/handler.ts","requiredProperties":["deterministic"]}
+        ,
+    });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "src/zttp.json", .data = "{\"entry\":\"handler.ts\"}" });
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "src/handler.ts",
+        .data =
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\    return Response.text(String(Date.now()));
+        \\}
+        ,
+    });
+    const manifest = try tmp.dir.realPathFileAlloc(testing.io, "zttp.json", testing.allocator);
+    defer testing.allocator.free(manifest);
+    const entry = try tmp.dir.realPathFileAlloc(testing.io, "src/handler.ts", testing.allocator);
+    defer testing.allocator.free(entry);
+    try doctorCommand(testing.allocator, &.{entry});
+    try testing.expectError(error.DoctorFailed, doctorCommand(testing.allocator, &.{manifest}));
+}
+
 test "doctorCommand passes configured sqlite path into analyzer" {
     const testing = std.testing;
 
@@ -680,18 +706,7 @@ test "doctorCommand passes configured sqlite path into analyzer" {
         ,
     });
 
-    var project = try project_config_mod.discover(testing.allocator, io, null);
-    defer if (project) |*cfg| cfg.deinit(testing.allocator);
-
-    if (project) |*cfg| {
-        const entry = try cfg.resolvedEntry(testing.allocator);
-        defer testing.allocator.free(entry);
-        var check = try runDoctorAnalyzer(testing.allocator, entry);
-        defer check.deinit(testing.allocator);
-        try testing.expectEqual(@as(usize, 0), check.totalErrors());
-    } else {
-        return error.NoProjectConfig;
-    }
+    try doctorCommand(testing.allocator, &.{});
 }
 
 test "every listed command appears in help --all, and every listing has a command" {

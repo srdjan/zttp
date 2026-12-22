@@ -75,7 +75,12 @@ pub fn doctorCommand(allocator: std.mem.Allocator, argv: []const []const u8) !vo
         }
 
         if (entry_ok and policy_ready) {
-            if (runDoctorAnalyzer(allocator, entry)) |check_value| {
+            if (runDoctorAnalyzer(allocator, entry, .{
+                .found = true,
+                .sqlite = sqlite_path,
+                .policy = policy_path,
+                .required_properties = cfg.required_properties,
+            })) |check_value| {
                 var check = check_value;
                 defer check.deinit(allocator);
                 if (check.totalErrors() > 0) {
@@ -173,10 +178,14 @@ pub fn printDoctorHelp() !void {
     try writeAllFd(std.c.STDOUT_FILENO, help);
 }
 
-/// The check of `zttp check`: the project settings of `entry` through `CheckContext`.
-pub fn runDoctorAnalyzer(allocator: std.mem.Allocator, entry: []const u8) !precompile.CheckResult {
-    var context = try zts_cli.check_context.CheckContext.load(allocator, entry, null);
-    defer context.deinit(allocator);
+/// Borrow the checklist's project settings. The entry can have a nearer manifest.
+fn runDoctorAnalyzer(allocator: std.mem.Allocator, entry: []const u8, analysis: project_config_mod.AnalysisContext) !precompile.CheckResult {
+    const context = zts_cli.check_context.CheckContext{
+        .analysis = analysis,
+        .policy_source = try analysis.readPolicySource(allocator),
+        .explicit_sql_schema = null,
+    };
+    defer if (context.policy_source) |source| allocator.free(source);
     return try precompile.runCheckOnlyWithOptions(allocator, entry, context.options(false));
 }
 
