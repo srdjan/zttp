@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, and W2-P11b done; the replay is red by plan; W2-P11c waits for the owner re-record
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, and W2-P11c done; the replay is green; W2-DOC is active
 
 ## Status
 
@@ -157,8 +157,10 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   plan. The owner chose Decision 17 (a) (revise the specs before dispatch) and
   approved Decisions 18 to 22 and then 23 to 27 (option (a)) on 2026-12-21.
   Decision 23 replaces Decision 22. The green units run
-  first. The replay is red by plan from `W2-P8b` until the owner re-records in
-  `W2-P11c`.
+  first. The replay was red by plan from `W2-P8b` until the owner re-recorded
+  in `W2-P11c`, which is done at `b38a254d`. The owner chose Decision 30 (a)
+  for `W2-DOC` on 2026-12-22: the website "Measured" card states the v0.28.0
+  record.
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
@@ -260,8 +262,8 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 2 | W2-P9a2 | Done: P9a2 hole frames report the type of their position | 60 calls | no | W2-P8b, W2-P9a1 | `packages/zts/src/contract_builder.zig`, `packages/tools/src/precompile_check_tests.zig` |
 | 3 | W2-P9 | Deferred: P9b batch fills and P9c skeletons wait for a recorded cost | L | no | W2-P9a2 | `packages/pi/src/tools/zts_expert_fill_hole.zig`, `packages/pi/src/expert_workflow.zig` |
 | 3 | W2-P11b | Done: P11b the corpus cases | 80 calls | no | W2-P9a2 | `packages/pi/src/expert_codegen_record.zig`, `packages/pi/src/standin/hole_seeds.zig` |
-| 4 | W2-P11c | Active [owner]: P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
-| 5 | W2-DOC | DOC website and changelog | docs | no | W2-P11c | `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
+| 4 | W2-P11c | Done: P11c owner re-record and evidence publish | measure | no | W2-P11b | `docs/evidence.json` |
+| 5 | W2-DOC | Active [lead]: DOC website and changelog | docs | no | W2-P11c | `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
