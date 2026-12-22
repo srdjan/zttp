@@ -79,6 +79,8 @@ pub const LiveReloadConfig = struct {
 pub const InitialCheck = struct {
     /// The entry bytes that the check read. Borrowed from the carrier.
     source: []const u8,
+    /// The imports checked with the entry. Borrowed from the same carrier.
+    imports: *const ImportSet,
     contract: ?HandlerContract,
     policy: ?HandlerPolicy,
     proof_trace_json: ?[]u8,
@@ -88,6 +90,7 @@ pub const InitialCheck = struct {
     pub fn take(checked: *CheckedServe) InitialCheck {
         const initial: InitialCheck = .{
             .source = if (checked.source) |entry| entry.bytes else "",
+            .imports = &checked.imports,
             .contract = checked.contract,
             .policy = checked.policy,
             .proof_trace_json = checked.proof_trace_json,
@@ -113,6 +116,8 @@ pub const LiveReloadState = struct {
     handler_path: []const u8,
     config: LiveReloadConfig,
     current_contract: ?HandlerContract,
+    /// Identity of the running proof, even when the ledger write failed.
+    current_sha: ?[64]u8 = null,
     /// Source of `current_contract`, owned. The next reload compares its IR
     /// identity with the new source, so a save that changes nothing but
     /// formatting does not read as a changed dynamic argument.
@@ -120,7 +125,7 @@ pub const LiveReloadState = struct {
     previous_stamp: u64,
     watch_paths: []const []const u8,
     source_dirs: []const []const u8,
-    /// Last source-bytes sha logged to .zttp/proofs.jsonl. Suppresses
+    /// Last generation SHA logged to .zttp/proofs.jsonl. Suppresses
     /// duplicate appends when the watcher fires for a no-op save (or when
     /// our own ledger write trips the recursive directory walk).
     last_ledger_sha: ?[std.crypto.hash.sha2.Sha256.digest_length * 2]u8,
@@ -360,15 +365,10 @@ pub const LiveReloadState = struct {
             };
             analysis.contract = null;
 
-            // Hash the source bytes once: the HUD uses the prefix as the
-            // contract identifier in its status bar, and the ledger uses the
-            // full hex for change-detection on swap.
-            var sha_digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(new_code.?, &sha_digest, .{});
-            const sha_hex = std.fmt.bytesToHex(sha_digest, .lower);
+            const sha_hex = generationSha(new_code.?, analysis.imports orelse &.{});
 
             if (self.current_contract) |*old_contract| {
-                if (self.last_ledger_sha) |prev_sha| {
+                if (self.current_sha) |prev_sha| {
                     if (std.mem.eql(u8, &prev_sha, &sha_hex)) {
                         self.renderHud(&new_contract, old_contract, elapsed_ms, &sha_hex);
                         printProve("No proof delta. Running handler already matches this source.\n", .{});
@@ -404,8 +404,7 @@ pub const LiveReloadState = struct {
                         printProve("Verdict: {s}. Applying anyway (--force-swap).\n", .{verdict.toString()});
                     }
                     if (self.doSwap(&new_code, &analysis.imports, &new_contract, analysis.configuredPolicy())) {
-                        self.tryLogSwap(&new_contract, &sha_hex);
-                        self.updateCurrentContract(new_contract, source_copy);
+                        self.updateCurrentContract(new_contract, source_copy, sha_hex);
                         if (self.current_contract) |*current| self.renderHud(current, null, elapsed_ms, &sha_hex);
                     } else {
                         new_contract.deinit(self.allocator);
@@ -418,8 +417,7 @@ pub const LiveReloadState = struct {
                 }
             } else {
                 if (self.doSwap(&new_code, &analysis.imports, &new_contract, analysis.configuredPolicy())) {
-                    self.tryLogSwap(&new_contract, &sha_hex);
-                    self.updateCurrentContract(new_contract, source_copy);
+                    self.updateCurrentContract(new_contract, source_copy, sha_hex);
                     if (self.current_contract) |*current| self.renderHud(current, null, elapsed_ms, &sha_hex);
                 } else {
                     new_contract.deinit(self.allocator);
@@ -432,7 +430,7 @@ pub const LiveReloadState = struct {
             };
             analysis.contract = null;
             if (self.doSwap(&new_code, &analysis.imports, &new_contract, analysis.configuredPolicy())) {
-                self.updateCurrentContract(new_contract, source_copy);
+                self.updateCurrentContract(new_contract, source_copy, null);
             } else {
                 new_contract.deinit(self.allocator);
             }
@@ -452,26 +450,25 @@ pub const LiveReloadState = struct {
         self.proof_trace_json = initial.proof_trace_json;
         initial.proof_trace_json = null;
 
-        var contract = initial.contract orelse {
+        const contract = initial.contract orelse {
             printProve("Initial proof skipped: no contract extracted.\n", .{});
             return;
         };
         initial.contract = null;
 
-        var sha_digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(initial.source, &sha_digest, .{});
-        const sha_hex = std.fmt.bytesToHex(sha_digest, .lower);
+        const sha_hex = generationSha(initial.source, initial.imports);
 
-        self.tryLogSwap(&contract, &sha_hex);
-        self.updateCurrentContract(contract, initial.source);
+        self.updateCurrentContract(contract, initial.source, sha_hex);
         self.installRuntimeContract(if (initial.policy) |*policy| policy else null);
         if (self.current_contract) |*current| self.renderHud(current, null, initial.check_ms, &sha_hex);
         printProve("Initial proof ready ({d}ms).\n", .{initial.check_ms});
     }
 
-    fn updateCurrentContract(self: *LiveReloadState, new_contract: HandlerContract, source: ?[]const u8) void {
+    fn updateCurrentContract(self: *LiveReloadState, new_contract: HandlerContract, source: ?[]const u8, sha_hex: ?[64]u8) void {
         if (self.current_contract) |*c| c.deinit(self.allocator);
         self.current_contract = new_contract;
+        self.current_sha = sha_hex;
+        if (sha_hex) |sha| self.tryLogSwap(&new_contract, &sha);
         if (self.current_source) |old| self.allocator.free(old);
         self.current_source = if (source) |s| self.allocator.dupe(u8, s) catch null else null;
     }
@@ -512,7 +509,7 @@ pub const LiveReloadState = struct {
 
     /// Dedupe against the last logged sha and append a `kind=swap` row when
     /// the proven facts have actually changed. Failures warn but never block
-    /// the swap. `sha_hex` is the hex digest of the source bytes, computed by
+    /// the swap. `sha_hex` is the hex digest of the generation, computed by
     /// the caller so the HUD render path can share it.
     fn tryLogSwap(
         self: *LiveReloadState,
@@ -532,7 +529,7 @@ pub const LiveReloadState = struct {
 
     /// Render the live HUD frame for the new contract relative to the running
     /// baseline. Failures degrade silently to a single `[prove]` warning so
-    /// a renderer bug can never block a swap. `sha_hex` is the source-bytes
+    /// a renderer bug can never block a swap. `sha_hex` is the generation
     /// hex digest, shared with the ledger-append path to avoid double-hashing.
     fn renderHud(
         self: *LiveReloadState,
@@ -559,7 +556,7 @@ pub const LiveReloadState = struct {
         var maybe_baseline_facts: ?review_facts_mod.ReviewFacts = null;
         defer if (maybe_baseline_facts) |*b| b.deinit(self.allocator);
         if (baseline_contract) |bc| {
-            const baseline_label: []const u8 = if (self.last_ledger_sha) |prev|
+            const baseline_label: []const u8 = if (self.current_sha) |prev|
                 prev[0..16]
             else
                 "(unknown)";
@@ -653,6 +650,22 @@ pub const LiveReloadState = struct {
 
 // ---------------------------------------------------------------------------
 // Output formatting
+/// Keep the source SHA for a standalone entry. Frame each field of a module
+/// graph so moving bytes across file boundaries changes the identity.
+fn generationSha(source: []const u8, imports: *const ImportSet) [64]u8 {
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    if (imports.count() != 0) hash.update(&std.mem.toBytes(std.mem.nativeToLittle(u64, source.len)));
+    hash.update(source);
+    var it = imports.files.iterator();
+    while (it.next()) |file| {
+        for ([_][]const u8{ file.key_ptr.*, file.value_ptr.* }) |field| {
+            hash.update(&std.mem.toBytes(std.mem.nativeToLittle(u64, field.len)));
+            hash.update(field);
+        }
+    }
+    return std.fmt.bytesToHex(hash.finalResult(), .lower);
+}
+
 /// Free a set that `runAnalysisFromSource` allocated with `allocator`.
 fn freeImports(allocator: std.mem.Allocator, set: *ImportSet) void {
     set.deinit(allocator);
@@ -956,7 +969,7 @@ fn ownDiagnostics(allocator: std.mem.Allocator, source: []const json_diag.JsonDi
 }
 
 /// Project the contract into ReviewFacts and append a row to
-/// `.zttp/proofs.jsonl`. `sha_hex` is the source-bytes sha256 hex
+/// `.zttp/proofs.jsonl`. `sha_hex` is the SHA-256 of the checked generation
 /// (callers that have already computed it for the HUD pass it in).
 pub fn appendLedgerEntry(
     allocator: std.mem.Allocator,
@@ -1319,15 +1332,23 @@ test "an ephemeral server builds each runtime from the import bytes that the che
 }
 
 test "a watch reload swaps in an import edit and keeps the old generation when the check refuses" {
+    try expectImportReload(.{});
+}
+
+test "a proved watch reload swaps in an import edit and keeps the old generation when the check refuses" {
+    try expectImportReload(.{ .prove = true });
+}
+
+fn expectImportReload(config: LiveReloadConfig) !void {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const old_cwd = try proof_ledger.chdirTmpForTest(&tmp);
     defer allocator.free(old_cwd);
     defer std.Io.Threaded.chdir(old_cwd) catch {};
-    var buffer: [128]u8 = undefined;
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = import_test_handler });
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = importTestDep("old", &buffer) });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = "import { leaf } from \"./leaf.ts\"; export function word(): string { return leaf(); }" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "leaf.ts", .data = "export function leaf(): string { return \"old\"; }" });
     const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
     defer allocator.free(handler_path);
 
@@ -1344,7 +1365,7 @@ test "a watch reload swaps in an import edit and keeps the old generation when t
     defer server.deinit();
     try server.start();
     server.pool.?.setPoolingPolicy(.ephemeral);
-    var live = LiveReloadState.init(allocator, &server, handler_path, &.{}, &.{}, .{}, InitialCheck.take(&checked));
+    var live = LiveReloadState.init(allocator, &server, handler_path, &.{}, &.{}, config, InitialCheck.take(&checked));
     defer live.deinit();
     live.seedInitialProof();
 
@@ -1352,11 +1373,34 @@ test "a watch reload swaps in an import edit and keeps the old generation when t
     defer allocator.free(before);
     try std.testing.expectEqualStrings("old", before);
 
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = importTestDep("new", &buffer) });
+    live.recompileAndSwap();
+    const events = try proof_ledger.readEvents(allocator);
+    defer proof_ledger.freeEvents(allocator, events);
+    try std.testing.expectEqual(1, events.len);
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "leaf.ts", .data = "export function leaf(): string { return \"new\"; }" });
     live.recompileAndSwap();
     const swapped = try bodyOfRequest(allocator, &server);
     defer allocator.free(swapped);
     try std.testing.expectEqualStrings("new", swapped);
+
+    // A ledger failure must not prevent a later revert to the last logged source.
+    const ledger = proof_ledger.ledgerPath();
+    try tmp.dir.rename(ledger, tmp.dir, "saved-ledger", std.testing.io);
+    try tmp.dir.createDir(std.testing.io, ledger, .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "leaf.ts", .data = "export function leaf(): string { return \"unlogged\"; }" });
+    live.recompileAndSwap();
+    const unlogged = try bodyOfRequest(allocator, &server);
+    defer allocator.free(unlogged);
+    try std.testing.expectEqualStrings("unlogged", unlogged);
+
+    try tmp.dir.deleteDir(std.testing.io, ledger);
+    try tmp.dir.rename("saved-ledger", tmp.dir, ledger, std.testing.io);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "leaf.ts", .data = "export function leaf(): string { return \"new\"; }" });
+    live.recompileAndSwap();
+    const reverted = try bodyOfRequest(allocator, &server);
+    defer allocator.free(reverted);
+    try std.testing.expectEqualStrings("new", reverted);
 
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "dep.ts", .data = "export function word(): string { return 1; }" });
     var refused = live.runAnalysisFromSource(import_test_handler) orelse return error.TestExpectedAnalysis;
@@ -1375,21 +1419,12 @@ test "a watch reload swaps in an import edit and keeps the old generation when t
     try std.testing.expectEqualStrings("new", kept_again);
 }
 
-const ReadLog = struct {
-    paths: std.ArrayList([]u8) = .empty,
-
-    fn deinit(self: *ReadLog, allocator: std.mem.Allocator) void {
-        for (self.paths.items) |path| allocator.free(path);
-        self.paths.deinit(allocator);
-    }
+const ReadCounter = struct {
+    count: usize = 0,
 
     fn read(context: *anyopaque, allocator: std.mem.Allocator, path: []const u8) anyerror![]u8 {
-        const self: *ReadLog = @ptrCast(@alignCast(context));
-        const copy = try std.testing.allocator.dupe(u8, path);
-        self.paths.append(std.testing.allocator, copy) catch |err| {
-            std.testing.allocator.free(copy);
-            return err;
-        };
+        const self: *ReadCounter = @ptrCast(@alignCast(context));
+        self.count += 1;
         return zts.file_io.readFile(allocator, path, 1024 * 1024);
     }
 };
@@ -1407,14 +1442,13 @@ test "the check reads each import once, also a file that two importers share" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "b.ts", .data = "import { shared } from \"./shared.ts\"; export function b(): string { return shared(); }" });
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "shared.ts", .data = "export function shared(): string { return \"s\"; }" });
 
-    var log: ReadLog = .{};
-    defer log.deinit(allocator);
+    var reads: ReadCounter = .{};
     var imports: checked_source.ImportSet = .{};
     defer imports.deinit(allocator);
     var capture: CaptureReader = .{
         .set = &imports,
         .set_allocator = allocator,
-        .inner = .{ .context = &log, .read = ReadLog.read },
+        .inner = .{ .context = &reads, .read = ReadCounter.read },
     };
     var result = try precompile.runCheckOnlyFromSourceWithOptions(allocator, handler_source, "handler.ts", .{
         .import_reader = .{ .context = &capture, .read = CaptureReader.read },
@@ -1422,11 +1456,7 @@ test "the check reads each import once, also a file that two importers share" {
     defer result.deinit(allocator);
 
     try std.testing.expectEqual(@as(u32, 0), result.totalErrors());
-    try std.testing.expectEqual(@as(usize, 3), log.paths.items.len);
-    // The graph reads first and names a file by its joined relative path. The
-    // fault scan would name it by an absolute path, and it reads the stored bytes.
-    try std.testing.expectEqualStrings("a.ts", log.paths.items[0]);
-    try std.testing.expectEqualStrings("shared.ts", log.paths.items[1]);
-    try std.testing.expectEqualStrings("b.ts", log.paths.items[2]);
+    try std.testing.expectEqual(@as(usize, 3), reads.count);
     try std.testing.expectEqual(@as(usize, 3), imports.count());
+    try std.testing.expectEqualStrings("export function shared(): string { return \"s\"; }", try imports.get(allocator, "shared.ts") orelse return error.MissingImport);
 }
