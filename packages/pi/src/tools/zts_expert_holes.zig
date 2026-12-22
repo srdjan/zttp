@@ -57,13 +57,13 @@ pub fn renderFromSource(
     // This is the same analyzer and contract serializer `zts check --json`
     // uses, called as a library so it works in an isolated workspace that does
     // not contain the zttp build graph.
-    // Discovered, not null. Hard-coding the schema null made
-    // `validateSqlContract` return `MissingSqlSchema` for every handler
-    // importing `zttp:sql`, and the error left the tool as a bare error string
-    // - so the one hole the model asked about never came back with a frame.
-    // Both paths come from one walk, which avoids duplicate manifest reads.
-    // The project policy and `requiredProperties` too, so a name is judged here
-    // as `zttp check` judges it (D-014).
+    // One walk discovers the SQL schema, the project policy, and
+    // `requiredProperties`, so a name is judged here as `zttp check` judges it
+    // (D-014). The `null` asks for no explicit schema, so the discovered one
+    // applies. A schema that was never discovered once made
+    // `validateSqlContract` return `MissingSqlSchema` for every handler that
+    // imports `zttp:sql`, and the one hole the model asked about never came
+    // back with a frame.
     var context = try zts_cli.check_context.CheckContext.load(allocator, source_path, null);
     defer context.deinit(allocator);
     // The analyzer's own failures are results, not Zig errors leaving the tool.

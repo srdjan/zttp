@@ -971,31 +971,22 @@ pub const ContractBuilder = struct {
         };
         // The IR keeps no parent links and no parenthesis node, so the
         // statement that holds the call is the one whose operand it is.
-        var held_by: ?NodeIndex = null;
         var idx: NodeIndex = 0;
-        while (idx < self.ir_view.nodeCount()) : (idx += 1) {
-            const operand = switch (self.ir_view.getTag(idx) orelse continue) {
-                .return_stmt => self.ir_view.getOptValue(idx),
-                .var_decl => if (self.ir_view.getVarDecl(idx)) |vd| vd.init else null,
+        const type_idx: type_pool_mod.TypeIndex = while (idx < self.ir_view.nodeCount()) : (idx += 1) {
+            switch (self.ir_view.getTag(idx) orelse continue) {
+                .return_stmt => if (self.ir_view.getOptValue(idx) == hole_node) {
+                    const sig = env.getFnSigByName(function_name) orelse return "unknown";
+                    break sig.return_type;
+                },
+                .var_decl => {
+                    const vd = self.ir_view.getVarDecl(idx) orelse continue;
+                    if (vd.init == hole_node) break env.getVarTypeForDeclaration(self.ir_view, idx) orelse return "unknown";
+                },
                 // exhaustive: only a return and a declaration hold a hole as an operand
                 // that pins a type; every other statement leaves it "unknown".
-                else => null,
-            };
-            if (operand == hole_node) {
-                held_by = idx;
-                break;
+                else => {},
             }
-        }
-        const statement = held_by orelse return "unknown";
-        const type_idx: type_pool_mod.TypeIndex = switch (self.ir_view.getTag(statement) orelse return "unknown") {
-            .return_stmt => blk: {
-                const sig = env.getFnSigByName(function_name) orelse return "unknown";
-                break :blk sig.return_type;
-            },
-            .var_decl => env.getVarTypeForDeclaration(self.ir_view, statement) orelse return "unknown",
-            // exhaustive: the search above stops only at a return or a declaration.
-            else => return "unknown",
-        };
+        } else return "unknown";
         if (type_idx == type_pool_mod.null_type_idx) return "unknown";
         // Report the value type the expression must produce, not the capsule
         // expansion. `Response & Effects<...>` erases to `Response`: the marker
