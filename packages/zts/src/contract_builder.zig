@@ -789,7 +789,7 @@ pub const ContractBuilder = struct {
             const loc = self.ir_view.getLoc(call.callee) orelse ir.SourceLocation{ .line = 0, .column = 0, .offset = 0 };
 
             var type_buf: [256]u8 = undefined;
-            const expected = self.expectedTypeForHole(owner, &type_buf);
+            const expected = self.expectedTypeForHole(owner, idx, &type_buf);
 
             var summary = contract_types.HoleSummary{
                 .function = try self.allocator.dupe(u8, owner),
@@ -879,10 +879,6 @@ pub const ContractBuilder = struct {
         return "<top-level>";
     }
 
-    /// The type the hole must produce. The enclosing function's declared return
-    /// type is the one context the compiler already has in hand; anything else
-    /// reports "unknown" rather than guessing, because a wrong expected type is
-    /// worse for an agent than an honest absence.
     /// Bindings an expression filling this hole can be built from: the
     /// enclosing function's parameters, then every declaration in that function
     /// the hole comes after.
@@ -955,9 +951,14 @@ pub const ContractBuilder = struct {
         });
     }
 
+    /// The type the hole must produce, read from the position of the call:
+    /// the enclosing function's declared return type for `return hole();`,
+    /// the annotation for `const x: T = hole();`, and "unknown" anywhere else.
+    /// A wrong expected type is worse for an agent than an honest absence.
     fn expectedTypeForHole(
         self: *const ContractBuilder,
         function_name: []const u8,
+        hole_node: NodeIndex,
         buf: []u8,
     ) []const u8 {
         const env = switch (self.source_types orelse return "unknown") {
@@ -968,14 +969,40 @@ pub const ContractBuilder = struct {
                 break :blk semantic;
             },
         };
-        const sig = env.getFnSigByName(function_name) orelse return "unknown";
-        if (sig.return_type == type_pool_mod.null_type_idx) return "unknown";
+        // The IR keeps no parent links and no parenthesis node, so the
+        // statement that holds the call is the one whose operand it is.
+        var held_by: ?NodeIndex = null;
+        var idx: NodeIndex = 0;
+        while (idx < self.ir_view.nodeCount()) : (idx += 1) {
+            const operand = switch (self.ir_view.getTag(idx) orelse continue) {
+                .return_stmt => self.ir_view.getOptValue(idx),
+                .var_decl => if (self.ir_view.getVarDecl(idx)) |vd| vd.init else null,
+                // exhaustive: only a return and a declaration hold a hole as an operand
+                // that pins a type; every other statement leaves it "unknown".
+                else => null,
+            };
+            if (operand == hole_node) {
+                held_by = idx;
+                break;
+            }
+        }
+        const statement = held_by orelse return "unknown";
+        const type_idx: type_pool_mod.TypeIndex = switch (self.ir_view.getTag(statement) orelse return "unknown") {
+            .return_stmt => blk: {
+                const sig = env.getFnSigByName(function_name) orelse return "unknown";
+                break :blk sig.return_type;
+            },
+            .var_decl => env.getVarTypeForDeclaration(self.ir_view, statement) orelse return "unknown",
+            // exhaustive: the search above stops only at a return or a declaration.
+            else => return "unknown",
+        };
+        if (type_idx == type_pool_mod.null_type_idx) return "unknown";
         // Report the value type the expression must produce, not the capsule
         // expansion. `Response & Effects<...>` erases to `Response`: the marker
         // is a compile-time obligation the returned value never carries, so
         // showing it would tell an agent to construct a field that does not
         // exist at runtime.
-        return env.pool.formatType(env.stripProofMarkers(sig.return_type), buf);
+        return env.pool.formatType(env.stripProofMarkers(type_idx), buf);
     }
 
     fn helperReachable(

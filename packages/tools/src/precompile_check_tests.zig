@@ -1003,6 +1003,32 @@ test "holes: each site reports its expected type and the unspent budget" {
     try std.testing.expect(saw_handler);
 }
 
+test "holes: the expected type is that of the hole's own position" {
+    const allocator = std.testing.allocator;
+    // One handler, three holes: an annotated const, an unannotated const, and
+    // a return. Only the annotation and the return type pin a type.
+    const source =
+        \\function handler(req: Request): Response {
+        \\  const method: string = hole();
+        \\  const label = hole();
+        \\  return hole();
+        \\}
+    ;
+    var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "hole_positions.ts", .{
+        .json_mode = true,
+    });
+    defer result.deinit(allocator);
+
+    const contract = if (result.contract) |*c| c else return error.MissingContract;
+    try std.testing.expectEqual(@as(usize, 3), contract.holes.items.len);
+    try std.testing.expectEqual(@as(u32, 2), contract.holes.items[0].line);
+    try std.testing.expectEqualStrings("string", contract.holes.items[0].expected_type);
+    try std.testing.expectEqual(@as(u32, 3), contract.holes.items[1].line);
+    try std.testing.expectEqualStrings("unknown", contract.holes.items[1].expected_type);
+    try std.testing.expectEqual(@as(u32, 4), contract.holes.items[2].line);
+    try std.testing.expectEqualStrings("Response", contract.holes.items[2].expected_type);
+}
+
 test "holes: each site reports the properties its own function has not discharged" {
     const allocator = std.testing.allocator;
     // The handler declares no Spec, so the default profile demands the full

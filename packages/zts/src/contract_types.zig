@@ -1657,9 +1657,10 @@ pub const HoleSummary = struct {
     /// 1-based source line and column of the `hole()` call.
     line: u32,
     column: u32,
-    /// Owned rendering of the type the expression must produce. The enclosing
-    /// function's declared return type when the hole is in return position;
-    /// "unknown" when the context does not pin one down.
+    /// Owned rendering of the type the expression must produce, by position:
+    /// the enclosing function's declared return type when the hole is the
+    /// operand of `return`; the annotation when it is the initializer of a
+    /// `const` or `let` that has one; "unknown" in every other position.
     expected_type: []const u8,
     /// Owned capability names the handler's declared budget still allows and
     /// its inferred row has not already spent. Empty when no budget is
