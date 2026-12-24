@@ -244,15 +244,7 @@ pub const StrictChecker = struct {
     /// Bindings whose initializer is built out of a `dictEntries(d)` call, so
     /// a round trip spelled across two statements is seen as one.
     entries_derived_bindings: std.AutoHashMapUnmanaged(u32, EntryChain),
-    imported_functions: std.ArrayList(ImportedFunction),
-    /// Shared import index, injected by the orchestrator when one exists.
-    /// Borrowed; must outlive the checker. Null means build a private one.
-    ///
-    /// A private index is built with no manifest registry, so a
-    /// partner-registered module classifies as `unresolved` rather than
-    /// `partner`. That is immaterial here: this checker records every import
-    /// regardless of resolution, which is exactly why it needs the unfiltered
-    /// collection.
+    /// The injected index must outlive the checker. Otherwise check builds its own.
     facts: ?*const module_facts_mod.ModuleFacts = null,
     owned_facts: ?module_facts_mod.ModuleFacts = null,
     /// Which sections the configured capability policy declares. Injected by
@@ -294,7 +286,6 @@ pub const StrictChecker = struct {
             .function_valued_bindings = .empty,
             .literals = .{},
             .entries_derived_bindings = .empty,
-            .imported_functions = .empty,
             .allocation_failed = false,
         };
     }
@@ -307,7 +298,6 @@ pub const StrictChecker = struct {
             }
         }
         if (self.owned_facts) |*owned| owned.deinit();
-        self.imported_functions.deinit(self.allocator);
         self.literals.deinit(self.allocator);
         self.entries_derived_bindings.deinit(self.allocator);
         self.annotated_function_bindings.deinit(self.allocator);
@@ -323,7 +313,9 @@ pub const StrictChecker = struct {
             try env.pool.ensureHealthy();
         }
         if (self.type_checker) |tc| try tc.ensureHealthy();
-        self.scanImports();
+        if (self.facts == null and self.owned_facts == null) {
+            self.owned_facts = try module_facts_mod.ModuleFacts.build(self.allocator, self.ir_view, self.atoms, null);
+        }
         self.collectAnnotatedFunctions(root);
         self.literals = try literal_node.Index.build(self.allocator, self.ir_view);
         self.collectEntriesDerivedBindings(root);
@@ -373,10 +365,8 @@ pub const StrictChecker = struct {
         return self.diagnostics.items;
     }
 
-    /// Drop borrowed references to TypeEnv/TypeChecker after `check()` has
-    /// finished. Once sealed, the checker only holds owned diagnostics so it
-    /// is safe to move into longer-lived storage without UB if the original
-    /// borrows go out of scope. Idempotent.
+    /// Drop the type environment and type checker. The borrowed IR, atoms,
+    /// and any injected module facts must outlive later guard lookups.
     pub fn seal(self: *StrictChecker) void {
         self.type_env = null;
         self.type_checker = null;
@@ -1187,7 +1177,7 @@ pub const StrictChecker = struct {
         // Slot numbers are per-kind, so a local `const d` can carry the same
         // number as an import. Only a global binding can name one.
         if (binding.kind != .global) return false;
-        return self.importedFunctionForSlot(binding.slot) != null;
+        return self.importedFunctionForBinding(binding) != null;
     }
 
     fn walkExpr(self: *StrictChecker, node: NodeIndex) void {
@@ -1924,42 +1914,12 @@ pub const StrictChecker = struct {
         // as an atom or import slot can collide with an import or predefined
         // global-function name and wrongly suppress the diagnostic.
         if (binding.kind == .global or binding.kind == .undeclared_global) {
-            if (self.importedFunctionForSlot(binding.slot) != null) return false;
+            if (self.importedFunctionForBinding(binding) != null) return false;
             if (self.resolveAtomName(binding.name_atom)) |name| {
                 if (isKnownGlobalFunction(name)) return false;
             }
         }
         return true;
-    }
-
-    /// Resolve the index to read: injected, or private on first use.
-    fn resolveFacts(self: *StrictChecker) ?*const module_facts_mod.ModuleFacts {
-        if (self.facts) |f| return f;
-        if (self.owned_facts == null) {
-            self.owned_facts = module_facts_mod.ModuleFacts.build(
-                self.allocator,
-                self.ir_view,
-                self.atoms,
-                null,
-            ) catch {
-                self.markAllocationFailure();
-                return null;
-            };
-        }
-        return &self.owned_facts.?;
-    }
-
-    /// Record every import, unfiltered. This checker deliberately tracks
-    /// imports from modules that are neither builtin nor partner-registered.
-    fn scanImports(self: *StrictChecker) void {
-        const facts = self.resolveFacts() orelse return;
-        for (facts.imports.items) |rec| {
-            self.imported_functions.append(self.allocator, .{
-                .slot = rec.slot,
-                .module = rec.module_specifier,
-                .name = rec.imported_name,
-            }) catch self.markAllocationFailure();
-        }
     }
 
     fn collectAnnotatedFunctions(self: *StrictChecker, node: NodeIndex) void {
@@ -2059,15 +2019,14 @@ pub const StrictChecker = struct {
     pub fn importedFunctionForCallee(self: *const StrictChecker, callee: NodeIndex) ?ImportedFunction {
         if (self.ir_view.getTag(callee) != .identifier) return null;
         const binding = self.ir_view.getBinding(callee) orelse return null;
-        if (binding.kind != .global and binding.kind != .undeclared_global) return null;
-        return self.importedFunctionForSlot(binding.slot);
+        return self.importedFunctionForBinding(binding);
     }
 
-    fn importedFunctionForSlot(self: *const StrictChecker, slot: u16) ?ImportedFunction {
-        for (self.imported_functions.items) |func| {
-            if (func.slot == slot) return func;
-        }
-        return null;
+    fn importedFunctionForBinding(self: *const StrictChecker, binding: ir.BindingRef) ?ImportedFunction {
+        const facts = self.facts orelse if (self.owned_facts) |*owned| owned else return null;
+        // Even an unresolved import can name a callback with unknown effects.
+        const rec = facts.importForReference(binding, .module_reference, .any) orelse return null;
+        return .{ .slot = rec.slot, .module = rec.module_specifier, .name = rec.imported_name };
     }
 
     fn isHandlerBinding(self: *const StrictChecker, binding: ir.BindingRef) bool {
@@ -3211,64 +3170,31 @@ test "canonical ternary diagnostics carry diagnostic-specific repair intents" {
 // prevents the detector from ever running. The detector here is in place so
 // the rule fires automatically once the parser/IR mismatch is fixed.
 
-test "the import scan records every specifier in order" {
-    // Replaces the differential test that proved this scan matches the pre-C1
-    // implementation. Expectations captured from that proven implementation.
-    const allocator = std.testing.allocator;
-
-    const source =
-        \\import { sha256, hmacSha256 } from "zttp:crypto";
-        \\import { thing } from "zttp-ext:unknown";
-        \\import { env } from "zttp:env";
-    ;
-    var parser = try @import("zts-engine").parser.JsParser.initAdmission(allocator, allocator, source, .compile);
-    defer parser.deinit();
-    var atoms = context.AtomTable.init(allocator);
-    defer atoms.deinit();
-    parser.setAtomTable(&atoms);
-    _ = try parser.parse();
-    const ir_view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-
-    var checker = StrictChecker.init(allocator, ir_view, &atoms, null, null);
-    defer checker.deinit();
-    checker.scanImports();
-
-    // Node order, then specifier order within a declaration. The unresolved
-    // module keeps its position rather than being dropped or moved.
-    const want = [_][2][]const u8{
-        .{ "zttp:crypto", "sha256" },
-        .{ "zttp:crypto", "hmacSha256" },
-        .{ "zttp-ext:unknown", "thing" },
-        .{ "zttp:env", "env" },
-    };
-    try std.testing.expectEqual(want.len, checker.imported_functions.items.len);
-    for (want, checker.imported_functions.items) |expected, got| {
-        try std.testing.expectEqualStrings(expected[0], got.module);
-        try std.testing.expectEqualStrings(expected[1], got.name);
-    }
+test "an unresolved imported callback keeps a ternary arm impure" {
+    var h = try checkDirect(
+        \\import { dictEmpty, dictMapValues } from "zttp:collections";
+        \\import { transform } from "zttp-ext:unknown";
+        \\function handler(req: Request): Response {
+        \\  const d = dictEmpty();
+        \\  const result = req.method === "GET" ? dictMapValues(d, transform) : d;
+        \\  return Response.json(result);
+        \\}
+    );
+    defer h.deinit();
+    try testing.expectEqual(@as(usize, 1), countKind(&h.checker, .canonical_ternary_impure));
 }
 
-test "this checker records imports from unresolved modules" {
-    // The filter difference that must survive the migration. See the same test
-    // in effect_inference.zig; the other four analyzers record builtins only.
-    const allocator = std.testing.allocator;
-    const source = "import { thing } from \"zttp-ext:unknown\";\n";
-
-    var parser = try @import("zts-engine").parser.JsParser.initAdmission(allocator, allocator, source, .compile);
-    defer parser.deinit();
-    var atoms = context.AtomTable.init(allocator);
-    defer atoms.deinit();
-    parser.setAtomTable(&atoms);
-    _ = try parser.parse();
-    const ir_view = IrView.fromIRStore(&parser.nodes, &parser.constants);
-
-    var checker = StrictChecker.init(allocator, ir_view, &atoms, null, null);
-    defer checker.deinit();
-    checker.scanImports();
-
-    try std.testing.expectEqual(@as(usize, 1), checker.imported_functions.items.len);
-    try std.testing.expectEqualStrings("zttp-ext:unknown", checker.imported_functions.items[0].module);
-    try std.testing.expectEqualStrings("thing", checker.imported_functions.items[0].name);
+test "a local callee sharing a pure import's slot keeps a ternary arm impure" {
+    // The fifth local shares the slot number of the predefined atom length.
+    var h = try checkDirect(
+        \\import { ok as length } from "zttp:result";
+        \\function choose(a: boolean, b: number, c: number, d: number) {
+        \\  const f = length;
+        \\  return a ? f(b) : length(c);
+        \\}
+    );
+    defer h.deinit();
+    try testing.expectEqual(@as(usize, 1), countKind(&h.checker, .canonical_ternary_impure));
 }
 
 // ---------------------------------------------------------------------------
