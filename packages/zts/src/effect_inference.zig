@@ -919,14 +919,23 @@ pub const Analyzer = struct {
             mb.holds = self.fn_value_count != before;
             mb.data_candidate = self.isSafeDataShape(mb.init_node);
             mb.safe_data = mb.data_candidate and mb.refs.count() == 0;
+            // The closure below merges the references in binding order.
+            const Ascending = struct {
+                indexes: []const usize,
+
+                pub fn lessThan(order: @This(), a: usize, b: usize) bool {
+                    return order.indexes[a] < order.indexes[b];
+                }
+            };
+            mb.refs.sort(Ascending{ .indexes = mb.refs.keys() });
         }
 
         var changed = true;
         while (changed) {
             changed = false;
             for (self.module_bindings.items, 0..) |*mb, i| {
-                for (self.module_bindings.items, 0..) |*other, j| {
-                    if (!mb.refs.contains(j)) continue;
+                for (mb.refs.keys()) |j| {
+                    const other = &self.module_bindings.items[j];
                     // R4 for a closure in this initializer: a member call
                     // through a binding that holds a function is a lower
                     // bound, including a binding reached through itself.
