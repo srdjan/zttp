@@ -82,6 +82,10 @@ pub const ImportRecord = struct {
     /// `import { env as e }` this is `env` while `slot` is `e`'s slot.
     imported_name: []const u8,
     resolution: Resolution,
+
+    pub fn builtinDescriptor(self: *const ImportRecord) ?@import("zts-base").module_descriptors.ExportDescriptor {
+        return builtin_modules.findDescriptor(self.module_specifier, self.imported_name);
+    }
 };
 
 /// The binding eligibility that a consumer applies.
@@ -387,15 +391,10 @@ pub const ModuleFacts = struct {
     /// match, while scope/name do not participate. The first matching record
     /// decides the answer: the parser refuses a second declaration of one
     /// name (ZTS019), so no later record shares its slot.
-    pub fn builtinDescriptorForNamedReference(
-        self: *const ModuleFacts,
-        binding: ir.BindingRef,
-    ) ?@import("zts-base").module_descriptors.ExportDescriptor {
-        for (self.imports.items) |record| {
-            if (record.import_kind != .named or
-                record.slot != binding.slot or
-                record.binding_kind != binding.kind) continue;
-            return builtin_modules.findDescriptor(record.module_specifier, record.imported_name);
+    pub fn namedImportForReference(self: *const ModuleFacts, binding: ir.BindingRef) ?*const ImportRecord {
+        for (self.imports.items) |*record| {
+            if (record.import_kind == .named and record.slot == binding.slot and
+                record.binding_kind == binding.kind) return record;
         }
         return null;
     }

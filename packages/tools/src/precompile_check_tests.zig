@@ -1478,6 +1478,86 @@ test "check reports a boolean error and a type error on different nodes" {
     try std.testing.expectEqualStrings("ZTS105", result.json_diagnostics.items[1].code);
 }
 
+test "a numeric import cannot borrow a boolean export's type through its alias" {
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\import { cacheIncr as cacheDelete } from "zttp:cache";
+        \\export function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\    if (cacheDelete("key", "key")) { return Response.text("yes"); }
+        \\    return Response.text("no");
+        \\}
+    , "alias.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(1, result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS100", result.json_diagnostics.items[0].code);
+}
+
+test "a renamed boolean import and a local function keep separate signatures" {
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\import { timingSafeEqual as inspected } from "zttp:auth";
+        \\function timingSafeEqual(left: string, right: string): number {
+        \\    return left.length + right.length;
+        \\}
+        \\export function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\    const size: number = timingSafeEqual("hello", "there");
+        \\    if (inspected("x", "y")) { return Response.json(size); }
+        \\    return Response.text("no");
+        \\}
+    , "alias.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(0, result.json_diagnostics.items.len);
+    try std.testing.expectEqual(0, result.totalErrors());
+}
+
+test "a renamed boolean import checks argument count and type" {
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\import { timingSafeEqual as inspected } from "zttp:auth";
+        \\export function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\    if (inspected("key")) { return Response.text("first"); }
+        \\    if (inspected("key", 42)) { return Response.text("second"); }
+        \\    return Response.text("no");
+        \\}
+    , "alias.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(2, result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS202", result.json_diagnostics.items[0].code);
+    try std.testing.expectEqualStrings("ZTS203", result.json_diagnostics.items[1].code);
+}
+
+test "renamed schema registration and validation preserve the declared field type" {
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\import { schemaCompile as register, validateJson as verifyJson } from "zttp:validate";
+        \\register("todo", "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"}},\"required\":[\"title\"]}");
+        \\export function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\    const parsed = verifyJson("todo", req.body ?? "");
+        \\    if (!parsed.ok) { return Response.text("bad"); }
+        \\    const n: number = parsed.value.title;
+        \\    return Response.json(n);
+        \\}
+    , "alias.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(1, result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS200", result.json_diagnostics.items[0].code);
+    try std.testing.expectEqualStrings("type 'string' is not assignable to type 'number'", result.json_diagnostics.items[0].message);
+}
+
+test "an unrelated import named schemaCompile cannot replace a registered schema" {
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\import { timingSafeEqual as schemaCompile } from "zttp:auth";
+        \\import { schemaCompile as register, validateJson as verifyJson } from "zttp:validate";
+        \\register("todo", "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"number\"}},\"required\":[\"title\"]}");
+        \\export function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\    schemaCompile("todo", "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"}},\"required\":[\"title\"]}");
+        \\    const parsed = verifyJson("todo", req.body ?? "");
+        \\    if (!parsed.ok) { return Response.text("bad"); }
+        \\    const n: number = parsed.value.title;
+        \\    return Response.json(n);
+        \\}
+    , "alias.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(0, result.json_diagnostics.items.len);
+    try std.testing.expectEqual(0, result.totalErrors());
+}
+
 test "check reports one message for a condition that is a refused operator" {
     // `n + "y"` is the type error and also the condition. The boolean checker
     // would add ZTS100 for the same expression.

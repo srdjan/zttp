@@ -404,7 +404,8 @@ pub const TypeEnv = struct {
     var_types_by_binding: std.AutoHashMapUnmanaged(u32, TypeIndex),
     /// Direct annotations keyed by their final runtime declaration.
     direct_var_types: std.AutoHashMapUnmanaged(NodeIndex, DirectVariableType),
-    /// Function name -> signature (for name-based lookup)
+    /// Module and ABI signatures. A source declaration must never replace an
+    /// export that was imported under a different local name.
     fn_sigs_by_name: std.StringHashMapUnmanaged(FunctionSig),
     /// Source-declared function name -> signature. Kept separate from module
     /// exports so a colliding module name cannot masquerade as a user's
@@ -845,7 +846,6 @@ pub const TypeEnv = struct {
             const name = runtimeAtomName(input.atoms, function.name_atom) orelse continue;
             const owned_name = self.internName(name);
             try self.ensureHealthy();
-            try self.fn_sigs_by_name.put(self.allocator, owned_name, accumulator.signature);
             try self.source_fn_sigs_by_name.put(self.allocator, owned_name, accumulator.signature);
         }
     }
@@ -2289,7 +2289,7 @@ pub const TypeEnv = struct {
 
     /// Look up a function signature by name.
     pub fn getFnSigByName(self: *const TypeEnv, name: []const u8) ?FunctionSig {
-        return self.fn_sigs_by_name.get(name);
+        return self.getSourceFnSigByName(name) orelse self.fn_sigs_by_name.get(name);
     }
 
     /// Look up only a signature declared by the checked source. Module export
@@ -4761,14 +4761,6 @@ fn growthExpectFinalSignatures(
             direct.getFunctionSignature(direct_ref) orelse return error.TestUnexpectedResult,
         );
     }
-    try std.testing.expectEqual(expected.fn_sigs_by_name.count(), direct.fn_sigs_by_name.count());
-    var fallback_signatures = expected.fn_sigs_by_name.iterator();
-    while (fallback_signatures.next()) |entry| {
-        try growthExpectExactSignature(
-            entry.value_ptr.*,
-            direct.fn_sigs_by_name.get(entry.key_ptr.*) orelse return error.TestUnexpectedResult,
-        );
-    }
     try std.testing.expectEqual(
         expected.source_fn_sigs_by_name.count(),
         direct.source_fn_sigs_by_name.count(),
@@ -4777,7 +4769,7 @@ fn growthExpectFinalSignatures(
     while (source_signatures.next()) |entry| {
         try growthExpectExactSignature(
             entry.value_ptr.*,
-            direct.source_fn_sigs_by_name.get(entry.key_ptr.*) orelse return error.TestUnexpectedResult,
+            direct.getFnSigByName(entry.key_ptr.*) orelse return error.TestUnexpectedResult,
         );
     }
 }
@@ -4886,7 +4878,6 @@ fn growthExpectTraceSignatures(
     };
     try std.testing.expectEqual(@as(usize, 13), parser.type_store.function_signatures.items.len);
     try std.testing.expectEqual(@as(usize, 13), env.direct_fn_signatures.count());
-    try std.testing.expectEqual(@as(usize, 13), env.fn_sigs_by_name.count());
     try std.testing.expectEqual(@as(usize, 13), env.source_fn_sigs_by_name.count());
     const event_keys = growthEventKeys(case);
     var event_index: usize = 0;
@@ -5041,7 +5032,6 @@ fn growthExpectSignatureKind(
     } });
     try std.testing.expectEqual(expected_events, direct_env.direct_accumulator_events);
     try std.testing.expectEqual(expected_signatures, direct_env.direct_fn_signatures.count());
-    try std.testing.expectEqual(expected_names, direct_env.fn_sigs_by_name.count());
     try std.testing.expectEqual(expected_names, direct_env.source_fn_sigs_by_name.count());
     try std.testing.expectEqual(expected_signatures, direct_parser.type_store.function_signatures.items.len);
     if (case == .generic_only) {
@@ -5114,7 +5104,6 @@ test "direct signature replay covers parameter return guard generic-only and ato
         .module_path = "test://direct",
     } });
     try std.testing.expect(env.getFnSigByName("null") != null);
-    try std.testing.expectEqual(@as(usize, 1), env.fn_sigs_by_name.count());
     try std.testing.expectEqual(@as(usize, 1), env.source_fn_sigs_by_name.count());
     try std.testing.expect(env.getFnSigByName("named") == null);
     try std.testing.expect(env.source_fn_sigs_by_name.get("named") == null);
@@ -5212,7 +5201,7 @@ fn growthPublicAllocationSweep(
         {
             observations.publication_failures += 1;
         }
-        if (env.direct_fn_signatures.count() == 1 and env.fn_sigs_by_name.count() == 0) {
+        if (env.direct_fn_signatures.count() == 1 and env.source_fn_sigs_by_name.count() == 0) {
             observations.name_merge_failures += 1;
         }
         return err;
@@ -5222,7 +5211,7 @@ fn growthPublicAllocationSweep(
     try pool.ensureHealthy();
     try std.testing.expectEqual(@as(usize, 2), env.direct_accumulator_events);
     try std.testing.expectEqual(@as(usize, 1), env.direct_fn_signatures.count());
-    try std.testing.expectEqual(@as(usize, 1), env.fn_sigs_by_name.count());
+    try std.testing.expectEqual(@as(usize, 1), env.source_fn_sigs_by_name.count());
 }
 
 const GrowthPostBoundaryArm = struct {

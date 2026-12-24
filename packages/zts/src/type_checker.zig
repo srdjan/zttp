@@ -115,6 +115,7 @@ const TypePool = type_pool_mod.TypePool;
 const TypeIndex = type_pool_mod.TypeIndex;
 const null_type_idx = type_pool_mod.null_type_idx;
 const TypeEnv = type_env_mod.TypeEnv;
+const ExportDescriptor = @import("zts-base").module_descriptors.ExportDescriptor;
 
 /// Max union members tracked during type inference (member access, return types, etc.).
 /// The width of this file's stack scratch buffers when collecting branch types
@@ -2156,8 +2157,9 @@ pub const TypeChecker = struct {
         if (callee_tag != .identifier or call.args_count < 2) return;
 
         const binding = self.ir_view.getBinding(call.callee) orelse return;
-        const name = self.resolveAtomName(binding.name_atom) orelse return;
-        if (!std.mem.eql(u8, name, "schemaCompile")) return;
+        const registrar = self.resolveImportedExport(binding) orelse return;
+        if (!std.mem.eql(u8, registrar.module.specifier, "zttp:validate") or
+            !std.mem.eql(u8, registrar.function.name, "schemaCompile")) return;
 
         const schema_name_node = self.ir_view.getListIndex(call.args_start, 0);
         const schema_name = self.getLiteralString(schema_name_node) orelse return;
@@ -5390,9 +5392,12 @@ pub const TypeChecker = struct {
                 .signature => |sig| self.instantiatedReturnType(node, sig, call),
             };
         }
-        if (self.resultExportCallType(binding, call)) |typed| return typed;
-        if (self.collectionsExportCallType(binding, node, call)) |typed| return typed;
-        const name = self.resolveAtomName(binding.name_atom) orelse return null_type_idx;
+        const target = self.namedCallable(binding) orelse return null_type_idx;
+        if (target.imported) |entry| {
+            if (self.resultExportCallType(entry, call)) |typed| return typed;
+            if (self.collectionsExportCallType(entry, node, call)) |typed| return typed;
+        }
+        const name = target.name;
         // `hole()` types as `never`, the bottom type, so it is assignable to
         // whatever the surrounding context expects and the rest of the program
         // keeps checking. Inferring `unknown` instead would make every hole a
@@ -5418,12 +5423,12 @@ pub const TypeChecker = struct {
         // which is what stops the declaration it sits in from raising a second,
         // misleading mismatch on the same line. The refusal is reported once by
         // `walkExpr`, which is the mutable pass; inference stays pure.
-        if (self.env.getTypeAlias(name)) |alias_type| {
-            if (self.env.pool.isNominal(alias_type)) {
-                return alias_type;
+        if (target.imported == null) {
+            if (self.env.getTypeAlias(name)) |alias_type| {
+                if (self.env.pool.isNominal(alias_type)) return alias_type;
             }
         }
-        const sig = self.env.getFnSigByName(name) orelse return self.inferBuiltinGlobalCall(call);
+        const sig = target.signature(self.env) orelse return self.inferBuiltinGlobalCall(call);
         return self.instantiatedReturnType(node, sig, call);
     }
 
@@ -5787,16 +5792,30 @@ pub const TypeChecker = struct {
         return self.fileImportCallable(declaration);
     }
 
-    fn callableSignatureForBinding(self: *const TypeChecker, binding: ir.BindingRef) ?type_env_mod.FunctionSig {
-        if (self.boundCallableMetadata(binding)) |metadata| {
-            return switch (metadata) {
-                .unavailable, .arity => null,
-                .signature => |sig| sig,
-            };
-        }
+    const NamedCallable = struct {
+        name: []const u8,
+        imported: ?ExportDescriptor = null,
 
+        fn signature(self: NamedCallable, env: *const TypeEnv) ?type_env_mod.FunctionSig {
+            if (self.imported != null) return env.fn_sigs_by_name.get(self.name);
+            return env.getFnSigByName(self.name);
+        }
+    };
+
+    /// Consult this only after bound callables and file imports. An import
+    /// with no descriptor cannot borrow a signature from its local spelling.
+    fn namedCallable(self: *const TypeChecker, binding: ir.BindingRef) ?NamedCallable {
+        if (self.namedImport(binding)) |record| {
+            const entry = record.builtinDescriptor() orelse return null;
+            return .{ .name = entry.function.name, .imported = entry };
+        }
         const name = self.resolveAtomName(binding.name_atom) orelse return null;
-        return self.env.getFnSigByName(name);
+        return .{ .name = name };
+    }
+
+    fn callableSignatureForBinding(self: *const TypeChecker, binding: ir.BindingRef) ?type_env_mod.FunctionSig {
+        const target = self.namedCallable(binding) orelse return null;
+        return target.signature(self.env);
     }
 
     /// How the runtime calls the inline callback of an array method, which
@@ -6750,8 +6769,7 @@ pub const TypeChecker = struct {
         }
         const declaration = self.captureSource(binding) orelse return null_type_idx;
         if (declaration.kind != .global) return null_type_idx;
-        const name = self.resolveAtomName(binding.name_atom) orelse return null_type_idx;
-        const sig = self.env.getFnSigByName(name) orelse return null_type_idx;
+        const sig = self.callableSignatureForBinding(binding) orelse return null_type_idx;
         return self.functionTypeOfSignature(sig);
     }
 
@@ -8031,22 +8049,17 @@ pub const TypeChecker = struct {
         });
     }
 
-    /// The module export a call's callee names, resolved through the import
-    /// that introduced it rather than by the local spelling.
-    ///
-    /// A bare-name lookup was wrong in both directions. `import { send as
-    /// publish }` never matched, so the export's checks were skipped under an
-    /// alias; and a handler's own `function send(...)` matched, so a local
-    /// function was checked against a module export's declaration. The import
-    /// shared record carries the original export name and module specifier,
-    /// which together identify the export exactly.
-    fn resolveImportedExport(
-        self: *const TypeChecker,
-        callee_binding: ir.BindingRef,
-    ) ?@import("zts-base").module_descriptors.ExportDescriptor {
+    /// An import identifies the module and the original export even when the
+    /// source uses an alias or declares a function with the export's name.
+    fn namedImport(self: *const TypeChecker, binding: ir.BindingRef) ?*const module_facts_mod.ImportRecord {
         const facts = self.import_facts orelse
             if (self.owned_import_facts) |*owned| owned else return null;
-        return facts.builtinDescriptorForNamedReference(callee_binding);
+        return facts.namedImportForReference(binding);
+    }
+
+    fn resolveImportedExport(self: *const TypeChecker, binding: ir.BindingRef) ?ExportDescriptor {
+        const record = self.namedImport(binding) orelse return null;
+        return record.builtinDescriptor();
     }
 
     /// The `json_encodable_args` positions of the module export `call` names,
@@ -8186,8 +8199,7 @@ pub const TypeChecker = struct {
     /// resolved through the import so that a local function of the same name
     /// keeps its own type. Null for any other callee, and for an `unwrapOr`
     /// whose operands carry no type.
-    fn resultExportCallType(self: *const TypeChecker, binding: ir.BindingRef, call: Node.CallExpr) ?TypeIndex {
-        const entry = self.resolveImportedExport(binding) orelse return null;
+    fn resultExportCallType(self: *const TypeChecker, entry: ExportDescriptor, call: Node.CallExpr) ?TypeIndex {
         if (!std.mem.eql(u8, entry.module.specifier, "zttp:result")) return null;
         const pool = self.env.pool;
         const name = entry.function.name;
@@ -8305,8 +8317,7 @@ pub const TypeChecker = struct {
     /// name keeps its own type. The first argument is read as one `Dict<K, V>`;
     /// when it is a union, `unknown`, or has no type, the declared return type
     /// of the binding stays. No rule refuses an argument.
-    fn collectionsExportCallType(self: *const TypeChecker, binding: ir.BindingRef, node: NodeIndex, call: Node.CallExpr) ?TypeIndex {
-        const entry = self.resolveImportedExport(binding) orelse return null;
+    fn collectionsExportCallType(self: *const TypeChecker, entry: ExportDescriptor, node: NodeIndex, call: Node.CallExpr) ?TypeIndex {
         if (!std.mem.eql(u8, entry.module.specifier, "zttp:collections")) return null;
         const pool = self.env.pool;
         const name = entry.function.name;
@@ -9474,27 +9485,7 @@ pub const TypeChecker = struct {
         if (callee_tag != .identifier) return;
 
         const binding = self.ir_view.getBinding(call.callee) orelse return;
-        const bound_metadata = self.boundCallableMetadata(binding);
-        const unbound_name = if (bound_metadata == null)
-            self.resolveAtomName(binding.name_atom)
-        else
-            null;
-
-        // A `zttp:*` export is identified by the import that names it, not by
-        // its local name, so an alias and a same-named export of another module
-        // each answer to their own declared parameter count. Every call supplies
-        // every declared argument (spec: fixed arity), so a surplus is a defect
-        // whatever the types are. The lower bound is checked below.
-        if (bound_metadata == null) {
-            if (self.resolveImportedExport(binding)) |entry| {
-                if (call.args_count > entry.function.arg_count) {
-                    self.addArgCountMismatch(node, entry.function.arg_count, @intCast(call.args_count));
-                    return;
-                }
-            }
-        }
-
-        const sig = if (bound_metadata) |metadata|
+        const sig = if (self.boundCallableMetadata(binding)) |metadata|
             switch (metadata) {
                 .unavailable => return,
                 .arity => |declared| {
@@ -9508,8 +9499,16 @@ pub const TypeChecker = struct {
                 },
                 .signature => |signature| signature,
             }
-        else
-            self.env.getFnSigByName(unbound_name orelse return) orelse return;
+        else blk: {
+            const target = self.namedCallable(binding) orelse return;
+            if (target.imported) |entry| {
+                if (call.args_count > entry.function.arg_count) {
+                    self.addArgCountMismatch(node, entry.function.arg_count, @intCast(call.args_count));
+                    return;
+                }
+            }
+            break :blk target.signature(self.env) orelse return;
+        };
 
         // Check argument count
         const required_param_count = sig.required_param_count orelse sig.param_count;
