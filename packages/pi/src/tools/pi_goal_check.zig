@@ -73,52 +73,9 @@ pub const tool: registry_mod.ToolDef = .{
     .input_schema =
     \\{"type":"object","properties":{"path":{"type":"string"},"goals":{"type":"array","items":{"type":"string"}}},"required":["path"]}
     ,
-    .decode_json = decodeJson,
+    .decode_json = property_goals.decodeGoalArgs,
     .execute = execute,
 };
-
-/// Pack the JSON input into the argv slice the executor expects:
-///   args[0]      = path
-///   args[1..]    = goal tags (empty means "check all supported goals")
-fn decodeJson(
-    allocator: std.mem.Allocator,
-    args_json: []const u8,
-) ![]const []const u8 {
-    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, args_json, .{});
-    defer parsed.deinit();
-
-    if (parsed.value != .object) return error.InvalidToolArgsJson;
-    const obj = parsed.value.object;
-
-    const path_val = obj.get("path") orelse return error.InvalidToolArgsJson;
-    if (path_val != .string) return error.InvalidToolArgsJson;
-
-    var goals_count: usize = 0;
-    if (obj.get("goals")) |g| {
-        if (g != .array) return error.InvalidToolArgsJson;
-        goals_count = g.array.items.len;
-    }
-
-    const out = try allocator.alloc([]const u8, 1 + goals_count);
-    errdefer allocator.free(out);
-    var initialized: usize = 0;
-    errdefer for (out[0..initialized]) |s| allocator.free(s);
-    out[0] = try allocator.dupe(u8, path_val.string);
-    initialized = 1;
-
-    if (obj.get("goals")) |g| {
-        for (g.array.items, 0..) |item, i| {
-            if (item != .string) return error.InvalidToolArgsJson;
-            out[i + 1] = try allocator.dupe(u8, item.string);
-            initialized += 1;
-        }
-    }
-    return out;
-}
-
-fn parseGoal(s: []const u8) ?counterexample.PropertyTag {
-    return property_goals.parseDriveableGoal(s);
-}
 
 fn execute(
     allocator: std.mem.Allocator,
@@ -154,7 +111,7 @@ fn execute(
         try goals.appendSlice(allocator, &property_goals.supported_goals);
     } else {
         for (args[1..]) |g| {
-            const tag = parseGoal(g) orelse {
+            const tag = property_goals.parseDriveableGoal(g) orelse {
                 return registry_mod.ToolResult.errFmt(
                     allocator,
                     name ++ ": unknown goal {s}\n",
@@ -373,8 +330,8 @@ fn goalRequested(goals: []const counterexample.PropertyTag, tag: counterexample.
 
 const testing = std.testing;
 
-test "decodeJson accepts path-only payload and checks all goals" {
-    const args = try decodeJson(
+test "goal check accepts a path without goals" {
+    const args = try tool.decode_json(
         testing.allocator,
         "{\"path\":\"handler.ts\"}",
     );
@@ -386,8 +343,8 @@ test "decodeJson accepts path-only payload and checks all goals" {
     try testing.expectEqualStrings("handler.ts", args[0]);
 }
 
-test "decodeJson picks up goals array" {
-    const args = try decodeJson(
+test "goal check preserves the order of requested goals" {
+    const args = try tool.decode_json(
         testing.allocator,
         "{\"path\":\"h.ts\",\"goals\":[\"no_secret_leakage\",\"injection_safe\"]}",
     );
@@ -401,13 +358,11 @@ test "decodeJson picks up goals array" {
     try testing.expectEqualStrings("injection_safe", args[2]);
 }
 
-test "parseGoal recognises every supported property tag" {
-    try testing.expectEqual(counterexample.PropertyTag.no_secret_leakage, parseGoal("no_secret_leakage").?);
-    try testing.expectEqual(counterexample.PropertyTag.no_credential_leakage, parseGoal("no_credential_leakage").?);
-    try testing.expectEqual(counterexample.PropertyTag.injection_safe, parseGoal("injection_safe").?);
-    try testing.expectEqual(counterexample.PropertyTag.input_validated, parseGoal("input_validated").?);
-    try testing.expectEqual(counterexample.PropertyTag.pii_contained, parseGoal("pii_contained").?);
-    try testing.expect(parseGoal("totally_not_a_property") == null);
+test "goal check requires a string path and an array of goal names" {
+    try testing.expectError(error.InvalidToolArgsJson, tool.decode_json(testing.allocator, "{}"));
+    try testing.expectError(error.InvalidToolArgsJson, tool.decode_json(testing.allocator, "{\"path\":7}"));
+    try testing.expectError(error.InvalidToolArgsJson, tool.decode_json(testing.allocator, "{\"path\":\"h.ts\",\"goals\":7}"));
+    try testing.expectError(error.InvalidToolArgsJson, tool.decode_json(testing.allocator, "{\"path\":\"h.ts\",\"goals\":[\"injection_safe\",7]}"));
 }
 
 test "execute rejects a property the solver does not model" {
@@ -475,7 +430,7 @@ fn goalCheckIn(
     try std.Io.Threaded.chdir(tmp.abs_path);
     defer std.Io.Threaded.chdir(saved_cwd) catch {};
 
-    const args = try decodeJson(allocator, args_json);
+    const args = try tool.decode_json(allocator, args_json);
     defer {
         for (args) |a| allocator.free(a);
         allocator.free(args);

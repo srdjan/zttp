@@ -1,4 +1,4 @@
-//! Shared property goal driveability classification.
+//! Shared goal arguments and property classification.
 //!
 //! Goal checks and repair plans can only target properties that the counterexample solver
 //! models. Other compiler-computed properties are still useful state, but
@@ -9,6 +9,34 @@ const zts = @import("zts");
 const ui_payload = @import("ui_payload.zig");
 
 const counterexample = zts.counterexample;
+
+/// The caller owns the path, each goal name and the slice that holds them.
+/// If no goal follows the path, the executor checks all supported goals.
+pub fn decodeGoalArgs(allocator: std.mem.Allocator, args_json: []const u8) ![]const []const u8 {
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, args_json, .{});
+    defer parsed.deinit();
+
+    if (parsed.value != .object) return error.InvalidToolArgsJson;
+    const obj = parsed.value.object;
+    const path = obj.get("path") orelse return error.InvalidToolArgsJson;
+    if (path != .string) return error.InvalidToolArgsJson;
+    const goals: []const std.json.Value = if (obj.get("goals")) |value| switch (value) {
+        .array => |array| array.items,
+        else => return error.InvalidToolArgsJson,
+    } else &.{};
+
+    const args = try allocator.alloc([]const u8, 1 + goals.len);
+    errdefer allocator.free(args);
+    args[0] = try allocator.dupe(u8, path.string);
+    var initialized: usize = 1;
+    errdefer for (args[0..initialized]) |arg| allocator.free(arg);
+    for (goals) |item| {
+        if (item != .string) return error.InvalidToolArgsJson;
+        args[initialized] = try allocator.dupe(u8, item.string);
+        initialized += 1;
+    }
+    return args;
+}
 
 /// The properties that goal checks and repair plans accept as goals.
 ///

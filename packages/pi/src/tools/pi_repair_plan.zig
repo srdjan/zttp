@@ -37,49 +37,9 @@ pub const tool: registry_mod.ToolDef = .{
     .input_schema =
     \\{"type":"object","properties":{"path":{"type":"string"},"goals":{"type":"array","items":{"type":"string"}}},"required":["path"]}
     ,
-    .decode_json = decodeJson,
+    .decode_json = property_goals.decodeGoalArgs,
     .execute = execute,
 };
-
-fn decodeJson(
-    allocator: std.mem.Allocator,
-    args_json: []const u8,
-) ![]const []const u8 {
-    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, args_json, .{});
-    defer parsed.deinit();
-
-    if (parsed.value != .object) return error.InvalidToolArgsJson;
-    const obj = parsed.value.object;
-
-    const path_val = obj.get("path") orelse return error.InvalidToolArgsJson;
-    if (path_val != .string) return error.InvalidToolArgsJson;
-
-    var goals_count: usize = 0;
-    if (obj.get("goals")) |g| {
-        if (g != .array) return error.InvalidToolArgsJson;
-        goals_count = g.array.items.len;
-    }
-
-    const out = try allocator.alloc([]const u8, 1 + goals_count);
-    errdefer allocator.free(out);
-    var initialized: usize = 0;
-    errdefer for (out[0..initialized]) |s| allocator.free(s);
-    out[0] = try allocator.dupe(u8, path_val.string);
-    initialized = 1;
-
-    if (obj.get("goals")) |g| {
-        for (g.array.items, 0..) |item, i| {
-            if (item != .string) return error.InvalidToolArgsJson;
-            out[i + 1] = try allocator.dupe(u8, item.string);
-            initialized += 1;
-        }
-    }
-    return out;
-}
-
-fn parseGoal(s: []const u8) ?counterexample.PropertyTag {
-    return property_goals.parseDriveableGoal(s);
-}
 
 pub fn execute(
     allocator: std.mem.Allocator,
@@ -122,7 +82,7 @@ pub fn planFromSource(
         try goals.appendSlice(allocator, &property_goals.supported_goals);
     } else {
         for (goal_args) |g| {
-            const tag = parseGoal(g) orelse {
+            const tag = property_goals.parseDriveableGoal(g) orelse {
                 return registry_mod.ToolResult.errFmt(allocator, name ++ ": unknown goal {s}\n", .{g});
             };
             try goals.append(allocator, tag);
@@ -608,8 +568,8 @@ const testing = std.testing;
 const IsolatedTmp = @import("../test_support/tmp.zig").IsolatedTmp;
 const cwdPathAlloc = @import("../test_support/cwd.zig").cwdPathAlloc;
 
-test "decodeJson accepts path and goals" {
-    const args = try decodeJson(testing.allocator, "{\"path\":\"h.ts\",\"goals\":[\"injection_safe\"]}");
+test "repair plan accepts a path and goals" {
+    const args = try tool.decode_json(testing.allocator, "{\"path\":\"h.ts\",\"goals\":[\"injection_safe\"]}");
     defer {
         for (args) |arg| testing.allocator.free(arg);
         testing.allocator.free(args);
@@ -617,16 +577,6 @@ test "decodeJson accepts path and goals" {
     try testing.expectEqual(@as(usize, 2), args.len);
     try testing.expectEqualStrings("h.ts", args[0]);
     try testing.expectEqualStrings("injection_safe", args[1]);
-}
-
-test "parseGoal accepts every property the solver models" {
-    try testing.expectEqual(counterexample.PropertyTag.no_secret_leakage, parseGoal("no_secret_leakage").?);
-    try testing.expectEqual(counterexample.PropertyTag.no_credential_leakage, parseGoal("no_credential_leakage").?);
-    try testing.expectEqual(counterexample.PropertyTag.injection_safe, parseGoal("injection_safe").?);
-    try testing.expectEqual(counterexample.PropertyTag.input_validated, parseGoal("input_validated").?);
-    try testing.expectEqual(counterexample.PropertyTag.pii_contained, parseGoal("pii_contained").?);
-    // A structural fact is not a goal: no falsifying input to aim at.
-    try testing.expect(parseGoal("read_only") == null);
 }
 
 test "execute rejects a property the solver does not model" {
