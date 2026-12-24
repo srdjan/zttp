@@ -481,9 +481,9 @@ pub const FlowInterp = struct {
             if (value.origins_top) return null;
             if (value.origins.len > 0) {
                 const view = value.io_view orelse return null;
-                if (!schemaValid(lookup.state, view)) return null;
+                if (!schemaValid(lookup.state, view.*)) return null;
             }
-            return value.io_origin;
+            return (value.io_origin orelse return null).*;
         }
     };
 
@@ -1608,7 +1608,7 @@ pub const FlowInterp = struct {
         };
         if (self.atoms == null) if (self.ir_view.getString(atom)) |name| if (engine.builtin_modules.findExport(specifier, name)) |resolved| {
             const candidate_export: ModuleExport = .{ .binding = resolved.binding, .func = resolved.func, .imported = atom };
-            if (found) |prior| if (!sameExport(prior, candidate_export)) return null;
+            if (found) |prior| if (!sameExport(&prior, &candidate_export)) return null;
             found = candidate_export;
         };
         return found;
@@ -1627,9 +1627,21 @@ pub const FlowInterp = struct {
         };
     }
 
+    /// A copy of `part` in the arena, for a `Value` to point at.
+    fn hold(self: *FlowInterp, comptime T: type, part: T) Error!*const T {
+        const slot = try self.mem().create(T);
+        slot.* = part;
+        return slot;
+    }
+
+    /// The guard that a call of `resolved` at `node` establishes.
+    fn guardHere(self: *FlowInterp, node: NodeIndex, resolved: ModuleExport) Error!*const flow_evidence.Guard {
+        return self.hold(flow_evidence.Guard, .{ .module = self.active_module, .node = node, .func = resolved.func.name });
+    }
+
     fn exportValue(self: *FlowInterp, resolved: ModuleExport) Error!Value {
         var value = try self.nativeFunction(resolved.imported);
-        value.native_export = resolved;
+        value.native_export = try self.hold(ModuleExport, resolved);
         return value;
     }
 
@@ -2030,8 +2042,8 @@ pub const FlowInterp = struct {
                 try self.observeEgress(node, st, args);
                 const source = engine.builtin_modules.findExport("zttp:fetch", "fetch") orelse return self.noRule(node);
                 var response = try self.makeFetchResponse(st, node, .{ .binding = source.binding, .func = source.func, .imported = 0 });
-                response.io_origin = origin;
-                if (origin != null) response.io_view = try self.watchSchema(st, response);
+                if (origin) |call| response.io_origin = try self.hold(flow_evidence.Origin, call);
+                if (origin != null) response.io_view = try self.watchSchema(st, response, null);
                 return response;
             },
             .log => {
@@ -2284,10 +2296,10 @@ pub const FlowInterp = struct {
             origin = .{ .module = resolved.binding.name, .func = resolved.func.name, .returns = resolved.func.returns, .call_index = index, .ok_record = try ok_record_mod.isOkRecordExport(self.mem(), resolved.func) };
         }
         var result = try self.evalExportValues(node, c, resolved, args, st);
-        result.io_origin = origin;
+        result.io_origin = if (origin) |call| try self.hold(flow_evidence.Origin, call) else null;
         result.source_exact = try self.yieldsSource(resolved, c, args);
         if (resolved.func.replay_pure and resolved.func.returns == .result and resolved.func.failure_severity != .none) result.witness_complete = false;
-        if (origin != null and result.origins.len > 0) result.io_view = try self.watchSchema(st, result);
+        if (origin != null and result.origins.len > 0) result.io_view = try self.watchSchema(st, result, null);
         return result;
     }
 
@@ -2315,8 +2327,7 @@ pub const FlowInterp = struct {
 
         if (std.mem.eql(u8, resolved.binding.specifier, "zttp:validate") and std.mem.eql(u8, resolved.func.name, "validateObject")) {
             var payload = argAt(values, 1);
-            payload.schema_view = try self.watchSchema(st, payload);
-            if (payload.schema_view) |*view| view.guard = .{ .module = self.active_module, .node = node, .func = resolved.func.name };
+            payload.schema_view = try self.watchSchema(st, payload, try self.guardHere(node, resolved));
             const site: SiteKey = .{ .kind = .allocated_any, .node = node, .context = self.active_module, .call = self.allocation_context, .phase = self.phase };
             try self.weakWriteSite(st, site, @backingInt(object.Atom.value), payload);
             const flow = try self.deepFlow(st, &.{argAt(values, 1)});
@@ -2369,8 +2380,8 @@ pub const FlowInterp = struct {
         if (findDefenseSource(&defense_sources, resolved.binding.specifier, resolved.func.name)) |source| {
             if (!source.establishes.isEmpty()) {
                 held = Value.flowing(.{ .labels = labels, .defenses = source.outcome(read.defenses), .witness_complete = read.witness_complete });
-                held.schema_guard = if (source.establishes.schema_checked) .{ .module = self.active_module, .node = node, .func = resolved.func.name } else if (source.keeps.schema_checked) read.schema_guard else null;
-                held.html_guard = if (source.establishes.html_escaped) .{ .module = self.active_module, .node = node, .func = resolved.func.name } else if (source.keeps.html_escaped) read.html_guard else null;
+                held.schema_guard = if (source.establishes.schema_checked) try self.guardHere(node, resolved) else if (source.keeps.schema_checked) read.schema_guard else null;
+                held.html_guard = if (source.establishes.html_escaped) try self.guardHere(node, resolved) else if (source.keeps.html_escaped) read.html_guard else null;
             }
         }
 
@@ -2609,7 +2620,7 @@ pub const FlowInterp = struct {
 
     fn reachValue(self: *FlowInterp, walk: *Reach, v: Value) Error!void {
         if (v.schema_view) |view| {
-            if (schemaValid(walk.state, view)) {
+            if (schemaValid(walk.state, view.*)) {
                 var raw = v;
                 raw.schema_view = null;
                 var checked = try self.reach(walk.state, &.{raw});
@@ -2881,7 +2892,7 @@ pub const FlowInterp = struct {
         var read = seen orelse Value.clean;
         var receiver_flow = o.flow();
         if (o.schema_view) |view| {
-            if (schemaValid(st, view)) {
+            if (schemaValid(st, view.*)) {
                 if (read.origins.len > 0 or read.origins_top) {
                     read.schema_view = view;
                 } else if (read.flow().exposed()) {
@@ -2977,7 +2988,7 @@ pub const FlowInterp = struct {
         return true;
     }
 
-    fn watchSchema(self: *FlowInterp, st: *State, root: Value) Error!?SchemaView {
+    fn watchSchema(self: *FlowInterp, st: *State, root: Value, guard: ?*const flow_evidence.Guard) Error!?*const SchemaView {
         var queue: std.ArrayList(Value) = .empty;
         var seen: std.AutoHashMapUnmanaged(SiteKey, void) = .empty;
         var versions: std.ArrayList(SiteVersion) = .empty;
@@ -3004,7 +3015,7 @@ pub const FlowInterp = struct {
         }
         if (st.top_cell.generation == watched_top) return null;
         st.top_cell.watched = true;
-        return .{ .sites = try canonicalSlice(SiteVersion, self.mem(), versions.items, SiteVersion.order), .top_generation = st.top_cell.generation };
+        return try self.hold(SchemaView, .{ .sites = try canonicalSlice(SiteVersion, self.mem(), versions.items, SiteVersion.order), .top_generation = st.top_cell.generation, .guard = guard });
     }
 
     /// Only prototype methods are callable candidates on the synthetic request
@@ -3451,7 +3462,7 @@ pub const FlowInterp = struct {
                 .call_callee => |pending| {
                     pending.callee = value;
                     if (!value.callee_exact) pending.state.path = .{ .complete = false };
-                    if (value.native_export) |resolved| pending.mode = .{ .export_call = resolved };
+                    if (value.native_export) |resolved| pending.mode = .{ .export_call = resolved.* };
                     try self.scheduleCallArg(pending, &frames, &current, &result);
                 },
                 .call_receiver => |pending| {
@@ -9100,12 +9111,12 @@ test "copied validated primitives survive later alias writes and generations sat
     const site: SiteKey = .{ .kind = .literal, .node = 1, .context = 0 };
     const value = try h.interp.siteValue(site, null);
     try h.interp.weakWriteSite(&state, site, null, Value.labelled(.{ .user_input = true }));
-    const view = (try h.interp.watchSchema(&state, value)).?;
+    const view = (try h.interp.watchSchema(&state, value, null)).?.*;
     try testing.expect(FlowInterp.schemaValid(&state, view));
     for (0..watched_top + 2) |_| try h.interp.weakWriteSite(&state, site, null, Value.labelled(.{ .user_input = true }));
     try testing.expect(!FlowInterp.schemaValid(&state, view));
     try testing.expectEqual(watched_top, state.heap.get(site).?.generation);
-    try testing.expect((try h.interp.watchSchema(&state, value)) == null);
+    try testing.expect((try h.interp.watchSchema(&state, value, null)) == null);
 }
 
 test "object validation never validates a later raw selection key" {
@@ -9150,7 +9161,7 @@ test "schema watching follows existing values reached through unknown target wri
     const child = try h.interp.siteValue(child_site, null);
     try h.interp.weakWriteSite(&state, child_site, null, Value.labelled(.{ .user_input = true }));
     state.top_cell.summary = child;
-    const view = (try h.interp.watchSchema(&state, root)).?;
+    const view = (try h.interp.watchSchema(&state, root, null)).?.*;
     try testing.expect(FlowInterp.schemaValid(&state, view));
     try h.interp.weakWriteSite(&state, child_site, null, Value.labelled(.{ .user_input = true }));
     try testing.expect(!FlowInterp.schemaValid(&state, view));

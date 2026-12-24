@@ -121,26 +121,33 @@ pub const SiteVersion = struct {
 pub const SchemaView = struct {
     sites: []const SiteVersion,
     top_generation: u8,
-    guard: ?flow_evidence.Guard = null,
+    guard: ?*const flow_evidence.Guard = null,
 };
 
-fn sameSchema(a: ?SchemaView, b: ?SchemaView) bool {
-    const left = a orelse return b == null;
+fn sameSchema(a: ?*const SchemaView, b: ?*const SchemaView) bool {
+    if (a == b) return true;
+    const left = a orelse return false;
     const right = b orelse return false;
     return left.top_generation == right.top_generation and sameGuard(left.guard, right.guard) and sliceEql(SiteVersion, left.sites, right.sites, SiteVersion.order);
 }
 
-fn mergeSchema(a: ?SchemaView, b: ?SchemaView) ?SchemaView {
-    var left = a orelse return null;
+fn mergeSchema(arena: std.mem.Allocator, a: ?*const SchemaView, b: ?*const SchemaView) std.mem.Allocator.Error!?*const SchemaView {
+    if (a == b) return a;
+    const left = a orelse return null;
     const right = b orelse return null;
     if (left.top_generation != right.top_generation or !sliceEql(SiteVersion, left.sites, right.sites, SiteVersion.order)) return null;
-    left.guard = flow_evidence.commonGuard(left.guard, right.guard, true, true);
-    return left;
+    const guard = flow_evidence.commonGuard(left.guard, right.guard, true, true);
+    if (guard == left.guard) return left;
+    const merged = try arena.create(SchemaView);
+    merged.* = left.*;
+    merged.guard = guard;
+    return merged;
 }
 
-fn sameGuard(a: ?flow_evidence.Guard, b: ?flow_evidence.Guard) bool {
-    const left = a orelse return b == null;
-    return left.eql(b orelse return false);
+fn sameGuard(a: ?*const flow_evidence.Guard, b: ?*const flow_evidence.Guard) bool {
+    if (a == b) return true;
+    const left = a orelse return false;
+    return left.eql((b orelse return false).*);
 }
 
 /// A fact about request data that a sink may accept in place of a clean
@@ -206,8 +213,8 @@ pub const Defenses = packed struct(u8) {
 pub const Flow = struct {
     labels: LabelSet = .empty,
     defenses: Defenses = .{},
-    schema_guard: ?flow_evidence.Guard = null,
-    html_guard: ?flow_evidence.Guard = null,
+    schema_guard: ?*const flow_evidence.Guard = null,
+    html_guard: ?*const flow_evidence.Guard = null,
     witness_complete: bool = true,
 
     pub fn exposed(self: Flow) bool {
@@ -274,7 +281,8 @@ pub const DefenseEdge = enum {
 /// carries nothing, and conflating the two is how a join drops a branch.
 ///
 /// A value is immutable once built. A join builds new storage, so a state copy
-/// can share values safely.
+/// can share values safely. Evaluation copies a value at almost every step, so
+/// each part that few values hold sits behind a pointer into the arena.
 pub const Value = struct {
     labels: LabelSet = .empty,
     /// The value is a literal HTTP content type: true permits HTML, false is
@@ -283,8 +291,8 @@ pub const Value = struct {
     html_type: ?bool = null,
     /// Canonical: empty unless the labels hold `user_input` or `unknown`.
     defenses: Defenses = .{},
-    schema_guard: ?flow_evidence.Guard = null,
-    html_guard: ?flow_evidence.Guard = null,
+    schema_guard: ?*const flow_evidence.Guard = null,
+    html_guard: ?*const flow_evidence.Guard = null,
     /// Sorted and deduplicated.
     origins: []const SiteKey = &.{},
     /// The value may point at an object this analysis cannot name.
@@ -296,11 +304,11 @@ pub const Value = struct {
     /// absent field, imprecise index, or a different alternative.
     callee_exact: bool = true,
     witness_complete: bool = true,
-    native_export: ?ModuleExport = null,
-    schema_view: ?SchemaView = null,
+    native_export: ?*const ModuleExport = null,
+    schema_view: ?*const SchemaView = null,
     request_field: ?flow_evidence.RequestField = null,
-    io_origin: ?flow_evidence.Origin = null,
-    io_view: ?SchemaView = null,
+    io_origin: ?*const flow_evidence.Origin = null,
+    io_view: ?*const SchemaView = null,
     /// Every value this denotes is the unmodified result of a labelled source
     /// (a literal-name `env()` read, the `authorization` header), or carries
     /// none of `declassifiable`. False by default, so a value that an operation
@@ -422,7 +430,7 @@ pub fn joinValue(arena: std.mem.Allocator, a: Value, b: Value) std.mem.Allocator
         .labels = flow.labels,
         .html_type = if (a.html_type == b.html_type) a.html_type else null,
         .native_export = if (sameExport(a.native_export, b.native_export)) a.native_export else null,
-        .schema_view = mergeSchema(a.schema_view, b.schema_view),
+        .schema_view = try mergeSchema(arena, a.schema_view, b.schema_view),
         .request_field = if (a.request_field == b.request_field) a.request_field else null,
         .io_origin = if (sameOrigin(a.io_origin, b.io_origin)) a.io_origin else null,
         .io_view = if (sameSchema(a.io_view, b.io_view)) a.io_view else null,
@@ -489,7 +497,7 @@ pub fn unionValue(arena: std.mem.Allocator, a: Value, b: Value) Error!Value {
     out.html_guard = flow.html_guard;
     out.html_type = if (a.html_type == b.html_type) a.html_type else null;
     out.native_export = if (sameExport(a.native_export, b.native_export)) a.native_export else null;
-    out.schema_view = mergeSchema(a.schema_view, b.schema_view);
+    out.schema_view = try mergeSchema(arena, a.schema_view, b.schema_view);
     out.request_field = if (a.request_field == b.request_field) a.request_field else null;
     out.io_origin = if (sameOrigin(a.io_origin, b.io_origin)) a.io_origin else null;
     out.io_view = if (sameSchema(a.io_view, b.io_view)) a.io_view else null;
@@ -659,8 +667,9 @@ pub const PathEvidence = struct {
     }
 };
 
-fn sameOrigin(a: ?flow_evidence.Origin, b: ?flow_evidence.Origin) bool {
-    const left = a orelse return b == null;
+fn sameOrigin(a: ?*const flow_evidence.Origin, b: ?*const flow_evidence.Origin) bool {
+    if (a == b) return true;
+    const left = a orelse return false;
     const right = b orelse return false;
     return left.call_index == right.call_index and left.returns == right.returns and left.ok_record == right.ok_record and std.mem.eql(u8, left.module, right.module) and std.mem.eql(u8, left.func, right.func);
 }
@@ -880,12 +889,11 @@ pub const ModuleExport = struct {
     imported: u16,
 };
 
-pub fn sameExport(a: ?ModuleExport, b: ?ModuleExport) bool {
-    if (a) |left| {
-        const right = b orelse return false;
-        return left.binding == right.binding and left.func == right.func;
-    }
-    return b == null;
+pub fn sameExport(a: ?*const ModuleExport, b: ?*const ModuleExport) bool {
+    if (a == b) return true;
+    const left = a orelse return false;
+    const right = b orelse return false;
+    return left.binding == right.binding and left.func == right.func;
 }
 
 /// The result of one call, or of one pass over a function body: the join of
@@ -910,7 +918,8 @@ test "the join of a value with itself is a fixed point, as PersistentMap require
     var prng = std.Random.DefaultPrng.init(seed);
     const random = prng.random();
 
-    const guards = [_]?flow_evidence.Guard{ null, .{ .module = 0, .node = 4, .func = "escapeHtml" } };
+    const guard: flow_evidence.Guard = .{ .module = 0, .node = 4, .func = "escapeHtml" };
+    const guards = [_]?*const flow_evidence.Guard{ null, &guard };
     const site: SiteKey = .{ .kind = .literal, .node = 5, .context = 0 };
     const view: SchemaView = .{ .sites = &.{.{ .site = site, .generation = 1 }}, .top_generation = 0, .guard = guards[1] };
     var changed: usize = 0;
@@ -931,7 +940,7 @@ test "the join of a value with itself is a fixed point, as PersistentMap require
             .callables_top = random.boolean(),
             .callee_exact = random.boolean(),
             .witness_complete = random.boolean(),
-            .schema_view = if (random.boolean()) view else null,
+            .schema_view = if (random.boolean()) &view else null,
             .request_field = if (random.boolean()) .url else null,
             .source_exact = random.boolean(),
         };

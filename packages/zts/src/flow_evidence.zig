@@ -24,13 +24,13 @@ pub const Guard = struct {
 
 /// A clean contributor is neutral. Two exposed alternatives need the same
 /// named guard; a missing or different name cannot describe every path.
-pub fn commonGuard(a: ?Guard, b: ?Guard, a_exposed: bool, b_exposed: bool) ?Guard {
+pub fn commonGuard(a: ?*const Guard, b: ?*const Guard, a_exposed: bool, b_exposed: bool) ?*const Guard {
     if (!a_exposed and !b_exposed) return null;
     if (!a_exposed) return b;
     if (!b_exposed) return a;
     const left = a orelse return null;
     const right = b orelse return null;
-    return if (left.eql(right)) left else null;
+    return if (left == right or left.eql(right.*)) left else null;
 }
 
 pub const Context = struct {
@@ -616,26 +616,26 @@ test "optional absence is distinct from falsiness and ok record stubs must be co
 
 test "named guard evidence survives a clean contributor in either order" {
     const guard: Guard = .{ .module = 1, .node = 42, .func = "escapeHtml" };
-    try std.testing.expect(guard.eql(commonGuard(guard, null, true, false).?));
-    try std.testing.expect(guard.eql(commonGuard(null, guard, false, true).?));
-    try std.testing.expectEqual(@as(?Guard, null), commonGuard(guard, guard, false, false));
+    try std.testing.expect(guard.eql(commonGuard(&guard, null, true, false).?.*));
+    try std.testing.expect(guard.eql(commonGuard(null, &guard, false, true).?.*));
+    try std.testing.expectEqual(@as(?*const Guard, null), commonGuard(&guard, &guard, false, false));
 }
 
 test "named guard identity includes source module node and function spelling" {
     const guard: Guard = .{ .module = 1, .node = 42, .func = "escapeHtml" };
     var copied_name = "escapeHtml".*;
     const same: Guard = .{ .module = 1, .node = 42, .func = &copied_name };
-    try std.testing.expect(guard.eql(commonGuard(guard, same, true, true).?));
+    try std.testing.expect(guard.eql(commonGuard(&guard, &same, true, true).?.*));
     const others = [_]Guard{
         .{ .module = 2, .node = 42, .func = "escapeHtml" },
         .{ .module = 1, .node = 43, .func = "escapeHtml" },
         .{ .module = 1, .node = 42, .func = "validateJson" },
     };
-    for (others) |other| try std.testing.expectEqual(@as(?Guard, null), commonGuard(guard, other, true, true));
+    for (&others) |*other| try std.testing.expectEqual(@as(?*const Guard, null), commonGuard(&guard, other, true, true));
 }
 
 test "an exposed unnamed contributor prevents a named guard claim" {
     const guard: Guard = .{ .module = 1, .node = 42, .func = "escapeHtml" };
-    try std.testing.expectEqual(@as(?Guard, null), commonGuard(guard, null, true, true));
-    try std.testing.expectEqual(@as(?Guard, null), commonGuard(null, guard, true, true));
+    try std.testing.expectEqual(@as(?*const Guard, null), commonGuard(&guard, null, true, true));
+    try std.testing.expectEqual(@as(?*const Guard, null), commonGuard(null, &guard, true, true));
 }
