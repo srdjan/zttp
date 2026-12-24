@@ -39,8 +39,8 @@
         .{
             .id = "strict-checker-rebuilds-shared-import-index",
             .file = "packages/zts/src/strict_checker.zig",
-            .old = "        if (self.facts) |f| return f;\n",
-            .new = "        if (self.facts) |f| if (false) return f;\n",
+            .old = "        if (self.facts == null and self.owned_facts == null) {\n",
+            .new = "        self.facts = null;\n        if (self.owned_facts == null) {\n",
             .killed_by = .{"pipeline_tests.test.typed analysis shares one import index through verification"},
             .equivalent = null,
         },
@@ -227,8 +227,8 @@
         .{
             .id = "strict-checker-check-entry",
             .file = "packages/zts/src/strict_checker.zig",
-            .old = "        self.scanImports();\n",
-            .new = "        if (true) return 0;\n        self.scanImports();\n",
+            .old = "    pub fn check(self: *StrictChecker, root: NodeIndex) !u32 {\n",
+            .new = "    pub fn check(self: *StrictChecker, root: NodeIndex) !u32 {\n        if (true) return 0;\n",
             .killed_by = .{
                 "typed_frontend_tests.test.direct phase two consumer matrix preserves generics and headers",
                 "typed_frontend_tests.test.direct phase three preserves actual call construction",
