@@ -57,6 +57,24 @@ pub fn buildRequestBody(
     return buildRequestBodyFromSnapshot(arena, &snapshot);
 }
 
+/// Bind the snapshot and local tool call IDs to the final, admitted wire bytes.
+pub fn prepareSnapshot(
+    arena: std.mem.Allocator,
+    snapshot: *model_request.ModelRequestSnapshot,
+) !struct { body: []const u8, digest: [32]u8 } {
+    var body = try buildRequestBodyFromSnapshot(arena, snapshot);
+    try snapshot.completePreparation(body);
+    if (try snapshot.clampOutputToRemainingContext()) {
+        body = try buildRequestBodyFromSnapshot(arena, snapshot);
+        try snapshot.completePreparation(body);
+    }
+    try snapshot.requireHardAdmission();
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(body, &digest, .{});
+    snapshot.wire_request_sha256 = .{ .bytes = std.fmt.bytesToHex(digest, .lower) };
+    return .{ .body = body, .digest = digest };
+}
+
 /// Serialize from the provider-neutral prepared view. Item-group boundaries
 /// retain the exact multi-tool assistant messages emitted by the previous
 /// Transcript-based writer.

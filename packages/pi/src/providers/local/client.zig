@@ -139,18 +139,10 @@ pub const Client = struct {
             .extra_user_text = extra_user_text,
         });
         defer snapshot.deinit(arena);
-        var body = try chat_completions.buildRequestBodyFromSnapshot(arena, &snapshot);
-        try snapshot.completePreparation(body);
-        if (try snapshot.clampOutputToRemainingContext()) {
-            body = try chat_completions.buildRequestBodyFromSnapshot(arena, &snapshot);
-            try snapshot.completePreparation(body);
-        }
-        try snapshot.requireHardAdmission();
-        const request_digest = sha256(body);
-        snapshot.wire_request_sha256 = .{ .bytes = std.fmt.bytesToHex(request_digest, .lower) };
+        const request = try chat_completions.prepareSnapshot(arena, &snapshot);
         const diagnostics_enabled = if (self.capture) |sink| sink.diagnostics_fn != null else false;
         const started_ns = if (diagnostics_enabled) monotonicNowNs() else null;
-        const raw_response = post_fn(arena, self.config, body) catch |err| {
+        const raw_response = post_fn(arena, self.config, request.body) catch |err| {
             if (diagnostics_enabled) {
                 var inspection: ResponseInspection = .{};
                 inspection.addWarning(.transport_failed);
@@ -194,7 +186,7 @@ pub const Client = struct {
         }
         const result = decodeResponseValue(
             arena,
-            request_digest,
+            request.digest,
             response.bytes,
             response.value,
             null,

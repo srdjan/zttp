@@ -418,15 +418,7 @@ pub fn prepareSnapshot(
     arena: std.mem.Allocator,
     snapshot: *model_request.ModelRequestSnapshot,
 ) ![]const u8 {
-    var body = try chat_completions.buildRequestBodyFromSnapshot(arena, snapshot);
-    try snapshot.completePreparation(body);
-    if (try snapshot.clampOutputToRemainingContext()) {
-        body = try chat_completions.buildRequestBodyFromSnapshot(arena, snapshot);
-        try snapshot.completePreparation(body);
-    }
-    try snapshot.requireHardAdmission();
-    snapshot.wire_request_sha256 = model_request.Sha256Hex.fromRawBytes(body);
-    return body;
+    return (try chat_completions.prepareSnapshot(arena, snapshot)).body;
 }
 
 /// A short, single-line window onto a tool payload. Diagnostics must not

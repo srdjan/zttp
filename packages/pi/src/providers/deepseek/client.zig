@@ -176,18 +176,11 @@ pub const Client = struct {
         });
         defer snapshot.deinit(arena);
 
-        var body = try chat_completions.buildRequestBodyFromSnapshot(arena, &snapshot);
-        try snapshot.completePreparation(body);
-        if (try snapshot.clampOutputToRemainingContext()) {
-            body = try chat_completions.buildRequestBodyFromSnapshot(arena, &snapshot);
-            try snapshot.completePreparation(body);
-        }
-        try snapshot.requireHardAdmission();
-        snapshot.wire_request_sha256 = model_request.Sha256Hex.fromRawBytes(body);
+        const request = try chat_completions.prepareSnapshot(arena, &snapshot);
         const diagnostics_enabled = if (self.capture) |sink| sink.diagnostics_fn != null else false;
         const started_ns = if (diagnostics_enabled) monotonicNowNs() else null;
 
-        const transport_response = post_fn(arena, self.config, body) catch |err| {
+        const transport_response = post_fn(arena, self.config, request.body) catch |err| {
             if (diagnostics_enabled) {
                 var inspection: ResponseInspection = .{};
                 inspection.addWarning(.transport_failed);

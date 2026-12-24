@@ -235,6 +235,34 @@ test "every provider preparation binds the exact serialized wire body" {
     }
 }
 
+test "local preparation clamps the wire body and respects the input reserve" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const prompt = try allocator.alloc(u8, 350_000);
+    @memset(prompt, 'x');
+    const transcript: transcript_mod.Transcript = .{};
+    var config: model_request.Config = .{
+        .provider = .local,
+        .model = "LiquidAI/LFM2.5-2.6B-MLX-8bit",
+        .max_output_tokens = 8_192,
+        .stream = false,
+        .system_prompt = prompt,
+        .reserve_tokens = 0,
+    };
+    var accepted = try model_request.createSnapshot(allocator, .{ .config = config, .transcript = &transcript });
+    const body = try model_client.prepareSnapshot(allocator, &accepted);
+    const expected = "8e1aa7188b103c7b7d3efb020c4c1eb7e30e45ffa6699f6e578553318bb6070f";
+    try testing.expectEqual(@as(u32, 4_638), accepted.config.max_output_tokens);
+    try testing.expectEqualStrings(expected, model_request.Sha256Hex.fromRawBytes(body).slice());
+    const stored = accepted.wire_request_sha256 orelse return error.MissingWireDigest;
+    try testing.expectEqualStrings(expected, stored.slice());
+
+    config.reserve_tokens = context_budget.default_reserve_tokens;
+    var refused = try model_request.createSnapshot(allocator, .{ .config = config, .transcript = &transcript });
+    try testing.expectError(error.RequestTooLarge, model_client.prepareSnapshot(allocator, &refused));
+}
+
 test "simulator client rejects a semantic mismatch without consuming the response" {
     var expected_transcript: transcript_mod.Transcript = .{};
     defer expected_transcript.deinit(testing.allocator);
