@@ -743,23 +743,32 @@ pub const TypePool = struct {
         var survivors: std.ArrayListUnmanaged(TypeIndex) = .empty;
         defer survivors.deinit(allocator);
 
-        const only_string_literals = for (flat.items) |member| {
+        const only_literals = for (flat.items) |member| {
             if (member == null_type_idx or member == self.idx_never) continue;
-            if (self.getTag(member) != .t_literal_string or self.isNominal(member)) break false;
+            switch (self.getTag(member) orelse break false) {
+                .t_literal_string, .t_literal_number, .t_literal_bool => if (self.isNominal(member)) break false,
+                // exhaustive: any other type may subsume a member.
+                else => break false,
+            }
         } else true;
 
-        if (only_string_literals) {
-            // Distinct plain string literals cannot subsume each other. Exact
-            // value deduplication therefore completes steps 3 through 5.
-            var seen: std.StringHashMapUnmanaged(void) = .empty;
-            defer seen.deinit(allocator);
+        if (only_literals) {
+            // Distinct plain literals cannot subsume each other. Exact value
+            // deduplication therefore completes steps 3 through 5.
+            var strings: std.StringHashMapUnmanaged(void) = .empty;
+            defer strings.deinit(allocator);
+            var scalars: std.AutoHashMapUnmanaged(struct { TypeTag, u16 }, void) = .empty;
+            defer scalars.deinit(allocator);
 
             for (flat.items) |member| {
                 if (member == null_type_idx or member == self.idx_never) continue;
-                const value = self.getLiteralStringValue(member) orelse unreachable;
-                // The map borrows stable pool storage for this normalization.
-                const entry = seen.getOrPut(allocator, value) catch return self.failIndex(error.OutOfMemory);
-                if (entry.found_existing) continue;
+                const node = self.nodes.items[member];
+                const repeated = if (self.getLiteralStringValue(member)) |value|
+                    // The map borrows stable pool storage for this normalization.
+                    (strings.getOrPut(allocator, value) catch return self.failIndex(error.OutOfMemory)).found_existing
+                else
+                    (scalars.getOrPut(allocator, .{ node.tag, node.data.a }) catch return self.failIndex(error.OutOfMemory)).found_existing;
+                if (repeated) continue;
                 survivors.append(allocator, member) catch return self.failIndex(error.OutOfMemory);
             }
         } else {
