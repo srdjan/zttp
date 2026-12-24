@@ -48,6 +48,8 @@ pub const Resolver = struct {
         atoms: ?*context.AtomTable,
         facts: *const module_facts_mod.ModuleFacts,
     ) Resolver {
+        // The facts hold node indexes, so they must describe this IR.
+        std.debug.assert(facts.node_count == ir_view.nodeCount());
         return .{ .ir_view = ir_view, .atoms = atoms, .facts = facts };
     }
 
@@ -492,15 +494,8 @@ pub const Resolver = struct {
     /// function, so neither names the declaration with the same key.
     fn findBindingDecl(self: *const Resolver, binding: ir.BindingRef) ?Node.VarDecl {
         if (binding.kind != .local and binding.kind != .global) return null;
-        const key = packBindingKey(binding.scope_id, binding.slot);
-        for (0..self.ir_view.nodeCount()) |idx_usize| {
-            const idx: NodeIndex = @intCast(idx_usize);
-            const tag = self.ir_view.getTag(idx) orelse continue;
-            if (tag != .var_decl and tag != .function_decl) continue;
-            const declaration = self.ir_view.getVarDecl(idx) orelse continue;
-            if (packBindingKey(declaration.binding.scope_id, declaration.binding.slot) == key) return declaration;
-        }
-        return null;
+        const node = self.facts.declarations.get(packBindingKey(binding.scope_id, binding.slot)) orelse return null;
+        return self.ir_view.getVarDecl(node);
     }
 
     /// True when a mutation of `binding` may occur anywhere in the program. An
@@ -509,9 +504,7 @@ pub const Resolver = struct {
     /// `untracked` answer here comes only from IR this resolver cannot read. It
     /// also counts, because a missed mutation is the unsound direction.
     pub fn bindingIsMutated(self: *const Resolver, binding: ir.BindingRef) bool {
-        for (0..self.ir_view.nodeCount()) |idx_usize| {
-            const idx: NodeIndex = @intCast(idx_usize);
-            if (self.ir_view.getTag(idx) != .assignment) continue;
+        for (self.facts.assignments.items) |idx| {
             const assignment = self.ir_view.getAssignment(idx) orelse return true;
             switch (self.assignmentRootMatch(assignment.target, binding, 0)) {
                 .match, .untracked => return true,
@@ -988,7 +981,7 @@ test "an upvalue and an argument never resolve to the function const with the sa
     const upvalue = try store.addIdentifier(loc, .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .upvalue });
     const argument = try store.addIdentifier(loc, .{ .scope_id = 3, .slot = 0, .name_atom = 1, .kind = .argument });
     const view = IrView.fromIRStore(&store, &constants);
-    var facts = module_facts_mod.ModuleFacts{ .allocator = std.testing.allocator };
+    var facts = try module_facts_mod.ModuleFacts.build(std.testing.allocator, view, null, null);
     defer facts.deinit();
     const resolver = Resolver.init(view, null, &facts);
 

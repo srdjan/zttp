@@ -28,6 +28,7 @@ const builtin_modules = @import("zts-engine").builtin_modules;
 const manifest_registry_mod = @import("manifest_registry.zig");
 const module_manifest = @import("zts-engine").module_manifest;
 const json_utils = @import("zts-base").json_utils;
+const packBindingKey = @import("binding_key.zig").packBindingKey;
 
 const IrView = ir.IrView;
 const NodeIndex = ir.NodeIndex;
@@ -115,8 +116,16 @@ pub const ModuleFacts = struct {
     extension_bindings: std.ArrayList(ExtensionBinding) = .empty,
     /// Every imported specifier, unfiltered. See `ImportRecord`.
     imports: std.ArrayList(ImportRecord) = .empty,
+    /// The first `var_decl` or `function_decl` node of each binding, by
+    /// `packBindingKey`.
+    declarations: std.AutoHashMapUnmanaged(u32, NodeIndex) = .empty,
+    /// Every `assignment` node, in node order.
+    assignments: std.ArrayList(NodeIndex) = .empty,
+    /// The size of the IR that the node indexes above belong to.
+    node_count: usize = 0,
 
-    /// Walk every `import_decl` in the IR and index the virtual-module imports.
+    /// Walk the IR and index the virtual-module imports, the declarations, and
+    /// the assignments.
     ///
     /// Takes exactly what the walk reads: the IR, the atom table that resolves
     /// specifier names, and the partner registry. It does NOT take a `TypeEnv`
@@ -132,9 +141,20 @@ pub const ModuleFacts = struct {
         errdefer self.deinit();
 
         const node_count = ir_view.nodeCount();
+        self.node_count = node_count;
         for (0..node_count) |idx_usize| {
             const idx: NodeIndex = @intCast(idx_usize);
             const tag = ir_view.getTag(idx) orelse continue;
+            if (tag == .assignment) {
+                try self.assignments.append(allocator, idx);
+                continue;
+            }
+            if (tag == .var_decl or tag == .function_decl) {
+                const declaration = ir_view.getVarDecl(idx) orelse continue;
+                const entry = try self.declarations.getOrPut(allocator, packBindingKey(declaration.binding.scope_id, declaration.binding.slot));
+                if (!entry.found_existing) entry.value_ptr.* = idx;
+                continue;
+            }
             if (tag != .import_decl) continue;
 
             const import_decl = ir_view.getImportDecl(idx) orelse continue;
@@ -306,6 +326,8 @@ pub const ModuleFacts = struct {
             self.allocator.free(rec.imported_name);
         }
         self.imports.deinit(self.allocator);
+        self.declarations.deinit(self.allocator);
+        self.assignments.deinit(self.allocator);
     }
 
     /// Preserve the type checker's named-import policy: slot and binding kind

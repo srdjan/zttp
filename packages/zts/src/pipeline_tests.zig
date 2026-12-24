@@ -2370,7 +2370,7 @@ test "typed analysis shares one import index through verification" {
     try testing.expectEqual(@as(u32, 0), try session.runVerifier(handler));
     const checked = session.checkedModule() orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(usize, 0), checked.verifierDiagnostics().len);
-    try testing.expectEqual(@as(usize, 169_540), measured.allocated_bytes);
+    try testing.expectEqual(@as(usize, 169_636), measured.allocated_bytes);
 }
 
 test "untyped resolution recognizes an imported Result with or without a shared index" {
