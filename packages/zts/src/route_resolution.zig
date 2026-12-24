@@ -13,7 +13,6 @@
 
 const std = @import("std");
 const ir = @import("zts-engine").parser.ir;
-const object = @import("zts-engine").object;
 const context = @import("zts-engine").context;
 const module_facts_mod = @import("module_facts.zig");
 
@@ -816,14 +815,7 @@ pub const Resolver = struct {
     }
 
     fn resolveAtomName(self: *const Resolver, atom_idx: u16) ?[]const u8 {
-        if (self.atoms) |table| {
-            const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-            if (atom.toPredefinedName()) |name| return name;
-            return table.getName(atom);
-        }
-        if (self.ir_view.getString(atom_idx)) |name| return name;
-        const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-        return atom.toPredefinedName();
+        return module_facts_mod.resolveAtomName(self.ir_view, self.atoms, atom_idx);
     }
 
     fn computedPropertyName(self: *const Resolver, node: NodeIndex) ?[]const u8 {
