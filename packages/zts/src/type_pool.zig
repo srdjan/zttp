@@ -688,12 +688,14 @@ pub const TypePool = struct {
     /// What subsumption is for is a member that adds nothing - a literal
     /// beside its own base type - and that still collapses.
     fn unionMemberSubsumes(self: *const TypePool, wider: TypeIndex, narrower: TypeIndex) bool {
-        if (self.getTag(narrower) == .t_intersection) return false;
-        if (self.isStructural(narrower)) return false;
-        if (self.isNominal(narrower)) return false;
+        if (!self.canBeSubsumed(narrower)) return false;
         if (self.firstUnresolvedName(wider) != null) return false;
         if (self.firstUnresolvedName(narrower) != null) return false;
         return self.isAssignableTo(narrower, wider);
+    }
+
+    fn canBeSubsumed(self: *const TypePool, idx: TypeIndex) bool {
+        return self.getTag(idx) != .t_intersection and !self.isStructural(idx) and !self.isNominal(idx);
     }
 
     /// A type whose assignability to another of its kind is width or variance
@@ -772,17 +774,22 @@ pub const TypePool = struct {
                 survivors.append(allocator, member) catch return self.failIndex(error.OutOfMemory);
             }
         } else {
-            // Steps 2 and 3.
+            // Steps 2 and 3. A wide union finds a repeat by its key in a set, with
+            // the same answer as `structurallyEqual`.
+            const wide = flat.items.len > 16;
+            var keys: std.StringHashMapUnmanaged(void) = .empty;
+            defer keys.deinit(allocator);
             for (flat.items) |member| {
                 if (member == null_type_idx) continue;
                 if (member == self.idx_never) continue;
-                var duplicate = false;
-                for (survivors.items) |kept| {
-                    if (type_key.structurallyEqual(self, allocator, kept, member)) {
-                        duplicate = true;
-                        break;
-                    }
-                }
+                const duplicate = if (wide) repeated: {
+                    const key = type_key.typeKey(self, allocator, member) catch
+                        break :repeated std.mem.findScalar(TypeIndex, survivors.items, member) != null;
+                    const entry = keys.getOrPut(allocator, key) catch return self.failIndex(error.OutOfMemory);
+                    break :repeated entry.found_existing;
+                } else for (survivors.items) |kept| {
+                    if (type_key.structurallyEqual(self, allocator, kept, member)) break true;
+                } else false;
                 if (duplicate) continue;
                 survivors.append(allocator, member) catch return self.failIndex(error.OutOfMemory);
             }
@@ -793,12 +800,12 @@ pub const TypePool = struct {
             // means.
             var kept_count: usize = 0;
             outer: for (survivors.items, 0..) |member, i| {
-                for (survivors.items, 0..) |other, j| {
+                if (self.canBeSubsumed(member)) for (survivors.items, 0..) |other, j| {
                     if (i == j) continue;
                     if (!self.unionMemberSubsumes(other, member)) continue;
                     if (self.unionMemberSubsumes(member, other) and j > i) continue;
                     continue :outer;
-                }
+                };
                 survivors.items[kept_count] = member;
                 kept_count += 1;
             }
@@ -2702,6 +2709,25 @@ test "addUnion dedups a wide input by canonical key" {
     const seven_again = pool.addLiteralNumber(allocator, 7);
     const still_wide = pool.addUnion(allocator, &.{ wide, seven_again });
     try std.testing.expectEqual(@as(usize, distinct.len), pool.getUnionMembers(still_wide).len);
+}
+
+test "addUnion keeps one of each equal record in a wide input" {
+    const allocator = std.testing.allocator;
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+
+    // Seventeen distinct records, each written twice.
+    const names = "abcdefghijklmnopq";
+    var written: [2 * names.len]TypeIndex = undefined;
+    for (&written, 0..) |*member, i| {
+        const name = pool.addName(allocator, names[i % names.len ..][0..1]);
+        member.* = pool.addRecord(allocator, &.{
+            .{ .name_start = name.start, .name_len = name.len, .type_idx = pool.idx_number, .optional = false },
+        });
+    }
+
+    const wide = pool.addUnion(allocator, &written);
+    try std.testing.expectEqualSlices(TypeIndex, written[0..names.len], pool.getUnionMembers(wide));
 }
 
 test "addUnion applies capacity guard after normalizing" {
