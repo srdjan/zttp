@@ -302,6 +302,8 @@ pub const FlowInterp = struct {
     /// neither crosses into a nested function. A call gives the callee an empty
     /// stack and restores this one afterwards.
     loop_frames: std.ArrayList(LoopFrame) = .empty,
+    /// The pending work of every active `eval`, the innermost on top.
+    eval_frames: std.ArrayList(EvalFrame) = .empty,
     /// The function bodies being analyzed for a call, innermost last.
     activations: std.ArrayList(Activation) = .empty,
     /// The module-level names, by atom. Built on first use.
@@ -3291,7 +3293,9 @@ pub const FlowInterp = struct {
             self.current_call_node = saved_call_node;
             self.root_callsite = saved_callsite;
         }
-        var frames: std.ArrayList(EvalFrame) = .empty;
+        const frames = &self.eval_frames;
+        const base = frames.items.len;
+        defer frames.shrinkRetainingCapacity(base);
         var current = node;
         var state = st;
         var result: ?Value = null;
@@ -3300,7 +3304,7 @@ pub const FlowInterp = struct {
                 const tag = self.ir_view.getTag(current) orelse return self.missing(current);
                 self.noteVisited(tag);
                 try self.tick(current, tag);
-                if (frames.items.len >= self.max_steps) {
+                if (frames.items.len - base >= self.max_steps) {
                     try self.record(current, tag, .budget_limit);
                     return error.BudgetExhausted;
                 }
@@ -3341,19 +3345,19 @@ pub const FlowInterp = struct {
                         const array = self.ir_view.getArray(current) orelse return self.missing(current);
                         const pending = try self.mem().create(PendingArray);
                         pending.* = .{ .node = current, .site = .{ .kind = .literal, .node = current, .context = self.active_module, .call = self.allocation_context, .phase = self.phase }, .start = array.elements_start, .count = array.elements_count };
-                        if (!try self.scheduleArrayItem(pending, &frames, &current)) result = try self.siteValue(pending.site, null);
+                        if (!try self.scheduleArrayItem(pending, frames, &current)) result = try self.siteValue(pending.site, null);
                     },
                     .object_literal => {
                         const object_expr = self.ir_view.getObject(current) orelse return self.missing(current);
                         const pending = try self.mem().create(PendingObject);
                         pending.* = .{ .node = current, .site = .{ .kind = .literal, .node = current, .context = self.active_module, .call = self.allocation_context, .phase = self.phase }, .start = object_expr.properties_start, .count = object_expr.properties_count };
-                        if (!try self.scheduleObjectItem(pending, &frames, &current)) result = try self.siteValue(pending.site, null);
+                        if (!try self.scheduleObjectItem(pending, frames, &current)) result = try self.siteValue(pending.site, null);
                     },
                     .function_expr, .arrow_function => {
                         const site: SiteKey = .{ .kind = .function, .node = current, .context = self.active_module, .call = self.allocation_context, .phase = self.phase };
                         result = try self.siteValue(site, current);
                     },
-                    .call => try self.scheduleCall(current, state, &frames, &current, &result),
+                    .call => try self.scheduleCall(current, state, frames, &current, &result),
                     .match_expr => {
                         state.path.complete = false;
                         const expression = self.ir_view.getMatchExpr(current) orelse return self.missing(current);
@@ -3368,7 +3372,8 @@ pub const FlowInterp = struct {
             }
 
             const value = result.?;
-            const frame = frames.pop() orelse return value;
+            if (frames.items.len == base) return value;
+            const frame = frames.pop().?;
             result = null;
             switch (frame) {
                 .unary => |op| result = switch (op) {
@@ -3439,7 +3444,7 @@ pub const FlowInterp = struct {
                 .array_item => |pending| {
                     if (pending.spread) try self.spreadInto(state, pending.site, value, false) else try self.weakWriteSite(state, pending.site, null, value);
                     pending.index += 1;
-                    if (!try self.scheduleArrayItem(pending, &frames, &current)) result = try self.siteValue(pending.site, null);
+                    if (!try self.scheduleArrayItem(pending, frames, &current)) result = try self.siteValue(pending.site, null);
                 },
                 .object_item => |pending| {
                     if (pending.spread) {
@@ -3454,13 +3459,13 @@ pub const FlowInterp = struct {
                         }
                     }
                     pending.index += 1;
-                    if (!try self.scheduleObjectItem(pending, &frames, &current)) result = try self.siteValue(pending.site, null);
+                    if (!try self.scheduleObjectItem(pending, frames, &current)) result = try self.siteValue(pending.site, null);
                 },
                 .call_callee => |pending| {
                     pending.callee = value;
                     if (!value.callee_exact) pending.state.path = .{ .complete = false };
                     if (value.native_export) |resolved| pending.mode = .{ .export_call = resolved.* };
-                    try self.scheduleCallArg(pending, &frames, &current, &result);
+                    try self.scheduleCallArg(pending, frames, &current, &result);
                 },
                 .call_receiver => |pending| {
                     pending.receiver = value;
@@ -3475,22 +3480,22 @@ pub const FlowInterp = struct {
                             pending.skipped = pending.state.*;
                             pending.state.path.complete = false;
                         }
-                        try self.scheduleCallArg(pending, &frames, &current, &result);
+                        try self.scheduleCallArg(pending, frames, &current, &result);
                     }
                 },
                 .call_key => |pending| {
                     pending.key = try self.keyFromValue(pending.mode.property.member.computed, value);
-                    try self.scheduleCallArg(pending, &frames, &current, &result);
+                    try self.scheduleCallArg(pending, frames, &current, &result);
                 },
                 .call_arg => |pending| {
                     try pending.args.append(self.mem(), value);
                     pending.index += 1;
-                    try self.scheduleCallArg(pending, &frames, &current, &result);
+                    try self.scheduleCallArg(pending, frames, &current, &result);
                 },
                 .match_discriminant => |pending| {
                     pending.discriminant = value;
                     if (varyingFlow(value.flow()) or try self.patternsVary(pending.expression, value, pending.state)) self.markSite(pending.state, pending.node);
-                    if (try self.scheduleMatchArm(pending, &frames, &current, &result)) {
+                    if (try self.scheduleMatchArm(pending, frames, &current, &result)) {
                         state = pending.arm_state;
                     } else {
                         state = pending.state;
@@ -3500,7 +3505,7 @@ pub const FlowInterp = struct {
                     pending.result = try joinOpt(self.mem(), pending.result, value);
                     pending.joined = try joinStates(self.mem(), pending.joined, pending.arm_state.*);
                     pending.index += 1;
-                    if (try self.scheduleMatchArm(pending, &frames, &current, &result)) {
+                    if (try self.scheduleMatchArm(pending, frames, &current, &result)) {
                         state = pending.arm_state;
                     } else {
                         state = pending.state;
