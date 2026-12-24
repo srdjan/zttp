@@ -746,22 +746,22 @@ pub const Context = struct {
     }
 
     // ========================================================================
-    // JIT Support
+    // Property keys and comparisons
     // ========================================================================
 
-    /// JIT helper: get element by index
-    /// Intern a computed string property key into an Atom (flat/slice borrowed
-    /// directly). Mirrors the
-    /// interpreter's helper so JIT and interpreter agree on `obj[stringKey]`.
-    /// Intern a computed string property key into an Atom (flat/slice borrowed
-    /// directly). Single source of
-    /// truth shared by the interpreter dispatch loop and the JIT helpers so
-    /// `obj[stringKey]` resolves identically in both tiers.
+    /// Best-effort string interning for embedders.
     pub fn internComputedKey(self: *Context, key_val: value.JSValue) ?object.Atom {
-        if (key_val.stringBytes()) |bytes| {
-            return self.atoms.intern(bytes) catch null;
-        }
-        return null;
+        return self.internPropertyKey(key_val, null) catch null;
+    }
+
+    /// Use the exact index already checked for array access, or a string key.
+    pub fn internPropertyKey(self: *Context, key: value.JSValue, index: ?u32) !?object.Atom {
+        var buf: [10]u8 = undefined; // Decimal u32.
+        const bytes = if (index) |i|
+            std.fmt.bufPrint(&buf, "{d}", .{i}) catch unreachable
+        else
+            key.stringBytes() orelse return null;
+        return try self.atoms.intern(bytes);
     }
 
     pub fn lessThanCtx(self: *Context, a: value.JSValue, b: value.JSValue) bool {

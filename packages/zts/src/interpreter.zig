@@ -1174,68 +1174,7 @@ pub const Interpreter = struct {
             .get_elem => {
                 self.advanceOp();
                 const sp = self.ctx.sp;
-                const index_val = self.ctx.stack[sp - 1];
-                const obj_val = self.ctx.stack[sp - 2];
-
-                if (obj_val.isObject()) {
-                    if (exactArrayIndex(index_val)) |idx_u| {
-                        const obj = object.JSObject.fromValue(obj_val);
-                        if (obj.class_id == .array) {
-                            const len = @as(u32, @intCast(obj.inline_slots[object.JSObject.Slots.ARRAY_LENGTH].getInt()));
-                            if (idx_u < len) {
-                                self.ctx.stack[sp - 2] = obj.getIndexUnchecked(idx_u);
-                            } else {
-                                self.ctx.stack[sp - 2] = value.JSValue.undefined_val;
-                            }
-                            self.ctx.sp = sp - 1;
-                            continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                        } else if (obj.class_id == .range_iterator) {
-                            const len = @as(u32, @intCast(obj.inline_slots[object.JSObject.Slots.RANGE_LENGTH].getInt()));
-                            if (idx_u < len) {
-                                const start = obj.inline_slots[object.JSObject.Slots.RANGE_START].getInt();
-                                const step = obj.inline_slots[object.JSObject.Slots.RANGE_STEP].getInt();
-                                const elem_i64: i64 = @as(i64, start) + @as(i64, @intCast(idx_u)) * @as(i64, step);
-                                self.ctx.stack[sp - 2] = value.JSValue.fromInt(@intCast(elem_i64));
-                            } else {
-                                self.ctx.stack[sp - 2] = value.JSValue.undefined_val;
-                            }
-                            self.ctx.sp = sp - 1;
-                            continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                        } else {
-                            var idx_buf: [32]u8 = undefined;
-                            const idx_slice = std.fmt.bufPrint(&idx_buf, "{d}", .{idx_u}) catch {
-                                self.ctx.stack[sp - 2] = value.JSValue.undefined_val;
-                                self.ctx.sp = sp - 1;
-                                continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                            };
-                            const atom = self.ctx.atoms.intern(idx_slice) catch {
-                                self.ctx.stack[sp - 2] = value.JSValue.undefined_val;
-                                self.ctx.sp = sp - 1;
-                                continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                            };
-                            const pool = self.ctx.hidden_class_pool orelse {
-                                self.ctx.stack[sp - 2] = value.JSValue.undefined_val;
-                                self.ctx.sp = sp - 1;
-                                continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                            };
-                            self.ctx.stack[sp - 2] = obj.getProperty(pool, atom) orelse value.JSValue.undefined_val;
-                            self.ctx.sp = sp - 1;
-                            continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                        }
-                    }
-                }
-                // String key: `obj["x"]` / `obj[k]`.
-                if (obj_val.isObject() and !index_val.isInt()) {
-                    if (self.ctx.internComputedKey(index_val)) |atom| {
-                        if (self.ctx.hidden_class_pool) |pool| {
-                            const obj = object.JSObject.fromValue(obj_val);
-                            self.ctx.stack[sp - 2] = obj.getProperty(pool, atom) orelse value.JSValue.undefined_val;
-                            self.ctx.sp = sp - 1;
-                            continue :sw @fromBackingInt(@intCast(self.pc[0]));
-                        }
-                    }
-                }
-                self.ctx.stack[sp - 2] = value.JSValue.undefined_val;
+                self.ctx.stack[sp - 2] = try self.loadElem(self.ctx.stack[sp - 2], self.ctx.stack[sp - 1]);
                 self.ctx.sp = sp - 1;
                 continue :sw @fromBackingInt(@intCast(self.pc[0]));
             },
@@ -2247,26 +2186,38 @@ pub const Interpreter = struct {
         self.pc += 1;
     }
 
-    /// Store `val` into `obj_val[index_val]`, shared by put_elem and
-    /// put_elem_keep. Array integer indices go through setIndexChecked;
-    /// every other key (non-array int, string) is interned to an atom. A
-    /// non-object receiver or unrepresentable index is a no-op.
-    inline fn storeElem(self: *Interpreter, obj_val: value.JSValue, index_val: value.JSValue, val: value.JSValue) !void {
+    inline fn loadElem(self: *Interpreter, obj_val: value.JSValue, key: value.JSValue) !value.JSValue {
+        if (!obj_val.isObject()) return value.JSValue.undefined_val;
+        const obj = object.JSObject.fromValue(obj_val);
+        const index = exactArrayIndex(key);
+        if (index) |i| {
+            if (obj.class_id == .array) {
+                const len: u32 = @intCast(obj.inline_slots[object.JSObject.Slots.ARRAY_LENGTH].getInt());
+                return if (i < len) obj.getIndexUnchecked(i) else value.JSValue.undefined_val;
+            }
+            if (obj.class_id == .range_iterator) {
+                const len: u32 = @intCast(obj.inline_slots[object.JSObject.Slots.RANGE_LENGTH].getInt());
+                if (i >= len) return value.JSValue.undefined_val;
+                const start = obj.inline_slots[object.JSObject.Slots.RANGE_START].getInt();
+                const step = obj.inline_slots[object.JSObject.Slots.RANGE_STEP].getInt();
+                const elem: i64 = @as(i64, start) + @as(i64, i) * @as(i64, step);
+                return value.JSValue.fromInt(@intCast(elem));
+            }
+        }
+        const atom = try self.ctx.internPropertyKey(key, index) orelse return value.JSValue.undefined_val;
+        const pool = self.ctx.hidden_class_pool orelse return value.JSValue.undefined_val;
+        return obj.getProperty(pool, atom) orelse value.JSValue.undefined_val;
+    }
+
+    inline fn storeElem(self: *Interpreter, obj_val: value.JSValue, key: value.JSValue, val: value.JSValue) !void {
         if (!obj_val.isObject()) return;
         const obj = object.JSObject.fromValue(obj_val);
-        if (exactArrayIndex(index_val)) |idx_u| {
-            if (obj.class_id == .array) {
-                try self.ctx.setIndexChecked(obj, idx_u, val);
-            } else {
-                var idx_buf: [32]u8 = undefined;
-                const idx_slice = std.fmt.bufPrint(&idx_buf, "{d}", .{idx_u}) catch return;
-                const atom = self.ctx.atoms.intern(idx_slice) catch return;
-                try self.ctx.setPropertyChecked(obj, atom, val);
-            }
-        } else if (self.ctx.internComputedKey(index_val)) |atom| {
-            // String key: `obj["x"] = v` / `obj[k] = v`.
-            try self.ctx.setPropertyChecked(obj, atom, val);
+        const index = exactArrayIndex(key);
+        if (index) |i| {
+            if (obj.class_id == .array) return self.ctx.setIndexChecked(obj, i, val);
         }
+        const atom = try self.ctx.internPropertyKey(key, index) orelse return;
+        try self.ctx.setPropertyChecked(obj, atom, val);
     }
 
     // ========================================================================
@@ -4982,6 +4933,46 @@ test "130-element array literal preserves indices 128 and 129" {
     const res = try interp.callBytecodeFunction(make_arr_fn, make_arr_bc, value.JSValue.undefined_val, &.{});
     // 0 + 1270 + 128000 + 129000000 = 129129270
     try std.testing.expectEqual(@as(i32, 129129270), res.getInt());
+}
+
+fn checkComputedKeyExhaustion(code: []const bytecode.Opcode) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var gc_state = try @import("gc.zig").GC.init(allocator, .{ .nursery_size = 8192 });
+    defer gc_state.deinit();
+    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    defer ctx.deinit();
+    var interp = Interpreter.init(ctx);
+    const func = bytecode.FunctionBytecode{
+        .header = .{},
+        .name_atom = 0,
+        .arg_count = 1,
+        .local_count = 1,
+        .stack_size = 4,
+        .flags = .{},
+        .code = std.mem.sliceAsBytes(code),
+        .constants = &.{},
+        .source_map = null,
+    };
+    const undef = value.JSValue.undefined_val;
+    const key = try ctx.createString("freshKey");
+    ctx.atoms.next_id = 0xFFFE;
+    try std.testing.expectError(error.OutOfMemory, interp.callBytecodeFunction(undef, &func, undef, &.{key}));
+    try std.testing.expectError(error.OutOfMemory, interp.callBytecodeFunction(undef, &func, undef, &.{value.JSValue.fromInt(23456)}));
+}
+
+test "computed reads distinguish missing properties from exhausted property names" {
+    try std.testing.expectEqual(@as(i32, 1), try evalGlobalResult("let obj = {}; let result = obj[\"missing\"] === undefined ? 1 : 0;"));
+    try checkComputedKeyExhaustion(&.{ .new_object, .get_loc_0, .get_elem, .ret });
+}
+
+test "computed writes report exhausted property names" {
+    try checkComputedKeyExhaustion(&.{ .new_object, .get_loc_0, .push_1, .put_elem, .ret_undefined });
+}
+
+test "computed assignment expressions report exhausted property names" {
+    try checkComputedKeyExhaustion(&.{ .new_object, .get_loc_0, .push_1, .put_elem_keep, .ret });
 }
 
 test "get_elem and put_elem accept exact non-negative integral floats and frame preserves ctx.exception on error" {
