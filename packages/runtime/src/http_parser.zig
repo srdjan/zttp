@@ -157,37 +157,6 @@ pub const QueryParseResult = struct {
     decoded_storage: ?[]u8,
 };
 
-/// Decode percent-encoded bytes and '+' (as space) from `src` into `dest`.
-/// Returns the slice of `dest` actually written.
-fn percentDecode(dest: []u8, src: []const u8) []u8 {
-    var di: usize = 0;
-    var si: usize = 0;
-    while (si < src.len) {
-        if (src[si] == '+') {
-            dest[di] = ' ';
-            di += 1;
-            si += 1;
-        } else if (src[si] == '%' and si + 2 < src.len) {
-            const hi = hexVal(src[si + 1]);
-            const lo = hexVal(src[si + 2]);
-            if (hi != null and lo != null) {
-                dest[di] = (@as(u8, hi.?) << 4) | @as(u8, lo.?);
-                di += 1;
-                si += 3;
-            } else {
-                dest[di] = src[si];
-                di += 1;
-                si += 1;
-            }
-        } else {
-            dest[di] = src[si];
-            di += 1;
-            si += 1;
-        }
-    }
-    return dest[0..di];
-}
-
 fn hexVal(c: u8) ?u4 {
     return switch (c) {
         '0'...'9' => @intCast(c - '0'),
@@ -232,11 +201,11 @@ pub fn parseQueryString(
             const raw_val = pair[eq_idx + 1 ..];
 
             const key_dest = decode_buf[decode_offset..];
-            const decoded_key = percentDecode(key_dest, raw_key);
+            const decoded_key = zts.decodeFormComponent(key_dest, raw_key);
             decode_offset += decoded_key.len;
 
             const val_dest = decode_buf[decode_offset..];
-            const decoded_val = percentDecode(val_dest, raw_val);
+            const decoded_val = zts.decodeFormComponent(val_dest, raw_val);
             decode_offset += decoded_val.len;
 
             qps[qp_idx] = .{
@@ -640,11 +609,10 @@ test "parseQueryString: rejects queries exceeding max_query_length with QueryToo
 }
 
 test "parseQueryString: malformed percent-escape passes through" {
-    // %XY is not valid hex; per the implementation, the literal '%' is kept.
-    const result = try parseQueryString(testing.allocator, "k=%XY", DEFAULT_MAX_QUERY_LENGTH);
+    const result = try parseQueryString(testing.allocator, "k=%+A|%-0|%2B|%XY|a+b%20c|%A|%", DEFAULT_MAX_QUERY_LENGTH);
     defer if (result.storage) |s| testing.allocator.free(s);
     defer if (result.decoded_storage) |s| testing.allocator.free(s);
-    try testing.expectEqualStrings("%XY", result.params[0].value);
+    try testing.expectEqualStrings("% A|%-0|+|%XY|a b c|%A|%", result.params[0].value);
 }
 
 test "parseQueryString: pairs without '=' are skipped" {

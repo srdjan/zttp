@@ -76,13 +76,14 @@ fn parseUrlComponents(input: []const u8) UrlComponents {
     return result;
 }
 
-fn percentDecode(buf: []u8, input: []const u8) []u8 {
+/// Decode a form or query component into a buffer of at least input.len bytes.
+/// A plus means space. An incomplete or malformed escape keeps its percent sign.
+pub fn percentDecode(buf: []u8, input: []const u8) []u8 {
     var out: usize = 0;
     var i: usize = 0;
     while (i < input.len) {
         if (input[i] == '%' and i + 2 < input.len) {
-            if (std.fmt.parseInt(u8, input[i + 1 ..][0..2], 16)) |byte| {
-                buf[out] = byte;
+            if (std.fmt.hexToBytes(buf[out..][0..1], input[i + 1 ..][0..2])) |_| {
                 out += 1;
                 i += 3;
                 continue;

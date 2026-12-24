@@ -798,6 +798,26 @@ const ImmutabilityHarness = struct {
     }
 };
 
+test "URL and form fields decode only complete pairs of hex digits" {
+    const h = try ImmutabilityHarness.create();
+    defer h.destroy();
+    const query = try h.str("k=%+A|%-0|%2B|%XY|a+b%20c|%A|%");
+    const expected = "% A|%-0|+|%XY|a b c|%A|%";
+    const name = try h.str("escaped_field");
+    const schema = try h.str(
+        \\{"type":"object","properties":{"k":{"type":"string"}}}
+    );
+    try std.testing.expect((try h.callExport("zttp:validate", "schemaCompile", &.{ name, schema })).isTrue());
+    const form = try h.callExport("zttp:decode", "decodeForm", &.{ name, query });
+    try std.testing.expect(ImmutabilityHarness.resultIsOk(form));
+    const field = (try h.getProp(ImmutabilityHarness.resultPayload(form), "k")) orelse return error.MissingField;
+    try std.testing.expectEqualStrings(expected, field.stringBytes() orelse return error.ExpectedString);
+
+    const params = try h.callExport("zttp:url", "urlSearchParams", &.{query});
+    const param = (try h.getProp(params, "k")) orelse return error.MissingField;
+    try std.testing.expectEqualStrings(expected, param.stringBytes() orelse return error.ExpectedString);
+}
+
 test "snapshot oracle detects object, array, and nested mutations" {
     const h = try ImmutabilityHarness.create();
     defer h.destroy();

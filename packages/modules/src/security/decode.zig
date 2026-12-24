@@ -3,6 +3,7 @@
 const std = @import("std");
 const sdk = @import("zttp-sdk");
 const validate = @import("validate.zig");
+const percentDecode = @import("../http/url.zig").percentDecode;
 
 pub const binding = sdk.ModuleBinding{
     .specifier = "zttp:decode",
@@ -112,10 +113,10 @@ fn parseFormObject(handle: *sdk.ModuleHandle, raw: []const u8) !sdk.JSValue {
         if (key_raw.len == 0) continue;
         const val_raw = if (eq_idx < part.len) part[eq_idx + 1 ..] else "";
 
-        const key = try decodeFormComponent(allocator, key_raw);
-        defer allocator.free(key);
-        const val = try decodeFormComponent(allocator, val_raw);
-        defer allocator.free(val);
+        const scratch = try allocator.alloc(u8, part.len);
+        defer allocator.free(scratch);
+        const key = percentDecode(scratch, key_raw);
+        const val = percentDecode(scratch[key.len..], val_raw);
 
         // Reject duplicate field names rather than silently last-wins. A
         // last-wins default is differential-prone (HTTP parameter pollution):
@@ -127,42 +128,6 @@ fn parseFormObject(handle: *sdk.ModuleHandle, raw: []const u8) !sdk.JSValue {
         try sdk.objectSet(handle, obj, key, js_val);
     }
     return obj;
-}
-
-fn decodeFormComponent(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    try out.ensureTotalCapacity(allocator, input.len);
-
-    var i: usize = 0;
-    while (i < input.len) : (i += 1) {
-        const c = input[i];
-        if (c == '+') {
-            out.appendAssumeCapacity(' ');
-            continue;
-        }
-        if (c == '%' and i + 2 < input.len) {
-            const hi = fromHex(input[i + 1]);
-            const lo = fromHex(input[i + 2]);
-            if (hi != null and lo != null) {
-                out.appendAssumeCapacity((hi.? << 4) | lo.?);
-                i += 2;
-                continue;
-            }
-        }
-        out.appendAssumeCapacity(c);
-    }
-
-    return out.toOwnedSlice(allocator);
-}
-
-fn fromHex(c: u8) ?u8 {
-    return switch (c) {
-        '0'...'9' => c - '0',
-        'a'...'f' => c - 'a' + 10,
-        'A'...'F' => c - 'A' + 10,
-        else => null,
-    };
 }
 
 // decodeFormMultipart: parse multipart/form-data
@@ -357,13 +322,6 @@ fn parseDispositionParam(header_value: []const u8, param: []const u8) ?[]const u
         return value[0..end];
     }
     return null;
-}
-
-test "decodeFormComponent decodes plus and percent escapes" {
-    const allocator = std.testing.allocator;
-    const decoded = try decodeFormComponent(allocator, "display+name=zig%20ttp");
-    defer allocator.free(decoded);
-    try std.testing.expectEqualStrings("display name=zig ttp", decoded);
 }
 
 test "parseBoundary extracts unquoted boundary" {
