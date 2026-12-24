@@ -8,6 +8,7 @@ zts-base base_root.zig
 zts-base compat.zig
 zts-base validate_keywords.zig
 zts-base endpoint.zig
+zts-base field_projection.zig
 zts-base guard_catalog.zig
 zts-base identifier.zig
 zts-base json_utils.zig

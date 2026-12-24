@@ -177,6 +177,7 @@ pub const JSString = string.JSString;
 pub const StringTable = string.StringTable;
 pub const createString = string.createString;
 pub const statusTextFor = base.status_text.forCode;
+pub const field_projection = base.field_projection;
 pub const isReservedHeaderName = base.header_names.isReserved;
 pub const isHeaderToken = base.header_names.isToken;
 pub const isValidHeaderPair = base.header_names.isValidPair;

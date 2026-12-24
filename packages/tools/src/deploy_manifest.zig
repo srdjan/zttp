@@ -295,58 +295,12 @@ comptime {
 // Projection census: HandlerProperties -> ProvenFacts
 // -------------------------------------------------------------------------
 
-/// One field that the projection leaves out, with the reason.
-const Exclusion = struct {
-    name: []const u8,
-    reason: []const u8,
-};
-
-fn isExcluded(comptime excluded: []const Exclusion, comptime name: []const u8) bool {
-    for (excluded) |entry| {
-        if (std.mem.eql(u8, entry.name, name)) return true;
-    }
-    return false;
-}
-
-/// Return the first problem in the field projection from `Source` to `Target`, or null.
-/// Every source field is excluded or has a target field of the same name and type.
-/// Every target field is excluded or has a source field of the same name.
-/// Each exclusion names a field on its own side and states a reason.
-fn projectionProblem(
-    comptime Source: type,
-    comptime Target: type,
-    comptime source_excluded: []const Exclusion,
-    comptime target_excluded: []const Exclusion,
-) ?[]const u8 {
-    @setEvalBranchQuota(100_000);
-    const names = @typeName(Source) ++ " -> " ++ @typeName(Target);
-    for (source_excluded) |entry| {
-        if (!@hasField(Source, entry.name)) return names ++ ": source exclusion names no field: " ++ entry.name;
-        if (entry.reason.len == 0) return names ++ ": source exclusion has no reason: " ++ entry.name;
-    }
-    for (target_excluded) |entry| {
-        if (!@hasField(Target, entry.name)) return names ++ ": target exclusion names no field: " ++ entry.name;
-        if (entry.reason.len == 0) return names ++ ": target exclusion has no reason: " ++ entry.name;
-    }
-    for (@typeInfo(Source).@"struct".field_names) |field| {
-        if (isExcluded(source_excluded, field)) continue;
-        if (!@hasField(Target, field) or isExcluded(target_excluded, field))
-            return names ++ ": unclassified source field: " ++ field;
-        if (@FieldType(Target, field) != @FieldType(Source, field))
-            return names ++ ": field type differs: " ++ field;
-    }
-    for (@typeInfo(Target).@"struct".field_names) |field| {
-        if (isExcluded(target_excluded, field)) continue;
-        if (!@hasField(Source, field) or isExcluded(source_excluded, field))
-            return names ++ ": unclassified target field: " ++ field;
-    }
-    return null;
-}
+const projection = zts.field_projection;
 
 const not_carried = "ProvenFacts has no field for it, so neither the review card nor the proof ledger shows it";
 
 /// The `HandlerProperties` fields that `ProvenFacts` does not copy by name.
-const facts_source_exclusions = [_]Exclusion{
+const facts_source_exclusions = [_]projection.Exclusion{
     .{ .name = "pure", .reason = not_carried },
     .{ .name = "stateless", .reason = not_carried },
     .{ .name = "has_egress", .reason = "an inverse fact that the monotonic ratchets leave out on purpose; egress_endpoints and egress_proven carry the egress surface" },
@@ -359,7 +313,7 @@ const facts_source_exclusions = [_]Exclusion{
 };
 
 /// The `ProvenFacts` fields that do not come from `HandlerProperties`, each with its source.
-const facts_target_exclusions = [_]Exclusion{
+const facts_target_exclusions = [_]projection.Exclusion{
     .{ .name = "env_vars", .reason = "contract.env.literal" },
     .{ .name = "env_proven", .reason = "not contract.env.dynamic" },
     .{ .name = "egress_endpoints", .reason = "contract.egress.endpoints" },
@@ -372,8 +326,7 @@ const facts_target_exclusions = [_]Exclusion{
 };
 
 comptime {
-    if (projectionProblem(zts.HandlerProperties, ProvenFacts, &facts_source_exclusions, &facts_target_exclusions)) |problem|
-        @compileError(problem);
+    projection.requireCoverage(zts.HandlerProperties, ProvenFacts, &facts_source_exclusions, &facts_target_exclusions);
 }
 
 test "extractProvenFacts copies every HandlerProperties field that ProvenFacts carries" {
@@ -395,7 +348,7 @@ test "extractProvenFacts copies every HandlerProperties field that ProvenFacts c
 
         var compared: usize = 0;
         inline for (@typeInfo(zts.HandlerProperties).@"struct".field_names) |field| {
-            if (comptime !isExcluded(&facts_source_exclusions, field)) {
+            if (comptime !projection.isExcluded(&facts_source_exclusions, field)) {
                 try std.testing.expectEqual(@field(source, field), @field(result.facts, field));
                 compared += 1;
             }
@@ -426,26 +379,4 @@ test "extractProvenFacts reads results_safe from verification and not from resul
         defer allocator.free(result.routes_buf);
         try std.testing.expectEqual(flag, result.facts.results_safe);
     }
-}
-
-test "projectionProblem refuses an unclassified field, a type change, and a bad exclusion" {
-    const Source = struct { kept: bool, dropped: bool };
-    const Target = struct { kept: bool };
-    const dropped = [_]Exclusion{.{ .name = "dropped", .reason = "not needed" }};
-    try std.testing.expect(comptime projectionProblem(Source, Target, &dropped, &.{}) == null);
-    // A source field with neither a target field nor an exclusion.
-    try std.testing.expect(comptime projectionProblem(Source, Target, &.{}, &.{}) != null);
-    // A target field with no source field, and the same field once an exclusion names it.
-    const Wider = struct { kept: bool, extra: bool };
-    try std.testing.expect(comptime projectionProblem(Target, Wider, &.{}, &.{}) != null);
-    const extra = [_]Exclusion{.{ .name = "extra", .reason = "set from another source" }};
-    try std.testing.expect(comptime projectionProblem(Target, Wider, &.{}, &extra) == null);
-    // A type change.
-    const Retyped = struct { kept: u8 };
-    try std.testing.expect(comptime projectionProblem(Target, Retyped, &.{}, &.{}) != null);
-    // An exclusion that names no field, and one with no reason.
-    const ghost = [_]Exclusion{.{ .name = "ghost", .reason = "no such field" }};
-    try std.testing.expect(comptime projectionProblem(Target, Target, &ghost, &.{}) != null);
-    const silent = [_]Exclusion{.{ .name = "dropped", .reason = "" }};
-    try std.testing.expect(comptime projectionProblem(Source, Target, &silent, &.{}) != null);
 }
