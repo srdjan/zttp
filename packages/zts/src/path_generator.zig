@@ -3278,6 +3278,11 @@ pub const PathGenerator = struct {
     ) error{OutOfMemory}!bool {
         const constraints = self.constraints.items;
         for (constraints, 0..) |c, i| {
+            switch (c) {
+                // These conflict with no other constraint in this loop.
+                .req_url, .req_url_not, .status_is => continue,
+                .req_method, .req_method_not, .stub_truthy, .stub_falsy, .result_ok, .result_not_ok => {},
+            }
             for (constraints[0..i]) |earlier| {
                 if (requestConflict(earlier, c)) return false;
                 const a = earlier.countedSite() orelse continue;
