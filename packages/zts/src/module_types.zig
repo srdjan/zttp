@@ -206,6 +206,12 @@ pub fn errorsTypeFor(pool: *const TypePool, module: []const u8, name: []const u8
     return if (row.fills_errors) pool.idx_unknown else pool.idx_never;
 }
 
+const export_count = count: {
+    var total: u32 = 0;
+    for (builtin_modules.metadata) |binding| total += binding.exports.len;
+    break :count total;
+};
+
 /// Populate the TypeEnv with full type signatures for all virtual module exports.
 /// Reads from the builtin_modules registry instead of hardcoded tables.
 pub fn populateModuleTypes(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
@@ -225,7 +231,12 @@ pub fn populateModuleTypes(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Al
     registerFetchError(env, pool, allocator);
     registerResult(env, pool, allocator);
 
-    // Register all function signatures from the module registry
+    // Register all function signatures from the module registry. The export names
+    // are static, so the table borrows them. `fetch` and `fetchWithRetry` declare
+    // the same return text, so a repeated text keeps the type of the one before.
+    env.fn_sigs_by_name.ensureUnusedCapacity(allocator, export_count) catch return env.markAllocationFailure();
+    var returns_text: []const u8 = "";
+    var returns_type: TypeIndex = null_type_idx;
     for (builtin_modules.metadata) |binding| {
         for (binding.exports) |func| {
             // A declared signature overrides the coarse kind at every
@@ -239,9 +250,13 @@ pub fn populateModuleTypes(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Al
             // time, so a member or index read on it is refused. The `.result`
             // kind cannot carry that, so the two exports are named.
             const is_parse_json = std.mem.eql(u8, binding.specifier, "zttp:json") and (std.mem.eql(u8, func.name, "parseJson") or std.mem.eql(u8, func.name, "parseJsonBytes"));
-            const return_type_idx = if (func.signature) |declared|
-                env.resolveType(declared.returns)
-            else if (func.returns == .result)
+            const return_type_idx = if (func.signature) |declared| declared_type: {
+                if (!std.mem.eql(u8, declared.returns, returns_text)) {
+                    returns_text = declared.returns;
+                    returns_type = env.resolveType(returns_text);
+                }
+                break :declared_type returns_type;
+            } else if (func.returns == .result)
                 resultRecord(
                     pool,
                     allocator,
@@ -281,8 +296,7 @@ pub fn populateModuleTypes(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Al
                         optional_object,
                     );
             }
-            const owned = env.internName(func.name);
-            env.fn_sigs_by_name.put(allocator, owned, sig) catch env.markAllocationFailure();
+            env.fn_sigs_by_name.putAssumeCapacity(func.name, sig);
         }
     }
 }
