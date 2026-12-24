@@ -637,10 +637,8 @@ pub const FlowInterp = struct {
             try self.bindParams(function, &.{request}, &entry);
             try self.exec(function.body, &entry);
             var exit = entry;
-            for (self.completions.items) |completion| {
-                exit = try joinStates(self.mem(), exit, completion.state);
-                all_returned = try joinOpt(self.mem(), all_returned, completion.value);
-            }
+            for (self.completions.items) |completion| exit = try joinStates(self.mem(), exit, completion.state);
+            for (self.completions.items) |completion| all_returned = try joinOpt(self.mem(), all_returned, completion.value);
             if (entry.reachable) all_returned = try joinOpt(self.mem(), all_returned, Value.clean);
             try all_completions.appendSlice(self.mem(), self.completions.items);
             all_exit = try joinStates(self.mem(), all_exit, exit);
@@ -922,10 +920,9 @@ pub const FlowInterp = struct {
         const arena = self.mem();
         var returned: ?Value = null;
         var exit = State.bottom;
-        for (self.completions.items) |completion| {
-            returned = try joinOpt(arena, returned, completion.value);
-            exit = try joinStates(arena, exit, completion.state);
-        }
+        // One loop per fold: `mergeSorted` grows the last allocation in place.
+        for (self.completions.items) |completion| returned = try joinOpt(arena, returned, completion.value);
+        for (self.completions.items) |completion| exit = try joinStates(arena, exit, completion.state);
         if (fallthrough.reachable) {
             returned = try joinOpt(arena, returned, Value.clean);
             exit = try joinStates(arena, exit, fallthrough);

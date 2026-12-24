@@ -353,6 +353,7 @@ fn mergeSorted(
 ) std.mem.Allocator.Error![]const T {
     if (b.len == 0) return a;
     if (a.len == 0) return b;
+    if (order(a[a.len - 1], b[0]) == .lt) return append(T, arena, a, b);
     // A join of a value with itself is common (both arms read one variable),
     // so share the larger slice instead of copying when it already holds the
     // smaller one.
@@ -388,6 +389,21 @@ fn mergeSorted(
         n += 1;
     }
     return out[0..n];
+}
+
+/// `a` followed by `b`. A fold that adds one item at a time would copy `a` each
+/// time, so grow `a` in place when it is the last allocation of the arena.
+/// Another holder of `a` keeps its own length and sees no change. `a` must come
+/// from `arena`.
+fn append(comptime T: type, arena: std.mem.Allocator, a: []const T, b: []const T) std.mem.Allocator.Error![]const T {
+    const held = @constCast(a);
+    const out = if (arena.resize(held, a.len + b.len)) held.ptr[0 .. a.len + b.len] else grown: {
+        const copy = try arena.alloc(T, a.len + b.len);
+        @memcpy(copy[0..a.len], a);
+        break :grown copy;
+    };
+    @memcpy(out[a.len..], b);
+    return out;
 }
 
 fn isSubset(
