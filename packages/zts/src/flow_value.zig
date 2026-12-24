@@ -523,15 +523,6 @@ pub fn withNative(arena: std.mem.Allocator, v: Value, native: Value) Error!Value
     };
 }
 
-/// `joinValue(v, v)` gives `v`: the flow is canonical, and `source_exact` holds
-/// what `exactFor` answers. The other parts of a join are the same for one
-/// value on both sides.
-fn settledValue(v: Value) bool {
-    const canonical = v.flow();
-    return v.source_exact == exactFor(v) and canonical.defenses == v.defenses and
-        std.meta.eql(canonical.schema_guard, v.schema_guard) and std.meta.eql(canonical.html_guard, v.html_guard);
-}
-
 fn ValueRules(comptime K: type) type {
     return struct {
         pub fn bits(key: K) K {
@@ -542,7 +533,6 @@ fn ValueRules(comptime K: type) type {
         pub fn same(a: Value, b: Value) bool {
             return std.meta.eql(a, b);
         }
-        pub const settled = settledValue;
     };
 }
 
@@ -620,9 +610,6 @@ const CellsRules = struct {
     pub fn same(a: Cells, b: Cells) bool {
         return a.named.same(b.named) and std.meta.eql(a.summary, b.summary) and a.html_possible == b.html_possible and a.watched == b.watched and
             a.generation == b.generation and a.request_fields == b.request_fields and a.written == b.written;
-    }
-    pub fn settled(cells: Cells) bool {
-        return cells.named.settled() and if (cells.summary) |summary| settledValue(summary) else true;
     }
 };
 
@@ -914,7 +901,7 @@ pub const Summary = struct {
 
 const testing = std.testing;
 
-test "a value is settled exactly when its join with itself gives it back unchanged" {
+test "the join of a value with itself is a fixed point, as PersistentMap requires" {
     const seed: u64 = 0x5eed_0002;
     errdefer std.debug.print("seed {x}\n", .{seed});
     var arena_owner = std.heap.ArenaAllocator.init(testing.allocator);
@@ -926,7 +913,7 @@ test "a value is settled exactly when its join with itself gives it back unchang
     const guards = [_]?flow_evidence.Guard{ null, .{ .module = 0, .node = 4, .func = "escapeHtml" } };
     const site: SiteKey = .{ .kind = .literal, .node = 5, .context = 0 };
     const view: SchemaView = .{ .sites = &.{.{ .site = site, .generation = 1 }}, .top_generation = 0, .guard = guards[1] };
-    var settled: usize = 0;
+    var changed: usize = 0;
     for (0..4000) |_| {
         var labels: LabelSet = .empty;
         for ([_]mb.DataLabel{ .secret, .credential, .user_input, .unknown, .validated }) |label| {
@@ -948,11 +935,12 @@ test "a value is settled exactly when its join with itself gives it back unchang
             .request_field = if (random.boolean()) .url else null,
             .source_exact = random.boolean(),
         };
-        const again = try joinValue(arena, value, value);
-        try testing.expectEqual(std.meta.eql(again, value), settledValue(value));
-        // One join is enough: a joined value never changes again by itself.
-        try testing.expect(settledValue(again));
-        settled += @intFromBool(settledValue(value));
+        const doubled = try joinValue(arena, value, value);
+        try testing.expect(std.meta.eql(doubled, try joinValue(arena, value, doubled)));
+        try testing.expect(std.meta.eql(doubled, try joinValue(arena, doubled, value)));
+        try testing.expect(std.meta.eql(doubled, try joinValue(arena, doubled, doubled)));
+        changed += @intFromBool(!std.meta.eql(doubled, value));
     }
-    try testing.expect(settled > 100 and settled < 3900);
+    // The law matters only because the first join can change a value.
+    try testing.expect(changed > 100);
 }

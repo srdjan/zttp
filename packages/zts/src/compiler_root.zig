@@ -83,5 +83,7 @@ pub const api_schema = @import("api_schema.zig");
 test {
     std.testing.refAllDecls(@This());
     _ = @import("typed_frontend_tests.zig");
+    _ = @import("persistent_map.zig");
+    _ = @import("flow_value.zig");
     _ = @import("analysis_fuzz.zig");
 }

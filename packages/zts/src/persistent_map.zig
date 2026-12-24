@@ -1,7 +1,8 @@
 //! An immutable map with structural sharing: a binary Patricia trie over an
 //! integer key. A copy of a map is a copy of its root, and a write builds only
-//! the path to one key. A join of two maps that share a subtree does not visit
-//! that subtree, so its cost follows the difference and not the size.
+//! the path to one key. A join of two maps that share a subtree visits that
+//! subtree once and keeps the result on it, so the cost of a later join follows
+//! the difference and not the size.
 //!
 //! The shape depends only on the set of keys, never on insertion order, and an
 //! iterator yields the entries in ascending key order. Every node is an arena
@@ -16,8 +17,10 @@ const std = @import("std");
 /// - `eql(V, V) bool`: semantic equality. `eql(v, v)` is true for every `v`.
 /// - `same(V, V) bool`: representation equality. It may answer false for two
 ///   equal values, and it never answers true for two values that differ.
-/// - `settled(V) bool`: `join(v, v)` gives `v` again, unchanged. A false
-///   answer is always safe and costs a visit.
+///
+/// `join(v, v)` need not be `v`, so a shared subtree still joins with itself.
+/// It must be a fixed point: for `w = join(v, v)`, each of `join(v, w)`,
+/// `join(w, v)`, and `join(w, w)` gives `w` again.
 pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) type {
     return struct {
         const Self = @This();
@@ -27,7 +30,8 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
 
         const Leaf = struct {
             bits: Bits,
-            settled: bool,
+            /// The join of this leaf with itself, once a join asked for it.
+            doubled: ?Ref = null,
             key: K,
             value: V,
         };
@@ -38,7 +42,8 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
             /// A key of this subtree with `bit` and the bits below it cleared.
             prefix: Bits,
             bit: Shift,
-            settled: bool,
+            /// The join of this subtree with itself, once a join asked for it.
+            doubled: ?Ref = null,
             zero: Ref,
             one: Ref,
 
@@ -48,8 +53,8 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         };
 
         const Ref = union(enum) {
-            leaf: *const Leaf,
-            branch: *const Branch,
+            leaf: *Leaf,
+            branch: *Branch,
 
             fn eql(a: Ref, b: Ref) bool {
                 return switch (a) {
@@ -58,10 +63,10 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
                 };
             }
 
-            fn settled(self: Ref) bool {
+            fn doubled(self: Ref) *?Ref {
                 return switch (self) {
-                    .leaf => |leaf| leaf.settled,
-                    .branch => |branch| branch.settled,
+                    .leaf => |leaf| &leaf.doubled,
+                    .branch => |branch| &branch.doubled,
                 };
             }
 
@@ -105,11 +110,6 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
             return self.getPtr(key) != null;
         }
 
-        /// Whether a join of the map with itself gives the same map.
-        pub fn settled(self: Self) bool {
-            return if (self.root) |root| root.settled() else true;
-        }
-
         /// Whether both maps are one stored map. Two maps with equal entries
         /// may answer false.
         pub fn same(a: Self, b: Self) bool {
@@ -125,13 +125,13 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
 
         fn newLeaf(arena: std.mem.Allocator, bits: Bits, key: K, value: V) std.mem.Allocator.Error!Ref {
             const leaf = try arena.create(Leaf);
-            leaf.* = .{ .bits = bits, .settled = Rules.settled(value), .key = key, .value = value };
+            leaf.* = .{ .bits = bits, .key = key, .value = value };
             return .{ .leaf = leaf };
         }
 
         fn newBranch(arena: std.mem.Allocator, prefix: Bits, bit: Shift, zero: Ref, one: Ref) std.mem.Allocator.Error!Ref {
             const branch = try arena.create(Branch);
-            branch.* = .{ .prefix = prefix, .bit = bit, .settled = zero.settled() and one.settled(), .zero = zero, .one = one };
+            branch.* = .{ .prefix = prefix, .bit = bit, .zero = zero, .one = one };
             return .{ .branch = branch };
         }
 
@@ -173,7 +173,20 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         }
 
         fn joinRef(arena: std.mem.Allocator, a: Ref, b: Ref) std.mem.Allocator.Error!Ref {
-            if (a.eql(b) and a.settled()) return a;
+            if (a.doubled().*) |known| {
+                if (a.eql(b) or b.eql(known)) return known;
+            }
+            if (b.doubled().*) |known| {
+                if (a.eql(known)) return known;
+            }
+            if (!a.eql(b)) return joinNodes(arena, a, b);
+            const result = try joinNodes(arena, a, a);
+            a.doubled().* = result;
+            result.doubled().* = result;
+            return result;
+        }
+
+        fn joinNodes(arena: std.mem.Allocator, a: Ref, b: Ref) std.mem.Allocator.Error!Ref {
             if (divergence(a, b)) |bit| return fork(arena, bit, a, b);
             if (a.span() > b.span()) {
                 const branch = a.branch;
@@ -282,9 +295,6 @@ const TestRules = struct {
         return a.set == b.set and a.marked == b.marked;
     }
     pub const same = eql;
-    pub fn settled(v: TestValue) bool {
-        return v.marked;
-    }
 };
 
 const TestMap = PersistentMap(u32, TestValue, TestRules);
@@ -355,7 +365,7 @@ test "a persistent map agrees with a hash map over random writes, joins, and cop
     }
 }
 
-test "a join of a map with itself still joins the values that are not settled" {
+test "a join of a map with itself joins every value with itself" {
     var arena_owner = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_owner.deinit();
     const arena = arena_owner.allocator();
@@ -366,5 +376,8 @@ test "a join of a map with itself still joins the values that are not settled" {
     const once = try TestMap.joinWith(arena, map, map);
     try testing.expect(once.get(2).?.marked);
     try testing.expect(!once.eql(map));
+    try testing.expect((try TestMap.joinWith(arena, map, map)).same(once));
     try testing.expect((try TestMap.joinWith(arena, once, once)).same(once));
+    try testing.expect((try TestMap.joinWith(arena, map, once)).same(once));
+    try testing.expect((try TestMap.joinWith(arena, once, map)).same(once));
 }
