@@ -32,6 +32,7 @@ const packBindingKey = @import("binding_key.zig").packBindingKey;
 
 const IrView = ir.IrView;
 const NodeIndex = ir.NodeIndex;
+const null_node = ir.null_node;
 const HandlerContract = contract_types.HandlerContract;
 const containsString = json_utils.containsString;
 
@@ -97,6 +98,56 @@ pub const ImportResolutionFilter = enum {
     unresolved,
 };
 
+/// The bindings that the assignments of a module may write: the names at the
+/// root of each target. A write through a member, as in `routes["/x"] = f` or
+/// `t.x.y = f`, roots at the object. An array receiver, as in `[xs][0] = f`,
+/// roots at each element, because `[xs][0]` is `xs` itself.
+pub const Mutations = struct {
+    /// `packBindingKey` of each root name.
+    keys: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    /// The atom of each root name, and whether an upvalue wrote it. An upvalue
+    /// carries the scope and slot of its closure, so only its name can match.
+    names: std.AutoHashMapUnmanaged(u16, bool) = .empty,
+    /// Some root is not a name, so the write may reach any binding.
+    untracked: bool = false,
+
+    fn record(self: *Mutations, allocator: std.mem.Allocator, ir_view: IrView, target: NodeIndex) std.mem.Allocator.Error!void {
+        switch (ir_view.getTag(target) orelse return self.recordUntracked()) {
+            .identifier => {
+                const reference = ir_view.getBinding(target) orelse return;
+                try self.keys.put(allocator, packBindingKey(reference.scope_id, reference.slot), {});
+                const name = try self.names.getOrPutValue(allocator, reference.name_atom, false);
+                if (reference.kind == .upvalue) name.value_ptr.* = true;
+            },
+            .member_access, .optional_chain, .computed_access => {
+                const member = ir_view.getMember(target) orelse return self.recordUntracked();
+                try self.record(allocator, ir_view, member.object);
+            },
+            .array_literal => {
+                const array = ir_view.getArray(target) orelse return self.recordUntracked();
+                for (0..array.elements_count) |index| {
+                    const element = ir_view.getListIndex(array.elements_start, @intCast(index));
+                    if (element != null_node) try self.record(allocator, ir_view, element);
+                }
+            },
+            // exhaustive: any other target shape is untracked and not ignored,
+            // because a missed root is the unsound direction.
+            else => self.recordUntracked(),
+        }
+    }
+
+    fn recordUntracked(self: *Mutations) void {
+        self.untracked = true;
+    }
+
+    /// True when an assignment anywhere in the module may write `binding`.
+    pub fn mayWrite(self: *const Mutations, binding: ir.BindingRef) bool {
+        if (self.untracked or self.keys.contains(packBindingKey(binding.scope_id, binding.slot))) return true;
+        const by_upvalue = self.names.get(binding.name_atom) orelse return false;
+        return by_upvalue or binding.kind == .upvalue;
+    }
+};
+
 /// The immutable import index. All strings in `modules` and `functions` are
 /// owned; both binding lists hold borrowed extraction rules.
 pub const ModuleFacts = struct {
@@ -119,8 +170,7 @@ pub const ModuleFacts = struct {
     /// The first `var_decl` or `function_decl` node of each binding, by
     /// `packBindingKey`.
     declarations: std.AutoHashMapUnmanaged(u32, NodeIndex) = .empty,
-    /// Every `assignment` node, in node order.
-    assignments: std.ArrayList(NodeIndex) = .empty,
+    mutations: Mutations = .{},
     /// The size of the IR that the node indexes above belong to.
     node_count: usize = 0,
 
@@ -146,7 +196,9 @@ pub const ModuleFacts = struct {
             const idx: NodeIndex = @intCast(idx_usize);
             const tag = ir_view.getTag(idx) orelse continue;
             if (tag == .assignment) {
-                try self.assignments.append(allocator, idx);
+                if (ir_view.getAssignment(idx)) |assignment| {
+                    try self.mutations.record(allocator, ir_view, assignment.target);
+                } else self.mutations.untracked = true;
                 continue;
             }
             if (tag == .var_decl or tag == .function_decl) {
@@ -327,7 +379,8 @@ pub const ModuleFacts = struct {
         }
         self.imports.deinit(self.allocator);
         self.declarations.deinit(self.allocator);
-        self.assignments.deinit(self.allocator);
+        self.mutations.keys.deinit(self.allocator);
+        self.mutations.names.deinit(self.allocator);
     }
 
     /// Preserve the type checker's named-import policy: slot and binding kind

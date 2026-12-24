@@ -659,8 +659,20 @@ pub const ContractBuilder = struct {
             if (spec_discharge.CapsuleProperty.fromName(name)) |p| handler_demands.insert(p);
         }
 
+        // The first function with each name, as the capsule names it.
+        const functions = effects.all();
+        var index_by_name: std.StringHashMapUnmanaged(usize) = .empty;
+        defer index_by_name.deinit(self.allocator);
+        for (functions, 0..) |function, i| {
+            const entry = try index_by_name.getOrPut(self.allocator, function.name);
+            if (!entry.found_existing) entry.value_ptr.* = i;
+        }
+
         for (table.capsules.items) |*cap| {
-            const reachable_from_handler = helperReachable(effects, contract_effects, cap.name);
+            const reachable_from_handler = if (index_by_name.get(cap.name)) |i|
+                i < contract_effects.handler_reachable.len and contract_effects.handler_reachable[i]
+            else
+                false;
             // The helper's own capsule discharge (ZTS500 / ZTS502),
             // attributed to the helper.
             for (cap.diagnostics.items) |d| {
@@ -995,18 +1007,6 @@ pub const ContractBuilder = struct {
         // showing it would tell an agent to construct a field that does not
         // exist at runtime.
         return env.pool.formatType(env.stripProofMarkers(type_idx), buf);
-    }
-
-    fn helperReachable(
-        effects: *const effect_inference.EffectFacts,
-        contract_effects: *const effect_inference.ContractEffectFacts,
-        name: []const u8,
-    ) bool {
-        if (findFunctionIndex(effects.all(), name)) |idx| {
-            return idx < contract_effects.handler_reachable.len and
-                contract_effects.handler_reachable[idx];
-        }
-        return false;
     }
 
     fn findFunctionIndex(functions: []const effect_inference.FunctionEffect, name: []const u8) ?usize {

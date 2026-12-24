@@ -313,7 +313,7 @@ pub const Resolver = struct {
                 result.unresolved = true;
                 continue;
             };
-            if (self.assignmentRootMatch(assignment.target, binding, 0) != .match) continue;
+            if (!self.rootsAtBinding(assignment.target, binding)) continue;
             matched = try self.appendRouteSourceTargets(
                 allocator,
                 result,
@@ -414,7 +414,7 @@ pub const Resolver = struct {
                 result.unresolved = true;
                 continue;
             };
-            if (self.assignmentRootMatch(assignment.target, binding, 0) != .match) continue;
+            if (!self.rootsAtBinding(assignment.target, binding)) continue;
             const function = self.resolveInitialFunctionNode(assignment.value) orelse {
                 result.unresolved = true;
                 continue;
@@ -438,7 +438,7 @@ pub const Resolver = struct {
                 result.unresolved = true;
                 continue;
             };
-            if (self.assignmentRootMatch(assignment.target, binding, 0) != .match) continue;
+            if (!self.rootsAtBinding(assignment.target, binding)) continue;
             const function = self.resolveInitialFunctionNode(assignment.value) orelse continue;
             try result.appendUnique(allocator, function);
         }
@@ -498,20 +498,9 @@ pub const Resolver = struct {
         return self.ir_view.getVarDecl(node);
     }
 
-    /// True when a mutation of `binding` may occur anywhere in the program. An
-    /// assignment whose target roots at the binding counts. The parser admits
-    /// only a name at the root of an assignment target (spec `LValue`), so an
-    /// `untracked` answer here comes only from IR this resolver cannot read. It
-    /// also counts, because a missed mutation is the unsound direction.
+    /// True when an assignment anywhere in the program may write `binding`.
     pub fn bindingIsMutated(self: *const Resolver, binding: ir.BindingRef) bool {
-        for (self.facts.assignments.items) |idx| {
-            const assignment = self.ir_view.getAssignment(idx) orelse return true;
-            switch (self.assignmentRootMatch(assignment.target, binding, 0)) {
-                .match, .untracked => return true,
-                .other => {},
-            }
-        }
-        return false;
+        return self.facts.mutations.mayWrite(binding);
     }
 
     fn bindingHasAlias(self: *const Resolver, binding: ir.BindingRef) bool {
@@ -703,7 +692,7 @@ pub const Resolver = struct {
             const nested_call = self.ir_view.getCall(idx) orelse return false;
             // A method call on the parameter may mutate it. An untracked
             // receiver root cannot be this parameter, so it does not count here.
-            if (self.assignmentRootMatch(nested_call.callee, binding, 0) == .match) return false;
+            if (self.rootsAtBinding(nested_call.callee, binding)) return false;
         }
         return !self.bindingIsMutated(binding) and
             !self.bindingHasAlias(binding) and
@@ -780,63 +769,31 @@ pub const Resolver = struct {
         };
     }
 
-    const RootMatch = enum {
-        /// The root is, or contains, a name for `binding`.
-        match,
-        /// The root is a shape this resolver cannot follow, such as a call
-        /// result or a conditional. It may alias any binding.
-        untracked,
-        /// The root is a different binding, or an identifier with no binding.
-        other,
-    };
-
-    /// Classify the root of an assignment target or a call receiver against
-    /// `binding`. A member chain follows its object. An array literal
-    /// receiver root, as in `[xs][0].push(1)`, matches when any element roots
-    /// at the binding, because `[xs][0]` is `xs` itself. Any other
-    /// non-identifier root is `untracked`: reporting it as `other` would let a
-    /// mutation through an unfollowed path leave the table looking stable,
-    /// which is the unsound direction. An identifier with no binding answers
-    /// `other`.
-    fn assignmentRootMatch(
-        self: *const Resolver,
-        target: NodeIndex,
-        binding: ir.BindingRef,
-        depth: usize,
-    ) RootMatch {
-        // Expression edges point to nodes that already exist, so this walk is
-        // acyclic. The node count is the structural bound.
-        if (depth >= self.ir_view.nodeCount()) return .untracked;
-        const tag = self.ir_view.getTag(target) orelse return .untracked;
-        switch (tag) {
-            .identifier => {
-                const reference = self.ir_view.getBinding(target) orelse return .other;
-                return if (mayNameBinding(reference, binding)) .match else .other;
-            },
-            .member_access, .optional_chain, .computed_access => {
-                const member = self.ir_view.getMember(target) orelse return .untracked;
-                return self.assignmentRootMatch(member.object, binding, depth + 1);
-            },
+    /// True when the root of an assignment target or a call receiver is, or
+    /// contains, a name for `binding`. A member chain follows its object. An array
+    /// literal receiver root, as in `[xs][0].push(1)`, matches when any element
+    /// roots at the binding, because `[xs][0]` is `xs` itself.
+    fn rootsAtBinding(self: *const Resolver, target: NodeIndex, binding: ir.BindingRef) bool {
+        return switch (self.ir_view.getTag(target) orelse return false) {
+            .identifier => self.nodeIsBinding(target, binding),
+            .member_access, .optional_chain, .computed_access => if (self.ir_view.getMember(target)) |member|
+                self.rootsAtBinding(member.object, binding)
+            else
+                false,
             .array_literal => {
-                const array = self.ir_view.getArray(target) orelse return .untracked;
-                var result: RootMatch = .other;
+                const array = self.ir_view.getArray(target) orelse return false;
                 for (0..array.elements_count) |index| {
                     const element = self.ir_view.getListIndex(array.elements_start, @intCast(index));
-                    if (element == null_node) continue;
-                    switch (self.assignmentRootMatch(element, binding, depth + 1)) {
-                        .match => return .match,
-                        .untracked => result = .untracked,
-                        .other => {},
-                    }
+                    if (element != null_node and self.rootsAtBinding(element, binding)) return true;
                 }
-                return result;
+                return false;
             },
-            // exhaustive: any other target shape is reported as untracked and
-            // not ignored, because a missed root is the unsound direction and
-            // it may alias the table.
-            else => return .untracked,
-        }
+            // exhaustive: no other shape names the binding. `Mutations` counts an
+            // assignment through one as a write to every binding.
+            else => false,
+        };
     }
+
     fn isGlobalMethodCall(
         self: *const Resolver,
         callee: NodeIndex,
