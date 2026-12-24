@@ -8,6 +8,7 @@ const ir = engine.parser.ir;
 const object = engine.object;
 const mb = engine.module_binding;
 const flow_evidence = @import("flow_evidence.zig");
+const PersistentMap = @import("persistent_map.zig").PersistentMap;
 const counterexample = @import("counterexample.zig");
 
 const NodeIndex = ir.NodeIndex;
@@ -341,7 +342,7 @@ fn mergeSorted(
     a: []const T,
     b: []const T,
     comptime order: fn (T, T) std.math.Order,
-) Error![]const T {
+) std.mem.Allocator.Error![]const T {
     if (b.len == 0) return a;
     if (a.len == 0) return b;
     // A join of a value with itself is common (both arms read one variable),
@@ -409,7 +410,7 @@ pub fn exactFor(v: Value) bool {
 /// defenses combine as data (`combineDefenses`), so a defense survives a join
 /// only when every exposed path holds it. The other parts are set unions with
 /// the `top` flags ORed.
-pub fn joinValue(arena: std.mem.Allocator, a: Value, b: Value) Error!Value {
+pub fn joinValue(arena: std.mem.Allocator, a: Value, b: Value) std.mem.Allocator.Error!Value {
     const flow: Flow = (Flow{
         .labels = LabelSet.mergeConditional(a.labels, b.labels),
         .defenses = combineDefenses(a.flow(), b.flow()),
@@ -439,7 +440,7 @@ pub fn joinValue(arena: std.mem.Allocator, a: Value, b: Value) Error!Value {
 }
 
 /// Join with bottom: the other operand survives unchanged.
-pub fn joinOpt(arena: std.mem.Allocator, a: ?Value, b: ?Value) Error!?Value {
+pub fn joinOpt(arena: std.mem.Allocator, a: ?Value, b: ?Value) std.mem.Allocator.Error!?Value {
     const x = a orelse return b;
     const y = b orelse return a;
     return try joinValue(arena, x, y);
@@ -522,7 +523,30 @@ pub fn withNative(arena: std.mem.Allocator, v: Value, native: Value) Error!Value
     };
 }
 
-const NamedMap = std.AutoHashMapUnmanaged(u16, Value);
+/// `joinValue(v, v)` gives `v`: the flow is canonical, and `source_exact` holds
+/// what `exactFor` answers. The other parts of a join are the same for one
+/// value on both sides.
+fn settledValue(v: Value) bool {
+    const canonical = v.flow();
+    return v.source_exact == exactFor(v) and canonical.defenses == v.defenses and
+        std.meta.eql(canonical.schema_guard, v.schema_guard) and std.meta.eql(canonical.html_guard, v.html_guard);
+}
+
+fn ValueRules(comptime K: type) type {
+    return struct {
+        pub fn bits(key: K) K {
+            return key;
+        }
+        pub const join = joinValue;
+        pub const eql = valueEql;
+        pub fn same(a: Value, b: Value) bool {
+            return std.meta.eql(a, b);
+        }
+        pub const settled = settledValue;
+    };
+}
+
+const NamedMap = PersistentMap(u16, Value, ValueRules(u16));
 
 /// The cells of one allocation site: a map from property-name atom to value,
 /// and a `summary` for names the analysis cannot tell apart and for every array
@@ -550,34 +574,29 @@ pub const Cells = struct {
 /// other side stands for a reachable `undefined`, not for bottom. The defenses
 /// of a value on one side only survive for the same reason: `joinValue`
 /// treats the side that holds no value as one that is not exposed.
-pub fn joinCells(arena: std.mem.Allocator, a: Cells, b: Cells) Error!Cells {
-    var named = try a.named.clone(arena);
-    var it = b.named.iterator();
-    while (it.next()) |entry| {
-        const slot = try named.getOrPut(arena, entry.key_ptr.*);
-        slot.value_ptr.* = if (slot.found_existing)
-            try joinValue(arena, slot.value_ptr.*, entry.value_ptr.*)
-        else
-            entry.value_ptr.*;
-    }
-    return .{ .named = named, .summary = try joinOpt(arena, a.summary, b.summary), .html_possible = a.html_possible or b.html_possible, .watched = a.watched or b.watched, .generation = @max(a.generation, b.generation), .request_fields = a.request_fields & b.request_fields, .written = a.written or b.written };
+pub fn joinCells(arena: std.mem.Allocator, a: Cells, b: Cells) std.mem.Allocator.Error!Cells {
+    return .{
+        .named = try NamedMap.joinWith(arena, a.named, b.named),
+        .summary = try joinOpt(arena, a.summary, b.summary),
+        .html_possible = a.html_possible or b.html_possible,
+        .watched = a.watched or b.watched,
+        .generation = @max(a.generation, b.generation),
+        .request_fields = a.request_fields & b.request_fields,
+        .written = a.written or b.written,
+    };
 }
 
 /// A weak update: join `v` into the cell `name`, or into the summary when
 /// `name` is null. One site stands for every object it creates, so the old
 /// content may still be live and a write never removes a label.
-pub fn weakWriteCells(arena: std.mem.Allocator, cells: Cells, name: ?u16, v: Value) Error!Cells {
+pub fn weakWriteCells(arena: std.mem.Allocator, cells: Cells, name: ?u16, v: Value) std.mem.Allocator.Error!Cells {
     const preserved: u3 = if (name) |n|
         if (n == @backingInt(object.Atom.method)) 6 else if (n == @backingInt(object.Atom.url)) 5 else if (n == @backingInt(object.Atom.path)) 3 else 7
     else
         0;
     if (name) |n| {
-        var named = try cells.named.clone(arena);
-        const slot = try named.getOrPut(arena, n);
-        slot.value_ptr.* = if (slot.found_existing)
-            try joinValue(arena, slot.value_ptr.*, v)
-        else
-            v;
+        var named = cells.named;
+        try named.put(arena, n, if (named.get(n)) |held| try joinValue(arena, held, v) else v);
         return .{ .named = named, .summary = cells.summary, .html_possible = cells.html_possible, .watched = cells.watched, .generation = if (cells.watched) @min(cells.generation +| 1, watched_top) else cells.generation, .request_fields = cells.request_fields & preserved, .written = true };
     }
     return .{
@@ -591,8 +610,24 @@ pub fn weakWriteCells(arena: std.mem.Allocator, cells: Cells, name: ?u16, v: Val
     };
 }
 
-const EnvMap = std.AutoHashMapUnmanaged(u32, Value);
-const HeapMap = std.AutoHashMapUnmanaged(SiteKey, Cells);
+const CellsRules = struct {
+    pub fn bits(site: SiteKey) u96 {
+        return @as(u96, @backingInt(site.kind)) << 88 | @as(u96, site.node) << 56 | @as(u96, site.context) << 40 |
+            @as(u96, site.call) << 8 | @backingInt(site.phase);
+    }
+    pub const join = joinCells;
+    pub const eql = cellsEql;
+    pub fn same(a: Cells, b: Cells) bool {
+        return a.named.same(b.named) and std.meta.eql(a.summary, b.summary) and a.html_possible == b.html_possible and a.watched == b.watched and
+            a.generation == b.generation and a.request_fields == b.request_fields and a.written == b.written;
+    }
+    pub fn settled(cells: Cells) bool {
+        return cells.named.settled() and if (cells.summary) |summary| settledValue(summary) else true;
+    }
+};
+
+const EnvMap = PersistentMap(u32, Value, ValueRules(u32));
+const HeapMap = PersistentMap(SiteKey, Cells, CellsRules);
 
 /// One branch's constraints, linked to the constraints before it. A link holds the
 /// predicate's own slice without a copy, so a path of N branches costs N links.
@@ -682,9 +717,8 @@ pub fn sameSite(a: ?ControlSite, b: ?ControlSite) bool {
 /// cells that writes through an unnamed target land in. A state is reachable
 /// or bottom, and the join of bottom with `s` is `s`.
 ///
-/// The maps are mutated in place by the one flow that owns the state. Every
-/// copy that outlives a branch goes through `cloneState`, and the `Value` and
-/// `Cells` held inside are immutable, so the clone is shallow past the maps.
+/// The maps are immutable and a write replaces the map in the state, so a copy
+/// of a state is independent of the original and costs no allocation.
 pub const State = struct {
     reachable: bool = true,
     /// `packBindingKey(scope_id, slot)` to value.
@@ -707,86 +741,20 @@ pub const State = struct {
     pub const bottom: State = .{ .reachable = false };
 };
 
-pub fn cloneState(arena: std.mem.Allocator, s: State) Error!State {
-    return .{
-        .reachable = s.reachable,
-        .env = try s.env.clone(arena),
-        .heap = try s.heap.clone(arena),
-        .top_cell = s.top_cell,
-        .path = s.path,
-        .varying_control = s.varying_control,
-    };
-}
-
 /// The join of two states. A binding declared in one branch is out of scope
-/// after it, so a key on one side keeps its value. When one side is bottom the
-/// other is returned as it is: the caller must not use the operand it passed
-/// once the result exists.
+/// after it, so a key on one side keeps its value.
 pub fn joinStates(arena: std.mem.Allocator, a: State, b: State) Error!State {
     if (!a.reachable) return b;
     if (!b.reachable) return a;
 
-    var env = try a.env.clone(arena);
-    var env_it = b.env.iterator();
-    while (env_it.next()) |entry| {
-        const slot = try env.getOrPut(arena, entry.key_ptr.*);
-        slot.value_ptr.* = if (slot.found_existing)
-            try joinValue(arena, slot.value_ptr.*, entry.value_ptr.*)
-        else
-            entry.value_ptr.*;
-    }
-
-    var heap = try a.heap.clone(arena);
-    var heap_it = b.heap.iterator();
-    while (heap_it.next()) |entry| {
-        const slot = try heap.getOrPut(arena, entry.key_ptr.*);
-        slot.value_ptr.* = if (slot.found_existing)
-            try joinCells(arena, slot.value_ptr.*, entry.value_ptr.*)
-        else
-            entry.value_ptr.*;
-    }
-
     return .{
         .reachable = true,
-        .env = env,
-        .heap = heap,
+        .env = try EnvMap.joinWith(arena, a.env, b.env),
+        .heap = try HeapMap.joinWith(arena, a.heap, b.heap),
         .top_cell = try joinCells(arena, a.top_cell, b.top_cell),
         .path = if (samePath(a.path, b.path)) a.path else .{ .complete = false },
         .varying_control = smallerSite(a.varying_control, b.varying_control),
     };
-}
-
-/// Joins `b` into `acc`, with the result of `joinStates(acc.*, b)`. The caller owns the maps of
-/// `acc`: they were cloned by this caller and nothing else points at them. A completion state
-/// shares its maps with other states, so this function reads `b` and never writes it.
-pub fn joinInto(arena: std.mem.Allocator, acc: *State, b: State) Error!void {
-    if (!acc.reachable) {
-        acc.* = try cloneState(arena, b);
-        return;
-    }
-    if (!b.reachable) return;
-
-    var env_it = b.env.iterator();
-    while (env_it.next()) |entry| {
-        const slot = try acc.env.getOrPut(arena, entry.key_ptr.*);
-        slot.value_ptr.* = if (slot.found_existing)
-            try joinValue(arena, slot.value_ptr.*, entry.value_ptr.*)
-        else
-            entry.value_ptr.*;
-    }
-
-    var heap_it = b.heap.iterator();
-    while (heap_it.next()) |entry| {
-        const slot = try acc.heap.getOrPut(arena, entry.key_ptr.*);
-        slot.value_ptr.* = if (slot.found_existing)
-            try joinCells(arena, slot.value_ptr.*, entry.value_ptr.*)
-        else
-            entry.value_ptr.*;
-    }
-
-    acc.top_cell = try joinCells(arena, acc.top_cell, b.top_cell);
-    acc.path = if (samePath(acc.path, b.path)) acc.path else .{ .complete = false };
-    acc.varying_control = smallerSite(acc.varying_control, b.varying_control);
 }
 
 // --- equality, for the loop fixpoint ---
@@ -829,20 +797,8 @@ pub fn optValueEql(a: ?Value, b: ?Value) bool {
     return valueEql(x, y);
 }
 
-/// Equality of two maps from a key to a value by the count and keyed lookup,
-/// never by insertion order.
-fn valueMapEql(a: anytype, b: @TypeOf(a)) bool {
-    if (a.count() != b.count()) return false;
-    var it = a.iterator();
-    while (it.next()) |entry| {
-        const other = b.get(entry.key_ptr.*) orelse return false;
-        if (!valueEql(entry.value_ptr.*, other)) return false;
-    }
-    return true;
-}
-
 fn cellsEql(a: Cells, b: Cells) bool {
-    return a.written == b.written and a.html_possible == b.html_possible and a.watched == b.watched and a.generation == b.generation and a.request_fields == b.request_fields and valueMapEql(a.named, b.named) and optValueEql(a.summary, b.summary);
+    return a.written == b.written and a.html_possible == b.html_possible and a.watched == b.watched and a.generation == b.generation and a.request_fields == b.request_fields and a.named.eql(b.named) and optValueEql(a.summary, b.summary);
 }
 
 /// Whether two states are the same abstract state. Two unreachable states are
@@ -852,18 +808,11 @@ pub fn stateEql(a: State, b: State) bool {
     if (a.reachable != b.reachable) return false;
     if (!a.reachable) return true;
     if (!sameSite(a.varying_control, b.varying_control)) return false;
-    if (!valueMapEql(a.env, b.env)) return false;
-    if (a.heap.count() != b.heap.count()) return false;
-    var it = a.heap.iterator();
-    while (it.next()) |entry| {
-        const other = b.heap.get(entry.key_ptr.*) orelse return false;
-        if (!cellsEql(entry.value_ptr.*, other)) return false;
-    }
-    return cellsEql(a.top_cell, b.top_cell);
+    return a.env.eql(b.env) and a.heap.eql(b.heap) and cellsEql(a.top_cell, b.top_cell);
 }
 
 /// The state of a callee as its caller sees it: the heap and the cells of
-/// unnamed writes. The maps are shared with `s`, so the result is read-only.
+/// unnamed writes.
 pub fn heapOnly(s: State) State {
     return .{ .reachable = s.reachable, .heap = s.heap, .top_cell = s.top_cell, .path = s.path, .varying_control = s.varying_control };
 }
@@ -962,3 +911,48 @@ pub const Summary = struct {
 
     pub const bottom: Summary = .{ .value = null, .state = State.bottom };
 };
+
+const testing = std.testing;
+
+test "a value is settled exactly when its join with itself gives it back unchanged" {
+    const seed: u64 = 0x5eed_0002;
+    errdefer std.debug.print("seed {x}\n", .{seed});
+    var arena_owner = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+
+    const guards = [_]?flow_evidence.Guard{ null, .{ .module = 0, .node = 4, .func = "escapeHtml" } };
+    const site: SiteKey = .{ .kind = .literal, .node = 5, .context = 0 };
+    const view: SchemaView = .{ .sites = &.{.{ .site = site, .generation = 1 }}, .top_generation = 0, .guard = guards[1] };
+    var settled: usize = 0;
+    for (0..4000) |_| {
+        var labels: LabelSet = .empty;
+        for ([_]mb.DataLabel{ .secret, .credential, .user_input, .unknown, .validated }) |label| {
+            if (random.uintLessThan(u8, 3) == 0) labels = LabelSet.mergeValues(labels, LabelSet.fromLabel(label));
+        }
+        const value: Value = .{
+            .labels = labels,
+            .html_type = if (random.boolean()) random.boolean() else null,
+            .defenses = .{ .html_escaped = random.boolean(), .schema_checked = random.boolean() },
+            .schema_guard = guards[random.uintLessThan(usize, 2)],
+            .html_guard = guards[random.uintLessThan(usize, 2)],
+            .origins = if (random.boolean()) &.{site} else &.{},
+            .origins_top = random.boolean(),
+            .callables = if (random.boolean()) &.{ 3, 9 } else &.{},
+            .callables_top = random.boolean(),
+            .callee_exact = random.boolean(),
+            .witness_complete = random.boolean(),
+            .schema_view = if (random.boolean()) view else null,
+            .request_field = if (random.boolean()) .url else null,
+            .source_exact = random.boolean(),
+        };
+        const again = try joinValue(arena, value, value);
+        try testing.expectEqual(std.meta.eql(again, value), settledValue(value));
+        // One join is enough: a joined value never changes again by itself.
+        try testing.expect(settledValue(again));
+        settled += @intFromBool(settledValue(value));
+    }
+    try testing.expect(settled > 100 and settled < 3900);
+}

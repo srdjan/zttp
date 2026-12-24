@@ -176,6 +176,7 @@ zts-compiler module_spec_render.zig
 zts-compiler module_types.zig
 zts-compiler ok_record.zig
 zts-compiler path_generator.zig
+zts-compiler persistent_map.zig
 zts-compiler pipeline.zig
 zts-compiler pipeline_tests.zig
 zts-compiler proof_ir.zig

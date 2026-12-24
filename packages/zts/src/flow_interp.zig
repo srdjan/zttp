@@ -99,9 +99,7 @@ const weakWriteCells = flow_value.weakWriteCells;
 const PathEvidence = flow_value.PathEvidence;
 const samePath = flow_value.samePath;
 const State = flow_value.State;
-const cloneState = flow_value.cloneState;
 const joinStates = flow_value.joinStates;
-const joinInto = flow_value.joinInto;
 const valueEql = flow_value.valueEql;
 const optValueEql = flow_value.optValueEql;
 const stateEql = flow_value.stateEql;
@@ -166,8 +164,7 @@ const Key = union(enum) {
 };
 
 /// The states that leave the body of one `for...of` through `break` and
-/// `continue`. Each is a clone, so no map is shared with a state that
-/// execution mutates later.
+/// `continue`.
 const LoopFrame = struct {
     breaks: std.ArrayList(State) = .empty,
     continues: std.ArrayList(State) = .empty,
@@ -621,7 +618,7 @@ pub const FlowInterp = struct {
         self.phase = .request;
         var pass: u32 = 0;
         while (true) : (pass += 1) {
-            var entry = try cloneState(self.mem(), persistent);
+            var entry = persistent;
             self.pass_entry = &persistent;
             entry.path = if (pass == 0) initial_path else .{ .complete = false };
             // HandlerInstance refreshes a named handler from the shared
@@ -639,10 +636,9 @@ pub const FlowInterp = struct {
             self.completions = .empty;
             try self.bindParams(function, &.{request}, &entry);
             try self.exec(function.body, &entry);
-            // One clone owns the accumulator, so each return joins into it in place.
-            var exit = if (self.completions.items.len > 0) try cloneState(self.mem(), entry) else entry;
+            var exit = entry;
             for (self.completions.items) |completion| {
-                try joinInto(self.mem(), &exit, completion.state);
+                exit = try joinStates(self.mem(), exit, completion.state);
                 all_returned = try joinOpt(self.mem(), all_returned, completion.value);
             }
             if (entry.reachable) all_returned = try joinOpt(self.mem(), all_returned, Value.clean);
@@ -731,8 +727,8 @@ pub const FlowInterp = struct {
         // initializer assertion can therefore update globals subsequently
         // read by the selected handler and by later modules.
         if (self.completions.items.len > 0) {
-            var joined = try cloneState(self.mem(), st.*);
-            for (self.completions.items) |completion| try joinInto(self.mem(), &joined, completion.state);
+            var joined = st.*;
+            for (self.completions.items) |completion| joined = try joinStates(self.mem(), joined, completion.state);
             st.* = joined;
         }
     }
@@ -756,30 +752,30 @@ pub const FlowInterp = struct {
         if (!st.reachable) return State.bottom;
         var out: State = .{ .top_cell = st.top_cell, .varying_control = st.varying_control };
         var pending: std.ArrayList(SiteKey) = .empty;
-        var it = st.heap.keyIterator();
-        while (it.next()) |site| if (site.kind == .module_binding or site.kind == .builtin) try pending.append(self.mem(), site.*);
+        var it = st.heap.iterator();
+        while (it.next()) |held| if (held.key_ptr.kind == .module_binding or held.key_ptr.kind == .builtin) try pending.append(self.mem(), held.key_ptr.*);
         var pos: usize = 0;
         while (pos < pending.items.len) : (pos += 1) {
             const site = pending.items[pos];
             if (out.heap.contains(site)) continue;
             const cells = st.heap.get(site) orelse continue;
             try out.heap.put(self.mem(), site, cells);
-            var values = cells.named.valueIterator();
-            while (values.next()) |value| try self.persistentEdges(st, value.*, &pending);
+            var values = cells.named.iterator();
+            while (values.next()) |held| try self.persistentEdges(st, held.value_ptr.*, &pending);
             if (cells.summary) |value| try self.persistentEdges(st, value, &pending);
         }
         // Unknown writes may have targeted a persistent object even when no
         // named root currently refers to the allocation.
-        var top_values = st.top_cell.named.valueIterator();
-        while (top_values.next()) |value| try self.persistentEdges(st, value.*, &pending);
+        var top_values = st.top_cell.named.iterator();
+        while (top_values.next()) |held| try self.persistentEdges(st, held.value_ptr.*, &pending);
         if (st.top_cell.summary) |value| try self.persistentEdges(st, value, &pending);
         while (pos < pending.items.len) : (pos += 1) {
             const site = pending.items[pos];
             if (out.heap.contains(site)) continue;
             const cells = st.heap.get(site) orelse continue;
             try out.heap.put(self.mem(), site, cells);
-            var values = cells.named.valueIterator();
-            while (values.next()) |value| try self.persistentEdges(st, value.*, &pending);
+            var values = cells.named.iterator();
+            while (values.next()) |held| try self.persistentEdges(st, held.value_ptr.*, &pending);
             if (cells.summary) |value| try self.persistentEdges(st, value, &pending);
         }
         return out;
@@ -790,8 +786,8 @@ pub const FlowInterp = struct {
         var only_native = value.origins.len > 0;
         for (value.origins) |site| only_native = only_native and site.kind == .builtin;
         if (value.origins_top or (value.callables_top and value.native_export == null and !only_native)) {
-            var it = st.heap.keyIterator();
-            while (it.next()) |site| try pending.append(self.mem(), site.*);
+            var it = st.heap.iterator();
+            while (it.next()) |held| try pending.append(self.mem(), held.key_ptr.*);
         }
         for (value.callables) |handle| {
             const ref = self.functionRef(handle) orelse continue;
@@ -928,11 +924,11 @@ pub const FlowInterp = struct {
         var exit = State.bottom;
         for (self.completions.items) |completion| {
             returned = try joinOpt(arena, returned, completion.value);
-            try joinInto(arena, &exit, completion.state);
+            exit = try joinStates(arena, exit, completion.state);
         }
         if (fallthrough.reachable) {
             returned = try joinOpt(arena, returned, Value.clean);
-            try joinInto(arena, &exit, fallthrough);
+            exit = try joinStates(arena, exit, fallthrough);
         }
         const completions = try self.completions.toOwnedSlice(arena);
         const unresolved = try self.unresolved_list.toOwnedSlice(arena);
@@ -1529,10 +1525,9 @@ pub const FlowInterp = struct {
     }
 
     /// The state a callee starts from and a summary carries: the heap and the
-    /// cells of unnamed writes, and no bindings. The heap is copied, because
-    /// the caller goes on mutating its own maps.
-    fn heapState(self: *FlowInterp, st: *const State) Error!State {
-        return .{ .heap = try st.heap.clone(self.mem()), .top_cell = st.top_cell, .path = st.path, .varying_control = st.varying_control };
+    /// cells of unnamed writes, and no bindings.
+    fn heapState(st: *const State) State {
+        return .{ .heap = st.heap, .top_cell = st.top_cell, .path = st.path, .varying_control = st.varying_control };
     }
 
     fn applyOrdinaryCall(self: *FlowInterp, node: NodeIndex, callee: Value, args: []const Value, st: *State) Error!Value {
@@ -1574,7 +1569,7 @@ pub const FlowInterp = struct {
             st.reachable = false;
             return Value.clean;
         }
-        st.heap = try joined.state.heap.clone(self.mem());
+        st.heap = joined.state.heap;
         st.top_cell = joined.state.top_cell;
         st.path = joined.state.path;
         if (st.varying_control == null) st.varying_control = joined.state.varying_control;
@@ -1883,7 +1878,7 @@ pub const FlowInterp = struct {
                         joined = try joinSummary(arena, joined, try self.candidate(node, candidate_entry, row, r, args));
                     } else {
                         try self.record(node, .call, .prototype_method_unmodeled);
-                        joined = try joinSummary(arena, joined, .{ .value = Value.top, .state = try self.heapState(candidate_entry) });
+                        joined = try joinSummary(arena, joined, .{ .value = Value.top, .state = heapState(candidate_entry) });
                     }
                     candidates += 1;
                 },
@@ -1906,7 +1901,7 @@ pub const FlowInterp = struct {
 
     /// Apply one builtin row to a copy of the heap and return its summary.
     fn candidate(self: *FlowInterp, node: NodeIndex, st: *const State, row: OperationRow, r: Value, args: []const Value) Error!Summary {
-        var copy = try self.heapState(st);
+        var copy = heapState(st);
         const value = try self.applyRule(&copy, node, row, r, args);
         return .{ .value = value, .state = heapOnly(copy) };
     }
@@ -2570,7 +2565,7 @@ pub const FlowInterp = struct {
         const arena = self.mem();
         const cap = @max(self.max_loop_passes, 1);
         try self.markCallbackCount(node, st, params);
-        var head = try self.heapState(st);
+        var head = heapState(st);
         head.path.complete = false;
         var results: ?Value = null;
         var pass: u32 = 0;
@@ -2593,8 +2588,7 @@ pub const FlowInterp = struct {
                 break;
             }
         }
-        // The caller goes on mutating its own maps, so it gets a copy.
-        st.heap = try head.heap.clone(arena);
+        st.heap = head.heap;
         st.top_cell = head.top_cell;
         st.path = head.path;
         if (st.varying_control == null) st.varying_control = head.varying_control;
@@ -2640,8 +2634,8 @@ pub const FlowInterp = struct {
     }
 
     fn reachCells(self: *FlowInterp, walk: *Reach, cells: Cells) Error!void {
-        var it = cells.named.valueIterator();
-        while (it.next()) |v| try self.reachValue(walk, v.*);
+        var it = cells.named.iterator();
+        while (it.next()) |held| try self.reachValue(walk, held.value_ptr.*);
         if (cells.summary) |summary| try self.reachValue(walk, summary);
     }
 
@@ -2662,8 +2656,8 @@ pub const FlowInterp = struct {
             }
             if (!walk.joined.origins_top or walk.swept) break;
             walk.swept = true;
-            var it = st.heap.keyIterator();
-            while (it.next()) |site| try self.reachSite(&walk, site.*);
+            var it = st.heap.iterator();
+            while (it.next()) |held| try self.reachSite(&walk, held.key_ptr.*);
         }
         return walk.joined;
     }
@@ -2677,7 +2671,7 @@ pub const FlowInterp = struct {
         defer self.allocation_context = previous_allocation;
         const ref = self.functionRef(func_node) orelse {
             try self.record(0, .call, .unknown_callee);
-            return .{ .value = Value.top, .state = try self.heapState(st) };
+            return .{ .value = Value.top, .state = heapState(st) };
         };
         const saved = self.enterModule(ref.module);
         defer self.leaveModule(saved);
@@ -2687,7 +2681,7 @@ pub const FlowInterp = struct {
         else
             null) orelse {
             _ = try self.missing(ref.node);
-            return .{ .value = Value.top, .state = try self.heapState(st) };
+            return .{ .value = Value.top, .state = heapState(st) };
         };
         const fitted = try self.fitArgs(function, args);
         var i = self.activations.items.len;
@@ -2705,7 +2699,6 @@ pub const FlowInterp = struct {
     /// the call: the activation is rerun when its summary grows.
     fn recurse(self: *FlowInterp, index: usize, args: []const Value, st: *const State) Error!Summary {
         const arena = self.mem();
-        // Shares the caller's maps by reference. `joinStates` copies them.
         const caller: State = .{ .heap = st.heap, .top_cell = st.top_cell, .path = .{ .complete = false }, .varying_control = st.varying_control };
         const record_ptr = &self.activations.items[index];
         record_ptr.used = true;
@@ -2731,7 +2724,7 @@ pub const FlowInterp = struct {
         st: *const State,
     ) Error!Summary {
         const arena = self.mem();
-        const entry = try self.heapState(st);
+        const entry = heapState(st);
         const depth = self.activations.items.len;
         if (depth >= max_activation_depth) {
             try self.record(func_node, tag, .budget_limit);
@@ -2783,7 +2776,7 @@ pub const FlowInterp = struct {
     /// The callee's completions are its own: a return, a failed assert, and the
     /// fallthrough are normal completions that return to the caller.
     fn runBody(self: *FlowInterp, function: ir.Node.FunctionExpr, args: []const Value, entry: State) Error!Summary {
-        var st: State = .{ .heap = try entry.heap.clone(self.mem()), .top_cell = entry.top_cell, .path = entry.path, .varying_control = entry.varying_control };
+        var st: State = .{ .heap = entry.heap, .top_cell = entry.top_cell, .path = entry.path, .varying_control = entry.varying_control };
         const saved_completions = self.completions;
         const saved_loops = self.loop_frames;
         self.completions = .empty;
@@ -2847,8 +2840,8 @@ pub const FlowInterp = struct {
         if (name) |n| {
             if (cells.named.get(n)) |v| out = try joinOpt(arena, out, v);
         } else {
-            var it = cells.named.valueIterator();
-            while (it.next()) |v| out = try joinOpt(arena, out, v.*);
+            var it = cells.named.iterator();
+            while (it.next()) |held| out = try joinOpt(arena, out, held.value_ptr.*);
         }
         if (cells.summary) |summary| out = try joinOpt(arena, out, summary);
         return out;
@@ -2989,8 +2982,8 @@ pub const FlowInterp = struct {
         var seen: std.AutoHashMapUnmanaged(SiteKey, void) = .empty;
         var versions: std.ArrayList(SiteVersion) = .empty;
         try queue.append(self.mem(), root);
-        var top_values = st.top_cell.named.valueIterator();
-        while (top_values.next()) |value| try queue.append(self.mem(), value.*);
+        var top_values = st.top_cell.named.iterator();
+        while (top_values.next()) |held| try queue.append(self.mem(), held.value_ptr.*);
         if (st.top_cell.summary) |value| try queue.append(self.mem(), value);
         var next: usize = 0;
         while (next < queue.items.len) : (next += 1) {
@@ -3004,8 +2997,8 @@ pub const FlowInterp = struct {
                 cells.watched = true;
                 try st.heap.put(self.mem(), site, cells);
                 try versions.append(self.mem(), .{ .site = site, .generation = cells.generation });
-                var fields = cells.named.valueIterator();
-                while (fields.next()) |field| try queue.append(self.mem(), field.*);
+                var fields = cells.named.iterator();
+                while (fields.next()) |held| try queue.append(self.mem(), held.value_ptr.*);
                 if (cells.summary) |summary| try queue.append(self.mem(), summary);
             }
         }
@@ -3076,12 +3069,13 @@ pub const FlowInterp = struct {
                 }
                 for (receiver.origins) |site| {
                     if (st.heap.get(site)) |cells| {
-                        var it = cells.named.keyIterator();
-                        while (it.next()) |atom| {
-                            const property_name = self.heapName(atom.*) orelse continue;
+                        var it = cells.named.iterator();
+                        while (it.next()) |held| {
+                            const atom = held.key_ptr.*;
+                            const property_name = self.heapName(atom) orelse continue;
                             if (std.ascii.eqlIgnoreCase(name, property_name)) {
                                 const target: Value = .{ .origins = try self.mem().dupe(SiteKey, &.{site}) };
-                                try self.writeValue(st, withFlow(target, receiver.flow()), .{ .name = try self.localHeapAtom(atom.*) }, value);
+                                try self.writeValue(st, withFlow(target, receiver.flow()), .{ .name = try self.localHeapAtom(atom) }, value);
                             }
                         }
                     }
@@ -3381,7 +3375,7 @@ pub const FlowInterp = struct {
                 .short_left => |pending| {
                     self.markControl(pending.state, pending.node, value);
                     const right_state = try self.mem().create(State);
-                    right_state.* = try cloneState(self.mem(), pending.state.*);
+                    right_state.* = pending.state.*;
                     const entry_path = pending.state.path;
                     if (pending.binary.op == .nullish) right_state.path.complete = false else try self.branchEvidence(right_state, pending.binary.left, pending.binary.op == .or_op);
                     try frames.append(self.mem(), .{ .short_right = .{ .left = value, .state = pending.state, .right = right_state, .entry_path = entry_path } });
@@ -3401,7 +3395,7 @@ pub const FlowInterp = struct {
                 .ternary_condition => |pending| {
                     self.markControl(pending.state, pending.node, value);
                     const then_state = try self.mem().create(State);
-                    then_state.* = try cloneState(self.mem(), pending.state.*);
+                    then_state.* = pending.state.*;
                     try frames.append(self.mem(), .{ .ternary_then = .{ .ternary = pending.ternary, .state = pending.state, .then_state = then_state } });
                     state = then_state;
                     current = pending.ternary.then_branch;
@@ -3470,7 +3464,7 @@ pub const FlowInterp = struct {
                         pending.key = .{ .name = property.member.property };
                         if (property.tag == .optional_chain) {
                             self.markControl(pending.state, pending.node, value);
-                            pending.skipped = try cloneState(self.mem(), pending.state.*);
+                            pending.skipped = pending.state.*;
                             pending.state.path.complete = false;
                         }
                         try self.scheduleCallArg(pending, &frames, &current, &result);
@@ -3644,7 +3638,7 @@ pub const FlowInterp = struct {
             self.noteVisited(.match_arm);
             if (arm.pattern == null_node) pending.has_default = true;
             pending.arm_state = try self.mem().create(State);
-            pending.arm_state.* = try cloneState(self.mem(), pending.state.*);
+            pending.arm_state.* = pending.state.*;
             if (arm.kind == .callback) {
                 const previous_call = self.current_call_node;
                 self.current_call_node = self.functionHandle(pending.node);
@@ -3740,7 +3734,7 @@ pub const FlowInterp = struct {
         switch (op) {
             .and_op, .or_op, .nullish => {
                 self.markControl(st, node, old);
-                var right_state = try cloneState(self.mem(), st.*);
+                var right_state = st.*;
                 right_state.path.complete = false;
                 const rhs = try self.eval(rhs_node, &right_state);
                 st.* = try joinStates(self.mem(), st.*, right_state);
@@ -4010,7 +4004,7 @@ pub const FlowInterp = struct {
                     return;
                 };
                 self.markControl(st, node, try self.eval(s.condition, st));
-                var then_state = try cloneState(self.mem(), st.*);
+                var then_state = st.*;
                 try self.branchEvidence(&then_state, s.condition, false);
                 try self.exec(s.then_branch, &then_state);
                 try self.branchEvidence(st, s.condition, true);
@@ -4037,7 +4031,7 @@ pub const FlowInterp = struct {
                 if (!st.reachable) return;
                 // The assert held on the path that continues, so the original
                 // state goes on. The failure is a completion of its own.
-                var failed = try cloneState(self.mem(), st.*);
+                var failed = st.*;
                 try self.branchEvidence(&failed, s.condition, true);
                 try self.branchEvidence(st, s.condition, false);
                 if (s.error_expr == null_node) {
@@ -4093,7 +4087,7 @@ pub const FlowInterp = struct {
         }
     }
 
-    /// `break` or `continue`: park a clone of the current state in the
+    /// `break` or `continue`: park the current state in the
     /// innermost loop frame and make the current state bottom. With no frame
     /// the parser would have refused the statement, so a synthetic node is
     /// unresolved.
@@ -4104,11 +4098,10 @@ pub const FlowInterp = struct {
             return;
         }
         const arena = self.mem();
-        const parked = try cloneState(arena, st.*);
         const frame = &self.loop_frames.items[self.loop_frames.items.len - 1];
         switch (tag) {
-            .break_stmt => try frame.breaks.append(arena, parked),
-            .continue_stmt => try frame.continues.append(arena, parked),
+            .break_stmt => try frame.breaks.append(arena, st.*),
+            .continue_stmt => try frame.continues.append(arena, st.*),
             else => try self.record(node, tag, .not_produced),
         }
         st.* = State.bottom;
@@ -4119,7 +4112,7 @@ pub const FlowInterp = struct {
     /// The iterable is evaluated once, as code generation does. Pass `k` binds
     /// the loop variable to every cell the iterable shows in `head_k` (an
     /// earlier iteration can write an element a later one reads), runs the body
-    /// on a clone, and joins the result into `head_{k+1}` together with every
+    /// on a copy, and joins the result into `head_{k+1}` together with every
     /// `continue` state of the pass. The join keeps `head_k`, so the heads
     /// ascend, and every component is finite for a program, so they stop. The
     /// equality check runs before the cap check, so a loop that converges on
@@ -4152,7 +4145,7 @@ pub const FlowInterp = struct {
         var breaks: std.ArrayList(State) = .empty;
         var pass: u32 = 0;
         while (true) : (pass +|= 1) {
-            var body = try cloneState(arena, head);
+            var body = head;
             const element = try self.readAll(head, iterable);
             try self.bindDeclared(&body, loop.binding, element, node, .for_of_stmt);
 
