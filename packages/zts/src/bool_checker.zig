@@ -1659,29 +1659,8 @@ pub const BoolChecker = struct {
     // Import scanning for virtual module return types
     // -----------------------------------------------------------------------
 
-    // -----------------------------------------------------------------------
-    // Virtual module return type table
-    // -----------------------------------------------------------------------
-
     const builtin_modules = @import("zts-engine").builtin_modules;
     const mb = @import("zts-engine").module_binding;
-
-    /// Return type entry derived from the module binding registry.
-    const ModuleReturnEntry = struct {
-        module: []const u8,
-        name: []const u8,
-        ret: ExprType,
-    };
-
-    /// Look up a function's return type from the module binding registry.
-    fn findModuleReturnEntry(module_str: []const u8, func_name: []const u8) ?ModuleReturnEntry {
-        const entry = builtin_modules.findExport(module_str, func_name) orelse return null;
-        return .{
-            .module = entry.binding.specifier,
-            .name = entry.func.name,
-            .ret = returnKindToExprType(entry.func.returns),
-        };
-    }
 
     fn returnKindToExprType(kind: mb.ReturnKind) ExprType {
         return switch (kind) {
@@ -1737,8 +1716,9 @@ pub const BoolChecker = struct {
         const facts = self.resolveFacts() orelse return;
         for (facts.imports.items) |rec| {
             if (rec.resolution != .builtin) continue;
-            const entry = findModuleReturnEntry(rec.module_specifier, rec.imported_name) orelse continue;
-            self.module_fn_types.put(self.allocator, rec.slot, entry.ret) catch self.markAllocationFailure();
+            const entry = builtin_modules.findExport(rec.module_specifier, rec.imported_name) orelse continue;
+            const ret = returnKindToExprType(entry.func.returns);
+            self.module_fn_types.put(self.allocator, rec.slot, ret) catch self.markAllocationFailure();
         }
     }
 
