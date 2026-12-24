@@ -1919,7 +1919,7 @@ pub const FlowInterp = struct {
 
     /// The flow of everything `vs` can reach.
     fn deepFlow(self: *FlowInterp, st: *const State, vs: []const Value) Error!Flow {
-        return (try self.reach(st, vs)).flow();
+        return (try self.reachParts(st, vs, .flow)).flow();
     }
 
     /// The argument at `index`, or `clean` when the call passes none.
@@ -2608,30 +2608,49 @@ pub const FlowInterp = struct {
     // --- reach (P5) ---
 
     /// The state of one `reach` walk: the join so far, the sites already
-    /// queued, and whether the walk has swept the whole heap.
+    /// queued, and whether the walk has swept the whole heap. The join holds no
+    /// origin and no callable: a merge at each value would copy the whole list.
     const Reach = struct {
         state: *const State,
+        parts: ReachParts,
         joined: Value = .{},
+        /// The origins and callables of each joined value, with repeats.
+        origins: std.ArrayList(SiteKey) = .empty,
+        callables: std.ArrayList(NodeIndex) = .empty,
         seen: std.AutoHashMapUnmanaged(SiteKey, void) = .empty,
         queue: std.ArrayList(SiteKey) = .empty,
         swept: bool = false,
     };
+
+    /// What the caller of a `reach` walk reads of its result.
+    const ReachParts = enum { flow, all };
+
+    fn joinReached(self: *FlowInterp, walk: *Reach, v: Value) Error!void {
+        var bare = v;
+        bare.origins = &.{};
+        bare.callables = &.{};
+        // Each callable differs from the empty selection that the walk starts with.
+        bare.callee_exact = v.callee_exact and v.callables.len == 0;
+        walk.joined = try unionValue(self.mem(), walk.joined, bare);
+        if (walk.parts == .flow) return;
+        try walk.origins.appendSlice(self.mem(), v.origins);
+        try walk.callables.appendSlice(self.mem(), v.callables);
+    }
 
     fn reachValue(self: *FlowInterp, walk: *Reach, v: Value) Error!void {
         if (v.schema_view) |view| {
             if (schemaValid(walk.state, view.*)) {
                 var raw = v;
                 raw.schema_view = null;
-                var checked = try self.reach(walk.state, &.{raw});
+                var checked = try self.reachParts(walk.state, &.{raw}, walk.parts);
                 if (checked.flow().exposed()) {
                     checked.defenses.schema_checked = true;
                     checked.schema_guard = view.guard;
                 }
-                walk.joined = try unionValue(self.mem(), walk.joined, checked);
-                return;
+                return self.joinReached(walk, checked);
             }
         }
-        walk.joined = try unionValue(self.mem(), walk.joined, v);
+        try self.joinReached(walk, v);
         for (v.origins) |site| try self.reachSite(walk, site);
     }
 
@@ -2654,7 +2673,11 @@ pub const FlowInterp = struct {
     /// the native value of each `builtin` and `native` origin. A value that
     /// may point anywhere reaches every cell of the heap.
     fn reach(self: *FlowInterp, st: *const State, vs: []const Value) Error!Value {
-        var walk: Reach = .{ .state = st };
+        return self.reachParts(st, vs, .all);
+    }
+
+    fn reachParts(self: *FlowInterp, st: *const State, vs: []const Value, parts: ReachParts) Error!Value {
+        var walk: Reach = .{ .state = st, .parts = parts };
         for (vs) |v| try self.reachValue(&walk, v);
         try self.reachCells(&walk, st.top_cell);
         var next: usize = 0;
@@ -2669,6 +2692,8 @@ pub const FlowInterp = struct {
             var it = st.heap.iterator();
             while (it.next()) |held| try self.reachSite(&walk, held.key_ptr.*);
         }
+        walk.joined.origins = try flow_value.canonicalSlice(SiteKey, self.mem(), walk.origins.items, SiteKey.order);
+        walk.joined.callables = try flow_value.canonicalSlice(NodeIndex, self.mem(), walk.callables.items, flow_value.nodeOrder);
         return walk.joined;
     }
 

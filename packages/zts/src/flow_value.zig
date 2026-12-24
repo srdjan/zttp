@@ -92,7 +92,7 @@ pub const SiteKey = struct {
     /// shared builtins keep the default, because no request makes them.
     phase: Phase = .initialization,
 
-    fn order(a: SiteKey, b: SiteKey) std.math.Order {
+    pub fn order(a: SiteKey, b: SiteKey) std.math.Order {
         const by_kind = std.math.order(@backingInt(a.kind), @backingInt(b.kind));
         if (by_kind != .eq) return by_kind;
         const by_node = std.math.order(a.node, b.node);
@@ -105,7 +105,7 @@ pub const SiteKey = struct {
     }
 };
 
-fn nodeOrder(a: NodeIndex, b: NodeIndex) std.math.Order {
+pub fn nodeOrder(a: NodeIndex, b: NodeIndex) std.math.Order {
     return std.math.order(a, b);
 }
 
