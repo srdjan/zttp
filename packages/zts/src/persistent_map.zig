@@ -117,8 +117,10 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
             return left.eql(b.root orelse return false);
         }
 
-        /// Bind `key` to `value`, in place of an earlier value.
+        /// Bind `key` to `value`, in place of an earlier value. A write of the
+        /// value that the map already holds keeps the map, so it stays shared.
         pub fn put(self: *Self, arena: std.mem.Allocator, key: K, value: V) std.mem.Allocator.Error!void {
+            if (self.getPtr(key)) |held| if (Rules.same(held.*, value)) return;
             const leaf = try newLeaf(arena, Rules.bits(key), key, value);
             self.root = if (self.root) |root| try insert(arena, root, leaf) else leaf;
         }
@@ -363,6 +365,22 @@ test "a persistent map agrees with a hash map over random writes, joins, and cop
         }
         try testing.expectEqual(equal, maps[to].eql(maps[from]));
     }
+}
+
+test "a write of the held value keeps the map" {
+    var arena_owner = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+
+    var map: TestMap = .empty;
+    try map.put(arena, 1, .{ .set = 1 });
+    try map.put(arena, 2, .{ .set = 2 });
+    const before = map;
+    try map.put(arena, 2, .{ .set = 2 });
+    try testing.expect(map.same(before));
+    try map.put(arena, 2, .{ .set = 3 });
+    try testing.expect(!map.same(before));
+    try testing.expectEqual(@as(u8, 2), before.get(2).?.set);
 }
 
 test "a join of a map with itself joins every value with itself" {
