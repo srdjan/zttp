@@ -68,6 +68,11 @@ For releases prior to v0.16 see git tags and
   typed hole, and the policy seeds of the two sibling cases. In
   `docs/evidence.json`, 13 of 18 first drafts pass unchanged, 17 reach green,
   and 17 pass their intent tests.
+- `zttp check` and `zttp compile` take less time and memory on large inputs,
+  with the same output. A check of a handler of 7,684 lines and 320 routes
+  takes 36 ms, not 2,675 ms, and 50 MB, not 13 GB. A check of a project of 200
+  small files takes 45 ms, not 121 ms. The time for a small handler is almost
+  the same, because process start is most of it.
 
 ### Fixed
 

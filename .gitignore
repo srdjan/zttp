@@ -20,6 +20,9 @@ zig-pkg/
 # Never commit.
 /demos/
 
+# Session handoffs. Local only; never commit.
+/handoffs/
+
 # Secrets. .env is the classic dotenv convention; .envrc is direnv's.
 # Both are mentioned in docs/pi-cassettes.md and the repo's key-hygiene
 # guidance, so block them at the repo level rather than relying on a
