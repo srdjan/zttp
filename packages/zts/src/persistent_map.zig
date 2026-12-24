@@ -28,66 +28,51 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         const bit_count = @bitSizeOf(Bits);
         const Shift = std.math.Log2Int(Bits);
 
-        const Leaf = struct {
+        /// The head of every stored node. `span` tells which kind holds it.
+        const Node = struct {
+            /// The key bits of a leaf. For a branch: the bits that all of its
+            /// keys share, with the `span` low bits cleared.
             bits: Bits,
-            /// The join of this leaf with itself, once a join asked for it.
-            doubled: ?Ref = null,
+            /// The number of low bits in which the keys below may differ: 0 for
+            /// a leaf. A branch separates its keys on bit `span - 1`.
+            span: u8,
+            /// The join of this subtree with itself, once a join asked for it.
+            doubled: ?*Node = null,
+
+            fn leaf(self: *Node) *Leaf {
+                std.debug.assert(self.span == 0);
+                return @fieldParentPtr("node", self);
+            }
+
+            fn branch(self: *Node) *Branch {
+                std.debug.assert(self.span > 0);
+                return @fieldParentPtr("node", self);
+            }
+        };
+
+        const Leaf = struct {
+            node: Node,
             key: K,
             value: V,
         };
 
-        /// Every key below a branch agrees on the bits above `bit`. The keys of
-        /// `zero` hold 0 in `bit`, and the keys of `one` hold 1.
         const Branch = struct {
-            /// A key of this subtree with `bit` and the bits below it cleared.
-            prefix: Bits,
-            bit: Shift,
-            /// The join of this subtree with itself, once a join asked for it.
-            doubled: ?Ref = null,
-            zero: Ref,
-            one: Ref,
+            node: Node,
+            /// The keys that hold 0 in the separating bit.
+            zero: *Node,
+            /// The keys that hold 1 in it.
+            one: *Node,
 
-            fn child(self: *const Branch, bits: Bits) Ref {
-                return if (bits >> self.bit & 1 == 0) self.zero else self.one;
+            fn bit(self: *const Branch) Shift {
+                return @intCast(self.node.span - 1);
+            }
+
+            fn child(self: *const Branch, bits: Bits) *Node {
+                return if (bits >> self.bit() & 1 == 0) self.zero else self.one;
             }
         };
 
-        const Ref = union(enum) {
-            leaf: *Leaf,
-            branch: *Branch,
-
-            fn eql(a: Ref, b: Ref) bool {
-                return switch (a) {
-                    .leaf => |leaf| b == .leaf and b.leaf == leaf,
-                    .branch => |branch| b == .branch and b.branch == branch,
-                };
-            }
-
-            fn doubled(self: Ref) *?Ref {
-                return switch (self) {
-                    .leaf => |leaf| &leaf.doubled,
-                    .branch => |branch| &branch.doubled,
-                };
-            }
-
-            /// Bits that every key of the subtree shares, down to `span`.
-            fn sample(self: Ref) Bits {
-                return switch (self) {
-                    .leaf => |leaf| leaf.bits,
-                    .branch => |branch| branch.prefix,
-                };
-            }
-
-            /// The number of low bits in which keys of the subtree may differ.
-            fn span(self: Ref) usize {
-                return switch (self) {
-                    .leaf => 0,
-                    .branch => |branch| @as(usize, branch.bit) + 1,
-                };
-            }
-        };
-
-        root: ?Ref = null,
+        root: ?*Node = null,
 
         pub const empty: Self = .{};
 
@@ -96,10 +81,8 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         pub fn getPtr(self: Self, key: K) ?*const V {
             const bits = Rules.bits(key);
             var at = self.root orelse return null;
-            while (true) switch (at) {
-                .leaf => |leaf| return if (leaf.bits == bits) &leaf.value else null,
-                .branch => |branch| at = branch.child(bits),
-            };
+            while (at.span > 0) at = at.branch().child(bits);
+            return if (at.bits == bits) &at.leaf().value else null;
         }
 
         pub fn get(self: Self, key: K) ?V {
@@ -113,8 +96,7 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         /// Whether both maps are one stored map. Two maps with equal entries
         /// may answer false.
         pub fn same(a: Self, b: Self) bool {
-            const left = a.root orelse return b.root == null;
-            return left.eql(b.root orelse return false);
+            return a.root == b.root;
         }
 
         /// Bind `key` to `value`, in place of an earlier value. A write of the
@@ -125,45 +107,44 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
             self.root = if (self.root) |root| try insert(arena, root, leaf) else leaf;
         }
 
-        fn newLeaf(arena: std.mem.Allocator, bits: Bits, key: K, value: V) std.mem.Allocator.Error!Ref {
+        fn newLeaf(arena: std.mem.Allocator, bits: Bits, key: K, value: V) std.mem.Allocator.Error!*Node {
             const leaf = try arena.create(Leaf);
-            leaf.* = .{ .bits = bits, .key = key, .value = value };
-            return .{ .leaf = leaf };
+            leaf.* = .{ .node = .{ .bits = bits, .span = 0 }, .key = key, .value = value };
+            return &leaf.node;
         }
 
-        fn newBranch(arena: std.mem.Allocator, prefix: Bits, bit: Shift, zero: Ref, one: Ref) std.mem.Allocator.Error!Ref {
+        fn newBranch(arena: std.mem.Allocator, prefix: Bits, span: u8, zero: *Node, one: *Node) std.mem.Allocator.Error!*Node {
             const branch = try arena.create(Branch);
-            branch.* = .{ .prefix = prefix, .bit = bit, .zero = zero, .one = one };
-            return .{ .branch = branch };
+            branch.* = .{ .node = .{ .bits = prefix, .span = span }, .zero = zero, .one = one };
+            return &branch.node;
         }
 
-        fn withChild(arena: std.mem.Allocator, branch: *const Branch, bits: Bits, next: Ref) std.mem.Allocator.Error!Ref {
-            const low = bits >> branch.bit & 1 == 0;
-            return newBranch(arena, branch.prefix, branch.bit, if (low) next else branch.zero, if (low) branch.one else next);
+        fn withChild(arena: std.mem.Allocator, branch: *const Branch, bits: Bits, next: *Node) std.mem.Allocator.Error!*Node {
+            const low = bits >> branch.bit() & 1 == 0;
+            return newBranch(arena, branch.node.bits, branch.node.span, if (low) next else branch.zero, if (low) branch.one else next);
         }
 
         /// The highest bit above both spans in which the subtrees differ, or
         /// null when one subtree belongs inside the other.
-        fn divergence(a: Ref, b: Ref) ?Shift {
-            const difference = a.sample() ^ b.sample();
+        fn divergence(a: *const Node, b: *const Node) ?Shift {
+            const difference = a.bits ^ b.bits;
             if (difference == 0) return null;
             const top = bit_count - 1 - @as(usize, @clz(difference));
-            return if (top >= @max(a.span(), b.span())) @intCast(top) else null;
+            return if (top >= @max(a.span, b.span)) @intCast(top) else null;
         }
 
-        fn fork(arena: std.mem.Allocator, bit: Shift, a: Ref, b: Ref) std.mem.Allocator.Error!Ref {
+        fn fork(arena: std.mem.Allocator, bit: Shift, a: *Node, b: *Node) std.mem.Allocator.Error!*Node {
             const above = ~@as(Bits, 0) << bit;
-            const prefix = a.sample() & (above ^ (@as(Bits, 1) << bit));
-            const a_low = a.sample() >> bit & 1 == 0;
-            return newBranch(arena, prefix, bit, if (a_low) a else b, if (a_low) b else a);
+            const prefix = a.bits & (above ^ (@as(Bits, 1) << bit));
+            const a_low = a.bits >> bit & 1 == 0;
+            return newBranch(arena, prefix, @as(u8, bit) + 1, if (a_low) a else b, if (a_low) b else a);
         }
 
-        fn insert(arena: std.mem.Allocator, at: Ref, leaf: Ref) std.mem.Allocator.Error!Ref {
+        fn insert(arena: std.mem.Allocator, at: *Node, leaf: *Node) std.mem.Allocator.Error!*Node {
             if (divergence(at, leaf)) |bit| return fork(arena, bit, at, leaf);
-            return switch (at) {
-                .leaf => leaf,
-                .branch => |branch| withChild(arena, branch, leaf.leaf.bits, try insert(arena, branch.child(leaf.leaf.bits), leaf)),
-            };
+            if (at.span == 0) return leaf;
+            const branch = at.branch();
+            return withChild(arena, branch, leaf.bits, try insert(arena, branch.child(leaf.bits), leaf));
         }
 
         /// The union of two maps. A key in both holds `join(a, b)`, and a key
@@ -171,76 +152,65 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         pub fn joinWith(arena: std.mem.Allocator, a: Self, b: Self) std.mem.Allocator.Error!Self {
             const left = a.root orelse return b;
             const right = b.root orelse return a;
-            return .{ .root = try joinRef(arena, left, right) };
+            return .{ .root = try joinShared(arena, left, right) };
         }
 
-        fn joinRef(arena: std.mem.Allocator, a: Ref, b: Ref) std.mem.Allocator.Error!Ref {
-            if (a.doubled().*) |known| {
-                if (a.eql(b) or b.eql(known)) return known;
+        fn joinShared(arena: std.mem.Allocator, a: *Node, b: *Node) std.mem.Allocator.Error!*Node {
+            if (a.doubled) |known| {
+                if (a == b or b == known) return known;
             }
-            if (b.doubled().*) |known| {
-                if (a.eql(known)) return known;
+            if (b.doubled) |known| {
+                if (a == known) return known;
             }
-            if (!a.eql(b)) return joinNodes(arena, a, b);
+            if (a != b) return joinNodes(arena, a, b);
             const result = try joinNodes(arena, a, a);
-            a.doubled().* = result;
-            result.doubled().* = result;
+            a.doubled = result;
+            result.doubled = result;
             return result;
         }
 
-        fn joinNodes(arena: std.mem.Allocator, a: Ref, b: Ref) std.mem.Allocator.Error!Ref {
+        fn joinNodes(arena: std.mem.Allocator, a: *Node, b: *Node) std.mem.Allocator.Error!*Node {
             if (divergence(a, b)) |bit| return fork(arena, bit, a, b);
-            if (a.span() > b.span()) {
-                const branch = a.branch;
-                const before = branch.child(b.sample());
-                const after = try joinRef(arena, before, b);
-                return if (after.eql(before)) a else withChild(arena, branch, b.sample(), after);
+            if (a.span > b.span) {
+                const branch = a.branch();
+                const before = branch.child(b.bits);
+                const after = try joinShared(arena, before, b);
+                return if (after == before) a else withChild(arena, branch, b.bits, after);
             }
-            if (b.span() > a.span()) {
-                const branch = b.branch;
-                const before = branch.child(a.sample());
-                const after = try joinRef(arena, a, before);
-                return if (after.eql(before)) b else withChild(arena, branch, a.sample(), after);
+            if (b.span > a.span) {
+                const branch = b.branch();
+                const before = branch.child(a.bits);
+                const after = try joinShared(arena, a, before);
+                return if (after == before) b else withChild(arena, branch, a.bits, after);
             }
-            switch (a) {
-                .leaf => |left| {
-                    const right = b.leaf;
-                    const value = try Rules.join(arena, left.value, right.value);
-                    if (Rules.same(value, left.value)) return a;
-                    if (Rules.same(value, right.value)) return b;
-                    return newLeaf(arena, left.bits, left.key, value);
-                },
-                .branch => |left| {
-                    const right = b.branch;
-                    const zero = try joinRef(arena, left.zero, right.zero);
-                    const one = try joinRef(arena, left.one, right.one);
-                    if (zero.eql(left.zero) and one.eql(left.one)) return a;
-                    if (zero.eql(right.zero) and one.eql(right.one)) return b;
-                    return newBranch(arena, left.prefix, left.bit, zero, one);
-                },
+            if (a.span == 0) {
+                const left = a.leaf();
+                const right = b.leaf();
+                const value = try Rules.join(arena, left.value, right.value);
+                if (Rules.same(value, left.value)) return a;
+                if (Rules.same(value, right.value)) return b;
+                return newLeaf(arena, a.bits, left.key, value);
             }
+            const left = a.branch();
+            const right = b.branch();
+            const zero = try joinShared(arena, left.zero, right.zero);
+            const one = try joinShared(arena, left.one, right.one);
+            if (zero == left.zero and one == left.one) return a;
+            if (zero == right.zero and one == right.one) return b;
+            return newBranch(arena, a.bits, a.span, zero, one);
         }
 
         /// Whether both maps hold the same keys with equal values.
         pub fn eql(a: Self, b: Self) bool {
             const left = a.root orelse return b.root == null;
-            return eqlRef(left, b.root orelse return false);
+            return eqlNodes(left, b.root orelse return false);
         }
 
-        fn eqlRef(a: Ref, b: Ref) bool {
-            if (a.eql(b)) return true;
-            switch (a) {
-                .leaf => |left| {
-                    if (b != .leaf) return false;
-                    return left.bits == b.leaf.bits and Rules.eql(left.value, b.leaf.value);
-                },
-                .branch => |left| {
-                    if (b != .branch) return false;
-                    const right = b.branch;
-                    return left.bit == right.bit and left.prefix == right.prefix and
-                        eqlRef(left.zero, right.zero) and eqlRef(left.one, right.one);
-                },
-            }
+        fn eqlNodes(a: *Node, b: *Node) bool {
+            if (a == b) return true;
+            if (a.span != b.span or a.bits != b.bits) return false;
+            if (a.span == 0) return Rules.eql(a.leaf().value, b.leaf().value);
+            return eqlNodes(a.branch().zero, b.branch().zero) and eqlNodes(a.branch().one, b.branch().one);
         }
 
         /// The entries in ascending order of `Rules.bits`. A later write makes a
@@ -248,21 +218,21 @@ pub fn PersistentMap(comptime K: type, comptime V: type, comptime Rules: type) t
         pub const Iterator = struct {
             /// The subtrees not yet visited. Each holds a higher key than the
             /// one above it, and a path has at most one branch for each bit.
-            stack: [bit_count + 1]Ref = undefined,
+            stack: [bit_count + 1]*Node = undefined,
             len: usize = 0,
 
             pub fn next(self: *Iterator) ?Entry {
                 if (self.len == 0) return null;
                 self.len -= 1;
                 var at = self.stack[self.len];
-                while (true) switch (at) {
-                    .leaf => |leaf| return .{ .key_ptr = &leaf.key, .value_ptr = &leaf.value },
-                    .branch => |branch| {
-                        self.stack[self.len] = branch.one;
-                        self.len += 1;
-                        at = branch.zero;
-                    },
-                };
+                while (at.span > 0) {
+                    const branch = at.branch();
+                    self.stack[self.len] = branch.one;
+                    self.len += 1;
+                    at = branch.zero;
+                }
+                const leaf = at.leaf();
+                return .{ .key_ptr = &leaf.key, .value_ptr = &leaf.value };
             }
         };
 
