@@ -416,7 +416,8 @@ pub fn nameIn(names: []const []const u8, name: []const u8) bool {
 
 pub fn findRow(rows: []const OperationRow, scope: []const u8, name: []const u8) ?OperationRow {
     for (rows) |row| {
-        if (std.mem.eql(u8, row.scope, scope) and std.mem.eql(u8, row.name, name)) return row;
+        // The length rejects most rows without a call.
+        if (row.name.len == name.len and std.mem.eql(u8, row.name, name) and std.mem.eql(u8, row.scope, scope)) return row;
     }
     return null;
 }
