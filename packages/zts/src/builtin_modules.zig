@@ -818,6 +818,41 @@ test "URL and form fields decode only complete pairs of hex digits" {
     try std.testing.expectEqualStrings(expected, param.stringBytes() orelse return error.ExpectedString);
 }
 
+test "urlSearchParams returns a complete query or reports allocation failure" {
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        const h = try ImmutabilityHarness.create();
+        defer h.destroy();
+        const query = try h.str("first=one&second=two");
+        const allocator = h.ctx.allocator;
+        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = fail_index });
+        h.ctx.allocator = failing.allocator();
+        defer h.ctx.allocator = allocator;
+
+        const result = h.callExport("zttp:url", "urlSearchParams", &.{query});
+        if (failing.has_induced_failure) {
+            try std.testing.expectError(error.OutOfMemory, result);
+            continue;
+        }
+        const params = try result;
+        const first = (try h.getProp(params, "first")) orelse return error.MissingField;
+        const second = (try h.getProp(params, "second")) orelse return error.MissingField;
+        try std.testing.expectEqualStrings("one", first.stringBytes() orelse return error.ExpectedString);
+        try std.testing.expectEqualStrings("two", second.stringBytes() orelse return error.ExpectedString);
+        break;
+    }
+}
+
+test "urlParse reports a parameter it cannot store" {
+    const h = try ImmutabilityHarness.create();
+    defer h.destroy();
+    // Register every property name except the second query key.
+    _ = try h.callExport("zttp:url", "urlParse", &.{try h.str("/?first=one")});
+    h.ctx.atoms.next_id = 0xFFFE;
+    const url = try h.str("/?first=one&freshField=two");
+    try std.testing.expectError(error.RuntimeFailure, h.callExport("zttp:url", "urlParse", &.{url}));
+}
+
 test "snapshot oracle detects object, array, and nested mutations" {
     const h = try ImmutabilityHarness.create();
     defer h.destroy();

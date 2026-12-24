@@ -100,7 +100,7 @@ fn buildSearchParamsObject(handle: *sdk.ModuleHandle, query: []const u8) !sdk.JS
     const allocator = sdk.getAllocator(handle);
     const obj = try sdk.createObject(handle);
 
-    const scratch = allocator.alloc(u8, query.len) catch return obj;
+    const scratch = try allocator.alloc(u8, query.len);
     defer allocator.free(scratch);
 
     var pairs = std.mem.splitScalar(u8, query, '&');
@@ -116,9 +116,7 @@ fn buildSearchParamsObject(handle: *sdk.ModuleHandle, query: []const u8) !sdk.JS
 
         const val_buf = scratch[key.len..];
         const val = percentDecode(val_buf, raw_val);
-        const val_str = sdk.createString(handle, val) catch continue;
-
-        sdk.objectSet(handle, obj, key, val_str) catch continue;
+        try sdk.objectSet(handle, obj, key, try sdk.createString(handle, val));
     }
 
     return obj;
