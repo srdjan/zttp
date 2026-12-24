@@ -325,9 +325,9 @@ pub const TypeChecker = struct {
     /// condition, an operand of `!`, `&&` or `||`), read while the walk's
     /// narrowing overlay was live. The overlay is closed by the time another
     /// checker asks, so a later `inferType` of the same node would forget the
-    /// guards that held where the operand was written. Keyed by node: each
-    /// node is walked once.
-    context_types: std.AutoHashMapUnmanaged(NodeIndex, TypeIndex) = .empty,
+    /// guards that held where the operand was written. Indexed by node, and
+    /// empty until the first record.
+    context_types: []?TypeIndex = &.{},
     /// Member, computed, for-of, or spread operand nodes whose receiver type
     /// admits undefined at the walk point. Keyed by the read node. The
     /// verifier turns each entry into one ZTS309.
@@ -430,7 +430,7 @@ pub const TypeChecker = struct {
         self.file_import_untyped.deinit(self.allocator);
         self.param_types.deinit(self.allocator);
         self.narrowed.deinit(self.allocator);
-        self.context_types.deinit(self.allocator);
+        self.allocator.free(self.context_types);
         var recorded = self.match_coverage.valueIterator();
         while (recorded.next()) |coverage| coverage.deinit(self.allocator);
         self.match_coverage.deinit(self.allocator);
@@ -526,7 +526,15 @@ pub const TypeChecker = struct {
         const previous = self.report_inference_diagnostics;
         self.report_inference_diagnostics = false;
         defer self.report_inference_diagnostics = previous;
-        self.context_types.put(self.allocator, node, self.inferType(node)) catch self.markAllocationFailure();
+        self.storeContextType(node, self.inferType(node)) catch self.markAllocationFailure();
+    }
+
+    fn storeContextType(self: *TypeChecker, node: NodeIndex, recorded: TypeIndex) !void {
+        if (self.context_types.len == 0) {
+            self.context_types = try self.allocator.alloc(?TypeIndex, self.ir_view.nodeCount());
+            @memset(self.context_types, null);
+        }
+        self.context_types[node] = recorded;
     }
 
     fn admitsUndefined(self: *const TypeChecker, raw: TypeIndex) bool {
@@ -1086,7 +1094,8 @@ pub const TypeChecker = struct {
     /// The type `recordContextType` saw for `node`, or null when the walk did
     /// not record one. The error type is hidden as in `inferTypeWithoutDiagnostics`.
     pub fn contextTypeOf(self: *TypeChecker, node: NodeIndex) ?TypeIndex {
-        const recorded = self.context_types.get(node) orelse return null;
+        if (node >= self.context_types.len) return null;
+        const recorded = self.context_types[node] orelse return null;
         return self.hideError(recorded);
     }
 
