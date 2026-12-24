@@ -87,6 +87,25 @@ const Precedence = enum(u8) {
     primary = 20,
 };
 
+/// The keys of one object literal, as constant pool indexes. The first keys stay
+/// inline, so a literal of ordinary size allocates nothing.
+const LiteralKeys = struct {
+    first: [16]u16 = undefined,
+    first_len: usize = 0,
+    rest: std.AutoHashMapUnmanaged(u16, void) = .empty,
+
+    /// Records the key and returns true when the literal already had it.
+    fn repeats(self: *LiteralKeys, allocator: std.mem.Allocator, key: u16) !bool {
+        if (std.mem.findScalar(u16, self.first[0..self.first_len], key) != null) return true;
+        if (self.first_len < self.first.len) {
+            self.first[self.first_len] = key;
+            self.first_len += 1;
+            return false;
+        }
+        return (try self.rest.getOrPut(allocator, key)).found_existing;
+    }
+};
+
 /// Safe-build assertion that a parser loop makes progress.
 ///
 /// A loop that parses a list or a block must consume at least one token each
@@ -5883,6 +5902,8 @@ pub const Parser = struct {
 
         const properties = self.beginScratchList();
         defer properties.deinit();
+        var keys: LiteralKeys = .{};
+        defer keys.rest.deinit(self.allocator);
 
         if (!self.check(.rbrace)) {
             var progress: ProgressGuard = .{};
@@ -5981,14 +6002,11 @@ pub const Parser = struct {
                     try self.expect(.colon, "':'");
 
                     // The constant pool holds one index for each distinct decoded
-                    // text, so an equal index is an equal key. The scan covers
+                    // text, so an equal index is an equal key. The set covers
                     // this literal only; a spread entry adds no key.
                     const view = ir.IrView.fromIRStore(&self.nodes, &self.constants);
                     if (view.getStringIdx(key_node)) |key_idx| {
-                        for (properties.slice()) |earlier| {
-                            if (view.getTag(earlier) != .object_property) continue;
-                            const earlier_property = view.getProperty(earlier) orelse continue;
-                            if (view.getStringIdx(earlier_property.key) != key_idx) continue;
+                        if (try keys.repeats(self.allocator, key_idx)) {
                             self.errors.addErrorFmt(
                                 .duplicate_key,
                                 self.nodes.getLoc(key_node),
@@ -12146,4 +12164,29 @@ test "for statement error restores scope and in_loop state" {
     try std.testing.expectError(error.ParseError, parser.parse());
     try std.testing.expectEqual(@as(ir.ScopeId, 0), parser.scopes.current_scope);
     try std.testing.expect(!parser.in_loop);
+}
+
+test "a wide object literal refuses a repeated key wherever the first one is" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { repeated: []const u8, message: []const u8 }{
+        .{ .repeated = "k01", .message = "the key `k01` is already in this object literal" },
+        .{ .repeated = "k18", .message = "the key `k18` is already in this object literal" },
+    };
+    for (cases) |case| {
+        const source = try std.mem.concat(allocator, u8, &.{
+            "const wide = {\n",
+            "  k01: 1, k02: 1, k03: 1, k04: 1, k05: 1, k06: 1, k07: 1, k08: 1, k09: 1, k10: 1,\n",
+            "  k11: 1, k12: 1, k13: 1, k14: 1, k15: 1, k16: 1, k17: 1, k18: 1, k19: 1, k20: 1,\n",
+            "  ",
+            case.repeated,
+            ": 2,\n};\n",
+        });
+        defer allocator.free(source);
+        var parser = try Parser.initAdmission(allocator, allocator, source, .compile);
+        defer parser.deinit();
+        try std.testing.expectError(error.ParseError, parser.parse());
+        try std.testing.expectEqual(@as(usize, 1), parser.getErrors().len);
+        try std.testing.expectEqualStrings(case.message, parser.getErrors()[0].message);
+        try std.testing.expectEqual(@as(u32, 4), parser.getErrors()[0].location.line);
+    }
 }
