@@ -57,10 +57,15 @@ pub fn classify(b: *std.Build, test_step: *std.Build.Step) []const Classified {
         @panic("step coverage: the covered closure is implausibly small; the graph walk is broken");
     }
 
+    const residual = b.top_level_steps.get("test-residual-guards-drift") orelse @panic("missing residual guard gate");
+    const standin = b.top_level_steps.get("test-standin") orelse @panic("missing stand-in tests");
+    if (standin.step.dependencies.items.len == 0) @panic("test-standin has no test run dependency");
     var classified: std.ArrayList(Classified) = .empty;
     for (b.top_level_steps.values()) |tls| {
         var own = StepSet.init(b.allocator);
         collectReachable(&tls.step, &own);
+        if (tls == residual and !own.contains(&standin.step))
+            @panic("the residual guard gate must run the stand-in tests");
         // A step that only wraps a shell gate is run when something runs that
         // script, whichever Run step instance does it.
         const unrun = unrunCount(&own, &covered, .all);

@@ -39,7 +39,6 @@ pub fn build(b: *std.Build) void {
     const pkgs = packages.add(ctx);
     const tools = tooling.add(ctx);
     const proofs = proof_gates.add(ctx, tools);
-    const host = host_tests.add(ctx, proofs);
     const diagnostic_corpus = corpus.add(ctx);
     const flow_census_gate = flow_census.add(ctx);
     const ts_restrictions_gate = ts_restrictions.add(ctx);
@@ -59,7 +58,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&unit.run_unit_tests.step);
     test_step.dependOn(&unit.run_cli_tests.step);
     // Enclosing host roots cover the focused subsets listed in host_tests.zig.
-    for (host.runs) |run| test_step.dependOn(&run.step);
+    host_tests.add(ctx, proofs, test_step);
     test_step.dependOn(&capability_audit.step);
     test_step.dependOn(gates.kernel_safety_step);
     test_step.dependOn(&gates.module_boundary.step);

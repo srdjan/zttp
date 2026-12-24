@@ -78,16 +78,10 @@ const host_test_roots = [_]HostTestRoot{
     .{ .owner = .pi, .src = "src/standin_tests.zig", .step = "test-standin", .desc = "Run the deterministic stand-in through the real expert loop", .project_config = true, .pi_modules = true, .standin_only = true },
 };
 
-pub const Result = struct {
-    /// The roots selected for aggregate execution, in table order.
-    runs: []*std.Build.Step.Run,
-};
-
 /// Build every root in `host_test_roots` and the MLX gate.
-pub fn add(ctx: Context, gates: proof_gates.Result) Result {
+pub fn add(ctx: Context, gates: proof_gates.Result, test_step: *std.Build.Step) void {
     const b = ctx.b;
     const optimize = ctx.optimize;
-    const residual_guards_drift_step = gates.residual_guards_drift_step;
 
     // The accounting list for advertised rules that no seed trips; the record
     // docs/evidence.json lists the rules that the replay leaves untripped. Kept as
@@ -104,10 +98,9 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
     const evidence_options = b.addOptions();
     evidence_options.addOption(bool, "publish", evidence_publish);
 
-    var host_test_runs: [host_test_roots.len]*std.Build.Step.Run = undefined;
-    var aggregate_runs: std.ArrayList(*std.Build.Step.Run) = .empty;
-    for (host_test_roots, 0..) |root, i| {
+    for (host_test_roots) |root| {
         const step = b.step(root.step, root.desc);
+        if (root.aggregate) test_step.dependOn(step);
         const expert_app = std.mem.eql(u8, root.step, "test-expert-app");
         if (expert_app and evidence_publish and ctx.test_filters.len != 0) {
             step.dependOn(&b.addFail("test-expert-app rejects -Dtest-filter with -Devidence-publish=true").step);
@@ -137,11 +130,8 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
             tests.root_module.addImport("zts_cli", ctx.pi_zts_cli_host_mod);
         }
         if (root.standin_only) tests.root_module.addOptions("unseeded_rules", unseeded_rules);
-        host_test_runs[i] = ctx.addRunTest(tests);
-        if (root.aggregate) aggregate_runs.append(b.allocator, host_test_runs[i]) catch @panic("OOM");
-        if (root.needs_install) {
-            host_test_runs[i].step.dependOn(b.getInstallStep());
-        }
+        const run = ctx.addRunTest(tests);
+        if (root.needs_install) run.step.dependOn(b.getInstallStep());
         // The expert replay takes its write mode from the compiled option
         // `evidence_options.publish`, so the mode is part of the test binary
         // and the run cache keys on it. The replay compares docs/evidence.json,
@@ -157,21 +147,18 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
             // after installation, as an input to the test run.
             evidence_options.addOptionPathUntracked("zttp_bin", zttp_bin);
             tests.root_module.addOptions("evidence_options", evidence_options);
-            host_test_runs[i].addFileInput(zttp_bin);
+            run.addFileInput(zttp_bin);
             if (evidence_publish) {
-                host_test_runs[i].has_side_effects = true;
+                run.has_side_effects = true;
             } else {
                 b.dependOnDirectoryMetadata(b.path("docs"));
                 if (b.root.access(b.graph.io, "docs/evidence.json", .{})) |_| {
-                    host_test_runs[i].addFileInput(b.path("docs/evidence.json"));
+                    run.addFileInput(b.path("docs/evidence.json"));
                 } else |_| {}
             }
         }
-        step.dependOn(&host_test_runs[i].step);
-        // The residual gate's source comparison is useful only if its
-        // behavioral evidence compiles and runs. Keep that dependency on the
-        // named gate so a broken probe cannot be reported as guard agreement.
-        if (root.standin_only) residual_guards_drift_step.dependOn(&host_test_runs[i].step);
+        step.dependOn(&run.step);
+        if (root.standin_only) gates.residual_guards_drift_step.dependOn(step);
     }
 
     // Explicit real-model gate. It is intentionally absent from the aggregate
@@ -195,8 +182,4 @@ pub fn add(ctx: Context, gates: proof_gates.Result) Result {
     const run_mlx_e2e_tests = ctx.addRunTest(mlx_e2e_tests);
     const mlx_e2e_step = b.step("test-expert-mlx-e2e", "Run the real local MLX expert flow");
     mlx_e2e_step.dependOn(&run_mlx_e2e_tests.step);
-
-    return .{
-        .runs = aggregate_runs.toOwnedSlice(b.allocator) catch @panic("OOM"),
-    };
 }
