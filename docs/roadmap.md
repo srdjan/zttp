@@ -14,11 +14,11 @@ execution.
 
 The owner chose these bets and their order on 2026-12-25. They serve the objective in
 [STRATEGY.md](../STRATEGY.md#objective). A row does not authorize a build: each next
-action below needs its own owner decision, except the BET-2 measurement.
+action below needs its own owner decision.
 
 | Order | Bet | Status | Dependency | Next action | Completion evidence |
 | --- | --- | --- | --- | --- | --- |
-| 1 | BET-2: the compiler fence for the coding agent that a developer already uses | Measurement approved 2026-12-25 | None | Run the 18 corpus tasks with Claude Code and the shipped `zts agent` protocol, with no product change | A graded result for all 18 tasks beside the `finalGreens` value in [evidence.json](evidence.json) |
+| 1 | BET-2: the compiler fence for the coding agent that a developer already uses | Measured 2026-12-25: Claude Code with `claude-sonnet-5-6` finished 17 and then 18 of the 18 corpus tasks, one sample each, with no product change | None | Owner decision on the first packaging unit | An outside developer runs the check from their own agent in a first session |
 | 2 | BET-1: a proof property that a success response and a write need a passed authentication check | Selected; no design | A re-record window (D-012) if the property is model-visible | Write the design for owner review | The compiler refuses a skipped, an inverted, and a misplaced check, and accepts correct handlers |
 | 3 | BET-3: a published comparison of one agent on webhook tasks, in plain TypeScript and in zttp | Selected; no task list | BET-1 and BET-2 | Freeze the task list and the attack tests before any run | All outcomes of one complete run, published in each case |
 
