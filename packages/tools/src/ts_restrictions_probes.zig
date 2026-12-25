@@ -1412,6 +1412,16 @@ const refusal_rows_c = [_]RefusalRow{
         .clean = c(top("function Title(props: unknown): unknown {\n  return h(\"h1\", null, \"Title\");\n}\nfunction g(): Response {\n  return Response.html(renderToString(h(\"main\", {}, h(Title, {}), \"text\")));\n}")),
     },
     .{
+        .key = "`h` with a second argument that is not a record of attributes, such as `h(\"p\", \"text\")`, `h(\"ul\", [\"a\"])`, or `h(\"p\", undefined)`",
+        .refused = &.{
+            r("h", top("function g(attributes: unknown): Response {\n  return Response.html(renderToString(h(\"p\", attributes)));\n}")),
+            r("h(\"p\", \"text\")", body("  const a = renderToString(h(\"p\", \"text\"));")),
+            r("h(\"ul\", [\"a\"])", body("  const a = renderToString(h(\"ul\", [\"a\"]));")),
+            r("h(\"p\", undefined)", body("  const a = renderToString(h(\"p\", undefined));")),
+        },
+        .clean = c(body("  const a = renderToString(h(\"p\", null, \"text\"));")),
+    },
+    .{
         .key = "The result of `h` as text, such as `Response.html(h(\"p\", {}))` or `String(h(\"p\", {}))`",
         .refused = &.{
             r("h", top("function shout(s: string): string {\n  return s.toUpperCase();\n}\nfunction g(): string {\n  return shout(h(\"p\", {}));\n}")),

@@ -1396,7 +1396,8 @@ core programs without erased annotations being used as runtime evidence.
 function calls. Raw JSX and `.tsx` source are outside the profile.
 
 The first argument of `h` MUST be a `string` tag or a component function
-(ZTS203), and a call MUST supply it (ZTS202). The result of `h` is an HTML
+(ZTS203), and a call MUST supply it (ZTS202). The second argument holds the
+attributes, and it MUST be a record or `null` (ZTS203). The result of `h` is an HTML
 node. A node has no type name (Section 6) and no member to read (ZTS201). It is
 not a `string` (ZTS200, ZTS203, ZTS204) and not a JSON value (ZTS213). A node is
 a child of `h`, or the argument of `renderToString`, which returns a `string`.

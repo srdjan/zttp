@@ -423,6 +423,7 @@ capsule, the default proof profile then reports ZTS500.
 | A literal `status` that is an integer outside 100 to 599, a negated integer, or a float, such as `{ status: 700 }`, `{ status: -1 }`, `{ status: 200.5 }`, or `Response.redirect(url, 700)` | ZTS203 | An integer literal from 100 to 599, such as `{ status: 201 }` |
 | A `Response.text` or `Response.html` body, or a `Response.redirect` URL, that is not a string, such as `Response.text(1)` | ZTS203 | `Response.text(String(n))`. Narrow a value that may be `undefined` first |
 | `h` with a first argument that is not a tag name or a component function, such as `h(req, "authorization")` | ZTS203 | `h("p", {}, "text")`. Read a request header with `req.headers.get("authorization")` |
+| `h` with a second argument that is not a record of attributes, such as `h("p", "text")`, `h("ul", ["a"])`, or `h("p", undefined)` | ZTS203 | `h("p", {}, "text")`. `null` means no attributes |
 | The result of `h` as text, such as `Response.html(h("p", {}))` or `String(h("p", {}))` | ZTS203 | `renderToString(h("p", {}))` |
 | A `Response.json` payload that JSON cannot carry, such as `Dict<number, string>` | ZTS213 | A string-keyed payload |
 | `stringifyJson` of a value that JSON cannot carry, such as a function or a `Dict<number, string>` | ZTS213 | A string-keyed payload. Call a function rather than encoding it |

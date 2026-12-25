@@ -362,7 +362,8 @@ function handler(req: Request): Response {
 ```
 
 The first argument of `h` is a tag name or a component function. The second is a
-record of attributes, or `null`. Each other argument is a child.
+record of attributes, or `null`. Each other argument is a child. The check refuses
+`h("p", "text")` with ZTS203: write `h("p", {}, "text")`.
 
 The result of `h` is an HTML node, not text. Pass a node to `h` as a child, or to
 `renderToString`. The check refuses a node as a `string`, for example

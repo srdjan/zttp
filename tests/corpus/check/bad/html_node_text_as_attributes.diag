@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"h argument 2 must be a record of attributes or null, got 'string'","file":"check/bad/html_node_text_as_attributes.ts","line":3,"column":46,"suggestion":"h builds an HTML node: h(\"p\", {}, \"text\"). To read a request header, call req.headers.get(\"name\")","repair_intent":null}

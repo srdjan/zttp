@@ -66,6 +66,8 @@ For releases prior to v0.16 see git tags and
   as a string. A wrong first argument, and a node as a `string`, get ZTS203 or another type
   error. Pass a node to `h` or to `renderToString`. Read a request header with
   `req.headers.get("authorization")`.
+- The second argument of `h` must be a record of attributes or `null`. `h("p", "text")`
+  passed the check and rendered `<p></p>`. It now gets ZTS203. Write `h("p", {}, "text")`.
 - `zttp serve --replay` compares the arguments of `fetch`. A handler that called another
   URL, or sent another body, replayed as identical. It is now a divergence, and the
   replay exits 1.

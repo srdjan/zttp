@@ -41,6 +41,9 @@ pub const Param = enum {
     object,
     /// The first argument of `h`: a tag name or a component function.
     tag,
+    /// The second argument of `h`: a record or `null`. The runtime drops any
+    /// other value, and the page then lacks it with no message.
+    attributes,
 };
 
 /// The type of a row's result. The first group has one type for every
@@ -188,14 +191,13 @@ pub const rows =
     // returns, when a component fails.
     calls("global", 0, any_one, .string, &.{"String"}) ++
     calls("global", 0, &.{.any_or_node}, .string, &.{"renderToString"}) ++
-    // `h` reads props from the second argument and children from the rest. A
-    // props value that is not an object is dropped, and a node there would
-    // become attributes. A child can be any value.
+    // `h` reads attributes from the second argument and children from the
+    // rest. A child can be any value.
     [_]Row{.{
         .scope = "global",
         .name = "h",
         .min_args = 1,
-        .params = &.{ .tag, .any },
+        .params = &.{ .tag, .attributes },
         .rest = .any_or_node,
         .result = .html_node,
         .help = "h builds an HTML node: h(\"p\", {}, \"text\"). To read a request header, call req.headers.get(\"name\")",

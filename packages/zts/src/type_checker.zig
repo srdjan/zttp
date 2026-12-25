@@ -5225,7 +5225,8 @@ pub const TypeChecker = struct {
             if (param == .any_or_node) continue;
             const arg_type = self.inferType(arg);
             const unknown_type = arg_type == null_type_idx or pool.mentionsError(arg_type);
-            if (unknown_type and param == .any) continue;
+            // `h` returns a node for any attributes, and an empty literal has no type.
+            if (unknown_type and (param == .any or param == .attributes)) continue;
             if (unknown_type or !self.rowParamAdmits(param, arg_type)) return null_type_idx;
         }
         return switch (row.result) {
@@ -9296,6 +9297,21 @@ pub const TypeChecker = struct {
                 }
                 break :blk true;
             },
+            .attributes => blk: {
+                const resolved = self.env.resolveRef(arg_type);
+                break :blk switch (pool.getTag(resolved) orelse return false) {
+                    .t_record, .t_null => true,
+                    .t_union, .t_intersection => |tag| {
+                        const members = if (tag == .t_union) pool.getUnionMembers(resolved) else pool.getIntersectionMembers(resolved);
+                        for (members) |member| {
+                            if (!self.rowParamAdmits(.attributes, member)) break :blk false;
+                        }
+                        break :blk true;
+                    },
+                    // exhaustive: the runtime reads no attributes from any other type.
+                    else => false,
+                };
+            },
             .object => switch (pool.getTag(self.resolvedType(arg_type)) orelse return false) {
                 .t_record, .t_dict, .t_array, .t_tuple => true,
                 // exhaustive: every other type may not be an object at runtime.
@@ -9336,6 +9352,7 @@ pub const TypeChecker = struct {
                 .string => "a string",
                 .function => "a function",
                 .tag => "a tag name or a component function",
+                .attributes => "a record of attributes or null",
                 .any, .any_or_node => "a value that is not an HTML node",
             };
             const help = row.help orelse if (param == .any)
@@ -9352,6 +9369,9 @@ pub const TypeChecker = struct {
                     .allocated = true,
                 });
             } else |_| self.markAllocationFailure();
+            // With a wrong tag the call is a mistake for another function, so
+            // the other arguments say nothing about `h`.
+            if (param == .tag) return;
         }
     }
 

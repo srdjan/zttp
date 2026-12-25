@@ -11054,7 +11054,34 @@ test "html node: join refuses a list of nodes" {
 test "html node: h refuses a node as the attributes" {
     try expectOneArgMismatch(
         \\function handler(req: Request): Response { return Response.html(renderToString(h("div", h("p", {}, "x")))); }
-    , "h argument 2 must be a value that is not an HTML node, got 'HTML node'");
+    , "h argument 2 must be a record of attributes or null, got 'HTML node'");
+}
+
+test "html node: h refuses attributes that the runtime drops" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html(renderToString(h("p", "text"))); }
+    , "h argument 2 must be a record of attributes or null, got 'string'");
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html(renderToString(h("ul", ["a"]))); }
+    , "h argument 2 must be a record of attributes or null, got '\"a\"[]'");
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html(renderToString(h("p", req.headers.get("x-a")))); }
+    , "h argument 2 must be a record of attributes or null, got 'string | undefined'");
+}
+
+test "html node: h accepts a record, null, a union, and an intersection as the attributes" {
+    try expectNoTypeDiagnostic(
+        \\type Attributes = { class: string; hidden?: boolean };
+        \\type Named = { id: string };
+        \\function both(attributes: Attributes & Named): unknown { return h("p", attributes); }
+        \\function item(props: { name: string }): unknown { return h("li", null, props.name); }
+        \\function box(attributes: Attributes | null): string { return renderToString(h("div", attributes, "x")); }
+        \\function handler(req: Request): Response {
+        \\  const base: Attributes = { class: "a" };
+        \\  const chosen = req.method === "GET" ? base : { id: "b" };
+        \\  return Response.html([box(null), renderToString(h("ul", chosen, h(item, { name: "x" })))].join(""));
+        \\}
+    );
 }
 
 test "html node: the headers of a response refuse a node" {

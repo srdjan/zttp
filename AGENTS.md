@@ -76,7 +76,7 @@ Response helpers: `Response.json()`, `Response.text()`, `Response.html()`, `Resp
 
 Request body readers (globals): `requestBody(req)` returns `Bytes` and is total, `requestText(req)` and `requestJson(req)` return a `Result` whose error names `absent`, `invalid-encoding`, or spec 6.4's JSON taxonomy. The `.value` of `requestText(req)` is a `string`. The `.value` of `requestJson(req)` is raw JSON, and a member or index read on it is refused (ZTS201). Decode it with `decodeJson` and a schema, or check `isDict(v)` and read with `dictGet(v, key)` from `zttp:collections`.
 
-`.ts` enters the `zts-model-1` core. `.js`, `.jsx`, `.tsx`, and unknown extensions are refused with ZTS052. The parser has no JSX mode. `h()` and `renderToString()` provide manual HTML construction: the first argument of `h` is a tag or a component function, and its result is a node that only `h` and `renderToString` take (ZTS203). See [docs/typescript.md](docs/typescript.md).
+`.ts` enters the `zts-model-1` core. `.js`, `.jsx`, `.tsx`, and unknown extensions are refused with ZTS052. The parser has no JSX mode. `h()` and `renderToString()` provide manual HTML construction: the first argument of `h` is a tag or a component function, the second is a record of attributes or `null`, and its result is a node that only `h` and `renderToString` take (ZTS203). See [docs/typescript.md](docs/typescript.md).
 
 ## Compile-Time Systems
 
