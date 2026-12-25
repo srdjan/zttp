@@ -137,8 +137,10 @@ The two failures of PK-3, both in run 2:
 
 The defect: `packages/runtime/src/handler_instance.zig` compiles handler source with the strict check and
 without the project policy. Observed: for a handler with a computed `fetch` URL and a policy that covers it,
-`zttp check` and `zttp build` pass, and `zttp serve` and `zttp test` fail with ZTS602. No unit owns
-the fix.
+`zttp check` and `zttp build` pass, and `zttp serve` and `zttp test` fail with ZTS602. The owner
+approved the fix on 2026-12-25 (Decision 19 (a)). The runtime policy now holds the sections that
+the project policy declares, and the runtime check reads them. The four tests that the agent
+wrote for `weather-egress` pass with the fix.
 
 ## Owner decisions
 

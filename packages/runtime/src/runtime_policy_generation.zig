@@ -46,6 +46,7 @@ pub const RuntimePolicyGeneration = struct {
                 .egress_scopes = source.egress_scopes,
                 .cache = .{ .enabled = source.cache.enabled },
                 .sql = .{ .enabled = source.sql.enabled },
+                .declared_sections = source.declared_sections,
             },
         };
         errdefer self.deinitOwned();

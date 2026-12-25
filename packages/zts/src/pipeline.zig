@@ -787,6 +787,9 @@ pub const GraphFrontendValidation = struct {
     /// Runtime initialization refuses a module with a strict (ZTS6xx) error.
     /// Build and CHECK run the strict checker in their own analysis pass.
     check_strict: bool = false,
+    /// The policy sections that cover a computed capability argument. Read only
+    /// with `check_strict`.
+    policy_sections: guard_catalog.SectionSet = .{},
     exports: import_signatures_mod.ExportedSignatures,
     failure_sink: ?FailureSink = null,
 
@@ -917,6 +920,7 @@ pub const GraphFrontendValidation = struct {
             var strict_checker = StrictChecker.init(self.allocator, view, self.atoms, &env, &checker);
             defer strict_checker.deinit();
             strict_checker.facts = &facts;
+            strict_checker.policy_sections = self.policy_sections;
             // Only the entry module of the graph keeps ZTS061.
             strict_checker.allow_raw_exported_boundary = graph.runtimePosition(graph_index) != graph.execution_order.len - 1;
             if (try strict_checker.check(root) != 0) return error.SoundModeViolation;

@@ -35,6 +35,16 @@ pub const ServingSettings = struct {
     pooling_policy: contract_runtime.PoolingPolicy,
 };
 
+/// A capability policy for one source generation, and how the pool installs it.
+pub const SourcePolicy = struct {
+    policy: zq.RuntimePolicy,
+    /// The handler computes a capability resource, so the runtime decides it.
+    index_required: bool = false,
+    /// One check read this handler together with a configured policy. Only such a
+    /// policy may replace a guarded generation.
+    checked: bool = false,
+};
+
 pub const HandlerPool = struct {
     allocator: std.mem.Allocator,
     config: RuntimeConfig,
@@ -308,28 +318,29 @@ pub const HandlerPool = struct {
     /// next reload, like `new_code`. Null reads imports from disk.
     ///
     /// When `dev_policy` is supplied it swaps in the same generation update, so a
-    /// new runtime never sees new code with the old dev policy or the reverse.
+    /// new runtime never sees new code with the old dev policy or the reverse. A
+    /// guarded generation yields only to a checked policy.
     pub fn reloadSourceGeneration(
         self: *Self,
         new_code: []const u8,
         new_filename: []const u8,
         imports: ?*const ImportSet,
-        dev_policy: ?zq.RuntimePolicy,
+        dev_policy: ?SourcePolicy,
         serving: ?ServingSettings,
     ) !usize {
         self.runtime_init_mutex.lock();
-        if (self.policy_generation.index != null) {
+        if (self.policy_generation.index != null and !(dev_policy != null and dev_policy.?.checked)) {
             self.runtime_init_mutex.unlock();
             return error.GuardedGenerationSwapRefused;
         }
 
         var candidate: ?*RuntimePolicyGeneration = null;
-        if (dev_policy) |policy| {
+        if (dev_policy) |incoming| {
             candidate = RuntimePolicyGeneration.create(
                 self.allocator,
                 self.next_policy_generation,
-                policy,
-                false,
+                incoming.policy,
+                incoming.index_required,
             ) catch |err| {
                 self.runtime_init_mutex.unlock();
                 return err;
@@ -377,33 +388,24 @@ pub const HandlerPool = struct {
     /// re-create enforcing it. Checked-out runtimes retain the prior generation
     /// until release.
     pub fn setDevCapabilityPolicy(self: *Self, policy: zq.RuntimePolicy) !void {
-        return self.setDevCapabilityPolicyIndexed(policy, false);
-    }
-
-    pub fn setDevCapabilityPolicyIndexed(
-        self: *Self,
-        policy: zq.RuntimePolicy,
-        index_required: bool,
-    ) !void {
-        return self.installDevPolicyGeneration(policy, index_required, null);
+        return self.installDevPolicyGeneration(.{ .policy = policy }, null);
     }
 
     pub fn installDevPolicyGeneration(
         self: *Self,
-        policy: zq.RuntimePolicy,
-        index_required: bool,
+        incoming: SourcePolicy,
         serving: ?ServingSettings,
     ) !void {
         self.runtime_init_mutex.lock();
-        if (self.policy_generation.index != null) {
+        if (self.policy_generation.index != null and !incoming.checked) {
             self.runtime_init_mutex.unlock();
             return error.GuardedGenerationSwapRefused;
         }
         const candidate = RuntimePolicyGeneration.create(
             self.allocator,
             self.next_policy_generation,
-            policy,
-            index_required,
+            incoming.policy,
+            incoming.index_required,
         ) catch |err| {
             self.runtime_init_mutex.unlock();
             return err;
@@ -3119,7 +3121,7 @@ test "fallible policy and handler swaps leave the active generation unchanged" {
 
     try std.testing.expectError(
         error.DuplicateEntry,
-        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('new'); }", "<new>", null, invalid, null),
+        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('new'); }", "<new>", null, .{ .policy = invalid }, null),
     );
     try std.testing.expectEqualStrings(old_code, pool.handler_code);
     try std.testing.expectEqualStrings("<old>", pool.handler_filename);
@@ -3149,6 +3151,10 @@ test "a guarded pool owns one index and refuses an unchecked reload" {
     try std.testing.expectError(
         error.GuardedGenerationSwapRefused,
         pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('unchecked'); }", "<new>", null, null, null),
+    );
+    try std.testing.expectError(
+        error.GuardedGenerationSwapRefused,
+        pool.reloadSourceGeneration("function handler(req: Request): Response { return Response.text('unchecked'); }", "<new>", null, .{ .policy = .{} }, null),
     );
 }
 // Probe HandlerPool.init under FailingAllocator at every allocation site.

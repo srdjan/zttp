@@ -691,6 +691,7 @@ pub const HandlerInstance = struct {
         defer frontend.deinit();
         frontend.check_booleans = true;
         frontend.check_strict = true;
+        frontend.policy_sections = self.ctx.capability_policy.declared_sections;
         module_compiler.frontend_validation = frontend.hook();
         var compile_result = module_compiler.compileAll(&graph) catch |err| {
             if (!builtin.is_test) std.log.err("Multi-module compilation failed: {}", .{err});
@@ -930,7 +931,11 @@ pub const HandlerInstance = struct {
             var resolved = try zq.pipeline.resolve(
                 self.allocator,
                 parsed,
-                .{ .type_env = type_env_storage.envPtr(), .strict = true },
+                .{
+                    .type_env = type_env_storage.envPtr(),
+                    .strict = true,
+                    .policy_sections = self.ctx.capability_policy.declared_sections,
+                },
             );
             defer resolved.deinit();
 

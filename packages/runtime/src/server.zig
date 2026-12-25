@@ -13,6 +13,7 @@ const runtime_config_mod = @import("runtime_config.zig");
 const Io = std.Io;
 const net = std.Io.net;
 const HandlerPool = engine.HandlerPool;
+const SourcePolicy = @import("runtime_pool.zig").SourcePolicy;
 const RuntimeConfig = engine.RuntimeConfig;
 const execution_spec = @import("execution_spec.zig");
 const CheckedSource = @import("checked_source.zig").CheckedSource;
@@ -313,8 +314,7 @@ pub const Server = struct {
     pub const SourceCandidate = struct {
         source: ?SourceGeneration,
         contract: ?ValidatedRuntimeContract,
-        policy: ?engine.RuntimePolicy,
-        configured_policy_checked: bool,
+        policy: ?SourcePolicy,
 
         pub fn deinit(self: *SourceCandidate) void {
             if (self.source) |*source| source.deinit();
@@ -348,8 +348,7 @@ pub const Server = struct {
         return .{
             .source = .{ .allocator = source_allocator, .code = bytes, .filename = owned_filename, .owns_filename = true },
             .contract = validated,
-            .policy = if (contract) |hc| self.stageDevCapabilityPolicy(hc, configured) else null,
-            .configured_policy_checked = configured != null,
+            .policy = if (contract) |hc| stageSourcePolicy(hc, configured) else null,
         };
     }
 
@@ -360,7 +359,8 @@ pub const Server = struct {
         defer self.contract_lock.unlock();
         const pool = if (self.pool) |*p| p else return error.NoHandlerPool;
         const source = candidate.source orelse return error.MissingHandlerSource;
-        try activation.requireSourceSwap(self.generationIsGuarded(), null, candidate.configured_policy_checked);
+        const policy_checked = if (candidate.policy) |incoming| incoming.checked else false;
+        try activation.requireSourceSwap(self.generationIsGuarded(), null, policy_checked);
         const invalidated = try pool.reloadSourceGeneration(source.code, source.filename, source.imports, candidate.policy, self.sourceServingSettings(if (candidate.contract) |*incoming| incoming else null));
         // Pool preparation is the final fallible operation. It does not read
         // the retired source under runtime-init before any backing is freed.
@@ -389,8 +389,7 @@ pub const Server = struct {
         defer self.contract_lock.unlock();
         if (self.pool) |*pool| {
             try pool.installDevPolicyGeneration(
-                self.stageDevCapabilityPolicy(analyzed, configured),
-                engine.contractRequiresRuntimePolicyIndex(analyzed),
+                stageSourcePolicy(analyzed, configured),
                 self.sourceServingSettings(&contract),
             );
         }
@@ -594,30 +593,17 @@ pub const Server = struct {
         }
     }
 
-    /// Derive the full capability policy from a freshly compiled
-    /// HandlerContract and push it onto the runtime pool (dev/serve live path
-    /// only). Fail-closed on allocation failure so a proven-restricted handler
-    /// never becomes permissive after a reload.
-    pub fn setDevCapabilityPolicy(
-        self: *Self,
-        contract: *const engine.HandlerContract,
-        configured: ?*const engine.HandlerPolicy,
-    ) !void {
-        const pool = if (self.pool) |*p| p else return;
-        try pool.setDevCapabilityPolicyIndexed(
-            self.stageDevCapabilityPolicy(contract, configured),
-            engine.contractRequiresRuntimePolicyIndex(contract),
-        );
-    }
-
     /// Return the borrowed contract view. The pool deep-copies it into the new
     /// refcounted generation before this contract can be retired.
-    pub fn stageDevCapabilityPolicy(
-        _: *Self,
+    fn stageSourcePolicy(
         contract: *const engine.HandlerContract,
         configured: ?*const engine.HandlerPolicy,
-    ) engine.RuntimePolicy {
-        return engine.contractRuntimePolicy(contract, configured);
+    ) SourcePolicy {
+        return .{
+            .policy = engine.contractRuntimePolicy(contract, configured),
+            .index_required = engine.contractRequiresRuntimePolicyIndex(contract),
+            .checked = configured != null,
+        };
     }
 
     pub fn start(self: *Self) !void {
@@ -2790,7 +2776,7 @@ test "source replacement keeps failed state and retires successful generations t
         var candidate = try server.prepareSourceGeneration(source_allocator, &bytes, "rejected.ts", &next_contract, null);
         defer candidate.deinit();
         try std.testing.expect(bytes == null);
-        candidate.policy = .{ .env = .{ .enabled = true, .values = &.{ "DUP", "DUP" } } };
+        candidate.policy = .{ .policy = .{ .env = .{ .enabled = true, .values = &.{ "DUP", "DUP" } } } };
         try std.testing.expectError(error.DuplicateEntry, server.replaceSourceGeneration(&candidate));
         try std.testing.expect(candidate.source != null);
         try std.testing.expect(candidate.contract != null);

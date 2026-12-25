@@ -30,6 +30,7 @@ GUARD_PORT=$((BASE_PORT + 4))
 WATCH_PORT=$((BASE_PORT + 5))
 HEADERS_PORT=$((BASE_PORT + 6))
 HIDDEN_PORT=$((BASE_PORT + 7))
+POLICY_PORT=$((BASE_PORT + 8))
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zttp-smoke.XXXXXX")
 APP_NAME="smoke-app"
@@ -443,6 +444,53 @@ grep -qF -- 'Proof accepted:' "$guard_log" || fail "the guarded artifact did not
 grep -qF -- 'activation: proof acceptance failed at decode (missing_required_section); refusing to serve.' <<<"$missing_certificate_out" || fail "the missing-certificate artifact did not report decode/missing_required_section: $missing_certificate_out"
 ! grep -qF -- 'Pool ready' <<<"$missing_certificate_out" || fail "the missing-certificate artifact created a handler pool: $missing_certificate_out"
 ! grep -qF -- 'Server listening' <<<"$missing_certificate_out" || fail "the missing-certificate artifact started listening: $missing_certificate_out"
+
+step "serve, reload, and test run a computed capability that the project policy covers"
+mkdir -p "$TMP_DIR/guard-app/tests"
+cat > "$TMP_DIR/guard-app/tests/handler.test.jsonl" <<'EOF'
+{"type":"test","name":"a policy covers the computed name"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"io","seq":0,"module":"env","fn":"env","args":["ALLOWED_KEY"],"result":"one"}
+{"type":"expect","status":200,"body":"present"}
+EOF
+(cd "$TMP_DIR/guard-app" && run_captured "zttp test ignored the project policy in a dependency" "$ZTTP" test)
+(
+    cd "$TMP_DIR/guard-app"
+    ALLOWED_KEY=one OTHER_KEY=two "$ZTTP" serve --watch --port "$POLICY_PORT" >serve.log 2>&1 </dev/null &
+    policy_pid=$!
+    trap 'kill "$policy_pid" 2>/dev/null || true; wait "$policy_pid" 2>/dev/null || true' EXIT
+    policy_url="http://127.0.0.1:$POLICY_PORT"
+    wait_for_http "$policy_url/" 50 present >/dev/null || { cat serve.log >&2; fail "serve ignored the project policy in a dependency"; }
+    denied=$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' "$policy_url/other" </dev/null) || fail "could not read the status of a name outside the policy"
+    [ "$denied" = 500 ] || fail "serve answered $denied for a name outside the policy, expected 500"
+    sed 's/"present"/"reloaded"/' src/h.ts > h.new && mv h.new src/h.ts
+    wait_for_http "$policy_url/" 50 reloaded >/dev/null || { cat serve.log >&2; fail "a reload ignored the project policy"; }
+)
+mkdir -p "$TMP_DIR/policy-app/tests"
+cat > "$TMP_DIR/policy-app/handler.ts" <<'EOF'
+import { fetch } from "zttp:fetch";
+function handler(req: Request): Proof<Response, "state_isolated"> {
+  const url = req.method === "POST" ? "https://a.example.com/x" : "https://b.example.com/x";
+  const reply = fetch(url);
+  return Response.json({ status: reply.status });
+}
+EOF
+cat > "$TMP_DIR/policy-app/tests/handler.test.jsonl" <<'EOF'
+{"type":"test","name":"a policy covers the computed URL"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["https://b.example.com/x"],"result":{"status":204,"ok":true,"headers":{},"body":""}}
+{"type":"expect","status":200,"body":"{\"status\":204}"}
+EOF
+cat > "$TMP_DIR/policy-app/policy.json" <<'EOF'
+{ "egress": { "allow_endpoints": ["https://a.example.com:443", "https://b.example.com:443"], "allow_address_scopes": ["public"] } }
+EOF
+printf '{ "entry": "handler.ts" }\n' > "$TMP_DIR/policy-app/zttp.json"
+policy_status=0
+policy_out=$(cd "$TMP_DIR/policy-app" && "$ZTTP" test 2>&1 </dev/null) || policy_status=$?
+[ "$policy_status" -eq 1 ] || fail "test of a computed URL with no policy exited $policy_status, expected 1: $policy_out"
+grep -qF -- 'ZTS602' <<<"$policy_out" || fail "test of a computed URL with no policy did not print ZTS602: $policy_out"
+printf '{ "entry": "handler.ts", "policy": "policy.json" }\n' > "$TMP_DIR/policy-app/zttp.json"
+(cd "$TMP_DIR/policy-app" && run_captured "zttp test ignored the project policy in the entry file" "$ZTTP" test)
 
 step "negative: two modules that bind one top-level name are refused by compile and serve"
 mkdir -p "$TMP_DIR/shared-name-app"

@@ -175,6 +175,10 @@ pub const RuntimePolicy = struct {
     egress_scopes: endpoint.ScopeSet = .{},
     cache: RuntimeAllowList = .{},
     sql: RuntimeSqlAllowList = .{},
+    /// The sections that the configured policy declares. A source load refuses a
+    /// computed capability argument that none of them covers (ZTS602). An
+    /// enabled list above is no evidence of a section: a contract enables each one.
+    declared_sections: guard_catalog.SectionSet = .{},
     /// Present only on a consumer-accepted guarded runtime generation. The
     /// generation owns this index and outlives every RuntimePolicy copy that
     /// points at it. Static-only generations leave it null and retain the
@@ -339,6 +343,7 @@ pub fn contractToRuntimePolicy(
             contract.sql.queries.items,
             if (configured) |policy| policy.sql else null,
         ),
+        .declared_sections = if (configured) |policy| policy.declaredSections() else .{},
     };
 }
 

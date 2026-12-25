@@ -87,6 +87,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp serve`, `zttp dev`, and `zttp test` read the capability policy of the project when
+  they compile a handler. Before, they refused a computed capability, such as a `fetch`
+  URL, with ZTS602, although `zttp check` and `zttp build` accepted it. A `--watch` reload
+  of such a handler now takes effect.
 - `fetch` connects to a host whose first address is an IPv6 address, and to an IPv6
   literal such as `http://[::1]:8080/`. Before, it read the address and port as a host
   name and answered `ConnectFailed`.
