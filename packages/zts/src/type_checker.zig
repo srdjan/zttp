@@ -31,6 +31,8 @@ const isMutatingArrayMethod = @import("mutating_methods.zig").isMutatingArrayMet
 const undefined_source_help_text = "the value may be undefined: check it first, or use `?? fallback`";
 const mismatch_help_text = "Change the value or the declared type so that the two types match.";
 const arg_type_help_text = "Pass a value of the parameter type, or change the parameter type.";
+/// Help for a ZTS203 on a member that `FetchOptions` does not have.
+const fetch_option_help_text = "Correct the name of this member, or remove it. `fetch` ignores a member that it does not know.";
 /// Help for a ZTS203 on a member of a `Response` helper init.
 const response_init_help_text = "A Response init supports only `status` and `headers`. Remove this member.";
 /// Help for a ZTS203 on a `headers` member that is not a record of string members.
@@ -1467,6 +1469,7 @@ pub const TypeChecker = struct {
                 .result_subject = result_subject,
             });
         }
+        self.checkFetchOptionNames(value, self.current_return_type);
     }
 
     /// Record the type of a for-of element variable. An array binds its
@@ -1662,6 +1665,7 @@ pub const TypeChecker = struct {
                     const key = bindingKey(binding);
 
                     if (declared != null_type_idx and inferred != null_type_idx and !self.holdsAliasBreach(declared)) {
+                        self.checkFetchOptionNames(vd.init, declared);
                         if (!self.isExprAssignableTo(vd.init, inferred, declared)) {
                             const migration = self.implicitNominalMigrationEvidence(node, declared, inferred);
                             self.addTypeMismatchWithIntent(
@@ -2060,6 +2064,7 @@ pub const TypeChecker = struct {
                             if (val_type != null_type_idx and !self.isExprAssignableTo(asgn.value, val_type, declared)) {
                                 self.addTypeMismatch(node, declared, val_type);
                             }
+                            self.checkFetchOptionNames(asgn.value, declared);
                         }
                         // A present value narrows a nullable binding to its inner
                         // type. A nullable value leaves the narrowing killed.
@@ -9556,8 +9561,80 @@ pub const TypeChecker = struct {
                 if (!self.isExprAssignableTo(arg_idx, arg_type, param_type)) {
                     self.addArgTypeMismatch(arg_idx, param_type, arg_type);
                 }
+                self.checkFetchOptionNames(arg_idx, param_type);
             }
         }
+    }
+
+    /// Report ZTS203 for the first member of `expr` that `FetchOptions` does
+    /// not have, where `target` is `FetchOptions`. Record assignability is
+    /// width subtyping, so a misspelled option is otherwise accepted, and the
+    /// runtime then ignores it.
+    fn checkFetchOptionNames(self: *TypeChecker, expr: NodeIndex, target: TypeIndex) void {
+        const options = self.env.fetch_options;
+        if (options == null_type_idx or self.resolvedType(target) != options) return;
+        const name = self.firstMemberOutside(self.inferType(expr), options, 0) orelse return;
+        if (self.unknownFetchOptionMessage(name)) |msg| {
+            self.addDiagnostic(.{
+                .severity = .err,
+                .kind = .arg_type_mismatch,
+                .node = self.explicitKey(expr, name) orelse expr,
+                .message = msg,
+                .help = fetch_option_help_text,
+                .allocated = true,
+            });
+        } else |_| self.markAllocationFailure();
+    }
+
+    fn unknownFetchOptionMessage(self: *TypeChecker, name: []const u8) ![]u8 {
+        const pool = self.env.pool;
+        var out: std.Io.Writer.Allocating = .init(self.allocator);
+        errdefer out.deinit();
+        try out.writer.print("FetchOptions has no member '{s}'; its members are ", .{name});
+        for (pool.getRecordFields(self.env.fetch_options), 0..) |field, i| {
+            if (i > 0) try out.writer.writeAll(", ");
+            try out.writer.writeAll(pool.getName(field.name_start, field.name_len));
+        }
+        return out.toOwnedSlice();
+    }
+
+    /// The first member of `idx` that the record `allowed` does not have. Null
+    /// when `idx` has none, or when the checker cannot resolve `idx`.
+    fn firstMemberOutside(self: *const TypeChecker, idx: TypeIndex, allowed: TypeIndex, depth: u8) ?[]const u8 {
+        if (idx == null_type_idx or depth >= 16) return null;
+        const pool = self.env.pool;
+        const resolved = self.resolvedType(idx);
+        const members = switch (pool.getTag(resolved) orelse return null) {
+            .t_record => {
+                for (pool.getRecordFields(resolved)) |field| {
+                    const name = pool.getName(field.name_start, field.name_len);
+                    if (pool.lookupRecordField(allowed, name) == null) return name;
+                }
+                return null;
+            },
+            .t_nullable => return self.firstMemberOutside(pool.getNullableInner(resolved), allowed, depth + 1),
+            .t_union => pool.getUnionMembers(resolved),
+            .t_intersection => pool.getIntersectionMembers(resolved),
+            // exhaustive: every other type has no named members, and assignability to `FetchOptions` decides it.
+            else => return null,
+        };
+        for (members) |member| {
+            if (self.firstMemberOutside(member, allowed, depth + 1)) |name| return name;
+        }
+        return null;
+    }
+
+    /// The key node that spells `name` in the object literal `expr`.
+    fn explicitKey(self: *const TypeChecker, expr: NodeIndex, name: []const u8) ?NodeIndex {
+        if (self.ir_view.getTag(expr) != .object_literal) return null;
+        const literal = self.ir_view.getObject(expr) orelse return null;
+        for (0..literal.properties_count) |i| {
+            const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
+            const property = self.ir_view.getProperty(member) orelse continue;
+            const key = self.propertyKeyName(property.key) orelse continue;
+            if (std.mem.eql(u8, name, key)) return property.key;
+        }
+        return null;
     }
 
     // -------------------------------------------------------------------

@@ -434,6 +434,9 @@ pub const TypeEnv = struct {
     imported_type_names: std.StringHashMapUnmanaged(void),
     imported_brand_names: std.StringHashMapUnmanaged(void),
     direct_module_path: []const u8 = "",
+    /// The `FetchOptions` record of `zttp:fetch`. A source alias of that name
+    /// does not replace it.
+    fetch_options: TypeIndex = null_type_idx,
 
     /// Stable storage for interned names used as hash-map keys.
     /// Keys must not move after insertion, so each name owns its own allocation.

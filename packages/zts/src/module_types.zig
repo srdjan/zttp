@@ -106,6 +106,7 @@ fn registerFetchOptions(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Alloc
         readonlyOptionalField(pool, allocator, "maxResponseBytes", pool.idx_number),
     });
     if (options == null_type_idx) return;
+    env.fetch_options = options;
     env.putTypeAlias("FetchOptions", options);
 }
 

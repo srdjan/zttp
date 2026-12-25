@@ -3217,7 +3217,7 @@ test "zttp fetch enforces response byte limits" {
     const handler_code = try allocator.print(
         \\import {{ fetch }} from "zttp:fetch";
         \\function handler(req: Request): Response {{
-        \\  const resp = fetch("{s}", {{ max_response_bytes: 8 }});
+        \\  const resp = fetch("{s}", {{ maxResponseBytes: 8 }});
         \\  const data = resp.json();
         \\  return Response.json({{
         \\    status: resp.status,

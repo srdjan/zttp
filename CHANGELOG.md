@@ -32,6 +32,11 @@ For releases prior to v0.16 see git tags and
   handler hold each listed property, or remove the property from the list.
 - A strict const chain of more than 8 links is ZTS602. Bind the literal closer
   to its use.
+- `zttp check` refuses a `fetch` or `fetchWithRetry` option that does not
+  exist, such as a misspelled `query`, with ZTS203. `fetch` ignored such an
+  option before. The options are `method`, `headers`, `body`, `query`, and
+  `maxResponseBytes`. Correct or remove each other member, which includes
+  `max_response_bytes`, `timeoutMs`, and the removed `durable`.
 
 ### Added
 
