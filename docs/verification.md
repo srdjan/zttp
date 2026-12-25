@@ -428,8 +428,8 @@ Every call to a failable function counts as its own site, keyed by call site. Tw
 - every counted site has a failure path (a branch on its failure, or a `??` fallback on an optional export);
 - no failable call sits where the walk cannot see it: inside a nested function or callback, inside a helper, inline in an expression, as a call argument, as a `match` scrutinee, or in a branch that does not return. The analysis fails closed on such a call: the property is unproven, and the trace names the first call;
 - every import that is not a builtin module was scanned and holds no failable call. A sibling file imported with `./` or `../` is scanned whole, with its own imports in turn. An unreadable or unparsable file, a chain deeper than eight files, a bare package specifier, and a partner module each block the property, because no failure model reaches them. The trace names the import line and the file;
-- the enumerated paths are exhaustive (a loop walked once, recursion, or a path limit makes them a summary, which blocks the property);
-- an `&&` condition counts every way it can be false. `if (!auth.ok && req.method === "POST") { return 401; }` falls through when the check fails on a GET too, so that path is enumerated, and a 2xx on it is a critical warning. A failable call tested by a later conjunct can have failed even when short-circuit evaluation skips the test, so that case is enumerated as well;
+- the enumerated paths are exhaustive (a loop walked once, recursion, a path limit, or a condition with more than 256 ways to take its value makes them a summary, which blocks the property);
+- a condition counts every way it can be true and every way it can be false, through `&&`, `||`, and `!`. `if (!auth.ok && req.method === "POST") { return 401; }` falls through when the check fails on a GET too, so that path is enumerated, and a 2xx on it is a critical warning. `if (auth.ok || req.method === "POST") { return 200; }` returns 200 when the check fails on a POST, and that path is a critical warning too. A failable call tested by a later operand can have failed even when short-circuit evaluation skips the test, so that case is enumerated as well;
 - no critical failure path returns 2xx.
 
 A handler with no failable I/O site holds `fault_covered` when the other conditions hold: the path set is exhaustive and no import holds a failable call. There is no site to cover. The proof trace says the property holds because the handler has no failable site. Path analysis version 4 refused this case, so the first example in the user guide failed `zttp check`.
@@ -438,7 +438,8 @@ A 2xx fallback on an upstream failure does not block the property. It is reporte
 
 A handler that proved `fault_covered` under an earlier analysis can lose it
 when a `fetch` moves into a callback. Path analysis version 8 also refuses a handler that
-assigns a new value to the name that holds the result of a check. The upgrade verifier
+assigns a new value to the name that holds the result of a check, and a handler that returns 2xx
+under `ok || other` when the check failed. The upgrade verifier
 (`packages/tools/src/upgrade_verifier.zig`) classifies a lost `fault_covered` as a critical
 regression. The policy hash includes the path analysis version. An older
 contract no longer matches and is rebuilt.

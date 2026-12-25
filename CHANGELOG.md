@@ -51,6 +51,11 @@ For releases prior to v0.16 see git tags and
 - `fault_covered` is no longer proven for a handler that assigns a new value to the name
   that holds the result of a check, such as `let ok = verifyWebhookSignature(...); ok = true;`.
   Bind the result to a `const`.
+- `fault_covered` is no longer proven for a handler that returns a success under
+  `ok || other` when the check failed, also when a later guard tests the check. Test the
+  check alone. In the other direction, a refusal guard such as `if (!ok || other)` or
+  `if (!(ok && other))` now counts as the failure path of the check, so a correct
+  handler that lost `fault_covered` for that reason holds it.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

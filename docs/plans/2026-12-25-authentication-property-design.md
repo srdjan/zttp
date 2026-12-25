@@ -181,7 +181,7 @@ The help text and the documentation must state these limits.
 
 ## Units
 
-The build split AU-2 in three parts and added AU-5.
+The build split AU-2 in three parts and added AU-5. Decisions 21 to 23 added AU-6 to AU-8.
 
 | Unit | Work | Acceptance check |
 | --- | --- | --- |
@@ -192,6 +192,9 @@ The build split AU-2 in three parts and added AU-5.
 | AU-3 | Trust a verifier call only with correct arguments | The key, payload, and credential cases of the corpus |
 | AU-4 | The property name, the help text, the contract field, and the documentation | `test-expert-app` with the new recording; `scripts/verify.sh` |
 | AU-5 | Read-only `ok` and `status` of a response | The corpus case `fetch_response_ok_write` |
+| AU-6 | One path for each way a condition is true or false (Decision 22) | The corpus cases `fault_covered_or_before_check`, `fault_covered_nested_or_before_check`, and `fault_covered_or_refusal` |
+| AU-7 | Read-only `method`, `url`, `path`, `body`, and `headers` of a request (Decision 21) | A probe for each field in `zig build test-ts-restrictions` |
+| AU-8 | `requiredProperties` in `zts verify-paths` and in the `check` operation of the agent protocol (Decision 23) | `zig build test-verify-paths-core` and `zig build test-agent-protocol` |
 
 ## Owner decisions
 
@@ -400,9 +403,9 @@ when the handler named it.
 The review does not cover attacks on the flow labels. A safety filter of the review tool stopped that
 part, and nobody continued it.
 
-### Open false proof of `fault_covered`
+### Fixed false proof of `fault_covered`: a success under `||`
 
-Observed on 2026-12-25 with the committed build `5009758e` and with this build. This handler proves
+Observed on 2026-12-25 with the builds `5009758e` and `fafae392`. This handler proved
 `fault_covered`, and it answers 200 to a POST request with a bad signature:
 
 ```ts
@@ -416,14 +419,41 @@ if (!ok) {
 return Response.json({ ok: true });
 ```
 
-The true side of an `||` has one path, with no condition. The path does not show that the call can
-have failed. The property `authenticated` refuses this handler. A fix must give the true side one path
-for each operand, as `falseCases` does for `&&`. That changes the recorded paths of more handlers, so
-it needs its own unit and an owner decision.
+The true side of an `||` had one path, with no condition. The path did not show that the call can
+have failed. The owner chose option (a) of Decision 22 on 2026-12-25. AU-6 gives each side of a
+condition one path for each way that the condition takes that value, through `&&`, `||`, and `!`. The
+same rule accepts correct guards that the analysis refused before, such as `if (!ok || other)`.
 
-### Open question: read-only request fields
+A test with random handlers checked the rule against all input combinations. In 10000 handlers, each
+false proof that was left either never read the failed check on that path or held an `assert` (see the
+next section). For `authenticated`, 20000 handlers gave 6618 proofs and no false proof.
 
-The compiler accepts a write to the request, such as `req.body = "fixed"`. Rule 5 refuses each such
-write for `authenticated`, but another property can still read a value that the handler changed. The
-fields `method`, `url`, `path`, `body`, and `headers` can become read-only, with `params` still
-writable. That changes `docs/ts-restrictions.md`, so it needs an owner decision.
+### Open false proof of `fault_covered`: a success that never reads the check
+
+Two shapes without `||` still prove `fault_covered` falsely:
+
+```ts
+const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+if (req.method === "PUT") {
+  return Response.json({ ok: true });
+}
+if (!ok) {
+  return Response.json({ error: "no" }, { status: 401 });
+}
+return Response.json({ ok: true });
+```
+
+The second shape is `if (!ok) { assert(other); }` before a success. In both, one path to a 2xx holds
+the call and no condition on its result. The property `authenticated` refuses both.
+
+A prototype refuses such a path for each critical call. It refused both shapes. It took the property
+from none of the 169 tracked handlers that hold it, 31 of which import a module with critical calls,
+and from none of the 51 recorded drafts. In 23600 random handlers it gave no false proof. The change
+needs an owner decision.
+
+### Read-only request fields
+
+The owner chose option (a) of Decision 21 on 2026-12-25. AU-7 makes the fields `method`, `url`,
+`path`, `body`, and `headers` read-only. `params` stays writable, because a router handler assigns it.
+A write to one header is still accepted, because the type of `headers` does not declare its keys.
+Rule 5 still refuses each such write for `authenticated`.

@@ -402,6 +402,9 @@ pub const PathGenerator = struct {
     /// counts other than one - including zero - are never emitted. Spec gap 11:
     /// a summary must not be presented as exhaustive coverage.
     summarized: bool,
+    /// Set when a condition has more than MAX_CONDITION_CASES cases, so some of
+    /// its paths were never built.
+    cases_truncated: bool,
     /// Set when the handler is recursive or reaches a recursive function. The
     /// generator does not follow calls into user functions at all, so the
     /// recursion is neither enumerated nor costed, and no constant bound over
@@ -441,6 +444,9 @@ pub const PathGenerator = struct {
     imported_scan: ?[]const ImportScanEntry = null,
 
     pub const MAX_PATHS = 1024;
+    /// The most cases that one condition contributes. A larger condition makes
+    /// the path set not exhaustive.
+    const MAX_CONDITION_CASES = 256;
 
     /// Why an import record of the handler has no clean answer.
     pub const BlockReason = enum {
@@ -653,6 +659,7 @@ pub const PathGenerator = struct {
             .walking_route_root = false,
             .walking_root_function = null_node,
             .summarized = false,
+            .cases_truncated = false,
             .reaches_recursion = false,
             .function_value_escape = false,
             .function_value_escape_site = null,
@@ -1117,7 +1124,7 @@ pub const PathGenerator = struct {
     }
 
     /// Whether the emitted paths are the complete set. False when enumeration
-    /// hit `MAX_PATHS`, and false when any construct was summarized rather than
+    /// hit a limit, and false when any construct was summarized rather than
     /// enumerated (spec gap 11). Every consumer that reports path coverage MUST
     /// read this rather than recomputing the `MAX_PATHS` comparison, or half of
     /// them keep over-claiming.
@@ -1137,7 +1144,8 @@ pub const PathGenerator = struct {
     /// as whichever one the display happened to name.
     pub const Coverage = enum {
         exhaustive,
-        /// Hit `MAX_PATHS`; the paths beyond it were never built.
+        /// Hit `MAX_PATHS` or `MAX_CONDITION_CASES`; the paths beyond the
+        /// limit were never built.
         truncated,
         /// A loop body was walked once as a representative iteration.
         summarized_loop,
@@ -1162,8 +1170,12 @@ pub const PathGenerator = struct {
         }
     };
 
+    fn truncated(self: *const PathGenerator) bool {
+        return self.cases_truncated or self.tests.items.len >= MAX_PATHS;
+    }
+
     pub fn coverage(self: *const PathGenerator) Coverage {
-        if (self.tests.items.len >= MAX_PATHS) return .truncated;
+        if (self.truncated()) return .truncated;
         if (self.unresolved_route_dispatch) return .unresolved_dispatch;
         if (self.route_composition_unmodeled) return .unmodeled_dispatch_composition;
         if (self.reaches_recursion) return .recursion;
@@ -1179,7 +1191,7 @@ pub const PathGenerator = struct {
         // Ordinary loop summarization loses path coverage but not the cost
         // bound: `loopMultiplier` still carries the collection length
         // symbolically.
-        const truncated = self.tests.items.len >= MAX_PATHS;
+        const is_truncated = self.truncated();
         var handler_cost = contract_types.CostEnvelope{};
         defer handler_cost.deinit(allocator);
         var route_cost = contract_types.CostEnvelope{};
@@ -1218,10 +1230,10 @@ pub const PathGenerator = struct {
             try handler_cost.dupeOwned(allocator);
         errdefer envelope.deinit(allocator);
 
-        if (truncated or self.unresolved_route_dispatch or self.route_composition_unmodeled) {
+        if (is_truncated or self.unresolved_route_dispatch or self.route_composition_unmodeled) {
             const unbounded_desc = try allocator.dupe(
                 u8,
-                if (truncated)
+                if (is_truncated)
                     "path enumeration truncated at 1024"
                 else if (self.route_composition_unmodeled)
                     "routerMatch dispatch composition is not modeled"
@@ -1590,20 +1602,15 @@ pub const PathGenerator = struct {
                 const saved_constraints = self.constraints.items.len;
                 const saved_io = self.io_seq.items.len;
 
-                // Push all extractable constraints for then-branch
-                try self.extractAllConstraints(if_s.condition);
-                try self.walkPaths(if_s.then_branch);
-                self.constraints.shrinkRetainingCapacity(saved_constraints);
-                self.io_seq.shrinkRetainingCapacity(saved_io);
-
-                // Else-branch: walked once for each way the condition is false
-                if (if_s.else_branch != null_node) {
-                    var cases = try self.falseCases(if_s.condition);
-                    defer cases.deinit(self.allocator);
+                // Each branch is walked once for each way the condition takes
+                // its value.
+                var sides = try self.conditionSides(if_s.condition);
+                defer sides.deinit(self.allocator);
+                for ([_]NodeIndex{ if_s.then_branch, if_s.else_branch }, [_]*const ConditionCases{ &sides.when_true, &sides.when_false }) |branch, cases| {
+                    if (branch == null_node) continue;
                     for (0..cases.count()) |k| {
-                        if (k > 0 and self.path_count >= MAX_PATHS) break;
-                        try self.constraints.appendSlice(self.allocator, cases.slice(k));
-                        try self.walkPaths(if_s.else_branch);
+                        if (!try self.enterCase(cases, k)) continue;
+                        try self.walkPaths(branch);
                         self.constraints.shrinkRetainingCapacity(saved_constraints);
                         self.io_seq.shrinkRetainingCapacity(saved_io);
                     }
@@ -1684,7 +1691,9 @@ pub const PathGenerator = struct {
             // continues the block under the condition.
             .assert_stmt => {
                 const assert = self.ir_view.getAssertStmt(node) orelse return;
-                try self.walkAssertFailure(assert);
+                var sides = try self.conditionSides(assert.condition);
+                defer sides.deinit(self.allocator);
+                try self.walkAssertFailure(assert, &sides.when_false);
             },
 
             // Any other tag passes each child it holds back to this walk, so a
@@ -1715,17 +1724,14 @@ pub const PathGenerator = struct {
     /// before the fork and stay for the statements after the assert. One path
     /// ends for each way the condition is false, and the module calls of `e`
     /// belong to that path only. The caller continues the success side.
-    fn walkAssertFailure(self: *PathGenerator, assert: Node.AssertStmt) error{OutOfMemory}!void {
+    fn walkAssertFailure(self: *PathGenerator, assert: Node.AssertStmt, cases: *const ConditionCases) error{OutOfMemory}!void {
         try self.trackModuleCall(assert.condition, null);
 
         const saved_constraints = self.constraints.items.len;
         const saved_io = self.io_seq.items.len;
-        var cases = try self.falseCases(assert.condition);
-        defer cases.deinit(self.allocator);
         const has_error = self.ir_view.isValid(assert.error_expr);
         for (0..cases.count()) |k| {
-            if (k > 0 and self.path_count >= MAX_PATHS) break;
-            try self.constraints.appendSlice(self.allocator, cases.slice(k));
+            if (!try self.enterCase(cases, k)) continue;
             if (self.callback_return != null) {
                 try self.finishCallbackReturn(if (has_error) assert.error_expr else null);
             } else {
@@ -1850,7 +1856,7 @@ pub const PathGenerator = struct {
 
         var positive: std.ArrayList(Constraint) = .empty;
         defer positive.deinit(self.allocator);
-        var negated: FalseCases = .{};
+        var negated: ConditionCases = .{};
         defer negated.deinit(self.allocator);
         try self.armConstraints(match_data.discriminant, arm.pattern, &positive, &negated);
 
@@ -1863,8 +1869,7 @@ pub const PathGenerator = struct {
         self.io_seq.shrinkRetainingCapacity(saved_io);
 
         for (0..negated.count()) |k| {
-            if (k > 0 and self.path_count >= MAX_PATHS) break;
-            try self.constraints.appendSlice(self.allocator, negated.slice(k));
+            if (!try self.enterCase(&negated, k)) continue;
             try self.forkArms(match_data, i + 1, fork);
             self.constraints.shrinkRetainingCapacity(saved_constraints);
             self.io_seq.shrinkRetainingCapacity(saved_io);
@@ -1959,7 +1964,7 @@ pub const PathGenerator = struct {
 
     /// The request constraints of one arm. `positive` receives the
     /// constraints that hold when the pattern matches. `negated` receives each
-    /// way the pattern is false, as `falseCases` does for `&&`: `[not a]`,
+    /// way the pattern is false, as `conditionSides` does for `&&`: `[not a]`,
     /// then `[a, not b]`. A test that carries no request constraint still
     /// gets its case, holding only the earlier constraints. A `default` arm
     /// adds nothing, and no arm follows it.
@@ -1968,7 +1973,7 @@ pub const PathGenerator = struct {
         discriminant: NodeIndex,
         pattern: NodeIndex,
         positive: *std.ArrayList(Constraint),
-        negated: *FalseCases,
+        negated: *ConditionCases,
     ) error{OutOfMemory}!void {
         if (pattern == null_node) return;
         var tests: std.ArrayList(?Constraint) = .empty;
@@ -2172,8 +2177,17 @@ pub const PathGenerator = struct {
                 // `assert c, e` is `if (!c) { return e; }`: the failure paths end
                 // here, and the rest of the block runs under `c`.
                 const assert = self.ir_view.getAssertStmt(stmt_idx) orelse continue;
-                try self.walkAssertFailure(assert);
-                try self.extractAllConstraints(assert.condition);
+                var sides = try self.conditionSides(assert.condition);
+                defer sides.deinit(self.allocator);
+                try self.walkAssertFailure(assert, &sides.when_false);
+                const passed = &sides.when_true;
+                if (self.loop_stack.items.len == 0) {
+                    const rest: Cont = .{ .block = .{ .data = block, .next = i + 1, .after = after } };
+                    return self.walkBranchCases(passed, null_node, &rest);
+                }
+                // A loop body does not fork (`ifForks`). The rest of it holds
+                // the constraints of `c` only when `c` is true in one way.
+                if (passed.count() == 1) try self.constraints.appendSlice(self.allocator, passed.slice(0));
                 continue;
             }
 
@@ -2228,23 +2242,10 @@ pub const PathGenerator = struct {
             // The condition runs before the fork: both paths and the
             // fall-through carry its module calls.
             try self.trackModuleCall(if_s.condition, null);
-            const saved = self.constraints.items.len;
-            const saved_io = self.io_seq.items.len;
-            try self.extractAllConstraints(if_s.condition);
-            try self.walkPaths(if_s.then_branch);
-            self.constraints.shrinkRetainingCapacity(saved);
-            self.io_seq.shrinkRetainingCapacity(saved_io);
-
-            // Fall-through: each way the condition is false walks the rest.
-            var cases = try self.falseCases(if_s.condition);
-            defer cases.deinit(self.allocator);
-            for (0..cases.count()) |k| {
-                if (k > 0 and self.path_count >= MAX_PATHS) break;
-                try self.constraints.appendSlice(self.allocator, cases.slice(k));
-                try self.resumeAfter(after);
-                self.constraints.shrinkRetainingCapacity(saved);
-                self.io_seq.shrinkRetainingCapacity(saved_io);
-            }
+            var sides = try self.conditionSides(if_s.condition);
+            defer sides.deinit(self.allocator);
+            try self.walkBranchCases(&sides.when_true, if_s.then_branch, after);
+            try self.walkBranchCases(&sides.when_false, null_node, after);
         } else {
             // Neither always returns: just recurse normally
             try self.walkPaths(stmt_idx);
@@ -2321,26 +2322,30 @@ pub const PathGenerator = struct {
 
     /// Fork the continuation at an `if`. The condition runs before the fork,
     /// so its module calls belong to both paths. The then-branch runs under
-    /// the condition and the else-branch, or nothing, under each way the
-    /// condition is false. Each then continues with `after`.
+    /// each way the condition is true, and the else-branch, or nothing, under
+    /// each way it is false. Each then continues with `after`.
     fn forkIf(self: *PathGenerator, if_s: Node.IfStmt, after: ?*const Cont) error{OutOfMemory}!void {
         // At MAX_PATHS the walk stops: see `resumeAfter`.
         if (self.path_count >= MAX_PATHS) return;
         try self.trackModuleCall(if_s.condition, null);
+        var sides = try self.conditionSides(if_s.condition);
+        defer sides.deinit(self.allocator);
+        try self.walkBranchCases(&sides.when_true, if_s.then_branch, after);
+        try self.walkBranchCases(&sides.when_false, if_s.else_branch, after);
+    }
+
+    /// Walk `branch`, then `after`, once for each case.
+    fn walkBranchCases(
+        self: *PathGenerator,
+        cases: *const ConditionCases,
+        branch: NodeIndex,
+        after: ?*const Cont,
+    ) error{OutOfMemory}!void {
         const saved_constraints = self.constraints.items.len;
         const saved_io = self.io_seq.items.len;
-
-        try self.extractAllConstraints(if_s.condition);
-        try self.walkBranch(if_s.then_branch, after);
-        self.constraints.shrinkRetainingCapacity(saved_constraints);
-        self.io_seq.shrinkRetainingCapacity(saved_io);
-
-        var cases = try self.falseCases(if_s.condition);
-        defer cases.deinit(self.allocator);
         for (0..cases.count()) |k| {
-            if (k > 0 and self.path_count >= MAX_PATHS) break;
-            try self.constraints.appendSlice(self.allocator, cases.slice(k));
-            try self.walkBranch(if_s.else_branch, after);
+            if (!try self.enterCase(cases, k)) continue;
+            try self.walkBranch(branch, after);
             self.constraints.shrinkRetainingCapacity(saved_constraints);
             self.io_seq.shrinkRetainingCapacity(saved_io);
         }
@@ -2360,9 +2365,10 @@ pub const PathGenerator = struct {
             .if_stmt => try self.walkIfThen(branch, after),
             .assert_stmt => {
                 const assert = self.ir_view.getAssertStmt(branch) orelse return self.resumeAfter(after);
-                try self.walkAssertFailure(assert);
-                try self.extractAllConstraints(assert.condition);
-                try self.resumeAfter(after);
+                var sides = try self.conditionSides(assert.condition);
+                defer sides.deinit(self.allocator);
+                try self.walkAssertFailure(assert, &sides.when_false);
+                try self.walkBranchCases(&sides.when_true, null_node, after);
             },
             // A single unbraced statement.
             else => {
@@ -2376,53 +2382,33 @@ pub const PathGenerator = struct {
     // Phase 3: Constraint extraction from conditions
     // -------------------------------------------------------------------
 
-    /// Push all extractable constraints from a condition into the constraint
-    /// list: the constraints that hold on the path where the condition is true.
-    fn extractAllConstraints(self: *PathGenerator, cond: NodeIndex) error{OutOfMemory}!void {
-        const subject = self.ir_view.unwrapTransparent(cond);
-        const tag = self.ir_view.getTag(subject) orelse return;
-
-        // AND chains: extract from both sides
-        if (tag == .binary_op) {
-            const bin = self.ir_view.getBinary(subject) orelse return;
-            if (bin.op == .and_op) {
-                try self.extractAllConstraints(bin.left);
-                try self.extractAllConstraints(bin.right);
-                return;
-            }
-        }
-
-        // Extract single constraint from this node
-        if (self.extractConditionConstraint(subject)) |c| try self.constraints.append(self.allocator, c);
-    }
-
-    /// The ways a condition can be false, each as the constraints that hold on
-    /// the path reaching it. `a && b` is false when `a` is false, or when `a`
-    /// is true and `b` is false, so the negation of every conjunct on one path
-    /// is not the complement of the then-path.
-    const FalseCases = struct {
+    /// The ways a condition can take one value, each as the constraints that
+    /// hold on the path that reaches it. `a && b` is false when `a` is false,
+    /// or when `a` is true and `b` is false, so the negation of every conjunct
+    /// on one path is not the complement of the then-path.
+    const ConditionCases = struct {
         constraints: std.ArrayList(Constraint) = .empty,
         spans: std.ArrayList(Span) = .empty,
 
         const Span = struct { start: usize, len: usize };
 
-        fn deinit(self: *FalseCases, allocator: std.mem.Allocator) void {
+        fn deinit(self: *ConditionCases, allocator: std.mem.Allocator) void {
             self.constraints.deinit(allocator);
             self.spans.deinit(allocator);
         }
 
-        fn count(self: *const FalseCases) usize {
+        fn count(self: *const ConditionCases) usize {
             return self.spans.items.len;
         }
 
-        fn slice(self: *const FalseCases, k: usize) []const Constraint {
+        fn slice(self: *const ConditionCases, k: usize) []const Constraint {
             const span = self.spans.items[k];
             return self.constraints.items[span.start..][0..span.len];
         }
 
         /// Append `parts` joined as one case, unless an equal case exists.
         fn add(
-            self: *FalseCases,
+            self: *ConditionCases,
             allocator: std.mem.Allocator,
             parts: []const []const Constraint,
         ) error{OutOfMemory}!void {
@@ -2443,100 +2429,161 @@ pub const PathGenerator = struct {
         }
     };
 
-    /// Cases for the conjuncts `c1 && ... && cn`. For each `ci` false with
-    /// `c1..c(i-1)` true, one case holds the negation of `ci`. A conjunct with
-    /// no constraint, or none expressible when false, still gets its case,
-    /// holding only the earlier conjuncts. Short-circuit evaluation never reads
-    /// the conjuncts after `ci`, so a failable call that one of them tests can
-    /// still have failed: each such conjunct adds a case with its failure.
-    /// The result always holds at least one case.
-    fn falseCases(self: *PathGenerator, cond: NodeIndex) error{OutOfMemory}!FalseCases {
-        var conjuncts: std.ArrayList(NodeIndex) = .empty;
-        defer conjuncts.deinit(self.allocator);
-        try self.collectConjuncts(cond, &conjuncts);
+    /// The cases in which a condition is true, and those in which it is false.
+    /// Each list always holds at least one case.
+    const ConditionSides = struct {
+        when_true: ConditionCases = .{},
+        when_false: ConditionCases = .{},
 
-        var cases: FalseCases = .{};
-        errdefer cases.deinit(self.allocator);
-        // The constraints of the conjuncts before `ci`, each true.
-        var held: std.ArrayList(Constraint) = .empty;
-        defer held.deinit(self.allocator);
-        // The constraints of `ci`, false.
-        var last: std.ArrayList(Constraint) = .empty;
-        defer last.deinit(self.allocator);
-
-        for (conjuncts.items, 0..) |conjunct, i| {
-            last.clearRetainingCapacity();
-            try self.collectFalse(conjunct, &last);
-            try cases.add(self.allocator, &.{ held.items, last.items });
-            for (conjuncts.items[i + 1 ..]) |later| {
-                const failure = self.failurePolarity(self.extractConditionConstraint(later)) orelse continue;
-                try cases.add(self.allocator, &.{ held.items, last.items, (&failure)[0..1] });
-            }
-            if (self.extractConditionConstraint(conjunct)) |c| try held.append(self.allocator, c);
+        fn deinit(self: *ConditionSides, allocator: std.mem.Allocator) void {
+            self.when_true.deinit(allocator);
+            self.when_false.deinit(allocator);
         }
-        return cases;
-    }
+    };
 
-    /// Add the constraints that hold when `cond`, which is not an `&&`, is
-    /// false. `a || b` is false when both operands are false.
-    fn collectFalse(self: *PathGenerator, cond: NodeIndex, out: *std.ArrayList(Constraint)) error{OutOfMemory}!void {
+    /// Both sides of `cond`, in one pass over its operands.
+    ///
+    /// A chain of one operator decides in one of two ways. `c1 && ... && cn` is
+    /// true, and `c1 || ... || cn` is false, only when every operand takes that
+    /// value: each case joins one case of every operand. For the other value,
+    /// one operand `ci` decides and `c1..c(i-1)` have the opposite value: each
+    /// case joins one case of each of them. An operand with no constraint still
+    /// gets its case, holding only the constraints of the earlier operands.
+    ///
+    /// Short-circuit evaluation never reads the operands after `ci`, so a
+    /// failable call that one of them tests can still have failed: each such
+    /// test adds a case with its failure.
+    fn conditionSides(self: *PathGenerator, cond: NodeIndex) error{OutOfMemory}!ConditionSides {
         const subject = self.ir_view.unwrapTransparent(cond);
-        if (self.isOr(subject)) return self.collectFalseOperands(subject, out);
-        const positive = self.extractConditionConstraint(subject) orelse return;
-        if (self.negateConstraint(positive)) |negated| try out.append(self.allocator, negated);
-    }
-
-    /// Add what holds when each operand of the `||` chain at `cond` is false.
-    /// An `&&` operand is false in more than one way, so it adds nothing. A
-    /// failed call is not added. When `ok || other` is true, the call can have
-    /// failed, and no path shows that response. Fault coverage would then count
-    /// the failure on the false side and read the call as covered.
-    fn collectFalseOperands(self: *PathGenerator, cond: NodeIndex, out: *std.ArrayList(Constraint)) error{OutOfMemory}!void {
-        const subject = self.ir_view.unwrapTransparent(cond);
-        if (self.isOr(subject)) {
-            const bin = self.ir_view.getBinary(subject) orelse return;
-            try self.collectFalseOperands(bin.left, out);
-            try self.collectFalseOperands(bin.right, out);
-            return;
+        if (self.notOperand(subject)) |operand| {
+            var sides = try self.conditionSides(operand);
+            std.mem.swap(ConditionCases, &sides.when_true, &sides.when_false);
+            return sides;
         }
-        const positive = self.extractConditionConstraint(subject) orelse return;
-        const negated = self.negateConstraint(positive) orelse return;
-        if (!negated.isFailure()) try out.append(self.allocator, negated);
+
+        var sides: ConditionSides = .{};
+        errdefer sides.deinit(self.allocator);
+        const op = self.chainOp(subject) orelse {
+            const holds = self.extractConditionConstraint(subject);
+            const fails = if (holds) |c| self.negateConstraint(c) else null;
+            try sides.when_true.add(self.allocator, &.{if (holds) |*c| c[0..1] else &.{}});
+            try sides.when_false.add(self.allocator, &.{if (fails) |*c| c[0..1] else &.{}});
+            return sides;
+        };
+
+        var operands: std.ArrayList(NodeIndex) = .empty;
+        defer operands.deinit(self.allocator);
+        try self.collectOperands(subject, op, &operands);
+
+        // `every` holds the cases in which all operands so far take the value
+        // that does not decide, and `one` those in which an operand decided.
+        const every = if (op == .and_op) &sides.when_true else &sides.when_false;
+        const one = if (op == .and_op) &sides.when_false else &sides.when_true;
+        try every.add(self.allocator, &.{});
+        var skipped: std.ArrayList(Constraint) = .empty;
+        defer skipped.deinit(self.allocator);
+        for (operands.items, 0..) |operand, i| {
+            var operand_sides = try self.conditionSides(operand);
+            defer operand_sides.deinit(self.allocator);
+            const deciding = if (op == .and_op) &operand_sides.when_false else &operand_sides.when_true;
+            const passing = if (op == .and_op) &operand_sides.when_true else &operand_sides.when_false;
+
+            skipped.clearRetainingCapacity();
+            for (operands.items[i + 1 ..]) |later| try self.collectFailures(later, &skipped);
+            try self.joinCases(one, every, deciding, skipped.items);
+
+            var joined: ConditionCases = .{};
+            defer joined.deinit(self.allocator);
+            try self.joinCases(&joined, every, passing, &.{});
+            std.mem.swap(ConditionCases, every, &joined);
+        }
+        return sides;
     }
 
-    fn isOr(self: *const PathGenerator, node: NodeIndex) bool {
-        if (self.ir_view.getTag(node) != .binary_op) return false;
-        const bin = self.ir_view.getBinary(node) orelse return false;
-        return bin.op == .or_op;
-    }
-
-    /// The failing side of a conjunct's constraint, when it has one.
-    fn failurePolarity(self: *const PathGenerator, positive: ?Constraint) ?Constraint {
-        const c = positive orelse return null;
-        if (c.isFailure()) return c;
-        const negated = self.negateConstraint(c) orelse return null;
-        return if (negated.isFailure()) negated else null;
-    }
-
-    /// Flatten an `&&` chain into its conjuncts, left to right.
-    fn collectConjuncts(
-        self: *const PathGenerator,
-        cond: NodeIndex,
-        out: *std.ArrayList(NodeIndex),
+    /// Add to `out` each case of `first` joined with each case of `second`, and
+    /// that case again with each constraint of `extras`.
+    fn joinCases(
+        self: *PathGenerator,
+        out: *ConditionCases,
+        first: *const ConditionCases,
+        second: *const ConditionCases,
+        extras: []const Constraint,
     ) error{OutOfMemory}!void {
-        const subject = self.ir_view.unwrapTransparent(cond);
-        if (self.ir_view.getTag(subject)) |tag| {
-            if (tag == .binary_op) {
-                if (self.ir_view.getBinary(subject)) |bin| {
-                    if (bin.op == .and_op) {
-                        try self.collectConjuncts(bin.left, out);
-                        try self.collectConjuncts(bin.right, out);
-                        return;
-                    }
+        for (0..first.count()) |i| {
+            for (0..second.count()) |k| {
+                if (out.count() >= MAX_CONDITION_CASES) {
+                    self.cases_truncated = true;
+                    return;
+                }
+                try out.add(self.allocator, &.{ first.slice(i), second.slice(k) });
+                for (extras) |*extra| {
+                    try out.add(self.allocator, &.{ first.slice(i), second.slice(k), extra[0..1] });
                 }
             }
         }
+    }
+
+    /// The operand of a `!`, or null for any other condition.
+    fn notOperand(self: *const PathGenerator, node: NodeIndex) ?NodeIndex {
+        if (self.ir_view.getTag(node) != .unary_op) return null;
+        const unary = self.ir_view.getUnary(node) orelse return null;
+        return if (unary.op == .not) unary.operand else null;
+    }
+
+    /// The operator of an `&&` or `||` chain, or null for any other condition.
+    fn chainOp(self: *const PathGenerator, node: NodeIndex) ?ir.BinaryOp {
+        if (self.ir_view.getTag(node) != .binary_op) return null;
+        const bin = self.ir_view.getBinary(node) orelse return null;
+        return if (bin.op == .and_op or bin.op == .or_op) bin.op else null;
+    }
+
+    /// Flatten a chain of `op` into its operands, left to right.
+    fn collectOperands(
+        self: *const PathGenerator,
+        cond: NodeIndex,
+        op: ir.BinaryOp,
+        out: *std.ArrayList(NodeIndex),
+    ) error{OutOfMemory}!void {
+        const subject = self.ir_view.unwrapTransparent(cond);
+        if (self.chainOp(subject) == op) {
+            const bin = self.ir_view.getBinary(subject).?;
+            try self.collectOperands(bin.left, op, out);
+            try self.collectOperands(bin.right, op, out);
+            return;
+        }
         try out.append(self.allocator, subject);
+    }
+
+    /// The failure of each call that a skipped condition tests.
+    fn collectFailures(self: *PathGenerator, cond: NodeIndex, out: *std.ArrayList(Constraint)) error{OutOfMemory}!void {
+        const subject = self.ir_view.unwrapTransparent(cond);
+        if (self.notOperand(subject)) |operand| return self.collectFailures(operand, out);
+        if (self.chainOp(subject) != null) {
+            const bin = self.ir_view.getBinary(subject).?;
+            try self.collectFailures(bin.left, out);
+            try self.collectFailures(bin.right, out);
+            return;
+        }
+        const c = self.extractConditionConstraint(subject) orelse return;
+        if (c.isFailure()) return out.append(self.allocator, c);
+        const negated = self.negateConstraint(c) orelse return;
+        if (negated.isFailure()) try out.append(self.allocator, negated);
+    }
+
+    /// Put the constraints of case `k` on the path. False when the case adds no
+    /// path: the walk is at MAX_PATHS, or a constraint of the case conflicts
+    /// with one on the path. `emitTestCase` drops such a path, and walking it to
+    /// each of its ends costs time exponential in the number of forks.
+    fn enterCase(self: *PathGenerator, cases: *const ConditionCases, k: usize) error{OutOfMemory}!bool {
+        if (k > 0 and self.path_count >= MAX_PATHS) return false;
+        const base = self.constraints.items.len;
+        try self.constraints.appendSlice(self.allocator, cases.slice(k));
+        for (base..self.constraints.items.len) |i| {
+            if (!self.conflictsWithEarlier(i)) continue;
+            self.constraints.shrinkRetainingCapacity(base);
+            return false;
+        }
+        return true;
     }
 
     fn extractConditionConstraint(self: *PathGenerator, cond: NodeIndex) ?Constraint {
@@ -2565,9 +2612,6 @@ pub const PathGenerator = struct {
                         return if (bin.op == .strict_eq) c else self.negateConstraint(c);
                     }
                 }
-
-                // && chains handled by extractAllConstraints
-                if (bin.op == .and_op) return null;
             },
 
             .unary_op => {
@@ -3432,20 +3476,8 @@ pub const PathGenerator = struct {
         stub_overrides: *std.AutoHashMapUnmanaged(NodeIndex, []const u8),
     ) error{OutOfMemory}!bool {
         const constraints = self.constraints.items;
-        for (constraints, 0..) |c, i| {
-            switch (c) {
-                // These conflict with no other constraint in this loop.
-                .req_url, .req_url_not, .status_is => continue,
-                .req_method, .req_method_not, .stub_truthy, .stub_falsy, .result_ok, .result_not_ok => {},
-            }
-            for (constraints[0..i]) |earlier| {
-                if (requestConflict(earlier, c)) return false;
-                const a = earlier.countedSite() orelse continue;
-                const b = c.countedSite() orelse continue;
-                // One call site that must both succeed and fail.
-                if (a.call_site != null_node and a.call_site == b.call_site and
-                    earlier.isFailure() != c.isFailure()) return false;
-            }
+        for (0..constraints.len) |i| {
+            if (self.conflictsWithEarlier(i)) return false;
         }
 
         for (constraints) |c| {
@@ -3466,6 +3498,26 @@ pub const PathGenerator = struct {
             }
         }
         return self.applyStatusTests(stub_overrides);
+    }
+
+    /// Whether constraint `i` of the path cannot hold together with an earlier
+    /// one.
+    fn conflictsWithEarlier(self: *const PathGenerator, i: usize) bool {
+        const c = self.constraints.items[i];
+        switch (c) {
+            // These conflict with no other constraint here.
+            .req_url, .req_url_not, .status_is => return false,
+            .req_method, .req_method_not, .stub_truthy, .stub_falsy, .result_ok, .result_not_ok => {},
+        }
+        for (self.constraints.items[0..i]) |earlier| {
+            if (requestConflict(earlier, c)) return true;
+            const a = earlier.countedSite() orelse continue;
+            const b = c.countedSite() orelse continue;
+            // One call site that must both succeed and fail.
+            if (a.call_site != null_node and a.call_site == b.call_site and
+                earlier.isFailure() != c.isFailure()) return true;
+        }
+        return false;
     }
 
     /// Whether two constraints on the request method cannot both hold: two
@@ -5934,6 +5986,26 @@ test "short-circuit enumeration that passes MAX_PATHS reports truncation" {
 
     try std.testing.expectEqual(@as(usize, PathGenerator.MAX_PATHS), fixture.generator.getTests().len);
     try std.testing.expect(!fixture.generator.pathsExhaustive());
+    try std.testing.expectEqual(PathGenerator.Coverage.truncated, fixture.generator.coverage());
+}
+
+test "a condition nested forty levels deep reports truncation" {
+    const allocator = std.testing.allocator;
+    // The ways that the condition is true and false grow with each level, so
+    // the set is cut and must say so. A walk that reads each operand once for
+    // each side does not end on this input.
+    var condition: []u8 = try allocator.dupe(u8, "req.method === \"GET\"");
+    defer allocator.free(condition);
+    for (0..20) |i| {
+        const next = try allocator.print("(({s} || req.path === \"/a{d}\") && req.path === \"/b{d}\")", .{ condition, i, i });
+        allocator.free(condition);
+        condition = next;
+    }
+    const source = try allocator.print("function handler(req) {{\n  if ({s}) {{ return Response.text(\"a\"); }}\n  return Response.text(\"b\");\n}}\n", .{condition});
+    defer allocator.free(source);
+    var fixture = try generateFixture(allocator, source);
+    defer fixture.deinit();
+
     try std.testing.expectEqual(PathGenerator.Coverage.truncated, fixture.generator.coverage());
 }
 

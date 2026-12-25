@@ -1608,9 +1608,7 @@ test "an && that guards no failable call leaves a covered handler clean" {
     try std.testing.expectEqual(@as(u32, 0), coverage.warning_count);
 }
 
-test "a check behind || or a negated && gives no failure path and blocks the property" {
-    // Neither form yields a constraint, so no path holds the failed check.
-    // That under-claims coverage and never claims it falsely.
+test "a refusal guard with || or a negated && covers the failed check" {
     const or_source = and_prefix ++
         \\function handler(req) {
         \\  const auth = jwtVerify("t", "secret");
@@ -1631,8 +1629,8 @@ test "a check behind || or a negated && gives no failure path and blocks the pro
     ;
     for ([_][]const u8{ or_source, negated_source }) |source| {
         const coverage = try analyzeSourceFaultCoverage(std.testing.allocator, source);
-        try std.testing.expectEqual(@as(u32, 0), coverage.covered);
-        try std.testing.expect(!coverage.clean);
+        try std.testing.expectEqual(@as(u32, 1), coverage.covered);
+        try std.testing.expect(coverage.clean);
     }
 }
 
@@ -1695,11 +1693,22 @@ test "a failable call that a conjunct condition tests is walked" {
     }
 }
 
-test "a failable call under an or in an if condition is recorded but no path fails it" {
-    // Observed: `||` yields no path constraint, so no path tests the call. The
-    // condition runs before the fork, so the walk records the call on both
-    // paths and it is no longer unseen. No path gives it a failure, so the
-    // site is counted and not covered, and the handler is not clean.
+test "an assert with || that lets a failed check pass is not clean" {
+    const source = and_prefix ++
+        \\import { assert } from "zttp:core";
+        \\function handler(req) {
+        \\  const auth = jwtVerify("t", "secret");
+        \\  assert(auth.ok || req.method === "POST");
+        \\  return Response.json({ data: "private" });
+        \\}
+    ;
+    const coverage = try analyzeSourceFaultCoverage(std.testing.allocator, source);
+    try std.testing.expectEqual(@as(u32, 1), coverage.total_failable);
+    try std.testing.expect(!coverage.clean);
+}
+
+test "a failable call that an || can skip is not clean" {
+    // A POST request answers 200 whatever the signature check would return.
     const source =
         \\import { verifyWebhookSignature } from "zttp:auth";
         \\function handler(req) {
@@ -1712,7 +1721,6 @@ test "a failable call under an or in an if condition is recorded but no path fai
     const coverage = try analyzeSourceFaultCoverage(std.testing.allocator, source);
     try std.testing.expectEqual(@as(usize, 0), coverage.unseen_calls);
     try std.testing.expectEqual(@as(u32, 1), coverage.total_failable);
-    try std.testing.expectEqual(@as(u32, 0), coverage.covered);
     try std.testing.expect(!coverage.clean);
 }
 
