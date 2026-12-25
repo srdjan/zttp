@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property, with AU-6 to AU-9 of bet Decisions 21 to 24) is built on local main in one re-record window (bet Decision 18 (a)). The offline replay is red by plan until the owner runs AU-REC, the recording of the corpus. No unit is active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property, with AU-6 to AU-9 of bet Decisions 21 to 24) is done in one re-record window (bet Decision 18 (a)): the owner recorded the corpus on 2026-12-25 (AU-REC), and the offline replay is green. No unit is active
 
 ## Status
 
@@ -181,8 +181,10 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   the property, for `AU-1`, and for a correction of the `weather-egress` corpus case.
   The build split `AU-2` in three parts and added `AU-5` (Decision 20). Option (a) of
   Decisions 21 to 24 added `AU-6` to `AU-9`. `AU-1` to `AU-9`
-  are done, with the replay red by plan. The next action is `AU-REC`: the owner runs the paid
-  recording, then the lead publishes `docs/evidence.json` and runs `scripts/verify.sh`.
+  are done. `AU-REC` is done: the owner recorded all 18 cases on 2026-12-25. The record has 10
+  first drafts that pass (13 before), 16 cases that reach green (17 before), and 16 that pass
+  their intent (17 before). One of the 16, `credential-near-header`, refuses each valid token
+  in a real run, and its intent test does not see that.
 
 ### Queued
 
@@ -304,7 +306,7 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 1 | AU-7 | Done: AU-7 read-only fields of a request | S | no | AU-5 | `packages/zts/src/abi_types.zig`, `packages/tools/src/ts_restrictions_probes.zig`, `docs/ts-restrictions.md` |
 | 0 | AU-8 | Done: AU-8 required properties in verify-paths and the agent check | S | no | none | `packages/tools/src/verify_paths_core.zig`, `packages/tools/src/agent_protocol_check.zig` |
 | 6 | AU-9 | Done: AU-9 a success needs the result of each critical call on its path | S | no | AU-6 | `packages/zts/src/fault_coverage.zig`, `packages/tools/src/precompile_check_run.zig`, `tests/corpus/` |
-| 7 | AU-REC | Blocked [owner recording]: AU-REC owner re-record and evidence publish | measure | no | AU-7, AU-8, AU-9 | `docs/evidence.json` |
+| 7 | AU-REC | Done: AU-REC owner re-record and evidence publish | measure | no | AU-7, AU-8, AU-9 | `docs/evidence.json` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
