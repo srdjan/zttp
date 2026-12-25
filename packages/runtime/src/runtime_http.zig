@@ -514,7 +514,12 @@ fn writeAddressText(address: std.Io.net.IpAddress, target: *ResolvedTarget) bool
             v4.bytes[2],
             v4.bytes[3],
         }) catch return false,
-        .ip6 => |v6| writer.print("{f}", .{&v6}) catch return false,
+        // `Ip6Address.format` adds brackets and the port, and the connect reads
+        // that text as a host name that does not exist.
+        .ip6 => |v6| {
+            const text: std.Io.net.Ip6Address.Unresolved = .{ .bytes = v6.bytes, .interface_name = null };
+            text.format(&writer) catch return false;
+        },
     }
     target.len = writer.buffered().len;
     return target.len > 0;
@@ -553,7 +558,9 @@ fn resolvedScopeDecision(
 ) ScopeDecision {
     var lookup_buffer: [32]std.Io.net.HostName.LookupResult = undefined;
     var lookup_queue: std.Io.Queue(std.Io.net.HostName.LookupResult) = .init(&lookup_buffer);
-    var lookup = io.async(std.Io.net.HostName.lookup, .{ host, io, &lookup_queue, .{ .port = port } });
+    // A URL writes an IPv6 literal in brackets. The resolver takes the address.
+    const name: std.Io.net.HostName = .{ .bytes = std.mem.trim(u8, host.bytes, "[]") };
+    var lookup = io.async(std.Io.net.HostName.lookup, .{ name, io, &lookup_queue, .{ .port = port } });
     defer lookup.cancel(io) catch {};
 
     var admitted = false;

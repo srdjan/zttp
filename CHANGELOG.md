@@ -83,6 +83,9 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `fetch` connects to a host whose first address is an IPv6 address, and to an IPv6
+  literal such as `http://[::1]:8080/`. Before, it read the address and port as a host
+  name and answered `ConnectFailed`.
 - A value narrows after an `if`/`else` whose arms both return, so a later read
   no longer gets a false ZTS309.
 - An env name that a const holds, through up to 8 const links, is public when

@@ -110,6 +110,7 @@ const TestHttpServer = struct {
     listener: std.Io.net.Server,
     port: u16,
     mode: Mode,
+    address: std.Io.net.IpAddress,
     thread: ?std.Thread = null,
     closed: bool = false,
     thread_error: std.atomic.Value(TestErrorInt) = std.atomic.Value(TestErrorInt).init(0),
@@ -131,9 +132,13 @@ const TestHttpServer = struct {
     };
 
     fn init(allocator: std.mem.Allocator, mode: Mode) !TestHttpServer {
+        return initAt(allocator, mode, .{ .ip4 = .loopback(0) });
+    }
+
+    fn initAt(allocator: std.mem.Allocator, mode: Mode, address: std.Io.net.IpAddress) !TestHttpServer {
         var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
+        errdefer io_backend.deinit();
         const io = io_backend.io();
-        const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
         const listener = try address.listen(io, .{ .reuse_address = true });
         return .{
             .allocator = allocator,
@@ -141,6 +146,7 @@ const TestHttpServer = struct {
             .listener = listener,
             .port = listener.socket.address.getPort(),
             .mode = mode,
+            .address = listener.socket.address,
         };
     }
 
@@ -149,7 +155,7 @@ const TestHttpServer = struct {
     }
 
     fn url(self: *const TestHttpServer, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-        return allocator.print("http://127.0.0.1:{d}{s}", .{ self.port, path });
+        return allocator.print("http://{f}{s}", .{ self.address, path });
     }
 
     /// Stops a .sequenced_status server that may still wait to accept, then
@@ -165,8 +171,7 @@ const TestHttpServer = struct {
         if (self.closed) return;
         self.closed = true;
         const io = self.io_backend.io();
-        const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", self.port);
-        if (address.connect(io, .{ .mode = .stream })) |wake| {
+        if (self.address.connect(io, .{ .mode = .stream })) |wake| {
             var stream = wake;
             stream.close(io);
         } else |_| {}
@@ -3249,6 +3254,51 @@ test "zttp fetch enforces response byte limits" {
     try std.testing.expectEqual(false, obj.get("ok").?.bool);
     try std.testing.expectEqualStrings("ResponseTooLarge", obj.get("error").?.string);
     try std.testing.expectEqualStrings("response exceeded max_response_bytes", obj.get("details").?.string);
+}
+
+test "zttp fetch reaches a server on an IPv6 address" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var server = TestHttpServer.initAt(allocator, .raw_response, .{ .ip6 = .loopback(0) }) catch |err| switch (err) {
+        // A host without IPv6 has no loopback address to listen on.
+        error.AddressUnavailable, error.AddressFamilyUnsupported => return error.SkipZigTest,
+        else => return err,
+    };
+    server.raw_response = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nsix";
+    defer server.join() catch {};
+    try server.start();
+
+    const url = try server.url(allocator, "/");
+    const rt = try HandlerInstance.init(allocator, .{
+        .outbound_http_enabled = true,
+        .dev_capability_policy = .{ .egress_scopes = (zq.endpoint.ScopeSet{}).with(.loopback) },
+    });
+    defer rt.deinit();
+
+    const handler_code = try allocator.print(
+        \\import {{ fetch }} from "zttp:fetch";
+        \\function handler(req: Request): Response {{
+        \\  const resp = fetch("{s}");
+        \\  return Response.json({{ status: resp.status, body: resp.text() }});
+        \\}}
+    , .{url});
+    try rt.loadCode(handler_code, "<fetchsync-ipv6>");
+
+    var request = HttpRequestOwned{
+        .method = try allocator.dupe(u8, "GET"),
+        .url = try allocator.dupe(u8, "/"),
+        .headers = .empty,
+        .body = null,
+    };
+    defer request.deinit(allocator);
+
+    var response = try rt.executeHandler(request.asView());
+    defer response.deinit();
+
+    try std.testing.expectEqualStrings("{\"status\":200,\"body\":\"six\"}", response.body);
+    try server.join();
 }
 
 test "a runtime refuses a zero outbound timeout instead of running unbounded" {
