@@ -31,6 +31,7 @@ WATCH_PORT=$((BASE_PORT + 5))
 HEADERS_PORT=$((BASE_PORT + 6))
 HIDDEN_PORT=$((BASE_PORT + 7))
 POLICY_PORT=$((BASE_PORT + 8))
+TRACE_PORT=$((BASE_PORT + 9))
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zttp-smoke.XXXXXX")
 APP_NAME="smoke-app"
@@ -821,6 +822,38 @@ out=$(cd "$TMP_DIR/stub-args-app" && "$ZTTP" test fixture.jsonl 2>&1 </dev/null)
 [ "$rc" -eq 0 ] || fail "zttp test with a stub for other arguments exited $rc, expected 0: $out"
 grep -qF -- '        warning: the handler called env.env with ["REGION"], but the stub has ["ZONE"]' <<<"$out" || fail "zttp test did not warn about the stub: $out"
 grep -qF -- "Results: 1 passed, 0 failed, 0 unchecked, 1 total" <<<"$out" || fail "the stub warning changed the test result: $out"
+
+step "a trace of Dict and Result values replays as identical"
+mkdir -p "$TMP_DIR/trace-app"
+cat > "$TMP_DIR/trace-app/handler.ts" <<'TS'
+import { jwtVerify } from "zttp:auth";
+import { dictGet } from "zttp:collections";
+import { parseJson } from "zttp:json";
+import { rateCheck } from "zttp:ratelimit";
+import { mapResult } from "zttp:result";
+
+export function handler(req: Request): Proof<Response, "state_isolated"> {
+  const body = parseJson("{\"name\":\"ann\"}");
+  if (!body.ok) { return Response.text("bad body", { status: 400 }); }
+  const record = body.value;
+  if (!isDict(record)) { return Response.text("not a record", { status: 400 }); }
+  const name = dictGet(record, "name");
+  if (typeof name !== "string") { return Response.text("no name", { status: 400 }); }
+  const claims = jwtVerify("not-a-token", "secret", "HS256");
+  if (claims.ok) { return Response.text("accepted", { status: 500 }); }
+  const limit = mapResult(rateCheck("k", 5, 60), (n) => n);
+  if (!limit.ok) { return Response.text("limited", { status: 429 }); }
+  return Response.json({ name: name, limit: limit.value });
+}
+TS
+(cd "$TMP_DIR/trace-app" && "$ZTTP" serve handler.ts -p "$TRACE_PORT" --trace trace.jsonl >/dev/null 2>&1 </dev/null) &
+trace_pid=$!
+wait_for_http "http://127.0.0.1:$TRACE_PORT/" 25 >/dev/null || { stop_bg "$trace_pid" "serve handler.ts -p $TRACE_PORT"; fail "serve --trace did not answer 200"; }
+stop_bg "$trace_pid" "serve handler.ts -p $TRACE_PORT"
+rc=0
+out=$(cd "$TMP_DIR/trace-app" && "$ZTTP" serve handler.ts --replay trace.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 0 ] || fail "the replay of a trace with Dict and Result values exited $rc, expected 0: $out"
+grep -qF -- "1/1 identical" <<<"$out" || fail "the replay was not identical: $out"
 
 step "negative: requiredProperties that the handler does not prove refuse check and serve"
 mkdir -p "$TMP_DIR/required-props-app/src"

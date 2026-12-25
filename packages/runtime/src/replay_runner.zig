@@ -920,6 +920,42 @@ test "replay hard error stays distinct from verification failure" {
     try std.testing.expectError(error.FileNotFound, run(allocator, spec));
 }
 
+const fetch_replay_trace =
+    \\{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+    \\{"type":"io","seq":0,"module":"http","fn":"fetchSync","args":["https://a.test/x",{"method":"POST","body":"1"}],"result":{"status":200,"body":"ok"}}
+    \\{"type":"io","seq":1,"module":"fetch","fn":"fetch","args":["https://a.test/x",{"method":"POST","body":"1"}],"result":{"status":200,"body":"ok"}}
+    \\{"type":"response","status":200,"headers":{},"body":"ok"}
+    \\{"type":"meta","duration_us":1,"handler":"handler.ts","pool_slot":0,"io_count":2}
+;
+
+fn replayFetch(comptime call: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "trace.jsonl", .data = fetch_replay_trace });
+    const trace_path = try replayExitTestPath(allocator, &tmp);
+    try run(allocator, .{
+        .handler = .{ .inline_code = "import { fetch } from \"zttp:fetch\";\n" ++
+            "function handler(req: Request): Response { const r = " ++ call ++ "; return Response.text(r.body); }" },
+        .runtime_config = .{ .replay_file_path = trace_path },
+    });
+}
+
+test "a fetch of the recorded URL and init replays as identical" {
+    try replayFetch("fetch(\"https://a.test/x\", { method: \"POST\", body: \"1\" })");
+}
+
+test "a fetch of another URL is a verification failure" {
+    try std.testing.expectError(error.ReplayVerificationFailed, replayFetch("fetch(\"https://a.test/y\", { method: \"POST\", body: \"1\" })"));
+}
+
+test "a fetch with another body is a verification failure" {
+    try std.testing.expectError(error.ReplayVerificationFailed, replayFetch("fetch(\"https://a.test/x\", { method: \"POST\", body: \"2\" })"));
+}
+
 test "all-identical replay returns success" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -52,13 +52,15 @@ pub fn registerVirtualModule(comptime binding: mb.ModuleBinding, ctx: *context.C
     }
 }
 
-/// Register module exports with trace-recording wrappers.
+/// Register module exports with trace-recording wrappers. A `replay_pure`
+/// call gets no wrapper: the replay runs it again, so a trace row would hold a
+/// second copy of its result, and JSON cannot hold a Dict, Bytes, or a function.
 pub fn registerVirtualModuleTraced(comptime binding: mb.ModuleBinding, ctx: *context.Context, allocator: std.mem.Allocator) !void {
     const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
 
     inline for (binding.exports) |exp| {
         const base_func = comptime wrappedExportFn(binding, exp);
-        const func = if (comptime shouldWrapExport(binding, exp))
+        const func = if (comptime shouldWrapExport(binding, exp) and !isReplayPure(exp))
             comptime trace.makeTracingWrapper(binding.name, exp.name, base_func)
         else
             base_func;

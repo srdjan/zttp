@@ -373,9 +373,11 @@ and virtual module responses. The replay system exploits this.
 zttp serve handler.ts --trace traces.jsonl
 ```
 
-Every virtual module call, `fetchSync` response, `Date.now()`
-timestamp, and `Math.random()` value is recorded alongside the request
-and response.
+Every virtual module call that reads or changes state outside the handler,
+`fetchSync` response, `Date.now()` timestamp, and `Math.random()` value is
+recorded alongside the request and response. The recorder writes no row for the pure
+functions that a replay runs again: `zttp:json`, `zttp:collections`, `zttp:bytes`,
+`zttp:result`, `zttp:decode`, `zttp:sse`, and the validators of `zttp:validate`.
 
 **Replay** traces against a modified handler to detect regressions:
 
@@ -384,7 +386,8 @@ zttp serve --replay traces.jsonl handler-v2.ts
 ```
 
 Reports identical, status-changed, and body-changed results with
-structured diffs.
+structured diffs. A call in another order, or with other arguments, counts as a
+divergence. This includes the URL and the options of `fetch`.
 
 ## Upgrade Verdict
 

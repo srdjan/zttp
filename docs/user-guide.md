@@ -547,6 +547,10 @@ zttp serve --trace traces.jsonl src/handler.ts
 zttp serve --replay traces.jsonl src/handler.ts
 ```
 
+The replay exits 1 when a response differs, or when the handler calls a module
+function or `fetch` in another order or with other arguments. A trace holds no row
+for a pure call, such as `parseJson` or `validateJson`, because the replay runs it again.
+
 ## Deploy And Verify
 
 ```bash

@@ -66,6 +66,13 @@ For releases prior to v0.16 see git tags and
   as a string. A wrong first argument, and a node as a `string`, get ZTS203 or another type
   error. Pass a node to `h` or to `renderToString`. Read a request header with
   `req.headers.get("authorization")`.
+- `zttp serve --replay` compares the arguments of `fetch`. A handler that called another
+  URL, or sent another body, replayed as identical. It is now a divergence, and the
+  replay exits 1.
+- A trace holds no row for a pure module call, such as `parseJson`. The replay runs the
+  call again. The recorder wrote a `Dict` or a `Result` as `{}`, so the replay of such a
+  trace failed with `HandlerTypeFault`. The `Result` of `jwtVerify` and `rateCheck` is now
+  recorded in full. Record a trace again if it holds a `Dict` or a `Result`.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

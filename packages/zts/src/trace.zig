@@ -13,7 +13,7 @@ const builtin = @import("builtin");
 const context = @import("context.zig");
 const value = @import("value.zig");
 const object = @import("object.zig");
-const http = @import("http.zig");
+const dict = @import("dict.zig");
 const string = @import("string.zig");
 const util = @import("modules/internal/util.zig");
 const file_io = @import("file_io.zig");
@@ -356,7 +356,7 @@ pub const IoEntry = struct {
     provider_phase: ?ProviderPhase = null,
     provider_status: ?u16 = null,
 
-    fn isFor(self: IoEntry, module_name: []const u8, fn_name: []const u8) bool {
+    pub fn isFor(self: IoEntry, module_name: []const u8, fn_name: []const u8) bool {
         return std.mem.eql(u8, self.module, module_name) and std.mem.eql(u8, self.func, fn_name);
     }
 };
@@ -685,21 +685,6 @@ pub const StubMismatches = struct {
     }
 };
 
-/// The JSON text of `args` as an array, or null when a value has no JSON text.
-/// It uses the encoder of `Response.json`, which writes the entries of a Dict.
-/// `serializeArgsJson` writes a Dict as `{}`, and recorded traces hold that text.
-fn encodeArgs(arena: std.mem.Allocator, ctx: *context.Context, args: []const value.JSValue) ?[]const u8 {
-    var text: std.ArrayList(u8) = .empty;
-    for (args, 0..) |arg, i| {
-        const encoded = http.valueToJsonString(ctx, arg) catch return null;
-        text.append(arena, if (i == 0) '[' else ',') catch return null;
-        text.appendSlice(arena, encoded.data()) catch return null;
-    }
-    if (args.len == 0) return "[]";
-    text.append(arena, ']') catch return null;
-    return text.items;
-}
-
 pub const StubMismatch = struct {
     /// The function that the handler called.
     module: []const u8,
@@ -776,9 +761,11 @@ pub const ReplayState = struct {
         return entry;
     }
 
-    /// List `entry` in `mismatches` when its arguments decode to other values
-    /// than `args`. `nextIO` lists an entry for another function.
-    pub fn checkStubArgs(
+    /// Compare `args` with the arguments of `entry`. Other text is a divergence,
+    /// so the replay verifier fails closed on an argument change. `mismatches`
+    /// lists the entry only when its arguments decode to other values, because a
+    /// person writes a stub. `nextIO` lists an entry for another function.
+    pub fn checkArgs(
         self: *ReplayState,
         ctx: *context.Context,
         module_name: []const u8,
@@ -786,11 +773,21 @@ pub const ReplayState = struct {
         entry: IoEntry,
         args: []const value.JSValue,
     ) void {
+        const ra = ctx.requestAllocator();
+        const live = serializeArgsJson(ra, ctx, args) orelse {
+            self.divergences += 1;
+            return;
+        };
+        defer ra.free(live);
+        if (argsDrifted(entry.args_json, live)) self.divergences += 1;
         const list = self.mismatches orelse return;
         if (!entry.isFor(module_name, fn_name)) return;
-        const live = encodeArgs(list.arena, ctx, args) orelse return;
         if (list.stubFits(entry.args_json, live)) return;
-        list.add(.{ .module = module_name, .func = fn_name, .args_json = live, .stub = entry });
+        const kept = list.arena.dupe(u8, live) catch {
+            list.incomplete = true;
+            return;
+        };
+        list.add(.{ .module = module_name, .func = fn_name, .args_json = kept, .stub = entry });
     }
 
     /// Non-consuming check: does the head entry target this module/function?
@@ -859,16 +856,7 @@ fn replayRecordedEntry(
     entry: IoEntry,
     args: []const value.JSValue,
 ) value.JSValue {
-    // Count a divergence so replay verification fails closed on an argument
-    // change at the matched path.
-    const ra = ctx.requestAllocator();
-    if (serializeArgsJson(ra, ctx, args)) |live| {
-        defer ra.free(live);
-        if (argsDrifted(entry.args_json, live)) state.divergences += 1;
-    } else {
-        state.divergences += 1;
-    }
-    state.checkStubArgs(ctx, module_name, fn_name, entry, args);
+    state.checkArgs(ctx, module_name, fn_name, entry, args);
     return jsonToJSValue(ctx, entry.result_json);
 }
 
@@ -1246,6 +1234,39 @@ fn appendJSValueBuf(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, ctx: 
                 }
             }
             appendByte(buf, allocator, ']') orelse return null;
+        } else if (obj.class_id == .dict) {
+            appendByte(buf, allocator, '{') orelse return null;
+            for (0..dict.count(obj)) |i| {
+                if (i > 0) appendByte(buf, allocator, ',') orelse return null;
+                const key = dict.keyAt(obj, @intCast(i));
+                if (key.isAnyString()) {
+                    appendJSValueBuf(buf, allocator, ctx, key, depth + 1) orelse return null;
+                } else {
+                    // A JSON member name is text, so another key is its own JSON text.
+                    var name: std.ArrayList(u8) = .empty;
+                    defer name.deinit(allocator);
+                    appendJSValueBuf(&name, allocator, ctx, key, depth + 1) orelse return null;
+                    appendByte(buf, allocator, '"') orelse return null;
+                    appendEscapedSlice(buf, allocator, name.items) orelse return null;
+                    appendByte(buf, allocator, '"') orelse return null;
+                }
+                appendByte(buf, allocator, ':') orelse return null;
+                appendJSValueBuf(buf, allocator, ctx, dict.valueAt(obj, @intCast(i)), depth + 1) orelse return null;
+            }
+            appendByte(buf, allocator, '}') orelse return null;
+        } else if (obj.class_id == .result) {
+            const slots = object.JSObject.Slots;
+            const ok = obj.inline_slots[slots.RESULT_IS_OK].isTrue();
+            appendSlice(buf, allocator, if (ok) "{\"ok\":true" else "{\"ok\":false") orelse return null;
+            const payload = obj.inline_slots[slots.RESULT_VALUE];
+            if (!payload.isUndefined()) {
+                const field: object.Atom = if (ok) .value else obj.resultErrorFieldAtom() orelse .@"error";
+                appendSlice(buf, allocator, ",\"") orelse return null;
+                appendSlice(buf, allocator, atomToString(field, ctx) orelse return null) orelse return null;
+                appendSlice(buf, allocator, "\":") orelse return null;
+                appendJSValueBuf(buf, allocator, ctx, payload, depth + 1) orelse return null;
+            }
+            appendByte(buf, allocator, '}') orelse return null;
         } else {
             appendByte(buf, allocator, '{') orelse return null;
             var first = true;

@@ -2984,6 +2984,8 @@ const weather_handler_src =
     \\}
 ;
 
+const weather_fetch_args = "[\"https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m,relative_humidity_2m,wind_speed_10m,is_day&timezone=auto\",{\"headers\":{\"Accept\":\"application/json\"},\"maxResponseBytes\":65536}]";
+
 test "weather handler parses Open-Meteo forecast and surfaces request id" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -3003,7 +3005,7 @@ test "weather handler parses Open-Meteo forecast and surfaces request id" {
             .seq = 0,
             .module = "fetch",
             .func = "fetch",
-            .args_json = "[\"https://api.open-meteo.com/v1/forecast\"]",
+            .args_json = weather_fetch_args,
             .result_json = "{\"status\":200,\"statusText\":\"OK\",\"ok\":true,\"headers\":{\"content-type\":\"application/json\",\"x-request-id\":\"meteo-123\"},\"body\":\"" ++ forecast_body ++ "\"}",
         },
     };
@@ -3054,7 +3056,7 @@ test "weather handler returns 502 when upstream is not ok" {
             .seq = 0,
             .module = "fetch",
             .func = "fetch",
-            .args_json = "[\"https://api.open-meteo.com/v1/forecast\"]",
+            .args_json = weather_fetch_args,
             .result_json = "{\"status\":503,\"statusText\":\"Service Unavailable\",\"ok\":false,\"headers\":{\"content-type\":\"application/json\"},\"body\":\"{}\"}",
         },
     };

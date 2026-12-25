@@ -1185,10 +1185,12 @@ fn fetchModuleReplay(rt: View, args: []const zq.JSValue) !zq.JSValue {
     const entry = entry_opt orelse {
         return createFetchErrorResponse(rt, "ReplayMiss", "no recorded zttp:fetch response");
     };
-    // Each of the two rows holds the arguments of the call. An entry that names
-    // neither function is not compared.
-    state.checkStubArgs(rt.ctx, "http", "fetchSync", entry, args);
-    state.checkStubArgs(rt.ctx, "fetch", "fetch", entry, args);
+    // Each of the two rows holds the arguments of the call.
+    if (entry.isFor("http", "fetchSync")) {
+        state.checkArgs(rt.ctx, "http", "fetchSync", entry, args);
+    } else {
+        state.checkArgs(rt.ctx, "fetch", "fetch", entry, args);
+    }
 
     const status_raw = zq.trace.findJsonIntValue(entry.result_json, "\"status\"") orelse 200;
     const status: u16 = @intCast(@max(100, @min(599, status_raw)));
