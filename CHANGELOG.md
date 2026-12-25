@@ -85,6 +85,8 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- `zttp test` and `zttp serve --test` print a warning when a stub answers a call of another
+  function, or a call with other arguments. The result and the exit code stay the same.
 - The contract version is 26. `properties` has the new field `authenticated`.
 - The contract records the status of a path that returns a call to a function of the same
   file, when a `return` is the only statement of that function. It was null. A refusal

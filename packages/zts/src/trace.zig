@@ -13,6 +13,7 @@ const builtin = @import("builtin");
 const context = @import("context.zig");
 const value = @import("value.zig");
 const object = @import("object.zig");
+const http = @import("http.zig");
 const string = @import("string.zig");
 const util = @import("modules/internal/util.zig");
 const file_io = @import("file_io.zig");
@@ -354,6 +355,10 @@ pub const IoEntry = struct {
     result_json: []const u8,
     provider_phase: ?ProviderPhase = null,
     provider_status: ?u16 = null,
+
+    fn isFor(self: IoEntry, module_name: []const u8, fn_name: []const u8) bool {
+        return std.mem.eql(u8, self.module, module_name) and std.mem.eql(u8, self.func, fn_name);
+    }
 };
 
 pub const ResponseTrace = struct {
@@ -655,12 +660,103 @@ fn findMatchingBrace(json: []const u8, start: usize, open: u8, close: u8) ?[]con
 
 pub const REPLAY_STATE_SLOT = @backingInt(module_slots.Slot.replay);
 
+/// The stubs of one test that answered a call they were not written for.
+/// Every string of an added item is in `arena` or outlives the test.
+pub const StubMismatches = struct {
+    arena: std.mem.Allocator,
+    items: std.ArrayList(StubMismatch) = .empty,
+    /// Set when memory ran out, so `items` does not hold every mismatch.
+    incomplete: bool = false,
+
+    fn add(self: *StubMismatches, mismatch: StubMismatch) void {
+        self.items.append(self.arena, mismatch) catch {
+            self.incomplete = true;
+        };
+    }
+
+    /// Whether the arguments of a stub decode to the arguments of a call. A stub
+    /// with no arguments states nothing about them, so it fits every call. Text
+    /// that does not parse has no value to compare, so it fits no call.
+    fn stubFits(self: *StubMismatches, stub_args_json: []const u8, call_args_json: []const u8) bool {
+        const stub = std.json.parseFromSliceLeaky(std.json.Value, self.arena, stub_args_json, .{}) catch return false;
+        if (stub == .array and stub.array.items.len == 0) return true;
+        const call = std.json.parseFromSliceLeaky(std.json.Value, self.arena, call_args_json, .{}) catch return false;
+        return sameJsValue(stub, call);
+    }
+};
+
+/// The JSON text of `args` as an array, or null when a value has no JSON text.
+/// It uses the encoder of `Response.json`, which writes the entries of a Dict.
+/// `serializeArgsJson` writes a Dict as `{}`, and recorded traces hold that text.
+fn encodeArgs(arena: std.mem.Allocator, ctx: *context.Context, args: []const value.JSValue) ?[]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    for (args, 0..) |arg, i| {
+        const encoded = http.valueToJsonString(ctx, arg) catch return null;
+        text.append(arena, if (i == 0) '[' else ',') catch return null;
+        text.appendSlice(arena, encoded.data()) catch return null;
+    }
+    if (args.len == 0) return "[]";
+    text.append(arena, ']') catch return null;
+    return text.items;
+}
+
+pub const StubMismatch = struct {
+    /// The function that the handler called.
+    module: []const u8,
+    func: []const u8,
+    /// The arguments of the call when they differ from the arguments of the
+    /// stub, or null when the stub names another function.
+    args_json: ?[]const u8,
+    /// The stub that answered the call.
+    stub: IoEntry,
+};
+
+/// Whether two JSON values are the same JavaScript value: every number is a
+/// double, so `1` and `1.0` are the same, and the order of keys does not count.
+fn sameJsValue(a: std.json.Value, b: std.json.Value) bool {
+    if (jsNumber(a)) |left| return if (jsNumber(b)) |right| left == right else false;
+    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+    switch (a) {
+        .null => return true,
+        .bool => |left| return left == b.bool,
+        .string => |left| return std.mem.eql(u8, left, b.string),
+        .array => |left| {
+            if (left.items.len != b.array.items.len) return false;
+            for (left.items, b.array.items) |x, y| if (!sameJsValue(x, y)) return false;
+            return true;
+        },
+        .object => |left| {
+            if (left.count() != b.object.count()) return false;
+            var entries = left.iterator();
+            while (entries.next()) |entry| {
+                const other = b.object.get(entry.key_ptr.*) orelse return false;
+                if (!sameJsValue(entry.value_ptr.*, other)) return false;
+            }
+            return true;
+        },
+        // A number that no double can hold.
+        .integer, .float, .number_string => return false,
+    }
+}
+
+fn jsNumber(json: std.json.Value) ?f64 {
+    return switch (json) {
+        .integer => |n| @floatFromInt(n),
+        .float => |n| n,
+        .number_string => |text| std.fmt.parseFloat(f64, text) catch null,
+        .null, .bool, .string, .array, .object => null,
+    };
+}
+
 /// Per-request replay state. Holds the recorded I/O entries and a cursor
 /// tracking which entry to return next.
 pub const ReplayState = struct {
     io_calls: []const IoEntry,
     cursor: u32,
     divergences: u32,
+    /// Where the replay lists each stub that answered another call. The test
+    /// runner sets it. The replay verifier reads `divergences` instead.
+    mismatches: ?*StubMismatches = null,
 
     /// Consume the next I/O entry, verifying module and function name.
     /// Increments divergence count on mismatch or exhaustion.
@@ -671,10 +767,30 @@ pub const ReplayState = struct {
         }
         const entry = self.io_calls[self.cursor];
         self.cursor += 1;
-        if (!std.mem.eql(u8, entry.module, module_name) or !std.mem.eql(u8, entry.func, fn_name)) {
+        if (!entry.isFor(module_name, fn_name)) {
             self.divergences += 1;
+            if (self.mismatches) |list| {
+                list.add(.{ .module = module_name, .func = fn_name, .args_json = null, .stub = entry });
+            }
         }
         return entry;
+    }
+
+    /// List `entry` in `mismatches` when its arguments decode to other values
+    /// than `args`. `nextIO` lists an entry for another function.
+    pub fn checkStubArgs(
+        self: *ReplayState,
+        ctx: *context.Context,
+        module_name: []const u8,
+        fn_name: []const u8,
+        entry: IoEntry,
+        args: []const value.JSValue,
+    ) void {
+        const list = self.mismatches orelse return;
+        if (!entry.isFor(module_name, fn_name)) return;
+        const live = encodeArgs(list.arena, ctx, args) orelse return;
+        if (list.stubFits(entry.args_json, live)) return;
+        list.add(.{ .module = module_name, .func = fn_name, .args_json = live, .stub = entry });
     }
 
     /// Non-consuming check: does the head entry target this module/function?
@@ -735,7 +851,14 @@ fn argsDrifted(recorded_args_json: []const u8, live_args_json: []const u8) bool 
     return !std.mem.eql(u8, live_args_json, recorded_args_json);
 }
 
-fn replayRecordedEntry(state: *ReplayState, ctx: *context.Context, entry: IoEntry, args: []const value.JSValue) value.JSValue {
+fn replayRecordedEntry(
+    state: *ReplayState,
+    ctx: *context.Context,
+    module_name: []const u8,
+    fn_name: []const u8,
+    entry: IoEntry,
+    args: []const value.JSValue,
+) value.JSValue {
     // Count a divergence so replay verification fails closed on an argument
     // change at the matched path.
     const ra = ctx.requestAllocator();
@@ -745,6 +868,7 @@ fn replayRecordedEntry(state: *ReplayState, ctx: *context.Context, entry: IoEntr
     } else {
         state.divergences += 1;
     }
+    state.checkStubArgs(ctx, module_name, fn_name, entry, args);
     return jsonToJSValue(ctx, entry.result_json);
 }
 
@@ -764,7 +888,7 @@ pub fn makeReplayStub(
             const entry = state.nextIO(module_name, fn_name) orelse {
                 return value.JSValue.undefined_val;
             };
-            return replayRecordedEntry(state, ctx, entry, args);
+            return replayRecordedEntry(state, ctx, module_name, fn_name, entry, args);
         }
     }.call;
 }
@@ -790,7 +914,7 @@ pub fn makeReplayStubWithFallback(
             // A recorded entry at the head: consume and replay it (trusting the
             // peek, so no second scan).
             if (state.peekMatches(module_name, fn_name)) {
-                return replayRecordedEntry(state, ctx, state.consumeHead(), args);
+                return replayRecordedEntry(state, ctx, module_name, fn_name, state.consumeHead(), args);
             }
             // No entry at the head. If one for this call exists further on, the
             // recorded order/count drifted - flag a divergence so replay

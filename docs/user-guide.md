@@ -518,6 +518,20 @@ reaches a `hole()`: then the handler is not finished, and the test fails.
 `zttp gen-tests` writes such a row for a path whose status the compiler cannot
 read, such as a route dispatch, a helper that returns the response, or a `hole()`.
 Fill the hole, or add an assertion to the row.
+
+An `io` row is a stub: it answers one call of the handler to a module function.
+The run prints a warning below the test when the row names another function than
+the call, or when its `args` are not the arguments of the call:
+
+```text
+  PASS  region
+        warning: the handler called env.env with ["REGION"], but the stub has ["ZONE"]
+```
+
+The run compares the JSON values, so spaces and the order of keys do not count. It
+does not compare a row with no `args`. The warning does not change the result of the
+test or the exit code.
+
 Record and replay handler I/O:
 
 ```bash

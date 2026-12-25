@@ -801,6 +801,27 @@ for serve_rule_row in file import eval eval-import; do
     'function pick(n: number): number { String("a"); return n; }' 1
 done
 
+step "zttp test warns about a stub that has other arguments, and the test still passes"
+mkdir -p "$TMP_DIR/stub-args-app/src"
+cat > "$TMP_DIR/stub-args-app/src/handler.ts" <<'TS'
+import { env } from "zttp:env";
+export function handler(req: Request): Proof<Response, "state_isolated"> {
+  return Response.text("ok", { status: env("REGION") === "eu" ? 200 : 500 });
+}
+TS
+cat > "$TMP_DIR/stub-args-app/fixture.jsonl" <<'JSONL'
+{"type":"test","name":"region"}
+{"type":"request","method":"GET","url":"/","headers":{},"body":null}
+{"type":"io","seq":0,"module":"env","fn":"env","args":["ZONE"],"result":"eu"}
+{"type":"expect","status":200}
+JSONL
+printf '{"entry":"src/handler.ts"}\n' > "$TMP_DIR/stub-args-app/zttp.json"
+rc=0
+out=$(cd "$TMP_DIR/stub-args-app" && "$ZTTP" test fixture.jsonl 2>&1 </dev/null) || rc=$?
+[ "$rc" -eq 0 ] || fail "zttp test with a stub for other arguments exited $rc, expected 0: $out"
+grep -qF -- '        warning: the handler called env.env with ["REGION"], but the stub has ["ZONE"]' <<<"$out" || fail "zttp test did not warn about the stub: $out"
+grep -qF -- "Results: 1 passed, 0 failed, 0 unchecked, 1 total" <<<"$out" || fail "the stub warning changed the test result: $out"
+
 step "negative: requiredProperties that the handler does not prove refuse check and serve"
 mkdir -p "$TMP_DIR/required-props-app/src"
 cat > "$TMP_DIR/required-props-app/src/handler.ts" <<'TS'

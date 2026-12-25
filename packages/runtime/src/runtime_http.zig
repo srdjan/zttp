@@ -1154,7 +1154,7 @@ fn fetchResult(rt: View, args: []const zq.JSValue) !zq.JSValue {
 
 pub fn dispatchFetchModule(rt: View, args: []const zq.JSValue) !zq.JSValue {
     if (rt.config.replay) {
-        return fetchModuleReplay(rt);
+        return fetchModuleReplay(rt, args);
     }
 
     const result = fetchResult(rt, args) catch |err|
@@ -1168,7 +1168,7 @@ pub fn dispatchFetchModule(rt: View, args: []const zq.JSValue) !zq.JSValue {
     return result;
 }
 
-fn fetchModuleReplay(rt: View) !zq.JSValue {
+fn fetchModuleReplay(rt: View, args: []const zq.JSValue) !zq.JSValue {
     const state = rt.ctx.getModuleState(zq.trace.ReplayState, zq.trace.REPLAY_STATE_SLOT) orelse {
         return createFetchErrorResponse(rt, "ReplayNotConfigured", "fetch replay state is not installed");
     };
@@ -1185,6 +1185,10 @@ fn fetchModuleReplay(rt: View) !zq.JSValue {
     const entry = entry_opt orelse {
         return createFetchErrorResponse(rt, "ReplayMiss", "no recorded zttp:fetch response");
     };
+    // Each of the two rows holds the arguments of the call. An entry that names
+    // neither function is not compared.
+    state.checkStubArgs(rt.ctx, "http", "fetchSync", entry, args);
+    state.checkStubArgs(rt.ctx, "fetch", "fetch", entry, args);
 
     const status_raw = zq.trace.findJsonIntValue(entry.result_json, "\"status\"") orelse 200;
     const status: u16 = @intCast(@max(100, @min(599, status_raw)));

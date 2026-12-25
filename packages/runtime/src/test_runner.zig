@@ -61,6 +61,9 @@ pub const Summary = struct {
     passed: u32 = 0,
     failed: u32 = 0,
     unchecked: u32 = 0,
+    /// The stubs that answered another function, or a call with other
+    /// arguments. A warning only: the count changes no result.
+    stub_mismatches: u32 = 0,
 };
 
 /// Run the suite. A failed test fails the run. A test that checks nothing and
@@ -128,13 +131,18 @@ pub fn runSuite(allocator: std.mem.Allocator, spec: ExecutionSpec) !Summary {
     var passed: u32 = 0;
     var failed: u32 = 0;
     var unchecked: u32 = 0;
+    var stub_mismatches: u32 = 0;
 
     for (tests) |test_case| {
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
+        defer arena_state.deinit();
+        var mismatches = trace.StubMismatches{ .arena = arena_state.allocator() };
         const result = runLoadedHandlerTest(
             allocator,
             test_config,
             loaded,
             &test_case,
+            &mismatches,
         );
         if (result.pass and !hasAssertion(&test_case.assertions) and result.hole_reached) {
             // Nothing was compared, and the path ends in an unfilled hole: the
@@ -159,13 +167,28 @@ pub fn runSuite(allocator: std.mem.Allocator, spec: ExecutionSpec) !Summary {
             }
             result.deinitFailures(allocator);
         }
+        for (mismatches.items.items) |mismatch| printStubMismatch(mismatch);
+        if (mismatches.incomplete) return error.OutOfMemory;
+        stub_mismatches += @intCast(mismatches.items.items.len);
     }
 
     std.debug.print("\nResults: {d} passed, {d} failed, {d} unchecked, {d} total\n", .{
         passed, failed, unchecked, passed + failed + unchecked,
     });
 
-    return .{ .passed = passed, .failed = failed, .unchecked = unchecked };
+    return .{ .passed = passed, .failed = failed, .unchecked = unchecked, .stub_mismatches = stub_mismatches };
+}
+
+fn printStubMismatch(mismatch: trace.StubMismatch) void {
+    if (mismatch.args_json) |args_json| {
+        std.debug.print("        warning: the handler called {s}.{s} with {s}, but the stub has {s}\n", .{
+            mismatch.module, mismatch.func, truncate(args_json, 1000), truncate(mismatch.stub.args_json, 1000),
+        });
+    } else {
+        std.debug.print("        warning: the handler called {s}.{s}, but the next stub is {s}.{s}\n", .{
+            mismatch.module, mismatch.func, mismatch.stub.module, mismatch.stub.func,
+        });
+    }
 }
 
 /// Whether a test compares anything with the response.
@@ -198,7 +221,7 @@ fn runOneTest(
     handler_filename: []const u8,
     test_case: *const TestCase,
 ) TestResult {
-    return runLoadedHandlerTest(allocator, config, .{ .code = handler_code, .filename = handler_filename }, test_case);
+    return runLoadedHandlerTest(allocator, config, .{ .code = handler_code, .filename = handler_filename }, test_case, null);
 }
 
 fn runLoadedHandlerTest(
@@ -206,6 +229,7 @@ fn runLoadedHandlerTest(
     config: RuntimeConfig,
     handler: handler_loader.LoadedHandler,
     test_case: *const TestCase,
+    mismatches: ?*trace.StubMismatches,
 ) TestResult {
     var failures: std.ArrayList([]const u8) = .empty;
 
@@ -228,6 +252,7 @@ fn runLoadedHandlerTest(
         .io_calls = test_case.io_calls,
         .cursor = 0,
         .divergences = 0,
+        .mismatches = mismatches,
     };
     rt.ctx.setModuleState(
         trace.REPLAY_STATE_SLOT,
@@ -310,11 +335,10 @@ fn runLoadedHandlerTest(
     // effectful call) with benign noise - hand-written fixtures whose arg JSON
     // is non-canonical (argsDrifted byte-compares), and pure modules that run
     // for real under --test without consuming their recorded entry. Failing on
-    // it here false-positives on legitimate example fixtures. Making the signal
-    // usable requires precise divergence accounting (distinguish name-mismatch
-    // from arg-formatting); until then the strict consumed-all/divergence gate
-    // lives only in the replay verifier (replay_runner), which uses
-    // recorder-produced capsules.
+    // it here false-positives on legitimate example fixtures. The runner prints
+    // a warning for each stub whose function or decoded arguments differ from
+    // the call. The strict consumed-all/divergence gate lives only in the
+    // replay verifier (replay_runner), which uses recorder-produced capsules.
 
     return .{
         .pass = failures.items.len == 0,
@@ -405,8 +429,12 @@ fn checkAssertions(
     }
 }
 
+/// At most `max` bytes of `s`, cut at the start of a UTF-8 character.
 fn truncate(s: []const u8, max: usize) []const u8 {
-    return if (s.len > max) s[0..max] else s;
+    if (s.len <= max) return s;
+    var end = max;
+    while (end > 0 and s[end] & 0xC0 == 0x80) end -= 1;
+    return s[0..end];
 }
 
 fn appendParsedTest(
@@ -800,6 +828,55 @@ test "a test with no assertion is counted as unchecked, not passed" {
         .runtime_config = .{ .test_file_path = test_path },
     });
     try std.testing.expectEqual(Summary{ .passed = 1, .failed = 1, .unchecked = 1 }, summary);
+}
+
+test "a stub that answers another call is counted, and other JSON text for the same call is not" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "suite.jsonl", .data =
+        \\{"type":"test","name":"the same values in other text"}
+        \\{"type":"request","method":"GET","url":"/x","headers":{},"body":null}
+        \\{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":[ "https:\/\/a.test\/\u0078", {"maxResponseBytes":6.0e1,"method":"POST"}],"result":{"status":200}}
+        \\{"type":"expect","status":200}
+        \\{"type":"test","name":"no arguments in the stub"}
+        \\{"type":"request","method":"GET","url":"/x","headers":{},"body":null}
+        \\{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":[ ],"result":{"status":200}}
+        \\{"type":"expect","status":200}
+        \\{"type":"test","name":"a Dict argument"}
+        \\{"type":"request","method":"POST","url":"/x","headers":{},"body":"{\"b\":1,\"a\":[2]}"}
+        \\{"type":"io","seq":0,"module":"json","fn":"stringifyJson","args":[{"a":[2],"b":1}],"result":{"ok":true,"value":"x"}}
+        \\{"type":"io","seq":1,"module":"fetch","fn":"fetch","result":{"status":200}}
+        \\{"type":"expect","status":200}
+        \\{"type":"test","name":"another method"}
+        \\{"type":"request","method":"GET","url":"/x","headers":{},"body":null}
+        \\{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["https://a.test/x",{"method":"PUT","maxResponseBytes":60}],"result":{"status":200}}
+        \\{"type":"expect","status":200}
+        \\{"type":"test","name":"another function"}
+        \\{"type":"request","method":"GET","url":"/x","headers":{},"body":null}
+        \\{"type":"io","seq":0,"module":"cache","fn":"cacheGet","result":"a"}
+        \\{"type":"expect","status":200}
+    });
+    const test_path = try allocator.print(".zig-cache/tmp/{s}/suite.jsonl", .{tmp.sub_path});
+    defer allocator.free(test_path);
+    const summary = try runSuite(allocator, .{
+        .handler = .{ .prepared_eval = .{ .code =
+        \\import { fetch } from "zttp:fetch";
+        \\import { stringifyJson } from "zttp:json";
+        \\function handler(req: Request): Response {
+        \\  if (req.method === "POST") {
+        \\    const body = requestJson(req);
+        \\    if (body.ok) {
+        \\      const text = stringifyJson(body.value);
+        \\    }
+        \\  }
+        \\  const sent = fetch("https://a.test/x", { method: "POST", maxResponseBytes: 60 });
+        \\  return Response.text("ok");
+        \\}
+        } },
+        .runtime_config = .{ .test_file_path = test_path },
+    });
+    try std.testing.expectEqual(Summary{ .passed = 5, .stub_mismatches = 2 }, summary);
 }
 
 test "a run whose unchecked tests reach no hole passes" {

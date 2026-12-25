@@ -1,11 +1,11 @@
 {"type":"test","name":"POST /charge forwards to upstream and returns the receipt"}
 {"type":"request","method":"POST","url":"/charge","headers":{"idempotency-key":"charge-abc-123"},"body":"{\"amount\":100}"}
-{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["http://billing.example/charge"],"result":{"status":200,"statusText":"OK","headers":{"content-type":"application/json"},"body":"{\"receiptId\":\"rcpt-789\",\"status\":\"charged\",\"amount\":100}"}}
+{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["http://billing.example/charge",{"method":"POST","headers":{"Idempotency-Key":"charge-abc-123","Content-Type":"application/json"},"body":"{\"amount\":100}"}],"result":{"status":200,"statusText":"OK","headers":{"content-type":"application/json"},"body":"{\"receiptId\":\"rcpt-789\",\"status\":\"charged\",\"amount\":100}"}}
 {"type":"expect","status":200,"bodyContains":"rcpt-789"}
 
 {"type":"test","name":"POST /charge surfaces upstream failure as 503"}
 {"type":"request","method":"POST","url":"/charge","headers":{"idempotency-key":"charge-def-456"},"body":"{\"amount\":50}"}
-{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["http://billing.example/charge"],"result":{"status":503,"statusText":"Service Unavailable","headers":{"content-type":"application/json"},"body":"{\"error\":\"upstream_down\"}"}}
+{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["http://billing.example/charge",{"method":"POST","headers":{"Idempotency-Key":"charge-def-456","Content-Type":"application/json"},"body":"{\"amount\":50}"}],"result":{"status":503,"statusText":"Service Unavailable","headers":{"content-type":"application/json"},"body":"{\"error\":\"upstream_down\"}"}}
 {"type":"expect","status":503,"bodyContains":"retry later"}
 
 {"type":"test","name":"POST /charge without an idempotency key is rejected"}
