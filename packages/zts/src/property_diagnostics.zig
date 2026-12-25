@@ -115,6 +115,7 @@ pub fn collectFaultViolations(
         const help: []const u8 = switch (diag.kind) {
             .success_on_critical_failure => "ensure this function's failure path returns a non-2xx status",
             .unknown_status_on_critical_failure => "return the failure response as a Response helper call with a literal non-2xx status",
+            .unread_critical_result => "read this function's result before the response, and return a non-2xx status when it failed",
             .success_on_upstream_failure, .unknown_status_on_upstream_failure => continue,
         };
 

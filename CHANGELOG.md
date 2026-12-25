@@ -56,6 +56,11 @@ For releases prior to v0.16 see git tags and
   check alone. In the other direction, a refusal guard such as `if (!ok || other)` or
   `if (!(ok && other))` now counts as the failure path of the check, so a correct
   handler that lost `fault_covered` for that reason holds it.
+- `fault_covered` is no longer proven for a handler that returns a success before it reads
+  the result of an auth or validation call. An `assert` inside `if (!ok)` that lets the
+  request continue is the same defect. Read the result, and answer a failure, before the
+  success. The ZTS500 text for a success after a failed check now names the line of the
+  response and the call.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

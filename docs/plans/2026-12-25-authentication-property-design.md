@@ -181,7 +181,7 @@ The help text and the documentation must state these limits.
 
 ## Units
 
-The build split AU-2 in three parts and added AU-5. Decisions 21 to 23 added AU-6 to AU-8.
+The build split AU-2 in three parts and added AU-5. Decisions 21 to 24 added AU-6 to AU-9.
 
 | Unit | Work | Acceptance check |
 | --- | --- | --- |
@@ -195,6 +195,7 @@ The build split AU-2 in three parts and added AU-5. Decisions 21 to 23 added AU-
 | AU-6 | One path for each way a condition is true or false (Decision 22) | The corpus cases `fault_covered_or_before_check`, `fault_covered_nested_or_before_check`, and `fault_covered_or_refusal` |
 | AU-7 | Read-only `method`, `url`, `path`, `body`, and `headers` of a request (Decision 21) | A probe for each field in `zig build test-ts-restrictions` |
 | AU-8 | `requiredProperties` in `zts verify-paths` and in the `check` operation of the agent protocol (Decision 23) | `zig build test-verify-paths-core` and `zig build test-agent-protocol` |
+| AU-9 | `fault_covered` needs the result of each critical call on a path to a success (Decision 24) | The corpus cases `fault_covered_success_before_check` and `fault_covered_assert_in_branch`, and the random-handler test in `packages/zts/src/fault_coverage.zig` |
 
 ## Owner decisions
 
@@ -428,9 +429,10 @@ A test with random handlers checked the rule against all input combinations. In 
 false proof that was left either never read the failed check on that path or held an `assert` (see the
 next section). For `authenticated`, 20000 handlers gave 6618 proofs and no false proof.
 
-### Open false proof of `fault_covered`: a success that never reads the check
+### A success that never reads the check
 
-Two shapes without `||` still prove `fault_covered` falsely:
+The owner chose option (a) of Decision 24 on 2026-12-25. Before AU-9, two shapes without `||`
+proved `fault_covered` falsely:
 
 ```ts
 const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
@@ -446,10 +448,20 @@ return Response.json({ ok: true });
 The second shape is `if (!ok) { assert(other); }` before a success. In both, one path to a 2xx holds
 the call and no condition on its result. The property `authenticated` refuses both.
 
-A prototype refuses such a path for each critical call. It refused both shapes. It took the property
-from none of the 169 tracked handlers that hold it, 31 of which import a module with critical calls,
-and from none of the 51 recorded drafts. In 23600 random handlers it gave no false proof. The change
-needs an owner decision.
+AU-9 refuses a path that can answer 2xx when no condition on it reads the result of a critical call.
+It takes the property from none of the 169 tracked handlers that held it, 31 of which import a module
+with critical calls. In 9000 random handlers (seeds 31 to 33) the build before AU-9 gave 774 proofs,
+and 173 were false. AU-9 gave 597 proofs, and none was false. It lost 4 correct proofs.
+
+The rule does not add a warning for a call that has no failure path on any path, or after a loop. The
+handler is refused in both cases already, and the code can read the result in a helper, in a `match`,
+or in the loop, where the path generator does not see it.
+
+A refusal of this kind, and one for a failure path that answers 2xx, now names the line of the
+response and the call. Before, the text said that a call had no failure path, also when it had one.
+
+A test in `packages/zts/src/fault_coverage.zig` makes 1000 random handlers from a fixed seed. For each
+handler with a proof it tries all inputs, and it fails when one gives a 200 after a failed check.
 
 ### Read-only request fields
 

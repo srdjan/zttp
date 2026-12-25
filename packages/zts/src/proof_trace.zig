@@ -525,6 +525,20 @@ fn buildTrace(
                     } else {
                         trace.summary = try arena.print("{d} of {d} failable I/O site(s) have no explicit failure path.", .{ fc.total_failable -| fc.covered, fc.total_failable });
                     }
+                    // A path that can answer a success after a failed critical
+                    // call blocks the property whatever the counts say.
+                    if (!holds and fc.unseen_calls == 0 and fc.warnings > 0) {
+                        if (contract.property_provenance.causeFor("fault_covered")) |cause| {
+                            trace.summary = try arena.print("A response can be a success after an auth or validation call failed: {s}.", .{cause.snippet});
+                            trace.counterexample = .{
+                                .kind = .offending_node,
+                                .line = cause.line,
+                                .column = cause.column,
+                                .snippet = cause.snippet,
+                                .fix = spec_discharge.fault_path_suggestion,
+                            };
+                        }
+                    }
                     // A failable call on no enumerated path is neither counted
                     // nor covered, so it blocks the property whatever the
                     // counts say. Name the first such call.

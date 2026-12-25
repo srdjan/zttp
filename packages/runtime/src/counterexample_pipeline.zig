@@ -15,6 +15,9 @@ pub const Preview = review.CounterexamplePreview;
 /// The suggestion for a cause. The preview holds static strings only, so an export cause gets
 /// the static export text and not the text that names the export.
 fn suggestionFor(name: []const u8, snippet: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, name, "fault_covered") and zts.handler_contract.faultCauseKind(snippet) == .path) {
+        return zts.spec_discharge.fault_path_suggestion;
+    }
     if (!std.mem.eql(u8, name, "deterministic")) return zts.spec_discharge.suggestionFor(name);
     return switch (zts.handler_contract.deterministicCauseKind(snippet)) {
         .branch => zts.spec_discharge.branch_suggestion,
@@ -97,6 +100,30 @@ test "buildFromDelta returns a populated preview when cause is recorded" {
     try testing.expectEqualStrings("src/handler.ts", preview.handler_path);
     try testing.expect(preview.suggestion != null);
     try testing.expect(std.mem.find(u8, preview.suggestion.?, "Date.now()") != null);
+}
+
+test "buildFromDelta tells the author to read the result for a path cause of fault_covered" {
+    const provenance = PropertyProvenance{
+        .fault_covered = .{
+            .line = 13,
+            .column = 25,
+            .snippet = "this path returns a success, and jwtVerify can have failed",
+        },
+    };
+    const demoted = [_]review.PropertyChange{.{
+        .name = "fault_covered",
+        .label = "fault covered",
+        .old_value = true,
+        .new_value = false,
+    }};
+    const delta = review.ReviewDelta{ .demoted_properties = demoted[0..] };
+
+    const preview = buildFromDelta("src/handler.ts", &provenance, &delta).?;
+    try testing.expectEqual(@as(u32, 13), preview.line);
+    try testing.expectEqualStrings(
+        "read the result before this response, and answer a failure with a literal non-2xx status.",
+        preview.suggestion.?,
+    );
 }
 
 test "buildFromDelta gives the branch suggestion for a branch cause of deterministic" {

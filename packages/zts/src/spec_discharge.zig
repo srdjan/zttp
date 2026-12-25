@@ -172,6 +172,23 @@ fn deterministicSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) 
     };
 }
 
+/// The remedy for a path cause of a failed `fault_covered`.
+pub const fault_path_suggestion = "read the result before this response, and answer a failure with a literal non-2xx status.";
+
+/// The remedy for a failed `fault_covered`. A path cause names the path by its
+/// line; an unseen call or no cause keeps the row text. Caller owns the result.
+fn faultCoveredSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) std.mem.Allocator.Error![]u8 {
+    const row = suggestionFor("fault_covered") orelse "";
+    const found = cause orelse return allocator.dupe(u8, row);
+    return switch (contract_types.faultCauseKind(found.snippet)) {
+        .unseen_call => allocator.dupe(u8, row),
+        .path => if (found.line == 0)
+            allocator.print("{s}: " ++ fault_path_suggestion, .{found.snippet})
+        else
+            allocator.print("line {d}: {s}: " ++ fault_path_suggestion, .{ found.line, found.snippet }),
+    };
+}
+
 /// The remedy for a failed `authenticated`: the reason that the path reader
 /// recorded, with its line. Caller owns the result.
 fn authenticatedSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) std.mem.Allocator.Error![]u8 {
@@ -535,6 +552,8 @@ fn appendNotDischarged(
             try stateWriteSuggestion(allocator, cause.line))
     else if (std.mem.eql(u8, name, "deterministic"))
         try deterministicSuggestion(allocator, if (provenance) |p| p.deterministic else null)
+    else if (std.mem.eql(u8, name, "fault_covered"))
+        try faultCoveredSuggestion(allocator, if (provenance) |p| p.fault_covered else null)
     else if (std.mem.eql(u8, name, "authenticated"))
         try authenticatedSuggestion(allocator, if (provenance) |p| p.authenticated else null)
     else if (suggestionFor(name)) |s|

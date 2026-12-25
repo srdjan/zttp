@@ -167,13 +167,12 @@ pub const PathAnalysis = struct {
     behaviors: std.ArrayList(handler_contract.BehaviorPath),
     fault_coverage: handler_contract.FaultCoverageInfo,
     fault_clean: bool,
-    /// Where the first unseen failable call sits, when there is one. The
-    /// snippet is the export name, a static string from the module binding.
-    fault_unseen_cause: ?handler_contract.PropertyCause,
-    /// The cause's snippet when it was allocated (it names an imported file).
+    /// See `FaultStamp.cause`.
+    fault_cause: ?handler_contract.PropertyCause,
+    /// The cause's snippet when it was allocated (it names an imported file or a path).
     /// Whoever takes the cause for a contract moves this to the contract and
     /// sets it null; otherwise `deinit` frees it.
-    fault_unseen_snippet_owned: ?[]const u8 = null,
+    fault_cause_snippet_owned: ?[]const u8 = null,
     /// Null until `takeAuthentication` runs.
     authentication: ?Authentication = null,
 
@@ -209,7 +208,7 @@ pub const PathAnalysis = struct {
     }
 
     pub fn deinit(self: *PathAnalysis, allocator: std.mem.Allocator) void {
-        if (self.fault_unseen_snippet_owned) |snippet| allocator.free(snippet);
+        if (self.fault_cause_snippet_owned) |snippet| allocator.free(snippet);
         if (self.cost_envelope) |*envelope| envelope.deinit(allocator);
         for (self.behaviors.items) |*behavior| behavior.deinit(allocator);
         self.behaviors.deinit(allocator);
@@ -220,9 +219,9 @@ pub const PathAnalysis = struct {
     pub fn takeFaultStamp(self: *PathAnalysis, stamp: *FaultStamp) void {
         self.fault_coverage = stamp.coverage;
         self.fault_clean = stamp.clean;
-        self.fault_unseen_cause = stamp.unseen_cause;
-        self.fault_unseen_snippet_owned = stamp.unseen_snippet_owned;
-        stamp.unseen_snippet_owned = null;
+        self.fault_cause = stamp.cause;
+        self.fault_cause_snippet_owned = stamp.cause_snippet_owned;
+        stamp.cause_snippet_owned = null;
     }
 };
 
@@ -543,12 +542,12 @@ pub fn applyContractFacts(
             if (paths.authentication) |answer| props.authenticated = answer.refused == null;
         }
         contract.property_provenance.authenticated = if (paths.authentication) |answer| answer.refused else null;
-        contract.property_provenance.fault_covered = paths.fault_unseen_cause;
+        contract.property_provenance.fault_covered = paths.fault_cause;
         // The cause borrows its snippet, so the contract takes the
         // allocation that backs it.
         if (contract.owned_fault_cause_snippet) |old| allocator.free(old);
-        contract.owned_fault_cause_snippet = paths.fault_unseen_snippet_owned;
-        paths.fault_unseen_snippet_owned = null;
+        contract.owned_fault_cause_snippet = paths.fault_cause_snippet_owned;
+        paths.fault_cause_snippet_owned = null;
         if (paths.cost_envelope) |envelope| {
             contract.cost_envelope = envelope;
             paths.cost_envelope = null;
@@ -606,18 +605,19 @@ fn analyzeHandlerPaths(
 const FaultStamp = struct {
     coverage: handler_contract.FaultCoverageInfo,
     clean: bool,
-    /// Where the first unseen failable call sits, when there is one. The
-    /// snippet is the export name (a static string from the module binding) or
-    /// the allocation in `unseen_snippet_owned`.
-    unseen_cause: ?handler_contract.PropertyCause,
-    /// The cause's snippet when it was allocated (it names an imported file).
+    /// Where the first unseen failable call sits. With no unseen call, the first
+    /// response that can be a success after a critical call failed. The snippet
+    /// is the export name (a static string from the module binding) or the
+    /// allocation in `cause_snippet_owned`.
+    cause: ?handler_contract.PropertyCause,
+    /// The cause's snippet when it was allocated (it names an imported file or a path).
     /// Whoever takes the cause moves it and sets this null; otherwise the
     /// caller frees it.
-    unseen_snippet_owned: ?[]const u8,
+    cause_snippet_owned: ?[]const u8,
 
     pub fn deinit(self: *FaultStamp, allocator: std.mem.Allocator) void {
-        if (self.unseen_snippet_owned) |snippet| allocator.free(snippet);
-        self.unseen_snippet_owned = null;
+        if (self.cause_snippet_owned) |snippet| allocator.free(snippet);
+        self.cause_snippet_owned = null;
     }
 };
 
@@ -642,18 +642,40 @@ pub fn stampFaultCoverage(
             .analysis_complete = analysis_complete,
         },
         .clean = report.isClean() and analysis_complete,
-        .unseen_cause = null,
-        .unseen_snippet_owned = null,
+        .cause = null,
+        .cause_snippet_owned = null,
     };
     if (unseen.len > 0) {
         const loc = if (unseen[0].node == ir.null_node) null else ir_view.getLoc(unseen[0].node);
         const described = try unseen[0].describe(output_allocator);
-        if (described.owned) stamp.unseen_snippet_owned = described.text;
-        stamp.unseen_cause = .{
+        if (described.owned) stamp.cause_snippet_owned = described.text;
+        stamp.cause = .{
             .line = if (loc) |l| l.line else 0,
             .column = if (loc) |l| l.column else 0,
             .snippet = described.text,
         };
+    } else for (report.diagnostics) |diagnostic| {
+        if (diagnostic.severity != .warning) continue;
+        // The checker borrows the name from the path, so the same name is the same path.
+        const exit = for (checker.tests) |path| {
+            if (path.name.ptr == diagnostic.path_name.ptr) break path.exit;
+        } else ir.null_node;
+        const loc = if (exit == ir.null_node) null else ir_view.getLoc(exit);
+        const answer = switch (diagnostic.status) {
+            .known => "a success",
+            .unknown => "a status that the analysis cannot read",
+        };
+        const text = try output_allocator.print(
+            handler_contract.fault_path_snippet_start ++ "{s}, and {s} can have failed",
+            .{ answer, diagnostic.func_name },
+        );
+        stamp.cause_snippet_owned = text;
+        stamp.cause = .{
+            .line = if (loc) |l| l.line else 0,
+            .column = if (loc) |l| l.column else 0,
+            .snippet = text,
+        };
+        break;
     }
     return stamp;
 }
@@ -678,7 +700,7 @@ pub fn summarizeGeneratedPaths(
         .behaviors = .empty,
         .fault_coverage = .{ .total_failable = 0, .covered = 0, .warnings = 0, .analysis_complete = false },
         .fault_clean = false,
-        .fault_unseen_cause = null,
+        .fault_cause = null,
     };
     errdefer analysis.deinit(output_allocator);
 

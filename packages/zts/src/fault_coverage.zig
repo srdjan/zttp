@@ -57,6 +57,9 @@ pub const DiagnosticKind = enum {
     /// The same for an upstream site. It is information only: the field
     /// `upstream_fallback` counts proven 2xx fallbacks and is not set.
     unknown_status_on_upstream_failure,
+    /// A path can answer 2xx and never reads the result of a critical call that
+    /// it made. The result can be a failure there, so `fault_covered` is refused.
+    unread_critical_result,
 };
 
 pub const Diagnostic = struct {
@@ -187,6 +190,8 @@ pub const FaultCoverageChecker = struct {
             }
         }
 
+        for (self.tests) |test_case| try self.checkUnreadResults(&seen_funcs, test_case);
+
         // Collect entries sorted by function name for deterministic output
         var func_names: std.ArrayList([]const u8) = .empty;
         defer func_names.deinit(self.allocator);
@@ -248,6 +253,53 @@ pub const FaultCoverageChecker = struct {
         else
             call_site;
         return (@as(u64, test_case.root_function) << 32) | local_site;
+    }
+
+    /// Whether a constraint of this path names the call at `call_site`. A call
+    /// with no site cannot be found, so it counts as unread.
+    fn readsResult(test_case: GeneratedTest, call_site: path_gen.NodeIndex) bool {
+        if (call_site == path_gen.null_node) return false;
+        for (test_case.constraints) |c| {
+            const info = c.countedSite() orelse continue;
+            if (info.call_site == call_site) return true;
+        }
+        return false;
+    }
+
+    /// Flag each critical call that this path made and never read before a 2xx
+    /// or an unknown status. The two exits below cannot admit a false proof: a
+    /// site with no failure path is not covered, and a loop makes the path set a
+    /// summary. The code can read the result there where the walk cannot see it.
+    fn checkUnreadResults(
+        self: *FaultCoverageChecker,
+        seen: *std.StringHashMapUnmanaged(CallSiteEntry),
+        test_case: GeneratedTest,
+    ) !void {
+        if (test_case.after_loop) return;
+        switch (test_case.expected_status) {
+            .known => |code| if (code < 200 or code >= 300) return,
+            .unknown => {},
+        }
+        for (test_case.io_stubs.items) |stub| {
+            const entry = try self.getOrPutEntry(
+                seen,
+                stub.module,
+                stub.func,
+                routedCallSiteId(test_case, stub.call_site, stub.seq),
+            ) orelse continue;
+            if (entry.severity != .critical or !entry.has_failure_path) continue;
+            if (readsResult(test_case, stub.call_site)) continue;
+            entry.flagged = true;
+            try self.diagnostics.append(self.allocator, .{
+                .severity = .warning,
+                .kind = .unread_critical_result,
+                .func_name = entry.func,
+                .module_name = entry.module,
+                .path_name = test_case.name,
+                .status = test_case.expected_status,
+                .message = "handler can return 2xx without reading an auth/validation result",
+            });
+        }
     }
 
     fn checkFailurePath(
@@ -1555,13 +1607,15 @@ test "the same hole with the opaque conjunct first also warns" {
         \\  return Response.json({ data: "private" });
         \\}
     ;
+    // One path without the header never reads the result, and one path with it reads a failure.
     const coverage = try analyzeSourceFaultCoverage(std.testing.allocator, source);
-    try std.testing.expectEqual(@as(u32, 1), coverage.warning_count);
+    try std.testing.expectEqual(@as(u32, 2), coverage.warning_count);
     try std.testing.expect(!coverage.clean);
 }
 
 test "a second check inside an && can fail while the first passes" {
-    // a passes and b fails: the condition is false and the handler answers 200.
+    // Three paths answer 200: a passes and b is not read, a passes and b fails, and a fails
+    // and b passes.
     const source = and_prefix ++
         \\function handler(req) {
         \\  const a = jwtVerify("t1", "secret");
@@ -1571,7 +1625,7 @@ test "a second check inside an && can fail while the first passes" {
         \\}
     ;
     const coverage = try analyzeSourceFaultCoverage(std.testing.allocator, source);
-    try std.testing.expectEqual(@as(u32, 2), coverage.warning_count);
+    try std.testing.expectEqual(@as(u32, 3), coverage.warning_count);
     try std.testing.expect(!coverage.clean);
 }
 
@@ -1738,4 +1792,217 @@ test "an explicit Result guard gives the failable call its failure path" {
     try std.testing.expectEqual(@as(u32, 1), coverage.total_failable);
     try std.testing.expectEqual(@as(u32, 1), coverage.covered);
     try std.testing.expect(coverage.clean);
+}
+
+/// Random handlers for the property test below. Each handler calls two
+/// verifiers first, then runs a random list of steps.
+const RandomHandler = struct {
+    rng: std.Random,
+    arena: std.mem.Allocator,
+
+    const Method = enum { GET, PUT, POST };
+
+    const Inputs = struct {
+        first_ok: bool,
+        second_ok: bool,
+        method: Method,
+        path_matches: bool,
+        header_matches: bool,
+    };
+
+    const Condition = union(enum) {
+        first_ok,
+        second_ok,
+        is_put,
+        is_not_put,
+        is_post,
+        path_matches,
+        header_matches,
+        not: *const Condition,
+        both: [2]*const Condition,
+        either: [2]*const Condition,
+
+        fn holds(self: Condition, inputs: Inputs) bool {
+            return switch (self) {
+                .first_ok => inputs.first_ok,
+                .second_ok => inputs.second_ok,
+                .is_put => inputs.method == .PUT,
+                .is_not_put => inputs.method != .PUT,
+                .is_post => inputs.method == .POST,
+                .path_matches => inputs.path_matches,
+                .header_matches => inputs.header_matches,
+                .not => |operand| !operand.holds(inputs),
+                .both => |operands| operands[0].holds(inputs) and operands[1].holds(inputs),
+                .either => |operands| operands[0].holds(inputs) or operands[1].holds(inputs),
+            };
+        }
+
+        fn write(self: Condition, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            switch (self) {
+                .first_ok => try writer.writeAll("first"),
+                .second_ok => try writer.writeAll("second"),
+                .is_put => try writer.writeAll("(req.method === \"PUT\")"),
+                .is_not_put => try writer.writeAll("(req.method !== \"PUT\")"),
+                .is_post => try writer.writeAll("(req.method === \"POST\")"),
+                .path_matches => try writer.writeAll("(req.path === \"/a\")"),
+                .header_matches => try writer.writeAll("(req.headers[\"x-y\"] === \"y\")"),
+                .not => |operand| {
+                    try writer.writeByte('!');
+                    try operand.write(writer);
+                },
+                .both, .either => |operands| {
+                    try writer.writeByte('(');
+                    try operands[0].write(writer);
+                    try writer.writeAll(if (self == .both) " && " else " || ");
+                    try operands[1].write(writer);
+                    try writer.writeByte(')');
+                },
+            }
+        }
+    };
+
+    const Step = union(enum) {
+        answer: u16,
+        assert: *const Condition,
+        branch: struct { condition: *const Condition, then: []const Step, otherwise: []const Step },
+    };
+
+    /// The status that the handler answers, or null when the steps end first.
+    fn answer(steps: []const Step, inputs: Inputs) ?u16 {
+        for (steps) |step| switch (step) {
+            .answer => |status| return status,
+            .assert => |condition| if (!condition.holds(inputs)) return 500,
+            .branch => |branch| {
+                const taken = if (branch.condition.holds(inputs)) branch.then else branch.otherwise;
+                if (answer(taken, inputs)) |status| return status;
+            },
+        };
+        return null;
+    }
+
+    fn writeSteps(steps: []const Step, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        for (steps) |step| switch (step) {
+            .answer => |status| try writer.print("return Response.text(\"a\", {{ status: {d} }});\n", .{status}),
+            .assert => |condition| {
+                try writer.writeAll("assert(");
+                try condition.write(writer);
+                try writer.writeAll(");\n");
+            },
+            .branch => |branch| {
+                try writer.writeAll("if (");
+                try branch.condition.write(writer);
+                try writer.writeAll(") {\n");
+                try writeSteps(branch.then, writer);
+                try writer.writeAll("}");
+                if (branch.otherwise.len > 0) {
+                    try writer.writeAll(" else {\n");
+                    try writeSteps(branch.otherwise, writer);
+                    try writer.writeAll("}");
+                }
+                try writer.writeByte('\n');
+            },
+        };
+    }
+
+    fn randomCondition(self: RandomHandler, depth: u8) std.mem.Allocator.Error!*const Condition {
+        const made = try self.arena.create(Condition);
+        const roll = self.rng.uintLessThan(u8, 100);
+        const leaves = [_]Condition{
+            .first_ok, .first_ok,     .second_ok,      .is_put, .is_not_put,
+            .is_post,  .path_matches, .header_matches,
+        };
+        made.* = if (depth == 0 or roll < 25)
+            leaves[self.rng.uintLessThan(usize, leaves.len)]
+        else if (roll < 45)
+            .{ .not = try self.randomCondition(depth - 1) }
+        else if (roll < 73)
+            .{ .both = .{ try self.randomCondition(depth - 1), try self.randomCondition(depth - 1) } }
+        else
+            .{ .either = .{ try self.randomCondition(depth - 1), try self.randomCondition(depth - 1) } };
+        return made;
+    }
+
+    fn randomAnswer(self: RandomHandler) Step {
+        return .{ .answer = if (self.rng.uintLessThan(u8, 100) < 45) 200 else 401 };
+    }
+
+    /// The body of a branch: an answer, an assert, or a nested branch that can fall through.
+    fn randomBody(self: RandomHandler) std.mem.Allocator.Error![]const Step {
+        const roll = self.rng.uintLessThan(u8, 100);
+        const nested: Step = .{ .branch = .{
+            .condition = try self.randomCondition(1),
+            .then = try self.arena.dupe(Step, &.{self.randomAnswer()}),
+            .otherwise = &.{},
+        } };
+        if (roll < 15) return self.arena.dupe(Step, &.{nested});
+        if (roll < 30) return self.arena.dupe(Step, &.{ nested, self.randomAnswer() });
+        if (roll < 40) return self.arena.dupe(Step, &.{.{ .assert = try self.randomCondition(1) }});
+        return self.arena.dupe(Step, &.{self.randomAnswer()});
+    }
+
+    fn randomSteps(self: RandomHandler) std.mem.Allocator.Error![]const Step {
+        const made = try self.arena.alloc(Step, 2 + self.rng.uintLessThan(usize, 3));
+        for (made[0 .. made.len - 1]) |*step| {
+            step.* = if (self.rng.uintLessThan(u8, 100) < 12)
+                .{ .assert = try self.randomCondition(2) }
+            else
+                .{ .branch = .{
+                    .condition = try self.randomCondition(2),
+                    .then = try self.randomBody(),
+                    .otherwise = if (self.rng.uintLessThan(u8, 4) == 0) try self.randomBody() else &.{},
+                } };
+        }
+        made[made.len - 1] = self.randomAnswer();
+        return made;
+    }
+};
+
+test "a random handler with proven fault coverage never answers 200 after a failed check" {
+    const seed = 0x24A;
+    const handlers = 1000;
+    var prng = std.Random.DefaultPrng.init(seed);
+    var proven: usize = 0;
+    var refused: usize = 0;
+    for (0..handlers) |index| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const steps = try (RandomHandler{ .rng = prng.random(), .arena = arena.allocator() }).randomSteps();
+
+        var source: std.Io.Writer.Allocating = .init(arena.allocator());
+        try source.writer.writeAll(
+            \\import { verifyWebhookSignature } from "zttp:auth";
+            \\import { assert } from "zttp:core";
+            \\function handler(req: Request): Response {
+            \\const first = verifyWebhookSignature("body", "key", "a");
+            \\const second = verifyWebhookSignature("body", "key", "b");
+            \\
+        );
+        try RandomHandler.writeSteps(steps, &source.writer);
+        try source.writer.writeAll("}\n");
+
+        const coverage = try analyzeSourceFaultCoverage(arena.allocator(), source.written());
+        if (!coverage.clean) {
+            refused += 1;
+            continue;
+        }
+        proven += 1;
+        for ([_]bool{ false, true }) |first_ok| for ([_]bool{ false, true }) |second_ok| {
+            if (first_ok and second_ok) continue;
+            for (std.enums.values(RandomHandler.Method)) |method| for ([_]bool{ false, true }) |path_matches| for ([_]bool{ false, true }) |header_matches| {
+                const inputs: RandomHandler.Inputs = .{
+                    .first_ok = first_ok,
+                    .second_ok = second_ok,
+                    .method = method,
+                    .path_matches = path_matches,
+                    .header_matches = header_matches,
+                };
+                if (RandomHandler.answer(steps, inputs) != 200) continue;
+                std.debug.print("seed {d}, handler {d}: proven, but it answers 200 for {any}\n{s}\n", .{ seed, index, inputs, source.written() });
+                return error.FalseProof;
+            };
+        };
+    }
+    // A checker that proves nothing, or a generator that makes no refusal, would pass the loop.
+    try std.testing.expect(proven >= 50);
+    try std.testing.expect(refused >= 500);
 }

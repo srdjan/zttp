@@ -791,8 +791,9 @@ pub const PropertyProvenance = struct {
     /// (a value cause), or the branch on a varying value that the flow pass found when no
     /// labelled value reached the response (`deterministic_branch_snippet`).
     deterministic: ?PropertyCause = null,
-    /// The first failable call the path walk never recorded. The snippet is the
-    /// export name, a static string from the module binding.
+    /// The first failable call the path walk never recorded, or the first path
+    /// that can answer a success when a critical call failed. `faultCauseKind`
+    /// tells the two apart.
     fault_covered: ?PropertyCause = null,
     /// The first reason that `authenticated` does not hold. The snippet is the
     /// static text of the reason, and the line is zero when it has no place.
@@ -853,6 +854,21 @@ pub const deterministic_branch_snippet = "a branch on a value that varies betwee
 
 /// The snippet of a varying read that the builder does not name by object and property.
 pub const varying_global_snippet = "a varying global read";
+
+/// The start of each snippet that names a path as the cause of a failed `fault_covered`.
+pub const fault_path_snippet_start = "this path returns ";
+
+pub const FaultCauseKind = enum {
+    /// A call that is on no enumerated path. The snippet names the export and its file.
+    unseen_call,
+    /// A path that can answer a success when a critical call failed.
+    path,
+};
+
+/// The kind of the `fault_covered` cause that carries `snippet`.
+pub fn faultCauseKind(snippet: []const u8) FaultCauseKind {
+    return if (std.mem.startsWith(u8, snippet, fault_path_snippet_start)) .path else .unseen_call;
+}
 
 /// The three kinds of cause of a failed `deterministic`. The contract builder, the flow pass,
 /// the HUD, the counterexample preview, and the proof trace tell them apart by this one
@@ -1718,7 +1734,8 @@ pub const HandlerContract = struct {
     /// `cache.namespaces`. Transient and not serialized independently.
     owned_rate_limit_namespace: ?[]const u8 = null,
     /// Backs `property_provenance.fault_covered.snippet` when that cause names an
-    /// imported file, which is built at check time and so is not a static string.
+    /// imported file or a path, which is built at check time and so is not a
+    /// static string.
     /// Transient and not serialized.
     owned_fault_cause_snippet: ?[]const u8 = null,
     /// Backs `property_provenance.state_write.file` when the write is in a

@@ -128,6 +128,9 @@ pub const GeneratedTest = struct {
     /// Where the path ends: the returned value, or the condition of the failed
     /// `assert`. Null when no node ends it.
     exit: NodeIndex = null_node,
+    /// The walk took a loop body before it emitted this path. The conditions in
+    /// that body are not in `constraints`, and the path set is not exhaustive.
+    after_loop: bool = false,
 };
 
 fn stubInfoEql(a: StubInfo, b: StubInfo) bool {
@@ -3462,6 +3465,7 @@ pub const PathGenerator = struct {
             .constraints = constraints_snapshot,
             .route_root = self.walking_route_root,
             .exit = exit,
+            .after_loop = self.summarized,
             .root_function = self.walking_root_function,
         });
     }
