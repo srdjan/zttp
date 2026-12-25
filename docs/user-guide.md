@@ -740,7 +740,8 @@ the refusals, remove the name from `requiredProperties`.
 A name that is not a property is also refused, with the nearest valid name.
 `zttp expert`, `zttp check`, `zttp build`, and `zttp deploy` enforce
 `requiredProperties` (`D-021`). `zttp serve` and `zttp dev` refuse a handler that
-does not prove them, because they run the same check. Older zttp versions
+does not prove them, because they run the same check. `zts verify-paths` and the
+`check` operation of the agent protocol refuse it too. Older zttp versions
 ignore it.
 
 The REPL command `/contract` pins properties without a manual edit. It prints

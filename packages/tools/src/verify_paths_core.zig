@@ -67,6 +67,7 @@ pub fn collect(
         var result = precompile.runCheckOnlyWithOptions(scratch, path, .{
             .sql_schema_path = analysis_ctx.sqlite,
             .policy_source = policy_source,
+            .required_properties = analysis_ctx.required_properties,
             .json_mode = true,
         }) catch |err| {
             const fake: Diagnostic = .{
@@ -211,6 +212,27 @@ test "writeJsonEnvelope surfaces ZTS400 for a flow violation" {
     try std.testing.expect(std.mem.find(u8, s, "\"ok\":false") != null);
     try std.testing.expect(std.mem.find(u8, s, "\"ZTS400\"") != null);
     try std.testing.expect(std.mem.find(u8, s, "secret data flows into response body or header") != null);
+}
+
+test "writeJsonEnvelope refuses a handler that does not prove a required property of the project" {
+    const allocator = std.testing.allocator;
+    var tmp_dir = std.testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    try tmp_dir.dir.writeFile(std.testing.io, .{ .sub_path = "zttp.json", .data = "{\"entry\":\"handler.ts\",\"requiredProperties\":[\"authenticated\"]}" });
+    try tmp_dir.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data =
+        \\export function handler(req: Request): Response {
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    });
+    const path = try std.Io.Dir.realPathFileAlloc(tmp_dir.dir, std.testing.io, "handler.ts", allocator);
+    defer allocator.free(path);
+
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    defer aw.deinit();
+    const outcome = try writeJsonEnvelope(allocator, &aw.writer, &.{path});
+    try std.testing.expect(!outcome.ok);
+    try std.testing.expect(std.mem.find(u8, aw.written(), "zttp.json requiredProperties requires properties that the handler does not prove: authenticated") != null);
 }
 
 test "writeJsonEnvelope canonical diagnostics make ok false" {

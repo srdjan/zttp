@@ -45,6 +45,7 @@ pub fn runCheck(
         .json_mode = true,
         .sql_schema_path = analysis_ctx.sqlite,
         .policy_source = policy_source,
+        .required_properties = analysis_ctx.required_properties,
     }) catch |err| switch (err) {
         // The v1 path reports this as a ZTS700 diagnostic rather than a crash;
         // the v2 wire keeps it a diagnostic too, so the two surfaces agree on
@@ -911,4 +912,30 @@ test "check bounds zttp.json policy discovery to project_root" {
     var parsed_with = try parse(a, out_with);
     defer parsed_with.deinit();
     try testing.expect(!parsed_with.value.object.get("success").?.bool);
+}
+
+test "check refuses a handler that does not prove a required property of the project" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "zttp.json", .data = "{\"entry\":\"h.ts\",\"requiredProperties\":[\"authenticated\"]}" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "h.ts", .data =
+        \\export function handler(req: Request): Response {
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    });
+    const root = try std.Io.Dir.realPathFileAlloc(tmp.dir, testing.io, ".", a);
+    defer a.free(root);
+
+    const req = try a.print(
+        \\{{"schema_version":2,"operation":"check","project_root":"{s}","input":{{"file":"h.ts"}}}}
+    , .{root});
+    defer a.free(req);
+    const out = try respond(a, req);
+    defer a.free(out);
+    var parsed = try parse(a, out);
+    defer parsed.deinit();
+    try testing.expect(!parsed.value.object.get("success").?.bool);
+    try testing.expect(std.mem.find(u8, out, "zttp.json requiredProperties requires properties that the handler does not prove: authenticated") != null);
 }
