@@ -10,6 +10,22 @@ work from reference designs. Product proposals
 [advisory plans](../advisor-plans/README.md) require a decision before
 execution.
 
+## Product Bets
+
+The owner chose these bets and their order on 2026-12-25. They serve the objective in
+[STRATEGY.md](../STRATEGY.md#objective). A row does not authorize a build: each next
+action below needs its own owner decision, except the BET-2 measurement.
+
+| Order | Bet | Status | Dependency | Next action | Completion evidence |
+| --- | --- | --- | --- | --- | --- |
+| 1 | BET-2: the compiler fence for the coding agent that a developer already uses | Measurement approved 2026-12-25 | None | Run the 18 corpus tasks with Claude Code and the shipped `zts agent` protocol, with no product change | A graded result for all 18 tasks beside the `finalGreens` value in [evidence.json](evidence.json) |
+| 2 | BET-1: a proof property that a success response and a write need a passed authentication check | Selected; no design | A re-record window (D-012) if the property is model-visible | Write the design for owner review | The compiler refuses a skipped, an inverted, and a misplaced check, and accepts correct handlers |
+| 3 | BET-3: a published comparison of one agent on webhook tasks, in plain TypeScript and in zttp | Selected; no task list | BET-1 and BET-2 | Freeze the task list and the attack tests before any run | All outcomes of one complete run, published in each case |
+
+A public challenge to break a proof waits for BET-1. Proven tools for agent platforms
+stay parked under [Proposal Decisions](#proposal-decisions). Consolidation and speed
+rounds continue only for a defect, a false proof, or a blocker of a bet.
+
 ## Milestones
 
 The 2026-10-30 reset closed on 2026-10-31. Its

@@ -1,6 +1,6 @@
 ---
 name: zttp
-last_updated: 2026-10-31
+last_updated: 2026-12-25
 ---
 
 # zttp Strategy
@@ -23,6 +23,15 @@ policy before the runtime may use them.
 
 The term never travels without that definition. On its own, "agent-compiler" misreads
 as "a compiler for agents", which is the opposite of the claim.
+
+## Objective
+
+Developers outside the project keep a zttp-checked handler in real use.
+
+Convergence is the means to this objective, not a second objective. The owner set the
+objective on 2026-12-25. On that date the project history held two outside
+contributions, and no outside handler in use was known. The
+[product bets](docs/roadmap.md#product-bets) serve this objective in a fixed order.
 
 ## Target problem
 
@@ -159,6 +168,9 @@ Stated in three tiers, so a reader knows which numbers exist today.
 
 **Needs a measurement home.**
 
+- **Kept outside use** - number of outside developers who still run the zttp check in a
+  repository after their first session. This number reads the objective directly. The
+  known count on 2026-12-25 is zero.
 - **Fence-breach rate** - share of agent-applied edits that re-verify with zero *total*
   violations, not only zero new ones. By construction this sits near one. Any deviation
   is a soundness incident, not a quality dip.
