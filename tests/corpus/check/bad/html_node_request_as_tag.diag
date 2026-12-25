@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"h argument 1 must be a tag name or a component function, got 'Request'","file":"check/bad/html_node_request_as_tag.ts","line":5,"column":31,"suggestion":"h builds an HTML node: h(\"p\", {}, \"text\"). To read a request header, call req.headers.get(\"name\")","repair_intent":null}

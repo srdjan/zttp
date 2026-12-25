@@ -61,6 +61,11 @@ For releases prior to v0.16 see git tags and
   request continue is the same defect. Read the result, and answer a failure, before the
   success. The ZTS500 text for a success after a failed check now names the line of the
   response and the call.
+- The first argument of `h` must be a tag name or a component function, and its result is
+  an HTML node. Before, neither had a type, so `h(req, "authorization")` passed the check
+  as a string. A wrong first argument, and a node as a `string`, get ZTS203 or another type
+  error. Pass a node to `h` or to `renderToString`. Read a request header with
+  `req.headers.get("authorization")`.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 
@@ -85,6 +90,8 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- The value of `requestText(req)` is a `string` after the `ok` check. It was `unknown`, so
+  `validateJson(name, body.value)` got a false ZTS203.
 - `zttp test` and `zttp serve --test` print a warning when a stub answers a call of another
   function, or a call with other arguments. The result and the exit code stay the same.
 - The contract version is 26. `properties` has the new field `authenticated`.
@@ -114,7 +121,7 @@ For releases prior to v0.16 see git tags and
   `docs/evidence.json`, 10 of 18 first drafts pass unchanged, 16 reach green,
   and 16 pass their intent tests. One of these 16, `credential-near-header`, refuses each
   valid token in a real run. Its test does not see that, because a stub answers for any
-  argument.
+  argument. `zttp check` now refuses that handler.
 - `zttp check` and `zttp compile` take less time and memory on large inputs,
   with the same output. A check of a handler of 7,684 lines and 320 routes
   takes 36 ms, not 2,675 ms, and 50 MB, not 13 GB. A check of a project of 200

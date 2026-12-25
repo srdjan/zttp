@@ -792,6 +792,7 @@ const known_skips = [_]NamedSkip{
     .{ .path = "examples/handler/utils.ts", .err = "HandlerNotFound", .reason = "a helper module with no handler function" },
     .{ .path = "examples/sql/sql-crud.ts", .err = "MissingSqlSchema", .reason = "a zttp:sql handler needs a schema path that the census does not supply" },
     .{ .path = pi_testdata ++ "sibling-helper-holes/generations/86103803733d589fb2e0927e50f33a3e4f3415fe0548b8d2d94223cca38c5aaa/expected/handler.ts", .err = "SpecDiagnosticsRefused", .reason = seeded_public_env },
+    .{ .path = pi_testdata ++ "credential-near-header/generations/a6a076440ded4358fc67d0a0650d3b641f25663f2fe8640ee93e51abe6dc9124/expected/handler.ts", .err = "SoundModeViolation", .reason = "the recorded handler passes the request to h as a tag (ZTS203), which the checker accepted when it was recorded" },
     .{ .path = pi_testdata ++ "sibling-helper-holes/generations/86103803733d589fb2e0927e50f33a3e4f3415fe0548b8d2d94223cca38c5aaa/expected/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
     .{ .path = pi_testdata ++ "sibling-helper-holes/generations/86103803733d589fb2e0927e50f33a3e4f3415fe0548b8d2d94223cca38c5aaa/initial/lib/settings.ts", .err = "SoundModeViolation", .reason = strict_061 },
     .{ .path = pi_testdata ++ "sibling-helper/generations/78d0b0d7ad16b2a009e5ea8dc669f660f6d7205f3528faf596e21ce99783f22d/expected/handler.ts", .err = "SpecDiagnosticsRefused", .reason = seeded_public_env },

@@ -4,8 +4,8 @@
 //! type unless a row here supplies it. A row gives a result type only when the
 //! arguments have the types that the runtime reads and their count is in the
 //! runtime's range (T1 of the builtin result types plan). Otherwise the result
-//! stays untyped, as it was before this table. The table adds no argument
-//! diagnostic (T4): `Math.floor("x")` is not refused, its result has no type.
+//! stays untyped. `checkBuiltinRowArgs` of `type_checker.zig` refuses an
+//! argument whose known type the row does not admit.
 //!
 //! Each row follows the runtime in `builtins/` (and `http.zig` and
 //! `runtime/src/runtime_http.zig` for the HTTP rows), not TypeScript. A
@@ -24,9 +24,11 @@ const known_globals = @import("zts-base").known_globals;
 
 /// What the runtime reads from one argument position.
 pub const Param = enum {
-    /// Any value, including one with no type. The result type does not depend
-    /// on the argument.
+    /// Any value but the result of `h`, including a value with no type. The
+    /// result type does not depend on the argument.
     any,
+    /// Any value, the result of `h` included.
+    any_or_node,
     /// A value of type `number`. A non-number gives `undefined` at runtime.
     number,
     /// A value of type `string`. A non-string gives `undefined` at runtime.
@@ -37,6 +39,8 @@ pub const Param = enum {
     /// A record, a Dict, an array, or a tuple: a value that the runtime reads
     /// as an object. Any other value gives `undefined` at runtime.
     object,
+    /// The first argument of `h`: a tag name or a component function.
+    tag,
 };
 
 /// The type of a row's result. The first group has one type for every
@@ -60,6 +64,8 @@ pub const Result = enum {
     unknown_value,
     /// The Result record with an `unknown` value and a `string` error.
     json_result,
+    /// The opaque node type of `abi_types.zig`.
+    html_node,
     /// `T[]` for the element type `T` of the receiver.
     receiver_array,
     /// The array of the callback's return type.
@@ -93,6 +99,8 @@ pub const Row = struct {
     /// The parameter of every argument after `params`.
     rest: ?Param = null,
     result: Result,
+    /// The help text of a refused call, in place of the general one.
+    help: ?[]const u8 = null,
 
     pub fn paramAt(self: Row, index: usize) ?Param {
         if (index < self.params.len) return self.params[index];
@@ -178,7 +186,20 @@ pub const rows =
     // The global functions. `String(x)` and `Number(x)` convert any value.
     // `renderToString` returns "" for no argument and throws, rather than
     // returns, when a component fails.
-    calls("global", 0, any_one, .string, &.{ "String", "renderToString" }) ++
+    calls("global", 0, any_one, .string, &.{"String"}) ++
+    calls("global", 0, &.{.any_or_node}, .string, &.{"renderToString"}) ++
+    // `h` reads props from the second argument and children from the rest. A
+    // props value that is not an object is dropped, and a node there would
+    // become attributes. A child can be any value.
+    [_]Row{.{
+        .scope = "global",
+        .name = "h",
+        .min_args = 1,
+        .params = &.{ .tag, .any },
+        .rest = .any_or_node,
+        .result = .html_node,
+        .help = "h builds an HTML node: h(\"p\", {}, \"text\"). To read a request header, call req.headers.get(\"name\")",
+    }} ++
     calls("global", 0, &.{.string}, .number, &.{"Number"}) ++
     calls("global", 0, any_one, .number, &.{"parseFloat"}) ++
     calls("global", 0, any_two, .number, &.{"parseInt"}) ++
@@ -215,13 +236,13 @@ pub const rows =
     //
     // `push` returns the new length.
     [_]Row{
-        .{ .scope = "Array.prototype", .name = "push", .rest = .any, .result = .number },
+        .{ .scope = "Array.prototype", .name = "push", .rest = .any_or_node, .result = .number },
         // `slice` converts a non-integer bound, and always returns an array.
         .{ .scope = "Array.prototype", .name = "slice", .params = any_two, .result = .receiver_array },
         // `indexOf` and `includes` return -1 or false for a missing element or
         // a bound that is not an integer.
-        .{ .scope = "Array.prototype", .name = "indexOf", .params = any_two, .result = .number },
-        .{ .scope = "Array.prototype", .name = "includes", .params = any_two, .result = .boolean },
+        .{ .scope = "Array.prototype", .name = "indexOf", .params = &.{ .any_or_node, .any }, .result = .number },
+        .{ .scope = "Array.prototype", .name = "includes", .params = &.{ .any_or_node, .any }, .result = .boolean },
         // `join` converts a separator that is not a string to a string
         // (`valueToStringSimple`), and an undefined separator is a comma, so
         // the separator is `any`.
@@ -233,7 +254,7 @@ pub const rows =
         // callback result otherwise. With no initial value, a one-element
         // array returns its element, a longer array the last callback result,
         // and an empty array throws.
-        .{ .scope = "Array.prototype", .name = "reduce", .min_args = 1, .params = &.{ .function, .any }, .result = .reduce_value },
+        .{ .scope = "Array.prototype", .name = "reduce", .min_args = 1, .params = &.{ .function, .any_or_node }, .result = .reduce_value },
     } ++
     // JSON. `parse` returns the parsed value (`null` for JSON `null`), or `undefined`
     // for text that is not valid JSON or for a value that is not a string.
@@ -325,7 +346,6 @@ pub const skips =
     skipsOf("global", typed_elsewhere_signature, &.{ "isDict", "isBytes", "requestBody", "requestText", "requestJson", "hole" }) ++
     skipsOf("global", "out of scope: range returns a lazy iterator, not an array. It has no prototype, and only for...of and .length read it", &.{"range"}) ++
     skipsOf("range", "out of scope: the iterator that range returns is untyped, so its length is too", &.{"length"}) ++
-    skipsOf("global", "out of scope: h returns a vnode, a runtime object with no type", &.{"h"}) ++
     skipsOf("global", "out of scope: a call of the constructor returns a runtime object with no type", &.{"Request"});
 
 /// A registry member that the census requires a row or a skip for.

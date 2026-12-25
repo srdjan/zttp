@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS200","severity":"error","message":"type 'HTML node' is not assignable to type 'string'","file":"check/bad/html_node_as_string.ts","line":4,"column":3,"suggestion":"Change the value or the declared type so that the two types match.","repair_intent":null}

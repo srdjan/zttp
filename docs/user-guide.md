@@ -360,6 +360,14 @@ function handler(req: Request): Response {
     return Response.html(renderToString(page));
 }
 ```
+
+The first argument of `h` is a tag name or a component function. The second is a
+record of attributes, or `null`. Each other argument is a child.
+
+The result of `h` is an HTML node, not text. Pass a node to `h` as a child, or to
+`renderToString`. The check refuses a node as a `string`, for example
+`Response.html(page)`, with ZTS203.
+
 ## Virtual Modules
 
 Virtual modules are native Zig APIs exposed through `import { ... } from

@@ -407,6 +407,9 @@ pub const TypeEnv = struct {
     /// Module and ABI signatures. A source declaration must never replace an
     /// export that was imported under a different local name.
     fn_sigs_by_name: std.StringHashMapUnmanaged(FunctionSig),
+    /// The type of the result of `h` (`abi_types.zig`). Every call has this one
+    /// index, so an array of nodes has one element type.
+    html_node_type: TypeIndex = null_type_idx,
     /// Source-declared function name -> signature. Kept separate from module
     /// exports so a colliding module name cannot masquerade as a user's
     /// function declaration while binding-local metadata is established.

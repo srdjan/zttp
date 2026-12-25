@@ -1404,6 +1404,23 @@ const refusal_rows_c = [_]RefusalRow{
         .clean = c(body("  const a = Response.text(String(1));\n  const b = Response.redirect(\"/a\", 301);")),
     },
     .{
+        .key = "`h` with a first argument that is not a tag name or a component function, such as `h(req, \"authorization\")`",
+        .refused = &.{
+            r("h", top("function g(tag: unknown): Response {\n  return Response.html(renderToString(h(tag, {})));\n}")),
+            r("h(req, \"authorization\")", body("  const a = renderToString(h(req, \"authorization\"));")),
+        },
+        .clean = c(top("function Title(props: unknown): unknown {\n  return h(\"h1\", null, \"Title\");\n}\nfunction g(): Response {\n  return Response.html(renderToString(h(\"main\", {}, h(Title, {}), \"text\")));\n}")),
+    },
+    .{
+        .key = "The result of `h` as text, such as `Response.html(h(\"p\", {}))` or `String(h(\"p\", {}))`",
+        .refused = &.{
+            r("h", top("function shout(s: string): string {\n  return s.toUpperCase();\n}\nfunction g(): string {\n  return shout(h(\"p\", {}));\n}")),
+            r("Response.html(h(\"p\", {}))", body("  const a = Response.html(h(\"p\", {}));")),
+            r("String(h(\"p\", {}))", body("  const a = String(h(\"p\", {}));")),
+        },
+        .clean = c(body("  const a = Response.html(renderToString(h(\"p\", {})));")),
+    },
+    .{
         .key = "A `Response.json` payload that JSON cannot carry, such as `Dict<number, string>`",
         .refused = &.{
             r("Response.json", top("import { dictEmpty } from \"zttp:collections\";\nfunction g(): Response {\n  const d: Dict<number, string> = dictEmpty();\n  return Response.json(d);\n}")),

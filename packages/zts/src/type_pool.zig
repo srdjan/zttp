@@ -137,6 +137,9 @@ pub const NominalOrigin = struct {
 pub const NominalConstruction = enum {
     legacy_implicit,
     explicit_only,
+    /// A runtime object that only named operations read. Unlike any other
+    /// nominal, it is not assignable to its base type.
+    opaque_value,
 };
 
 /// A single type in the pool.
@@ -1803,7 +1806,7 @@ pub const TypePool = struct {
         }
 
         // Same primitive tags
-        if (src_tag == tgt_tag) {
+        if (src_tag == tgt_tag and self.nominalConstruction(source) != .opaque_value) {
             return switch (src_tag) {
                 .t_boolean, .t_number, .t_string, .t_bytes, .t_null, .t_undefined, .t_void, .t_unknown_type => true,
                 .t_record => self.isRecordAssignable(ctx, source, target),

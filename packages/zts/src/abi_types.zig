@@ -139,6 +139,12 @@ pub fn populateHandlerAbiTypes(env: *TypeEnv, pool: *TypePool, allocator: std.me
     populateRequestType(env, pool, allocator);
     populateRequestReaders(env, pool, allocator);
     populateIntrinsicGuards(env, pool);
+    // The base is `Bytes` because no rule reads a member, a header, or a JSON
+    // value from it.
+    env.html_node_type = pool.addNominalAliasWithOrigin(allocator, pool.idx_bytes, HTML_NODE_TYPE_NAME, .{
+        .module_path = "",
+        .declaration_start = 0,
+    }, .opaque_value);
 }
 
 /// `Request` was a `known_globals` name resolving to a bare `t_ref`, so every
@@ -206,18 +212,11 @@ pub fn requestType(env: *const TypeEnv) TypeIndex {
 /// `callableSignatureForBinding` falls back to it by name, which is what gives
 /// an unimported global a type at all.
 ///
-/// Two of the three are typed less precisely than section 7.2 spells them, and
-/// the gap is in the type system rather than in these declarations. The spec
-/// writes `Result<string, BodyError>` and `Result<JsonValue, JsonError |
-/// BodyError>`; the checker's `Result` is one fixed record shared by every
-/// fallible export, with `value: unknown` and no type parameters, so both
-/// collapse to it. The runtime error records carry the spec's taxonomy exactly
-/// and are pinned by test there. The precise spelling waits on the
-/// parameterized `Result` that phase 7's cutover brings, alongside
-/// `responseJson`, which is deferred there for the same kind of reason.
-///
-/// `requestBody` needs none of that: `Bytes` exists and the operation is
-/// total, so its declaration is the spec's.
+/// The value of each reader has the type of section 7.2: `Bytes` for
+/// `requestBody`, `string` for `requestText`, and the JSON value type for
+/// `requestJson`. The `error` of the two Result readers is `unknown`, where
+/// the spec writes `BodyError` and `JsonError | BodyError`. The runtime error
+/// records carry the spec's taxonomy and are pinned by test there.
 fn populateRequestReaders(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
     const request = requestType(env);
     if (request == null_type_idx) return;
@@ -227,30 +226,15 @@ fn populateRequestReaders(env: *TypeEnv, pool: *TypePool, allocator: std.mem.All
     // `error` is `unknown`, not the per-export type that
     // `module_result_errors.zig` gives a module export, because a reader
     // stores a record taxonomy there (spec 6.4).
-    const ok_n = pool.addName(allocator, "ok");
-    const val_n = pool.addName(allocator, "value");
-    const err_n = pool.addName(allocator, "error");
-    const errs_n = pool.addName(allocator, "errors");
-    const result_record = pool.markResultRecord(allocator, pool.addRecord(allocator, &.{
-        .{ .name_start = ok_n.start, .name_len = ok_n.len, .type_idx = pool.idx_boolean, .optional = false },
-        .{ .name_start = val_n.start, .name_len = val_n.len, .type_idx = pool.idx_unknown, .optional = true },
-        .{ .name_start = err_n.start, .name_len = err_n.len, .type_idx = pool.idx_unknown, .optional = true },
-        .{ .name_start = errs_n.start, .name_len = errs_n.len, .type_idx = pool.idx_unknown, .optional = true },
-    }));
-    if (result_record == null_type_idx) return;
-    // The same record with a JSON `value` (Decision 44a): the document is a
-    // Dict at run time, so the checker refuses a member or index read on it.
-    const json_result_record = pool.markResultRecord(allocator, pool.addRecord(allocator, &.{
-        .{ .name_start = ok_n.start, .name_len = ok_n.len, .type_idx = pool.idx_boolean, .optional = false },
-        .{ .name_start = val_n.start, .name_len = val_n.len, .type_idx = pool.idx_json_value, .optional = true },
-        .{ .name_start = err_n.start, .name_len = err_n.len, .type_idx = pool.idx_unknown, .optional = true },
-        .{ .name_start = errs_n.start, .name_len = errs_n.len, .type_idx = pool.idx_unknown, .optional = true },
-    }));
-    if (json_result_record == null_type_idx) return;
+    const text_result = pool.addTypedResult(allocator, pool.idx_string, pool.idx_unknown, pool.idx_unknown);
+    // A JSON object is a Dict at run time (Decision 44a), so the checker refuses
+    // a member or index read on the JSON value type.
+    const json_result = pool.addTypedResult(allocator, pool.idx_json_value, pool.idx_unknown, pool.idx_unknown);
+    if (text_result == null_type_idx or json_result == null_type_idx) return;
 
     registerGlobalFn(env, "requestBody", request, pool.idx_bytes);
-    registerGlobalFn(env, "requestText", request, result_record);
-    registerGlobalFn(env, "requestJson", request, json_result_record);
+    registerGlobalFn(env, "requestText", request, text_result);
+    registerGlobalFn(env, "requestJson", request, json_result);
 }
 
 /// `isDict(x)` and `isBytes(x)` are the intrinsic type guards of spec 5.7 and
@@ -270,6 +254,24 @@ fn registerGlobalFn(env: *TypeEnv, name: []const u8, param: TypeIndex, returns: 
     sig.param_types[0] = param;
     sig.return_type = returns;
     env.fn_sigs_by_name.put(env.allocator, env.internName(name), sig) catch env.markAllocationFailure();
+}
+
+/// The name that a diagnostic prints for the result of `h`. The space keeps an
+/// author from writing it as a type, because the profile has no node type.
+const HTML_NODE_TYPE_NAME = "HTML node";
+
+/// Whether a value of type `idx` can be the result of `h`. That type has no
+/// member to read, and it is assignable only to `unknown`.
+pub fn admitsHtmlNode(pool: *const TypePool, idx: TypeIndex) bool {
+    if (idx == null_type_idx) return false;
+    if (pool.getTag(idx) == .t_nullable) return admitsHtmlNode(pool, pool.getNullableInner(idx));
+    if (pool.getTag(idx) == .t_union) {
+        for (pool.getUnionMembers(idx)) |member| {
+            if (admitsHtmlNode(pool, member)) return true;
+        }
+        return false;
+    }
+    return std.mem.eql(u8, pool.nominalName(idx), HTML_NODE_TYPE_NAME);
 }
 
 /// The registered `Response` type, or `null_type_idx` when nothing registered

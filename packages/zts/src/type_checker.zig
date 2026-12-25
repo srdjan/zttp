@@ -4868,6 +4868,7 @@ pub const TypeChecker = struct {
             .unknown_value => pool.idx_unknown,
             // `JSON.tryParse` is not a module export and keeps its record.
             .json_result => self.typedResultType(pool.idx_unknown, pool.idx_string, pool.idx_never),
+            .html_node => self.env.html_node_type,
             // These take their type from the receiver or the arguments.
             .receiver_array,
             .map_array,
@@ -5139,6 +5140,7 @@ pub const TypeChecker = struct {
             .undefined_value,
             .unknown_value,
             .json_result,
+            .html_node,
             => return self.builtinResultType(result),
         }
     }
@@ -5220,10 +5222,11 @@ pub const TypeChecker = struct {
             const arg = self.ir_view.getListIndex(call.args_start, @intCast(position));
             if (self.ir_view.getTag(arg) == .spread) return null_type_idx;
             const param = row.paramAt(position) orelse return null_type_idx;
-            if (param == .any) continue;
+            if (param == .any_or_node) continue;
             const arg_type = self.inferType(arg);
-            if (arg_type == null_type_idx or pool.mentionsError(arg_type)) return null_type_idx;
-            if (!self.rowParamAdmits(param, arg_type)) return null_type_idx;
+            const unknown_type = arg_type == null_type_idx or pool.mentionsError(arg_type);
+            if (unknown_type and param == .any) continue;
+            if (unknown_type or !self.rowParamAdmits(param, arg_type)) return null_type_idx;
         }
         return switch (row.result) {
             .receiver_array,
@@ -5241,6 +5244,7 @@ pub const TypeChecker = struct {
             .undefined_value,
             .unknown_value,
             .json_result,
+            .html_node,
             => self.builtinResultType(row.result),
         };
     }
@@ -9277,10 +9281,21 @@ pub const TypeChecker = struct {
     fn rowParamAdmits(self: *const TypeChecker, param: builtin_results.Param, arg_type: TypeIndex) bool {
         const pool = self.env.pool;
         return switch (param) {
-            .any => true,
+            .any_or_node => true,
+            .any => !abi_types.admitsHtmlNode(pool, self.env.resolveRef(arg_type)),
             .number => self.env.isAssignableTo(arg_type, pool.idx_number),
             .string => self.env.isAssignableTo(arg_type, pool.idx_string),
             .function => pool.getTag(self.resolvedType(arg_type)) == .t_function,
+            .tag => blk: {
+                const resolved = self.env.resolveRef(arg_type);
+                if (pool.getTag(resolved) != .t_union) {
+                    break :blk self.rowParamAdmits(.string, arg_type) or self.rowParamAdmits(.function, arg_type);
+                }
+                for (pool.getUnionMembers(resolved)) |member| {
+                    if (!self.rowParamAdmits(.tag, member)) break :blk false;
+                }
+                break :blk true;
+            },
             .object => switch (pool.getTag(self.resolvedType(arg_type)) orelse return false) {
                 .t_record, .t_dict, .t_array, .t_tuple => true,
                 // exhaustive: every other type may not be an object at runtime.
@@ -9309,7 +9324,7 @@ pub const TypeChecker = struct {
             const arg = self.ir_view.getListIndex(call.args_start, @intCast(position));
             if (self.ir_view.getTag(arg) == .spread) continue;
             const param = row.paramAt(position) orelse continue;
-            if (param == .any) continue;
+            if (param == .any_or_node) continue;
             const arg_type = self.inferType(arg);
             if (arg_type == null_type_idx or pool.mentionsError(arg_type)) continue;
             if (self.rowParamAdmits(param, arg_type)) continue;
@@ -9320,15 +9335,20 @@ pub const TypeChecker = struct {
                 .number => "a number",
                 .string => "a string",
                 .function => "a function",
-                .any => "any value",
+                .tag => "a tag name or a component function",
+                .any, .any_or_node => "a value that is not an HTML node",
             };
+            const help = row.help orelse if (param == .any)
+                "pass a node to h as a child, or to renderToString to make text"
+            else
+                "pass a value of the parameter type; the runtime returns undefined for any other";
             if (self.allocator.print("{s}{s}{s} argument {d} must be {s}, got '{s}'", .{ scope, dot, row.name, position + 1, article, got })) |msg| {
                 self.addDiagnostic(.{
                     .severity = .err,
                     .kind = .arg_type_mismatch,
                     .node = arg,
                     .message = msg,
-                    .help = "pass a value of the parameter type; the runtime returns undefined for any other",
+                    .help = help,
                     .allocated = true,
                 });
             } else |_| self.markAllocationFailure();
@@ -9363,7 +9383,7 @@ pub const TypeChecker = struct {
                 .kind = .arg_count_mismatch,
                 .node = node,
                 .message = msg,
-                .help = "pass the arguments that the builtin takes; the runtime returns undefined for any other count",
+                .help = row.help orelse "pass the arguments that the builtin takes; the runtime returns undefined for any other count",
                 .allocated = true,
             });
         } else |_| self.markAllocationFailure();

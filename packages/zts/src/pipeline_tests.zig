@@ -10944,3 +10944,151 @@ test "response status: 600 in an init literal is ZTS203" {
         \\function handler(req: Request): Response { return Response.json({ ok: true }, { status: 600 }); }
     , "status must be an integer from 100 to 599");
 }
+
+test "request readers: the value of requestText is a string after the failure guard" {
+    try expectOneMismatch(
+        \\function handler(req: Request): Response {
+        \\  const body = requestText(req);
+        \\  if (!body.ok) { return Response.text("bad", { status: 400 }); }
+        \\  const n: number = body.value;
+        \\  return Response.text("ok");
+        \\}
+    , "type 'string' is not assignable to type 'number'");
+}
+
+test "request readers: a string parameter accepts the value of requestText" {
+    try expectNoTypeDiagnostic(
+        \\import { schemaCompile, validateJson } from "zttp:validate";
+        \\schemaCompile("item", "{\"type\":\"object\"}");
+        \\function handler(req: Request): Response {
+        \\  const body = requestText(req);
+        \\  if (!body.ok) { return Response.text("bad", { status: 400 }); }
+        \\  const checked = validateJson("item", body.value);
+        \\  if (!checked.ok) { return Response.text("bad", { status: 400 }); }
+        \\  return Response.text("ok");
+        \\}
+    );
+}
+
+test "html node: a value that is not a tag as the first argument of h is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response {
+        \\  return Response.html(renderToString(h(req, "authorization", "")));
+        \\}
+    , "h argument 1 must be a tag name or a component function, got 'Request'");
+}
+
+test "html node: a tag that may be undefined is ZTS203" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response {
+        \\  return Response.html(renderToString(h(req.headers.get("x-tag"), {})));
+        \\}
+    , "h argument 1 must be a tag name or a component function, got 'string | undefined'");
+}
+
+test "html node: h with no argument is ZTS202" {
+    try expectOneCountMismatch(
+        \\function handler(req: Request): Response { return Response.html(renderToString(h())); }
+    , "h takes at least 1 argument(s), got 0");
+}
+
+test "html node: a string parameter refuses the result of h" {
+    try expectOneArgMismatch(
+        \\function shout(s: string): string { return s.toUpperCase(); }
+        \\function handler(req: Request): Response { return Response.text(shout(h("p", {}, "x"))); }
+    , "argument type does not match parameter type: expected string, got HTML node");
+}
+
+test "html node: Response.html refuses the result of h" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html(h("p", {}, "x")); }
+    , "Response.html body must be a string, got 'HTML node'");
+}
+
+test "html node: tags, component functions, nested nodes, and lists of nodes are accepted" {
+    try expectNoTypeDiagnostic(
+        \\function title(props: unknown): unknown { return h("h1", null, "Title"); }
+        \\function row(name: string): unknown { return h("li", { class: "row" }, name, 1); }
+        \\function handler(req: Request): Response {
+        \\  const names = ["a", "b"];
+        \\  const tag: "p" | "div" = names.length > 1 ? "p" : "div";
+        \\  const note = names.length > 1 ? h("p", {}, "many") : "few";
+        \\  const items = names.map((name) => h("li", {}, name));
+        \\  const page = h("main", {}, h(title, {}), h(tag, {}, note), h("ul", {}, items, names.map(row)));
+        \\  return Response.html(renderToString(page));
+        \\}
+    );
+}
+
+test "html node: Response.json refuses the result of h with ZTS213" {
+    try expectOneUnencodablePayload(
+        \\function handler(req: Request): Response { return Response.json({ page: h("p", {}, "x") }); }
+    , "Response.json cannot encode this payload: HTML node is not a JSON value");
+}
+
+test "html node: String refuses the result of h and accepts a value with no known type" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html(String(h("p", {}, "x"))); }
+    , "String argument 1 must be a value that is not an HTML node, got 'HTML node'");
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response {
+        \\  const page = h("p", {}, "x");
+        \\  const shown = req.method === "GET" ? page : "none";
+        \\  return Response.html(String(shown));
+        \\}
+    , "String argument 1 must be a value that is not an HTML node, got 'HTML node | \"none\"'");
+    try expectOneMismatch(
+        \\function g(v) { const n: number = String(v); return n; }
+        \\function handler(req: Request): Response { return Response.text("ok"); }
+    , "type 'string' is not assignable to type 'number'");
+}
+
+test "html node: join refuses a list of nodes" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response {
+        \\  return Response.html(["a", "b"].map((name) => h("li", {}, name)).join(""));
+        \\}
+    , "`join` takes an array of strings");
+}
+
+test "html node: h refuses a node as the attributes" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.html(renderToString(h("div", h("p", {}, "x")))); }
+    , "h argument 2 must be a value that is not an HTML node, got 'HTML node'");
+}
+
+test "html node: the headers of a response refuse a node" {
+    try expectOneArgMismatch(
+        \\function handler(req: Request): Response { return Response.text("ok", { headers: h("p", {}) }); }
+    , "Response.text init member 'headers' must be a record of string members, got 'HTML node'");
+}
+
+test "html node: a record type with optional members only refuses a node" {
+    try expectOneMismatch(
+        \\type Options = { method?: string };
+        \\function handler(req: Request): Response {
+        \\  const options: Options = h("p", {});
+        \\  return Response.text("ok");
+        \\}
+    , "type 'HTML node' is not assignable to type '{ method?: string }'");
+}
+
+test "html node: a tag that is a string or a component function is accepted" {
+    try expectNoTypeDiagnostic(
+        \\function title(props: unknown): unknown { return h("h1", null, "Title"); }
+        \\function handler(req: Request): Response {
+        \\  const tag = req.method === "GET" ? title : "p";
+        \\  return Response.html(renderToString(h("main", {}, h(tag, {}), title(null))));
+        \\}
+    );
+}
+
+test "html node: an array literal of nodes accepts another node" {
+    try expectNoTypeDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const nodes = [h("i", {}), h("i", {})];
+        \\  nodes.push(h("i", {}));
+        \\  return Response.html(renderToString(h("p", {}, nodes)));
+        \\}
+    );
+}

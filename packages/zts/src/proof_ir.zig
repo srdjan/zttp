@@ -2743,19 +2743,23 @@ test "a block body that returns a Result to andThen escapes" {
 }
 
 test "the ambient Result globals match the ones abi_types registers" {
-    const source = @embedFile("abi_types.zig");
+    const allocator = testing.allocator;
+    var pool = @import("type_pool.zig").TypePool.init(allocator);
+    defer pool.deinit(allocator);
+    var env = @import("type_env.zig").TypeEnv.init(allocator, &pool);
+    defer env.deinit();
+    @import("abi_types.zig").populateHandlerAbiTypes(&env, &pool, allocator);
+
     var registered: usize = 0;
-    var lines = std.mem.splitScalar(u8, source, '\n');
-    while (lines.next()) |line| {
-        if (std.mem.find(u8, line, "registerGlobalFn(env, \"") == null) continue;
-        // `requestJson` registers the same record with a JSON `value`.
-        if (std.mem.find(u8, line, ", result_record);") == null and
-            std.mem.find(u8, line, ", json_result_record);") == null) continue;
-        registered += 1;
-        try testing.expect(std.mem.find(u8, line, "\"requestJson\"") != null or
-            std.mem.find(u8, line, "\"requestText\"") != null);
+    var signatures = env.fn_sigs_by_name.valueIterator();
+    while (signatures.next()) |signature| {
+        if (pool.isResultRecord(signature.return_type)) registered += 1;
     }
     try testing.expectEqual(module_facts_mod.result_globals.len, registered);
+    for (module_facts_mod.result_globals) |name| {
+        const signature = env.getFnSigByName(name) orelse return error.TestUnexpectedResult;
+        try testing.expect(pool.isResultRecord(signature.return_type));
+    }
 }
 
 // ---------------------------------------------------------------------------
