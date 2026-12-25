@@ -66,7 +66,8 @@ pub const Summary = struct {
 /// Run the suite. A failed test fails the run. A test that checks nothing and
 /// reaches a `hole()` is counted as failed, because the handler is not
 /// finished. Any other test that checks nothing is unchecked: it is reported
-/// and does not fail the run.
+/// and does not fail the run. A suite with no test is an invalid fixture,
+/// because a run that checks nothing must not report success.
 pub fn run(allocator: std.mem.Allocator, spec: ExecutionSpec) !void {
     const summary = try runSuite(allocator, spec);
     if (summary.unchecked > 0) {
@@ -98,8 +99,8 @@ pub fn runSuite(allocator: std.mem.Allocator, spec: ExecutionSpec) !Summary {
     const tests = suite.tests;
 
     if (tests.len == 0) {
-        std.log.info("No tests found in '{s}'\n", .{test_path});
-        return .{};
+        if (!builtin.is_test) std.log.err("No tests found in '{s}'. Add a row such as {{\"type\":\"test\",\"name\":\"...\"}}.", .{test_path});
+        return error.InvalidTestFixture;
     }
 
     const loaded = handler_loader.load(allocator, spec.handler) catch |err| {
@@ -838,6 +839,19 @@ test "an unchecked test that reaches a hole fails the run" {
     };
     try std.testing.expectEqual(Summary{ .passed = 0, .failed = 1, .unchecked = 0 }, try runSuite(allocator, spec));
     try std.testing.expectError(error.TestsFailed, run(allocator, spec));
+}
+
+test "a suite file with no test fails the run" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "suite.jsonl", .data = "\n" });
+    const test_path = try allocator.print(".zig-cache/tmp/{s}/suite.jsonl", .{tmp.sub_path});
+    defer allocator.free(test_path);
+    try std.testing.expectError(error.InvalidTestFixture, run(allocator, .{
+        .handler = .{ .prepared_eval = .{ .code = "function handler(req: Request): Response { return Response.text(\"ok\"); }" } },
+        .runtime_config = .{ .test_file_path = test_path },
+    }));
 }
 
 test "handler tests run a typed prepared source and refuse a type error in it" {

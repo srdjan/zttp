@@ -213,6 +213,11 @@ headers_check_out=$(cd "$TMP_DIR/headers-app" && "$ZTTP" check hidden.ts 2>&1 </
 printf '{"entry":"handler.ts"}\n' > "$TMP_DIR/headers-app/zttp.json"
 test_out=$(cd "$TMP_DIR/headers-app" && "$ZTTP" test fixture.jsonl 2>&1 </dev/null) || fail "test did not pass a fixture that asserts the response header: $test_out"
 grep -qF -- "Results: 1 passed, 0 failed" <<<"$test_out" || fail "test did not report the header fixture as passed: $test_out"
+: > "$TMP_DIR/headers-app/empty.jsonl"
+empty_suite_status=0
+empty_suite_out=$(cd "$TMP_DIR/headers-app" && "$ZTTP" test empty.jsonl 2>&1 </dev/null) || empty_suite_status=$?
+[ "$empty_suite_status" -eq 2 ] || fail "test of a suite with no test exited $empty_suite_status, expected 2: $empty_suite_out"
+grep -qF -- "No tests found in 'empty.jsonl'" <<<"$empty_suite_out" || fail "test did not say that the suite holds no test: $empty_suite_out"
 (cd "$TMP_DIR/headers-app" && "$ZTTP" serve handler.ts -p "$HEADERS_PORT" >/dev/null 2>&1 </dev/null) &
 headers_pid=$!
 wait_for_http "http://127.0.0.1:$HEADERS_PORT/" 25 >/dev/null || { stop_bg "$headers_pid" "serve handler.ts -p $HEADERS_PORT"; fail "serve did not answer for the header handler"; }
