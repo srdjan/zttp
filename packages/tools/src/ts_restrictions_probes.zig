@@ -71,6 +71,8 @@ fn cf(comptime text: []const u8, comptime files: []const File) Source {
 
 const mod_file: []const File = &.{.{ .name = "mod.ts", .text = "export function x(): number {\n  return 1;\n}\n" }};
 
+const fetch_import = "import { fetch, fetchWithRetry } from \"zttp:fetch\";\n";
+
 const g_fn = "function g(): number {\n  return 1;\n}\n";
 
 /// A function whose one parameter has the type text `t`.
@@ -1288,7 +1290,9 @@ const refusal_rows_b = [_]RefusalRow{
         .refused = &.{r("", top("import { env } from \"zttp:env\";\nfunction g(k: string): string | undefined {\n  return env(k);\n}"))},
         .clean = c(top("import { env } from \"zttp:env\";\nfunction g(): string | undefined {\n  return env(\"A\");\n}")),
     },
+};
 
+const refusal_rows_c = [_]RefusalRow{
     // ----- Request, Response, And JSON -----
     .{
         .key = "A Response init member other than `status` and `headers`",
@@ -1418,6 +1422,15 @@ const refusal_rows_b = [_]RefusalRow{
             r("JSON.tryParse", body("  const a = JSON.tryParse(\"1\");")),
         },
         .clean = c(top("import { parseJson } from \"zttp:json\";\nfunction g(): boolean {\n  const a = parseJson(\"1\");\n  return a.ok;\n}")),
+    },
+    .{
+        .key = "An option of `fetch` or `fetchWithRetry` that does not exist, such as `{ timeoutMs: 500 }`",
+        .refused = &.{
+            r("fetch", top(fetch_import ++ "function g(): number {\n  return fetch(\"https://a.test\", { qurey: { a: \"1\" } }).status;\n}")),
+            r("fetchWithRetry", top(fetch_import ++ "function g(): number {\n  return fetchWithRetry(\"https://a.test\", { max_response_bytes: 8 }).status;\n}")),
+            r("{ timeoutMs: 500 }", top(fetch_import ++ "function g(): number {\n  const init = { timeoutMs: 500 };\n  return fetch(\"https://a.test\", init).status;\n}")),
+        },
+        .clean = c(top(fetch_import ++ "function g(): number {\n  return fetch(\"https://a.test\", { method: \"POST\", headers: { \"x-a\": \"b\" }, body: \"c\", query: { d: \"e\" }, maxResponseBytes: 8 }).status;\n}")),
     },
     .{
         .key = "A route key that an earlier key of the same route table always matches first, such as `{ \"POST /:x\": b, \"POST /a\": a }`",
@@ -1860,4 +1873,4 @@ const refusal_rows_b = [_]RefusalRow{
     },
 };
 
-pub const refusal_rows = refusal_rows_a ++ refusal_rows_b;
+pub const refusal_rows = refusal_rows_a ++ refusal_rows_b ++ refusal_rows_c;
