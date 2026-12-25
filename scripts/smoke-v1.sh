@@ -171,6 +171,29 @@ fi
 [ ! -e "$BROKEN_APP_DIR/.zttp/build/broken-app" ] || fail "broken handler emitted a build artifact"
 printf '%s' "$broken_out" | grep -Eq "Compilation failed|Parse|error" || fail "broken-handler diagnostic was not actionable: $broken_out"
 
+step "init writes agent instructions and a hook that reports a check error to the agent"
+(cd "$TMP_DIR" && "$ZTTP" init "agent-app" >/dev/null 2>&1) || fail "init agent-app"
+AGENT_APP_DIR="$TMP_DIR/agent-app"
+[ "$(cat "$AGENT_APP_DIR/CLAUDE.md")" = "@AGENTS.md" ] || fail "CLAUDE.md does not read AGENTS.md"
+grep -qF 'zttp check' "$AGENT_APP_DIR/AGENTS.md" || fail "AGENTS.md does not name zttp check"
+hook_command=$(sed -n 's/^ *"command": "\(.*\)"$/\1/p' "$AGENT_APP_DIR/.claude/settings.json" | sed 's/\\"/"/g')
+[ -n "$hook_command" ] || fail ".claude/settings.json holds no hook command"
+# Runs the hook as Claude Code does, with PATH in $1. Claude Code shows standard error to the agent on exit 2 only.
+run_agent_hook() {
+    hook_status=0
+    hook_err=$(cd "$TMP_DIR" && CLAUDE_PROJECT_DIR="$AGENT_APP_DIR" PATH="$1" /bin/sh -c "$hook_command" 2>&1 >/dev/null </dev/null) || hook_status=$?
+}
+hook_path="$(dirname "$ZTTP"):$PATH"
+run_agent_hook "$hook_path"
+[ "$hook_status" -eq 0 ] || fail "the hook exited $hook_status for the starter project, expected 0: $hook_err"
+run_agent_hook "/usr/bin:/bin"
+[ "$hook_status" -eq 2 ] || fail "the hook exited $hook_status with no zttp on PATH, expected 2: $hook_err"
+sed 's/status: 404/statuss: 404/' "$AGENT_APP_DIR/src/handler.ts" > "$TMP_DIR/agent-handler.ts"
+cp "$TMP_DIR/agent-handler.ts" "$AGENT_APP_DIR/src/handler.ts"
+run_agent_hook "$hook_path"
+[ "$hook_status" -eq 2 ] || fail "the hook exited $hook_status for a wrong handler, expected 2: $hook_err"
+grep -qF "error[ZTS203]: Response.json does not support the init member 'statuss'" <<<"$hook_err" || fail "the hook did not report the check error: $hook_err"
+
 step "a handler with file imports compiles and serves its response"
 mkdir -p "$TMP_DIR/imports-app"
 cp "$REPO_ROOT/examples/handler/handler-with-imports.ts" "$REPO_ROOT/examples/handler/utils.ts" "$TMP_DIR/imports-app/"

@@ -172,6 +172,9 @@ pub fn scaffoldProject(allocator: std.mem.Allocator, name: []const u8, template:
         ".gitignore",
         "README.md",
         "public/.keep",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".claude/settings.json",
     };
     const paths = try scaffoldPaths(allocator, name, &relative_paths);
     defer freeScaffoldPaths(allocator, paths);
@@ -191,6 +194,10 @@ pub fn scaffoldProject(allocator: std.mem.Allocator, name: []const u8, template:
     defer allocator.free(public_dir);
     const public_dir_created = try createScaffoldDir(io, public_dir);
     errdefer if (public_dir_created) std.Io.Dir.cwd().deleteDir(io, public_dir) catch {};
+    const claude_dir = try allocator.print("{s}/.claude", .{name});
+    defer allocator.free(claude_dir);
+    const claude_dir_created = try createScaffoldDir(io, claude_dir);
+    errdefer if (claude_dir_created) std.Io.Dir.cwd().deleteDir(io, claude_dir) catch {};
 
     var files_written: usize = 0;
     errdefer rollbackScaffoldFiles(io, paths[0..files_written]);
@@ -215,6 +222,12 @@ pub fn scaffoldProject(allocator: std.mem.Allocator, name: []const u8, template:
     });
     files_written += 1;
     try writeProjectFile(allocator, paths[5], "");
+    files_written += 1;
+    try writeProjectFile(allocator, paths[6], agentInstructions);
+    files_written += 1;
+    try writeProjectFile(allocator, paths[7], claudeInstructions);
+    files_written += 1;
+    try writeProjectFile(allocator, paths[8], claudeSettings);
     files_written += 1;
 }
 
@@ -374,6 +387,7 @@ fn printInitNextSteps(name: []const u8, template: Template) void {
     std.debug.print("    public/.keep\n", .{});
     std.debug.print("    README.md\n", .{});
     std.debug.print("    .gitignore\n", .{});
+    std.debug.print("    AGENTS.md, CLAUDE.md, .claude/settings.json\n", .{});
     std.debug.print("\n", .{});
     std.debug.print("  {s}edit your handler. watch the proof flip live.{s}\n", .{ c.bold, c.reset });
     std.debug.print("\n", .{});
@@ -417,6 +431,9 @@ pub fn printInitHelp() !void {
         \\  public/
         \\  .gitignore
         \\  README.md
+        \\  AGENTS.md              instructions for a coding agent
+        \\  CLAUDE.md              reads AGENTS.md
+        \\  .claude/settings.json  runs `zttp check` after each edit by Claude Code
         \\
         \\Project templates:
         \\  basic   Proof-focused starter for the default dev loop
@@ -539,6 +556,54 @@ const gitignoreSource =
     \\.DS_Store
 ;
 
+/// The rules that first drafts break most often. The checker reports the rest.
+const agentInstructions =
+    \\# Instructions for coding agents
+    \\
+    \\This project uses zttp. A handler is written in a restricted TypeScript
+    \\profile, and `zttp check` decides what is correct.
+    \\
+    \\- After each edit of a `.ts` file, run `zttp check` and correct every error.
+    \\  The task is complete only when it reports 0 errors. `zttp expert`
+    \\  runs this check itself.
+    \\- Add a test to `tests/handler.test.jsonl` for each new route, and run
+    \\  `zttp test`.
+    \\- Keep the `Proof<...>` type of the handler. Ask the user before you remove a
+    \\  property.
+    \\- These forms are refused: classes, `new`, `this`, `async`, `await`, `try`,
+    \\  `while`, `switch`, destructuring, template interpolation, regular
+    \\  expressions, `==`, `++`, and `+=`.
+    \\- Build a string with `["Hello, ", String(name)].join("")`.
+    \\- End each statement with a semicolon.
+    \\- `zttp describe-rule <code>` explains an error. `zttp modules` lists the
+    \\  imports.
+    \\
+;
+
+const claudeInstructions = "@AGENTS.md\n";
+
+/// Claude Code shows the output of this hook to the agent only on exit 2.
+/// `zttp check` exits 0 when it is clean and 2 for warnings only. Every other
+/// status, which includes a missing `zttp`, must reach the agent.
+const claudeSettings =
+    \\{
+    \\  "hooks": {
+    \\    "PostToolUse": [
+    \\      {
+    \\        "matcher": "Edit|Write",
+    \\        "hooks": [
+    \\          {
+    \\            "type": "command",
+    \\            "command": "cd \"$CLAUDE_PROJECT_DIR\" && zttp check >&2; case $? in 0|2) exit 0 ;; *) exit 2 ;; esac"
+    \\          }
+    \\        ]
+    \\      }
+    \\    ]
+    \\  }
+    \\}
+    \\
+;
+
 const basicReadme =
     \\# zttp app
     \\
@@ -564,6 +629,8 @@ const basicReadme =
     \\
     \\## More
     \\
+    \\- `AGENTS.md` - instructions for your coding agent. Claude Code also runs
+    \\  `zttp check` after each edit
     \\- `zttp expert` - interactive compiler-in-the-loop agent
     \\- `zttp help --all` - advanced commands
 ;
@@ -592,6 +659,8 @@ const apiReadme =
     \\
     \\## More
     \\
+    \\- `AGENTS.md` - instructions for your coding agent. Claude Code also runs
+    \\  `zttp check` after each edit
     \\- `zttp expert` - interactive compiler-in-the-loop agent
     \\- `zttp help --all` - advanced commands
 ;

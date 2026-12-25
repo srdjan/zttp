@@ -43,6 +43,9 @@ For releases prior to v0.16 see git tags and
 
 ### Added
 
+- `zttp init` writes `AGENTS.md`, `CLAUDE.md`, and `.claude/settings.json`. They tell a
+  coding agent the rules of the profile, and a Claude Code hook runs `zttp check` after
+  each edit. The agent gets each error, and it gets a message when `zttp` is not on `PATH`.
 - A handler can set response headers. The init of `Response.json`, `text`,
   `html`, and `rawJson` accepts `headers`, a record of required `string`
   members, for example `{ headers: { "cache-control": "no-store" } }`.
