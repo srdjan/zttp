@@ -30,8 +30,8 @@ cd my-app
 zttp dev
 ```
 
-The scaffold writes `zttp.json`, `src/handler.ts`, and
-starter tests. `zttp dev` reads the project config, starts the local server,
+The scaffold writes `zttp.json`, `src/handler.ts`,
+starter tests, and the files for [your own coding agent](#your-own-coding-agent). `zttp dev` reads the project config, starts the local server,
 watches the handler, and prints a proof card on every save.
 
 Run tests and build a local deploy artifact:
@@ -52,6 +52,29 @@ For a one-file experiment:
 zttp serve -e "function handler(req: Request): Response { return Response.json({ ok: true }); }"
 zttp serve examples/handler/handler.ts -p 3000
 ```
+
+## Your Own Coding Agent
+
+`zttp init` writes three files for a coding agent that is not `zttp expert`:
+
+| File | Purpose |
+|---|---|
+| `AGENTS.md` | The instructions: run `zttp check` after each edit, keep the `Proof` type, and avoid the forms that the profile refuses. |
+| `CLAUDE.md` | One line that makes Claude Code read `AGENTS.md`. |
+| `.claude/settings.json` | A Claude Code hook that runs `zttp check` after each edit. |
+
+Start your agent in the project directory, so that it finds these files. Claude Code asks
+you to trust the directory before it runs the hook. The hook gives each error to the agent.
+It also reports a `zttp` that is not on `PATH`. An agent with no hook reads the same
+instruction in `AGENTS.md`, and then the check depends on the agent.
+
+The hook runs after the write, so a refused draft can stay on disk. `zttp expert` refuses
+the draft before the write. In both cases `zttp build` and `zttp deploy` refuse a handler
+that has an error.
+
+An agent can also change `zttp.json`, the `Proof` type, or the hook. Review those files in
+the diff. To add the files to an existing project, run `zttp init` with a new name in a
+different directory and copy them.
 
 ## Handler Shape
 

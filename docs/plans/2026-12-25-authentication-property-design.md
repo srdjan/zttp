@@ -1,8 +1,8 @@
 # Design: a property for a passed authentication check (BET-1)
 
-Status: design for owner review, 2026-12-25. It authorizes no build. The owner
-asked for it in Decision 5 (a) of 2026-12-25. BET-1 is in the
-[product bets](../roadmap.md#product-bets).
+Status: design accepted 2026-12-25 with option (a) of Decisions 7 to 12. AU-1 is built and
+held. AU-2 to AU-4 have no build approval. The live status of each unit is in the
+[plan DAG](../plan_dag.md). BET-1 is in the [product bets](../roadmap.md#product-bets).
 
 "Observed" means that a command ran on 2026-12-25 with the build of `main` at
 `ef19632a` plus the fetch option check. "Inferred" means that no check ran. The probes
@@ -62,6 +62,31 @@ only to a name that no assignment targets. The fix changes what fault coverage
 proves, so `path_generator.zig` requires a new path analysis version. That version
 moves the policy hash. The offline replay must decide whether the fix waits for a
 re-record window (D-012).
+
+Result of 2026-12-25: the fix ties a call only to a `const` name. The old build proves the
+handler above, and the new build refuses it with ZTS500 at the `return`. The replay in
+`test-expert-app` then fails with `ReplayMismatch`. With the fix and the old version number,
+the replay holds, so only the policy hash blocks it. Decision 7 (a) holds the commit for the
+next window. The patch is local, in `handoffs/2026-12-25-au-1-reassigned-check.patch`.
+
+## Defect: a changed `fetch` response is a false proof today
+
+Observed: this handler proves `fault_covered`, and it answers 200 after a failed call.
+
+```ts
+const r = fetch("https://api.example.com/x");
+r.ok = true;
+if (!r.ok) {
+  return Response.json({ error: "upstream" }, { status: 502 });
+}
+return Response.json({ ok: true });
+```
+
+A write to `r.status`, a write through an alias, and a write in a helper function have the
+same effect. AU-1 does not close this defect, because `r` is a `const` name. The defect does
+not reach authentication. A write to a `jwtVerify` result has no effect at run time, and
+`verifyWebhookSignature` returns a boolean. No unit owns the fix. The candidate fix is to
+refuse a write to a `fetch` response, or to make the record frozen at run time.
 
 ## Proposed rule
 
@@ -166,6 +191,9 @@ decides.
 AU-1 comes first because AU-2 reads the same paths.
 
 ## Owner decisions
+
+The owner chose option (a) of Decisions 7 to 12 on 2026-12-25. Decision 7 covers the build of
+AU-1. Decisions 8 to 12 accept the design and authorize no build.
 
 Decision 7: the reassigned check (AU-1).
 

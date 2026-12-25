@@ -7,8 +7,8 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
-| [Agent packaging, BET-2, 2026-12-25](2026-12-25-agent-packaging-plan.md) | Plan for owner review 2026-12-25: `zttp init` writes the agent instructions and an after-edit check; units PK-1 to PK-3 | None: Decisions 13 and 14 are open |
-| [Authentication property, BET-1, 2026-12-25](2026-12-25-authentication-property-design.md) | Design for owner review 2026-12-25: the rule, its probes, a false `fault_covered` proof, and units AU-1 to AU-4 | None: Decisions 7 to 12 are open |
+| [Agent packaging, BET-2, 2026-12-25](2026-12-25-agent-packaging-plan.md) | Approved 2026-12-25 (Decisions 13 and 14 (a)): `zttp init` writes the agent instructions and an after-edit check; units PK-1 to PK-3 | [Plan DAG](../plan_dag.md), ring PK |
+| [Authentication property, BET-1, 2026-12-25](2026-12-25-authentication-property-design.md) | Design accepted 2026-12-25 (Decisions 7 to 12 (a)): the rule, its probes, two false `fault_covered` proofs, and units AU-1 to AU-4 | [Plan DAG](../plan_dag.md), ring AU |
 | [One directory for the evaluation harness, 2026-12-22](2026-12-22-eval-harness-directory.md) | Done 2026-12-22: units E1 to E3 of plan DAG ring `EH`, last at `851cb3de` | Owner chose Decision 32 (a) on 2026-12-22 |
 | [Wave 2 window, 2026-12-21](2026-12-21-wave-2-window.md) | Done 2026-12-22: ring `W2`, last unit W2-DOC at `68c35fbf`; W2-P9 and W2-P10 deferred | Owner chose Decisions 17 to 30 (a) |
 | [Wave 2 corpus cases, 2026-12-21](2026-12-21-wave-2-corpus-cases.md) | Done 2026-12-22: the 18-case list that W2-P11b and W2-P11c recorded | Owner chose Decision 27 (a) on 2026-12-21 |

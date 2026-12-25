@@ -91,9 +91,9 @@ measure the gap. We do not claim it is closed.
 functions with no PM, no QA, and no SRE. They already let an AI write the handler.
 What they cannot get anywhere else is a machine that vouches for the result. They hire
 zttp for the fence, not for a runtime with an agent attached. The surface they touch
-is `zttp expert`; the thing they buy is the boundary around it. They do not become a
-verification expert, and the verdict arrives in milliseconds rather than through a
-review process they do not have.
+is the agent that they already use, or `zttp expert`; the thing they buy is the
+boundary around it. They do not become a verification expert, and the verdict arrives
+in milliseconds rather than through a review process they do not have.
 
 **Secondary, deferred:** the platform owner who must vouch that a deploy is safe on
 someone else's behalf. The trust artifacts that persona needs (signed proof receipts,

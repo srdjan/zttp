@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. No ring is active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property) waits for the owner: AU-1 is built and held for a re-record window (bet Decision 18). No unit is active
 
 ## Status
 
@@ -171,6 +171,16 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 - The plan runs one unit at a time on local main, so the ready set of this graph is wider
   than the next unit.
 
+- Ring `PK` is the packaging plan of BET-2 in
+  `docs/plans/2026-12-25-agent-packaging-plan.md`. The owner chose option (a) of bet
+  Decisions 13 and 14 on 2026-12-25. `PK-1`, `PK-3`, and `PK-2` ran in that order.
+  `PK-1` is done at `80a8d22f`. The results of `PK-3` are in the Progress section of the plan.
+- Ring `AU` is the authentication design of BET-1 in
+  `docs/plans/2026-12-25-authentication-property-design.md`. The owner chose option (a) of bet
+  Decisions 7 to 12 on 2026-12-25. `AU-1` is built, and its patch is in the local `handoffs/`
+  directory. The replay refuses its new policy hash, so it waits for a re-record window.
+  `AU-2` to `AU-4` have no build approval. Bet Decision 18 is the window and these units.
+
 ### Queued
 
 - `W2-P9` (batch fills and skeletons) and `W2-P10` wait for evidence
@@ -230,6 +240,8 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | OF | One owner per analyzer fact (next-steps Step 3), approved 2026-12-20 |
 | SI | Check and run read the same inputs (next-steps Step 4), approved 2026-12-21 |
 | EH | One directory for the evaluation harness (next-steps Decision 4), approved 2026-12-22 |
+| PK | The agent files of `zttp init` (BET-2), approved 2026-12-25 |
+| AU | The authentication property (BET-1), design accepted 2026-12-25 |
 
 ## Items by level
 
@@ -275,6 +287,13 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 0 | EH-E1 | Done: E1 move the harness into src/eval/ | 120 calls | no | none | `packages/pi/src/eval/simulator/`, `packages/pi/src/eval/standin/`, `packages/pi/src/eval/expert_codegen_record.zig`, `packages/runtime/src/proof_ratchet.zig`, `build/host_tests.zig` |
 | 1 | EH-E2 | Done: E2 the eval boundary test | 40 calls | no | EH-E1 | `packages/pi/src/tests.zig`, `packages/pi/AGENTS.md` |
 | 0 | EH-E3 | Done: E3 two cleanups from the W2 reviews | 15 calls | no | none | `packages/zts/src/contract_builder.zig`, `packages/pi/src/tools/zts_expert_holes.zig` |
+| 0 | PK-1 | Done: PK-1 write the three files | S | no | none | `packages/runtime/src/init_command.zig`, `scripts/smoke-v1.sh` |
+| 1 | PK-3 | Done: PK-3 measure the shipped files | measure | no | PK-1 | `docs/plans/2026-12-25-agent-packaging-plan.md` |
+| 2 | PK-2 | Done: PK-2 documentation | docs | no | PK-3 | `README.md`, `docs/user-guide.md`, `docs/cli.md`, `STRATEGY.md`, `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
+| 0 | AU-1 | Blocked [bet Decision 18]: AU-1 tie a call only to a const name | S | no | none | `packages/zts/src/path_generator.zig`, `packages/pi/src/tools/common.zig`, `tests/corpus/` |
+| 1 | AU-2 | Blocked [bet Decision 18]: AU-2 verifier metadata and the reader of open paths | design | yes | AU-1 | `packages/zts/src/path_generator.zig`, `packages/zts/src/fault_coverage.zig`, `packages/zts/src/module_binding.zig` |
+| 2 | AU-3 | Blocked [bet Decision 18]: AU-3 rule 4 and the body mark | design | yes | AU-2 | `packages/zts/src/flow_interp.zig`, `packages/tools/tests/fixtures/flow_precision/auth/auth_webhook_logged.ts` |
+| 3 | AU-4 | Blocked [bet Decision 18]: AU-4 property name, help text, contract field, and documentation | design | yes | AU-3 | `packages/zts/src/handler_contract.zig`, `docs/evidence.json` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |

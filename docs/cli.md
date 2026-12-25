@@ -44,7 +44,7 @@ Core commands auto-detect `zttp.json` from the current directory or a parent.
 
 | Command | Purpose |
 |---|---|
-| `init` | Create a project scaffold. |
+| `init` | Create a project scaffold, with the files that [your own coding agent](user-guide.md#your-own-coding-agent) reads. |
 | `dev` | Run locally, watch files, and prove on save. |
 | `test` | Run declarative handler tests. |
 | `expert` | Start the compiler-in-the-loop coding agent. |

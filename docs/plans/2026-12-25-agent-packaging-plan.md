@@ -1,7 +1,7 @@
 # Plan: `zttp init` prepares a project for the user's own agent (BET-2)
 
-Status: plan for owner review, 2026-12-25. It authorizes no build. The owner
-asked for it in Decision 4 (a) of 2026-12-25. BET-2 is in the
+Status: approved 2026-12-25 with option (a) of Decisions 13 and 14. The live status of
+each unit is in the [plan DAG](../plan_dag.md). BET-2 is in the
 [product bets](../roadmap.md#product-bets).
 
 ## Goal
@@ -55,6 +55,9 @@ This project uses zttp. A handler is written in a restricted TypeScript profile,
 - `zttp describe-rule <code>` explains an error. `zttp modules` lists the imports.
 ```
 
+The shipped file adds one sentence: `zttp expert` runs this check itself. The first rule
+otherwise asks the expert for a check that its veto already makes.
+
 `CLAUDE.md` holds one line, `@AGENTS.md`, because Claude Code reads that name.
 
 `.claude/settings.json` holds the hook:
@@ -103,9 +106,14 @@ them directly.
 | PK-2: documentation | `README.md`, `docs/user-guide.md`, `docs/cli.md`, `STRATEGY.md`, `CHANGELOG.md`, `../ZTTP-WEBSITE` | `zig build test`; `deno task verify` in the website |
 | PK-3: measure the shipped files | The harness in `../ZTTP-evidence/`, with the shipped files in place of its own instructions | Two runs of the 18 tasks; final pass, first draft pass, and time in the README of the evidence directory. The earlier results are 17 and 18 of 18 |
 
-The order is PK-1, PK-3, PK-2, so that the documentation states measured results. The three
-files are not in the prompt of `zttp expert`, so no re-record is expected. The replay in
-`test-expert-app` must confirm it.
+The order is PK-1, PK-3, PK-2, so that the documentation states measured results. The
+recorded corpus does not run in a project from `zttp init`, so no re-record is expected.
+The replay in `test-expert-app` must confirm it.
+
+Correction of 2026-12-25: this plan first said that the three files are not in the prompt
+of `zttp expert`. That is wrong. `zttp expert` loads `AGENTS.md` and `CLAUDE.md` from the
+project, so a new project gives these instructions to the expert. The effect on the expert
+model is not measured.
 
 PK-2 changes one sentence of `STRATEGY.md`. It says now that the surface of the primary user
 is `zttp expert`. The new text is: "The surface they touch is the agent that they already
@@ -114,7 +122,27 @@ use, or `zttp expert`".
 The bet is complete only when an outside developer runs the check from their own agent in a
 first session. No unit here proves that.
 
+## Progress
+
+| Unit | Result |
+| --- | --- |
+| PK-1 | `zttp init` writes the three files. The `smoke-v1` case fails with the old binary and passes with the new one |
+| PK-3 | Two runs with only the three files: 18 and 16 of 18 final, 8 and 8 of 18 first drafts. The hook refused 59 of 147 runs, and no agent read the profile. The earlier harness instructions gave 17 and 18 of 18 final |
+| PK-2 | The README, the user guide, the CLI reference, the strategy, and the changelog describe the files |
+
+The two failures of PK-3, both in run 2:
+
+- `sql-users`: the prompt names no route. The agent chose `GET /users`, and the hidden test calls `/`.
+- `weather-egress`: the agent wrote a correct egress policy, but `zttp test` ignored it. This is a product defect.
+
+The defect: `packages/runtime/src/handler_instance.zig` compiles handler source with the strict check and
+without the project policy. Observed: for a handler with a computed `fetch` URL and a policy that covers it,
+`zttp check` and `zttp build` pass, and `zttp serve` and `zttp test` fail with ZTS602. No unit owns
+the fix.
+
 ## Owner decisions
+
+The owner chose option (a) of Decisions 13 and 14 on 2026-12-25.
 
 Decision 13: the scope of the files that `zttp init` writes.
 

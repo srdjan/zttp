@@ -35,6 +35,19 @@ zttp init my-app --expert
 The agent proposes a compiler-verified edit and you approve only code that
 passes. When your intent is ambiguous, it asks one question instead of guessing.
 
+Prefer the coding agent that you already use? `zttp init` writes instructions for it
+in `AGENTS.md`. It also writes a Claude Code hook that runs `zttp check` after each edit,
+so the agent reads each compiler error and repairs the handler:
+
+```bash
+zttp init my-app
+cd my-app
+claude
+```
+
+The hook runs after the write, so a refused draft can stay on disk. `zttp build` and
+`zttp deploy` refuse it.
+
 Prefer to write the handler yourself? The same compiler runs the watch loop:
 
 ```bash
