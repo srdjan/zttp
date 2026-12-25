@@ -787,6 +787,10 @@ pub const realtimeNowMs = compat.realtimeNowMs;
 /// covered.
 pub const FaultCoverageChecker = fault_coverage.FaultCoverageChecker;
 
+/// Read the `authenticated` property from the enumerated paths and the verifier
+/// calls. Null means that it holds.
+pub const authenticationRefusal = compiler.auth_coverage.refusal;
+
 /// One finding from the handler verifier, with its location and kind.
 /// Qualified because `Diagnostic` alone says nothing about which checker
 /// produced it - compare `SpecDiagnostic` and `StripDiagnostic`.

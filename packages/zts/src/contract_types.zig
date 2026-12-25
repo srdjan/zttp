@@ -458,6 +458,10 @@ pub const HandlerProperties = struct {
     // --- Fault coverage (from FaultCoverageChecker) ---
     /// Every failable I/O call site has an explicit failure path.
     fault_covered: bool = false,
+    // --- Caller check (from auth_coverage) ---
+    /// Each request that the handler does not refuse passed a signature check of
+    /// its caller. Opt-in: a capsule or `requiredProperties` must name it.
+    authenticated: bool = false,
     // --- Result and optional safety (from HandlerVerifier, when -Dverify is run) ---
     /// Proven: every result.ok access is guarded before use.
     /// False = unproven (verification not run). True = verified safe.
@@ -790,6 +794,9 @@ pub const PropertyProvenance = struct {
     /// The first failable call the path walk never recorded. The snippet is the
     /// export name, a static string from the module binding.
     fault_covered: ?PropertyCause = null,
+    /// The first reason that `authenticated` does not hold. The snippet is the
+    /// static text of the reason, and the line is zero when it has no place.
+    authenticated: ?PropertyCause = null,
     /// The write to module state that removed the shared-state properties.
     /// Null when no driver recorded one. The file is null for a write in the
     /// entry module and names the dependency otherwise. The snippet is a
@@ -810,6 +817,7 @@ pub const PropertyProvenance = struct {
     pub fn causeFor(self: *const PropertyProvenance, field: []const u8) ?PropertyCause {
         if (std.mem.eql(u8, field, "deterministic")) return self.deterministic;
         if (std.mem.eql(u8, field, "fault_covered")) return self.fault_covered;
+        if (std.mem.eql(u8, field, "authenticated")) return self.authenticated;
         return null;
     }
 
@@ -1693,7 +1701,7 @@ pub const HoleSummary = struct {
 };
 
 pub const HandlerContract = struct {
-    version: u32 = 25,
+    version: u32 = 26,
     handler: HandlerLoc,
     routes: std.ArrayList(RouteInfo),
     modules: std.ArrayList([]const u8), // each entry owned

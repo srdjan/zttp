@@ -62,7 +62,8 @@ Up to 8 type parameters per alias are supported. A ninth is refused with ZTS028.
 
 `Proof<T, P>` is an ambient generic type. It preserves `T` as the value type
 and carries `P` as the compiler-proven property set. When no proof capsule is
-present, every supported v1 property is active by default. An explicit capsule
+present, every supported v1 property is active by default, except the opt-in
+property `authenticated`. An explicit capsule
 narrows the active set to the named properties. No import is required.
 
 ```typescript

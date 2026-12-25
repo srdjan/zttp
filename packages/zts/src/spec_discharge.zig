@@ -27,6 +27,7 @@ pub const v1_specs = [_]V1Spec{
     .{ .name = "idempotent", .field = .idempotent, .cause_only = true },
     .{ .name = "state_isolated", .field = .state_isolated, .cause_only = true },
     .{ .name = "fault_covered", .field = .fault_covered, .cause_only = true },
+    .{ .name = "authenticated", .field = .authenticated, .cause_only = true, .opt_in = true },
     .{ .name = "pure", .field = .pure, .cause_only = true },
     .{ .name = "stateless", .field = .stateless, .cause_only = true },
     .{ .name = "result_safe", .field = .result_safe, .cause_only = true },
@@ -47,6 +48,9 @@ pub const V1Spec = struct {
     /// counterexample witness). The HUD renders these with a per-property
     /// `Try: ...` suggestion to keep failures actionable.
     cause_only: bool,
+    /// `true` for a spec that only a capsule or `requiredProperties` asks for.
+    /// Most handlers are public by design, so the default profile leaves it out.
+    opt_in: bool = false,
 };
 
 pub const PropertyField = enum {
@@ -56,6 +60,7 @@ pub const PropertyField = enum {
     idempotent,
     state_isolated,
     fault_covered,
+    authenticated,
     pure,
     stateless,
     result_safe,
@@ -76,6 +81,7 @@ pub const PropertyField = enum {
             .idempotent => properties.idempotent,
             .state_isolated => properties.state_isolated,
             .fault_covered => properties.fault_covered,
+            .authenticated => properties.authenticated,
             .pure => properties.pure,
             .stateless => properties.stateless,
             .result_safe => properties.result_safe,
@@ -119,6 +125,7 @@ const suggestion_rows = [_]SuggestionRow{
     .{ .name = "idempotent", .text = "remove varying reads and writes, or drop `idempotent` from the proof-property set." },
     .{ .name = "state_isolated", .text = "move module-scope state behind zttp:cache." },
     .{ .name = "fault_covered", .text = "add an explicit failure path for every failable I/O call: bind the call to a const in the handler body and branch on its failure before its value is used." },
+    .{ .name = "authenticated", .text = "check the caller with `jwtVerify` or `verifyWebhookSignature` in the handler function before each write and before each response with a status below 400, or remove `authenticated` from the capsule." },
     .{ .name = "pure", .text = "remove side effects (virtual-module calls, Date.now, Math.random) from the handler body." },
     .{ .name = "stateless", .text = "move module-scope mutable state into the handler body or behind zttp:cache." },
     .{ .name = "result_safe", .text = "match every Result before unwrapping (no `.value` on an unchecked Result)." },
@@ -163,6 +170,14 @@ fn deterministicSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) 
         .builtin_read => allocator.dupe(u8, suggestionFor("deterministic") orelse ""),
         .module_export => allocator.print("remove `{s}` from the response path, or declare a capsule without `deterministic` and `idempotent`.", .{found.snippet}),
     };
+}
+
+/// The remedy for a failed `authenticated`: the reason that the path reader
+/// recorded, with its line. Caller owns the result.
+fn authenticatedSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) std.mem.Allocator.Error![]u8 {
+    const found = cause orelse return allocator.dupe(u8, suggestionFor("authenticated") orelse "");
+    if (found.line == 0) return allocator.print("{s}.", .{found.snippet});
+    return allocator.print("line {d}: {s}.", .{ found.line, found.snippet });
 }
 
 /// Per-property HUD suggestion strings. Mandatory for cause-only specs so
@@ -278,6 +293,15 @@ pub const v1_spec_names = blk: {
     var names: [v1_specs.len][]const u8 = undefined;
     for (v1_specs, 0..) |s, i| names[i] = s.name;
     break :blk names;
+};
+
+/// The names that a handler with no `Proof<T, P>` capsule must hold.
+pub const default_spec_names = blk: {
+    var names: []const []const u8 = &.{};
+    for (v1_specs) |s| {
+        if (!s.opt_in) names = names ++ .{s.name};
+    }
+    break :blk names[0..names.len].*;
 };
 
 /// Nearest-match suggestion: when `name` is within Levenshtein distance 2 of
@@ -511,6 +535,8 @@ fn appendNotDischarged(
             try stateWriteSuggestion(allocator, cause.line))
     else if (std.mem.eql(u8, name, "deterministic"))
         try deterministicSuggestion(allocator, if (provenance) |p| p.deterministic else null)
+    else if (std.mem.eql(u8, name, "authenticated"))
+        try authenticatedSuggestion(allocator, if (provenance) |p| p.authenticated else null)
     else if (suggestionFor(name)) |s|
         try allocator.dupe(u8, s)
     else
@@ -558,7 +584,7 @@ fn implicitDefaultSuggestion(
     var holds: std.ArrayList(u8) = .empty;
     defer holds.deinit(allocator);
     var holds_count: usize = 0;
-    for (v1_spec_names) |cn| {
+    for (default_spec_names) |cn| {
         // Never suggest a property an imported module forbids at the import
         // level. The classifier marks read_only true for a SQL SELECT (it does
         // not write), but a zttp:sql / zttp:cache import means declaring
@@ -767,7 +793,11 @@ fn escapeSuggestion(
 
 /// ZTS502 suggestion for an unknown capsule property name. Caller frees.
 fn suggestionForUnknownCapsule(allocator: std.mem.Allocator, name: []const u8) !?[]const u8 {
-    return nearestSuggestion(allocator, name, &capsule_property_names, "Name one of the supported handler properties.");
+    for (v1_spec_names) |handler_name| {
+        if (!std.mem.eql(u8, name, handler_name)) continue;
+        return try allocator.print("`{s}` is a property of a handler, not of a helper function. Name it in the handler's `Proof`.", .{name});
+    }
+    return nearestSuggestion(allocator, name, &capsule_property_names, "Name one of the supported helper properties.");
 }
 
 /// The imported-writer cause when it is the only reason `prop` fails: the
@@ -1133,8 +1163,8 @@ test "dischargeSpecs implicit default profile gives the narrow Proof remedy" {
     };
     const modules: [1][]const u8 = .{"zttp:cache"};
 
-    // The implicit path passes the full v1 set as `declared` with the flag.
-    var diags = try dischargeSpecs(allocator, &v1_spec_names, props, &modules, true, null, &.{});
+    // The implicit path passes the default set as `declared` with the flag.
+    var diags = try dischargeSpecs(allocator, &default_spec_names, props, &modules, true, null, &.{});
     defer {
         for (diags.items) |*d| @constCast(d).deinit(allocator);
         diags.deinit(allocator);
@@ -1179,7 +1209,7 @@ test "dischargeSpecs implicit default omits import-forbidden read_only from the 
     };
     const modules: [1][]const u8 = .{"zttp:sql"};
 
-    var diags = try dischargeSpecs(allocator, &v1_spec_names, props, &modules, true, null, &.{});
+    var diags = try dischargeSpecs(allocator, &default_spec_names, props, &modules, true, null, &.{});
     defer {
         for (diags.items) |*d| @constCast(d).deinit(allocator);
         diags.deinit(allocator);
@@ -1225,7 +1255,7 @@ test "dischargeSpecs proof-less pure handler collapses to one ZTS500 naming real
     };
     const modules: [0][]const u8 = .{};
 
-    var diags = try dischargeSpecs(allocator, &v1_spec_names, props, &modules, true, null, &.{});
+    var diags = try dischargeSpecs(allocator, &default_spec_names, props, &modules, true, null, &.{});
     defer {
         for (diags.items) |*d| @constCast(d).deinit(allocator);
         diags.deinit(allocator);
@@ -1694,7 +1724,7 @@ test "an unknown spec, capsule, or capability name carries a fixed suggestion" {
     const declared_spec: [1][]const u8 = .{"banana"};
     var specs = try dischargeCapsule(allocator, &declared_spec, CapsuleFacts{});
     defer freeDiags(allocator, &specs);
-    try std.testing.expectEqualStrings("Name one of the supported handler properties.", specs.items[0].suggestion orelse "(null)");
+    try std.testing.expectEqualStrings("Name one of the supported helper properties.", specs.items[0].suggestion orelse "(null)");
 
     var inferred = CapabilitySet.empty;
     inferred.insert(.env);

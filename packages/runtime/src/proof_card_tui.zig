@@ -94,7 +94,7 @@ pub fn writeProofCardFrame(
             defer parsed.deinit();
             if (parsed.value == .object) {
                 const obj = parsed.value.object;
-                if (try writeProofTraceBlock(allocator, writer, widths, obj)) {
+                if (try writeProofTraceBlock(allocator, writer, widths, card, obj)) {
                     try writeBorder(writer, widths);
                 }
                 if (try writeResistedBlock(allocator, writer, widths, obj)) {
@@ -213,6 +213,7 @@ fn writeProofTraceBlock(
     allocator: std.mem.Allocator,
     writer: *std.Io.Writer,
     widths: ColumnWidths,
+    card: *const review.ProofCard,
     obj: std.json.ObjectMap,
 ) !bool {
     var wrote_title = false;
@@ -222,7 +223,7 @@ fn writeProofTraceBlock(
                 .bool => |b| b,
                 else => true,
             } else true;
-            if (!holds) {
+            if (!holds and card.shows(meta)) {
                 if (!wrote_title) {
                     try writeFullRow(writer, widths, "Proof trace: how each red proof broke");
                     wrote_title = true;
@@ -339,10 +340,12 @@ fn buildPropertiesPane(
     errdefer freeLines(allocator, &lines);
 
     inline for (review.property_metas) |meta| {
-        const proven = @field(card.current.properties, meta.field);
-        const glyph: []const u8 = if (proven) "[+]" else "[-]";
-        const line = try allocator.print("{s} {s}", .{ glyph, meta.label });
-        try appendOwnedLine(allocator, &lines, line);
+        if (card.shows(meta)) {
+            const proven = @field(card.current.properties, meta.field);
+            const glyph: []const u8 = if (proven) "[+]" else "[-]";
+            const line = try allocator.print("{s} {s}", .{ glyph, meta.label });
+            try appendOwnedLine(allocator, &lines, line);
+        }
     }
 
     const proof_line = try allocator.print("proof: {s}", .{card.current.proof_level.toString()});
@@ -925,4 +928,37 @@ test "writeProofCardFrame: two panes at every width, status bar rows keep the wi
         try std.testing.expect(!first_border);
         try std.testing.expect(std.mem.find(u8, out, "Baseline: sha-frame-test-12345678") != null);
     }
+}
+
+test "writeProofCardFrame shows a refused opt-in property only when the handler names it" {
+    const allocator = std.testing.allocator;
+    var current = try buildTestFacts(allocator);
+    defer current.deinit(allocator);
+    var delta = try review.deriveDelta(allocator, &current, null);
+    defer delta.deinit(allocator);
+    const card = ProofCard{
+        .handler_path = "src/handler.ts",
+        .service_name = "demo",
+        .current = &current,
+        .baseline = null,
+        .delta = &delta,
+    };
+    const trace_json =
+        \\{"authenticated":{"holds":false,"kind":"structural","summary":"no signature check"}}
+    ;
+
+    var silent = std.Io.Writer.Allocating.init(allocator);
+    defer silent.deinit();
+    try writeProofCardFrame(allocator, &card, &silent.writer, .{ .width = 100, .proof_trace_json = trace_json });
+    try std.testing.expect(std.mem.find(u8, silent.writer.buffered(), "authenticated") == null);
+
+    const specs = try allocator.alloc(review.SpecState, 1);
+    specs[0] = .{ .name = try allocator.dupe(u8, "authenticated"), .discharged = false };
+    current.declared_specs = specs;
+
+    var named = std.Io.Writer.Allocating.init(allocator);
+    defer named.deinit();
+    try writeProofCardFrame(allocator, &card, &named.writer, .{ .width = 100, .proof_trace_json = trace_json });
+    try std.testing.expect(std.mem.find(u8, named.writer.buffered(), "[-] authenticated") != null);
+    try std.testing.expect(std.mem.find(u8, named.writer.buffered(), "-authenticated: no signature check") != null);
 }

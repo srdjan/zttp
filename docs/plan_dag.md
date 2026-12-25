@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property) waits for the owner: AU-1 is built and held for a re-record window (bet Decision 18). No unit is active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property) is built on local main in one re-record window (bet Decision 18 (a)). The offline replay is red by plan until the owner runs AU-REC, the recording of the corpus. No unit is active
 
 ## Status
 
@@ -177,9 +177,11 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   `PK-1` is done at `80a8d22f`. The results of `PK-3` are in the Progress section of the plan.
 - Ring `AU` is the authentication design of BET-1 in
   `docs/plans/2026-12-25-authentication-property-design.md`. The owner chose option (a) of bet
-  Decisions 7 to 12 on 2026-12-25. `AU-1` is built, and its patch is in the local `handoffs/`
-  directory. The replay refuses its new policy hash, so it waits for a re-record window.
-  `AU-2` to `AU-4` have no build approval. Bet Decision 18 is the window and these units.
+  Decisions 7 to 12, 18, and 20 on 2026-12-25. Decision 18 opened one re-record window for
+  the property, for `AU-1`, and for a correction of the `weather-egress` corpus case.
+  The build split `AU-2` in three parts and added `AU-5` (Decision 20). `AU-1` to `AU-5`
+  are done, with the replay red by plan. The next action is `AU-REC`: the owner runs the paid
+  recording, then the lead publishes `docs/evidence.json` and runs `scripts/verify.sh`.
 
 ### Queued
 
@@ -290,10 +292,14 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 0 | PK-1 | Done: PK-1 write the three files | S | no | none | `packages/runtime/src/init_command.zig`, `scripts/smoke-v1.sh` |
 | 1 | PK-3 | Done: PK-3 measure the shipped files | measure | no | PK-1 | `docs/plans/2026-12-25-agent-packaging-plan.md` |
 | 2 | PK-2 | Done: PK-2 documentation | docs | no | PK-3 | `README.md`, `docs/user-guide.md`, `docs/cli.md`, `STRATEGY.md`, `CHANGELOG.md`, `../ZTTP-WEBSITE/` |
-| 0 | AU-1 | Blocked [bet Decision 18]: AU-1 tie a call only to a const name | S | no | none | `packages/zts/src/path_generator.zig`, `packages/pi/src/tools/common.zig`, `tests/corpus/` |
-| 1 | AU-2 | Blocked [bet Decision 18]: AU-2 verifier metadata and the reader of open paths | design | yes | AU-1 | `packages/zts/src/path_generator.zig`, `packages/zts/src/fault_coverage.zig`, `packages/zts/src/module_binding.zig` |
-| 2 | AU-3 | Blocked [bet Decision 18]: AU-3 rule 4 and the body mark | design | yes | AU-2 | `packages/zts/src/flow_interp.zig`, `packages/tools/tests/fixtures/flow_precision/auth/auth_webhook_logged.ts` |
-| 3 | AU-4 | Blocked [bet Decision 18]: AU-4 property name, help text, contract field, and documentation | design | yes | AU-3 | `packages/zts/src/handler_contract.zig`, `docs/evidence.json` |
+| 0 | AU-1 | Done: AU-1 tie a call only to a const name | S | no | none | `packages/zts/src/path_generator.zig`, `packages/pi/src/tools/common.zig`, `tests/corpus/` |
+| 1 | AU-2a | Done: AU-2a read the status of a same-file response helper | design | yes | AU-1 | `packages/zts/src/path_generator.zig`, `tests/corpus/` |
+| 0 | AU-2b | Done: AU-2b verifier metadata and the calls that may come before a check | design | yes | none | `packages/zts/src/module_binding/types.zig`, `packages/zttp-sdk/src/binding.zig`, `packages/modules/src/security/auth.zig` |
+| 2 | AU-2c | Done: AU-2c the reader of the paths | design | yes | AU-2a, AU-2b | `packages/zts/src/auth_coverage.zig`, `tests/corpus/` |
+| 3 | AU-3 | Done: AU-3 trust a verifier call only with correct arguments | design | yes | AU-2c | `packages/zts/src/auth_coverage.zig`, `packages/zts/src/flow_interp.zig`, `packages/tools/tests/fixtures/flow_precision/auth/auth_webhook_logged.ts` |
+| 4 | AU-4 | Done: AU-4 property name, help text, contract field, and documentation | design | yes | AU-3 | `packages/zts/src/handler_contract.zig`, `packages/zts/src/spec_discharge.zig`, `docs/verification.md`, `../ZTTP-WEBSITE/` |
+| 0 | AU-5 | Done: AU-5 read-only ok and status of a response | S | no | none | `packages/modules/src/net/fetch.zig`, `packages/zts/src/abi_types.zig`, `packages/zts/src/type_pool.zig`, `tests/corpus/` |
+| 5 | AU-REC | Blocked [owner recording]: AU-REC owner re-record and evidence publish | measure | no | AU-4, AU-5 | `docs/evidence.json` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |

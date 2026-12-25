@@ -533,7 +533,7 @@ fn writeContractJsonVersion(
     }
 
     // declaredSpecs: effective active spec names. Source `Proof<T, P>`
-    // narrows this set; without one it contains every supported v1 spec.
+    // narrows this set; without one it contains each v1 spec that is not opt-in.
     try writer.writeAll("  \"" ++ comptime contractKey(json_version, "declaredSpecs") ++ "\": [");
     for (contract.declared_specs.items, 0..) |s, i| {
         if (i > 0) try writer.writeAll(", ");

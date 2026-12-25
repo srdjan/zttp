@@ -52,6 +52,7 @@ allow_file="scripts/proof-swallow.allow"
 # surfaces as an accepted artifact, which is the same fail-open one rung later.
 # Both sat outside this gate while it was cited as covering the proof pipeline.
 proof_files=(
+  packages/zts/src/auth_coverage.zig
   packages/zts/src/behavior_canonical.zig
   packages/zts/src/bool_checker.zig
   packages/zts/src/contract_builder.zig

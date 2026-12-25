@@ -103,7 +103,7 @@ pub const SourceScan = imports_mod.SourceScan;
 pub const scanSource = imports_mod.scanSource;
 const max_import_depth = imports_mod.max_import_depth;
 const ImportedFile = imports_mod.ImportedFile;
-const collectImportedFailableCalls = imports_mod.collectImportedFailableCalls;
+const collectImportedCalls = imports_mod.collectImportedCalls;
 const resolveCheckImportPath = imports_mod.resolveCheckImportPath;
 
 const precompile_virtual_imports_mod = @import("precompile_virtual_imports.zig");
@@ -807,8 +807,9 @@ fn compileResolvedHandler(
             // See analyzeHandlerPaths: the imported files decide `fault_covered`.
             var path_module_facts = try zts.pipeline.buildModuleFacts(allocator, parsed, null);
             defer path_module_facts.deinit();
-            var imported_scan = try collectImportedFailableCalls(
+            var imported_scan = try collectImportedCalls(
                 allocator,
+                .failable,
                 &path_module_facts,
                 filename,
                 null,
@@ -852,6 +853,7 @@ fn compileResolvedHandler(
             // is complete.
             if (path_analysis) |*summary| {
                 summary.takeFaultStamp(&fault_stamp);
+                try summary.takeAuthentication(allocator, &gen, hf, try analysis.completedFlow(), &path_module_facts, filename, null);
                 try applyContractFacts(allocator, &contract.?, .{ .paths = summary });
                 // The path facts change cost_bounded and fault_covered, so the
                 // ZTS500 must be discharged again against them.
@@ -4418,6 +4420,44 @@ test "compileHandler and the check path both hold fault_covered for a handler wi
     defer checked.deinit(allocator);
     try std.testing.expect((checked.contract orelse return error.TestUnexpectedResult).properties.?.fault_covered);
     try std.testing.expectEqual(@as(u32, 0), checked.totalErrors());
+}
+
+test "compileHandler and the check path agree on authenticated" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { source: []const u8, holds: bool }{
+        .{ .holds = true, .source =
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\function handler(req: Request): Response {
+        \\  const secret = env("WEBHOOK_SECRET");
+        \\  if (secret === undefined) { return Response.text("off", { status: 500 }); }
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, req.headers.get("x-signature") ?? "");
+        \\  if (!ok) { return Response.text("no", { status: 401 }); }
+        \\  return Response.text("yes");
+        \\}
+        },
+        .{ .holds = false, .source =
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\function handler(req: Request): Response {
+        \\  const secret = env("WEBHOOK_SECRET");
+        \\  if (secret === undefined) { return Response.text("off", { status: 500 }); }
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, req.headers.get("x-signature") ?? "");
+        \\  if (!ok) { return Response.text("yes"); }
+        \\  return Response.text("yes");
+        \\}
+        },
+    };
+    for (cases) |case| {
+        var compiled = try compileHandler(allocator, case.source, "agree.ts", .{ .emit_contract = true });
+        defer compiled.deinit(allocator);
+        var checked = try runCheckOnlyFromSourceWithOptions(allocator, case.source, "agree.ts", .{ .json_mode = true });
+        defer checked.deinit(allocator);
+        const compiled_contract = &(compiled.contract orelse return error.TestUnexpectedResult);
+        const checked_contract = &(checked.contract orelse return error.TestUnexpectedResult);
+        try std.testing.expectEqual(case.holds, checked_contract.properties.?.authenticated);
+        try std.testing.expectEqual(case.holds, compiled_contract.properties.?.authenticated);
+    }
 }
 
 test "compileHandler and the check path agree on the fault coverage record" {

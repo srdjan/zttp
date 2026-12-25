@@ -356,7 +356,8 @@ They never carry prompt text, tool-argument text, or paths.
 
 ## Spec Ratchet
 
-A handler with no `Proof<T, P>` annotation activates every supported spec. The
+A handler with no `Proof<T, P>` annotation activates every supported spec
+except the opt-in `authenticated`. The
 proven set is also written to `contract.json` under `provenSpecs` and rides
 inside the signed attestation JWS, with the active set alongside it under
 `declaredSpecs`, so cross-build diffs are mechanical and attestable.

@@ -596,6 +596,8 @@ pub fn formatProofCard(writer: anytype, r: *const CheckResult, filename: []const
         writeProven(writer, "read_only", props.read_only);
         writeProven(writer, "cost_bounded", props.cost_bounded);
         writeProven(writer, "fault_covered", props.fault_covered);
+        // Opt-in: a handler that is public by design does not fail it.
+        if (props.authenticated) writeProven(writer, "authenticated", true);
 
         writer.print("\n  Security:\n", .{}) catch return;
         writeProven(writer, "no_secret_leakage", props.no_secret_leakage);

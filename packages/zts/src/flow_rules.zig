@@ -12,6 +12,7 @@ const NodeIndex = ir.NodeIndex;
 const NodeTag = ir.NodeTag;
 const null_node = ir.null_node;
 
+const LabelSet = engine.module_binding.LabelSet;
 const ModuleId = flow_value.ModuleId;
 const ModuleExport = flow_value.ModuleExport;
 const Defense = flow_value.Defense;
@@ -119,6 +120,16 @@ pub const FunctionResult = struct {
     /// request, as the union over all passes. Empty unless the result comes
     /// from `analyzeHandler`.
     persistent_writes: []const PersistentWrite = &.{},
+};
+
+/// One call of an export that declares `verifies`, with the labels that its key
+/// and its credential carry over every visit.
+pub const VerifierCall = struct {
+    /// The call, in the IR of `module`.
+    node: NodeIndex,
+    module: ModuleId,
+    key: LabelSet,
+    credential: LabelSet,
 };
 
 /// One write that a request makes to state that outlives the request: a

@@ -193,7 +193,7 @@ const spec_meta = [_]struct {
         .code = "ZTS502",
         .description = "Handler declared Proof<T, \"NAME\"> with a name not in the v1 spec set.",
         .example = "type G<T> = Proof<T, \"made_up\">;",
-        .help = "Use one of: deterministic, read_only, retry_safe, idempotent, state_isolated, fault_covered, no_secret_leakage, no_credential_leakage, input_validated, pii_contained, injection_safe.",
+        .help = "Use one of: deterministic, read_only, retry_safe, idempotent, state_isolated, fault_covered, authenticated, no_secret_leakage, no_credential_leakage, input_validated, pii_contained, injection_safe.",
         .repair = null,
     },
 };

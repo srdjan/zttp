@@ -50,6 +50,7 @@ pub const binding = sdk.ModuleBinding{
             .param_names = &.{ "token", "secret", "algorithm" },
             .failure_severity = .critical,
             .contract_flags = .{ .sets_jwt_auth = true },
+            .verifies = .{ .key_arg = 1, .credential_arg = 0 },
             .return_labels = .{ .credential = true, .validated = true },
             .laws = &.{
                 .{ .absorbing = .{
@@ -71,6 +72,7 @@ pub const binding = sdk.ModuleBinding{
             .returns = .boolean,
             .param_types = &.{ .string, .string, .string },
             .param_names = &.{ "payload", "secret", "signature" },
+            .verifies = .{ .key_arg = 1, .credential_arg = 2, .payload_arg = 0 },
             // false means a bad signature or a length mismatch: an authentication
             // failure the handler must answer.
             .failure_severity = .critical,

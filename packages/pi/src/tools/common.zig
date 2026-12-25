@@ -1137,7 +1137,7 @@ test "R7c census: tool diagnostics equal production over tests/corpus" {
         }
     }.lessThan);
 
-    const floor: usize = 255;
+    const floor: usize = 282;
     if (cases.items.len < floor) {
         std.debug.print("R7c census: found {d} corpus cases, the floor is {d}\n", .{ cases.items.len, floor });
         return error.CorpusBelowFloor;
@@ -1281,12 +1281,12 @@ test "R7c census: tool diagnostics equal production over tests/corpus" {
     // Every case reaches the comparison. The diagnostic floor prevents an empty comparison.
     // A corpus change moves these counts.
     try testing.expectEqual(cases.items.len, compared);
-    try testing.expectEqual(@as(usize, 199), with_diagnostics);
+    try testing.expectEqual(@as(usize, 223), with_diagnostics);
     // Every error carries a plan, and the tiers show where plans come from.
     try testing.expectEqual(@as(usize, 110), error_codes.count());
     try testing.expectEqual(@as(usize, 1), tier_result);
     try testing.expectEqual(@as(usize, 16), tier_intent);
-    try testing.expectEqual(@as(usize, 195), tier_help);
+    try testing.expectEqual(@as(usize, 220), tier_help);
     try testing.expectEqual(@as(usize, 18), tier_other);
 }
 

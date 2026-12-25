@@ -495,7 +495,7 @@ pub const ContractBuilder = struct {
         contract.policy_hash = currentPolicyHashRaw();
 
         // Phase 4: Resolve active specs. An explicit handler Proof<...>
-        // narrows the set; otherwise every supported v1 spec is active.
+        // narrows the set; otherwise each v1 spec that is not opt-in is active.
         // Downstream surfaces read declared_specs as the mandatory active
         // set when discharging ZTS500/ZTS501/ZTS502.
         try self.populateDeclaredSpecs(&contract, handler_fn);
@@ -554,7 +554,7 @@ pub const ContractBuilder = struct {
     /// Populate `contract.declared_specs` with the active handler spec set.
     /// An explicit `Proof<Response, ...>` (or alias-hop equivalent) narrows
     /// the active set to the declared names. When the handler declares no
-    /// `Proof<...>`, every supported v1 spec is active by default.
+    /// `Proof<...>`, each v1 spec that is not opt-in is active.
     fn populateDeclaredSpecs(
         self: *ContractBuilder,
         contract: *HandlerContract,
@@ -563,14 +563,13 @@ pub const ContractBuilder = struct {
         var raw_names: std.ArrayListUnmanaged([]const u8) = .empty;
         defer raw_names.deinit(self.allocator);
 
+        // A capsule that the extractor cannot read, such as one branch of a union,
+        // selects every v1 spec. The default set would lose an opt-in name.
+        var unreadable = false;
         if (self.type_env) |env| {
             if (try handlerSignature(self.source_types.?, self.ir_view, handler_fn)) |sig| {
                 if (sig.return_type != type_pool_mod.null_type_idx) {
-                    // A payload this cannot read leaves `raw_names`
-                    // empty, which selects the full v1 set below -
-                    // the widest, strictest reading, so there is no
-                    // fail-open to report here.
-                    _ = try env.extractProofMembers(sig.return_type, &raw_names);
+                    unreadable = (try env.extractProofMembers(sig.return_type, &raw_names)).non_literal;
                 }
             }
         }
@@ -583,9 +582,11 @@ pub const ContractBuilder = struct {
             owned.deinit(self.allocator);
         }
 
-        const declared_specs_implicit = raw_names.items.len == 0;
-        const active_names: []const []const u8 = if (declared_specs_implicit)
+        const declared_specs_implicit = raw_names.items.len == 0 and !unreadable;
+        const active_names: []const []const u8 = if (unreadable)
             &spec_discharge.v1_spec_names
+        else if (declared_specs_implicit)
+            &spec_discharge.default_spec_names
         else
             raw_names.items;
 

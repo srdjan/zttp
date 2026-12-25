@@ -220,7 +220,7 @@ pub fn writeResultJson(writer: anytype, result: *const SimulateResult) !void {
         // declare, and declaring read_only with a zttp:sql/cache import is a
         // ZTS501 error. The behavioral fact stays in `result.properties`.
         const read_only_declarable = p.read_only and !result.read_only_forbidden_by_import;
-        try writer.print(",\"properties\":{{\"pure\":{},\"read_only\":{},\"deterministic\":{},\"retry_safe\":{},\"idempotent\":{},\"state_isolated\":{},\"injection_safe\":{},\"fault_covered\":{}}}", .{
+        try writer.print(",\"properties\":{{\"pure\":{},\"read_only\":{},\"deterministic\":{},\"retry_safe\":{},\"idempotent\":{},\"state_isolated\":{},\"injection_safe\":{},\"fault_covered\":{},\"authenticated\":{}}}", .{
             p.pure,
             read_only_declarable,
             p.deterministic,
@@ -229,6 +229,7 @@ pub fn writeResultJson(writer: anytype, result: *const SimulateResult) !void {
             p.state_isolated,
             p.injection_safe,
             p.fault_covered,
+            p.authenticated,
         });
     }
     try writer.writeAll("}\n");

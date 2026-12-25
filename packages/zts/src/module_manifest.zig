@@ -326,6 +326,17 @@ const BindingHasher = struct {
             std.mem.writeInt(u16, &labels, @bitCast(exp.declassifies), .little);
             self.hasher.update(&labels);
         }
+        // Both facts change what `authenticated` proves. They are folded only when
+        // declared, for the reason above.
+        if (exp.verifies != null or exp.before_authentication) {
+            self.boolean(exp.before_authentication);
+            self.boolean(exp.verifies != null);
+            if (exp.verifies) |verifier| {
+                self.byte(verifier.key_arg);
+                self.byte(verifier.credential_arg);
+                self.optionalByte(verifier.payload_arg);
+            }
+        }
         self.tag(exp.failure_severity);
         self.count(exp.laws.len);
         for (exp.laws) |law| self.foldLaw(law);
@@ -528,6 +539,23 @@ test "binding digest covers the complete authority surface" {
         try std.testing.expect(!std.mem.eql(u8, &unbounded, &ceiling_four));
         changed_exports[0].declassify_bound_max = 5;
         try std.testing.expect(!std.mem.eql(u8, &ceiling_four, &bindingDigest(changed)));
+    }
+    {
+        var changed_exports = exports;
+        changed_exports[0].before_authentication = true;
+        var changed = baseline_binding;
+        changed.exports = &changed_exports;
+        try std.testing.expect(!std.mem.eql(u8, &baseline, &bindingDigest(changed)));
+    }
+    {
+        var changed_exports = exports;
+        changed_exports[0].verifies = .{ .key_arg = 0, .credential_arg = 1 };
+        var changed = baseline_binding;
+        changed.exports = &changed_exports;
+        const verifying = bindingDigest(changed);
+        try std.testing.expect(!std.mem.eql(u8, &baseline, &verifying));
+        changed_exports[0].verifies = .{ .key_arg = 1, .credential_arg = 0 };
+        try std.testing.expect(!std.mem.eql(u8, &verifying, &bindingDigest(changed)));
     }
     {
         var changed = baseline_binding;

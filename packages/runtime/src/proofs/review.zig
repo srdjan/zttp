@@ -104,6 +104,7 @@ pub const Properties = struct {
     pii_contained: bool = false,
     results_safe: bool = false,
     fault_covered: bool = false,
+    authenticated: bool = false,
     /// True when the handler has no `Date.now()` or `Math.random()` calls.
     /// First-class in the live-reload HUD so authors see the canonical
     /// `+deterministic`/`-deterministic` flip while editing.
@@ -114,6 +115,9 @@ pub const PropertyMeta = struct {
     field: []const u8,
     json_key: []const u8,
     label: []const u8,
+    /// A handler holds this property only when it asks for it. A card does not
+    /// show a refusal that the handler did not ask about.
+    opt_in: bool = false,
 };
 
 pub const property_metas = [_]PropertyMeta{
@@ -129,6 +133,7 @@ pub const property_metas = [_]PropertyMeta{
     .{ .field = "pii_contained", .json_key = "piiContained", .label = "pii-contained" },
     .{ .field = "results_safe", .json_key = "resultsSafe", .label = "results-safe" },
     .{ .field = "fault_covered", .json_key = "faultCovered", .label = "fault-covered" },
+    .{ .field = "authenticated", .json_key = "authenticated", .label = "authenticated", .opt_in = true },
 };
 
 // The three set-completeness flags of ReviewFacts. A literal set that turns dynamic
@@ -224,6 +229,7 @@ pub const ReviewFacts = struct {
                 .pii_contained = facts.pii_contained,
                 .results_safe = facts.results_safe,
                 .fault_covered = facts.fault_covered,
+                .authenticated = facts.authenticated,
             },
             .declared_specs = specs,
         };
@@ -475,6 +481,13 @@ pub const ReviewDelta = struct {
     }
 };
 
+fn namesSpec(facts: *const ReviewFacts, name: []const u8) bool {
+    for (facts.declared_specs) |spec| {
+        if (std.mem.eql(u8, spec.name, name)) return true;
+    }
+    return false;
+}
+
 fn recordChange(
     allocator: std.mem.Allocator,
     promoted: *std.ArrayList(PropertyChange),
@@ -539,7 +552,10 @@ pub fn deriveDelta(
     var demoted: std.ArrayList(PropertyChange) = .empty;
     errdefer demoted.deinit(allocator);
     inline for (property_metas) |meta| {
-        try recordChange(allocator, &promoted, &demoted, meta, @field(b.properties, meta.field), @field(current.properties, meta.field));
+        // A handler that never named an opt-in property owes nobody its loss.
+        if (!meta.opt_in or namesSpec(b, meta.field) or namesSpec(current, meta.field)) {
+            try recordChange(allocator, &promoted, &demoted, meta, @field(b.properties, meta.field), @field(current.properties, meta.field));
+        }
     }
     inline for (flag_metas) |meta| {
         try recordChange(allocator, &promoted, &demoted, meta, @field(b, meta.field), @field(current, meta.field));
@@ -655,6 +671,12 @@ pub const ProofCard = struct {
 
     pub fn verdict(self: *const ProofCard) Verdict {
         return classify(self.delta);
+    }
+
+    /// Whether the card shows `meta`. An opt-in property appears when it holds
+    /// or when the handler names it.
+    pub fn shows(self: *const ProofCard, comptime meta: PropertyMeta) bool {
+        return !meta.opt_in or @field(self.current.properties, meta.field) or namesSpec(self.current, meta.field);
     }
 
     /// Build a card view of an existing DeployReview. The card borrows every
@@ -1132,6 +1154,32 @@ test "deriveDelta: no baseline yields empty delta" {
     defer delta.deinit(allocator);
     try std.testing.expect(delta.isEmpty());
     try std.testing.expectEqual(Verdict.safe, classify(&delta));
+}
+
+test "deriveDelta: the loss of an opt-in property counts only when a handler names it" {
+    const allocator = std.testing.allocator;
+    const baseline = ReviewFacts{
+        .contract_sha = "sha-baseline",
+        .proof_level = .complete,
+        .env_keys = &.{},
+        .egress_endpoints = &.{},
+        .cache_namespaces = &.{},
+        .routes = &.{},
+        .capabilities = &.{},
+        .properties = .{ .authenticated = true },
+    };
+    var current = baseline;
+    current.properties = .{};
+
+    var unnamed = try deriveDelta(allocator, &current, &baseline);
+    defer unnamed.deinit(allocator);
+    try std.testing.expectEqual(Verdict.safe, classify(&unnamed));
+
+    var named_baseline = baseline;
+    named_baseline.declared_specs = &.{.{ .name = "authenticated", .discharged = true }};
+    var named = try deriveDelta(allocator, &current, &named_baseline);
+    defer named.deinit(allocator);
+    try std.testing.expectEqual(Verdict.breaking, classify(&named));
 }
 
 test "deriveDelta: detects added env, removed route, demoted property" {
@@ -1884,8 +1932,8 @@ test "ReviewFacts carries every HandlerProperties flag that Properties names, th
                 compared += 1;
             }
         }
-        // The floor: eleven of the twenty fields reach Properties by name.
-        try std.testing.expectEqual(@as(usize, 11), compared);
+        // The floor: twelve of the 21 fields reach Properties by name.
+        try std.testing.expectEqual(@as(usize, 12), compared);
         try std.testing.expectEqual(!flag, facts.properties.results_safe);
     }
 }

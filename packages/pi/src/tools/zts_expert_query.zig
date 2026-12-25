@@ -435,7 +435,7 @@ test "search preserves frozen response bytes" {
     try testing.expect(query_result.ok);
     try testing.expectEqual(@as(usize, 1048), query_result.llm_text.len);
     try testing.expectEqualStrings(
-        "ecc075910a032454750eb75e4eb718b19ceb8cb22faf78b390057119531c44ac",
+        "8dfd5f2461b980937f6626a09d4c44aceea05b6b6d71cf85a8cd81762f7e5921",
         &hex,
     );
     try testing.expect(query_result.llm_text[query_result.llm_text.len - 1] == '\n');

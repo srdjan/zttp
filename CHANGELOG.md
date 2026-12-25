@@ -50,6 +50,11 @@ For releases prior to v0.16 see git tags and
 
 ### Added
 
+- The proof property `authenticated`. It holds when each request that the handler does not
+  refuse passed `jwtVerify` or `verifyWebhookSignature`, with a secret key from `env`, the
+  body of the request, and a request header. It refuses a success response, a cache or
+  database write, and a `fetch` call that run without a passed check. It is opt-in: name it
+  in the `Proof` type of the handler or in `requiredProperties`.
 - `zttp init` writes `AGENTS.md`, `CLAUDE.md`, and `.claude/settings.json`. They tell a
   coding agent the rules of the profile, and a Claude Code hook runs `zttp check` after
   each edit. The agent gets each error, and it gets a message when `zttp` is not on `PATH`.
@@ -64,6 +69,10 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- The contract version is 26. `properties` has the new field `authenticated`.
+- The contract records the status of a path that returns a call to a function of the same
+  file, when a `return` is the only statement of that function. It was null. A refusal
+  through a helper such as `unauthorized()` no longer loses `fault_covered`.
 - The server drops a reserved handler header, and the response helper refuses
   one at run time with a 500. A handler `Zttp-Attest` header can no longer
   come before the server's own.

@@ -511,7 +511,7 @@ const basicHandler =
 const apiHandler =
     \\
     \\// Author-declared guardrails. Declaring an explicit Spec scopes the proof
-    \\// to these properties; without it every supported spec is active, and the
+    \\// to these properties; without it every default spec is active, and the
     \\// /echo route below (which reflects the request body) cannot discharge
     \\// pii_contained. Run `zttp check` to see them proven at compile time.
     \\type Guardrails<T> = Proof<T,

@@ -124,7 +124,7 @@ pub const PropertyTag = enum {
 };
 
 const property_coverage = HandlerProperties.exclusions(
-    &.{ "pure", "read_only", "stateless", "retry_safe", "deterministic", "has_egress", "idempotent", "max_io_depth", "state_isolated", "fault_covered", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded" },
+    &.{ "pure", "read_only", "stateless", "retry_safe", "deterministic", "has_egress", "idempotent", "max_io_depth", "state_isolated", "fault_covered", "authenticated", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded" },
     "the solver builds witnesses for data-flow properties only",
 );
 

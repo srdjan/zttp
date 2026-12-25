@@ -35,7 +35,8 @@ pub const tool: registry_mod.ToolDef = .{
     .description =
     \\Read the handler's active spec set and return each active spec's
     \\current discharge state. A source `Proof<T, P>` narrows
-    \\the set; without one, all supported specs are active. Use this
+    \\the set; without one, all supported specs except the opt-in
+    \\`authenticated` are active. Use this
     \\before drafting a repair plan: the discharge state plus the
     \\per-spec suggestion is the agent's authoritative target list, not
     \\the `--goal` CLI flag.

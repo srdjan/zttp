@@ -16,7 +16,7 @@ const ImportReader = imports_mod.ImportReader;
 const flowModulesForSingleModule = imports_mod.flowModulesForSingleModule;
 const max_import_depth = imports_mod.max_import_depth;
 const ImportedFile = imports_mod.ImportedFile;
-const collectImportedFailableCalls = imports_mod.collectImportedFailableCalls;
+const collectImportedCalls = imports_mod.collectImportedCalls;
 const resolveCheckImportPath = imports_mod.resolveCheckImportPath;
 const check_run_mod = @import("precompile_check_run.zig");
 const runCheckOnlyFromSourceWithOptions = check_run_mod.runCheckOnlyFromSourceWithOptions;
@@ -1622,7 +1622,7 @@ test "check still stops before the verifier when a computed stage has an error" 
     try std.testing.expect(!result.verify_ran);
 }
 
-test "runCheckOnlyFromSource: no Spec activates all supported specs for TS" {
+test "runCheckOnlyFromSource: no Spec activates the default specs for TS" {
     const allocator = std.testing.allocator;
     const source =
         \\function handler(req: Request): Response {
@@ -1635,10 +1635,12 @@ test "runCheckOnlyFromSource: no Spec activates all supported specs for TS" {
     defer result.deinit(allocator);
 
     const contract = result.contract orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(zts.spec_discharge.v1_specs.len, contract.declared_specs.items.len);
-    for (zts.spec_discharge.v1_specs) |spec| {
-        try std.testing.expect(handler_contract.containsString(contract.declared_specs.items, spec.name));
+    try std.testing.expectEqual(zts.spec_discharge.default_spec_names.len, contract.declared_specs.items.len);
+    for (zts.spec_discharge.default_spec_names) |name| {
+        try std.testing.expect(handler_contract.containsString(contract.declared_specs.items, name));
     }
+    // `authenticated` is opt-in, so the default profile does not demand it.
+    try std.testing.expect(!handler_contract.containsString(contract.declared_specs.items, "authenticated"));
     // The default profile's error-severity spec diagnostics are the only errors.
     var spec_err_count: usize = 0;
     for (contract.spec_diagnostics.items) |d| {
@@ -4879,7 +4881,7 @@ test "a chain of imports past the depth limit blocks fault_covered" {
     try std.testing.expect(std.mem.endsWith(u8, try faultCauseSnippet(&result), "(import chain too deep)"));
 }
 
-test "collectImportedFailableCalls answers every non-builtin record" {
+test "collectImportedCalls answers every non-builtin record" {
     const handler_source =
         \\import { fetch } from "zttp:fetch";
         \\import { enrich } from "./dep.ts";
@@ -4904,7 +4906,7 @@ test "collectImportedFailableCalls answers every non-builtin record" {
     var facts = try zts.pipeline.buildModuleFacts(allocator, zts.pipeline.ParsedModule.fromExisting(view, root, &atoms), null);
     defer facts.deinit();
 
-    var scan = (try collectImportedFailableCalls(allocator, &facts, fixture.handler_path, null)) orelse return error.TestExpectedEqual;
+    var scan = (try collectImportedCalls(allocator, .failable, &facts, fixture.handler_path, null)) orelse return error.TestExpectedEqual;
     defer scan.deinit(allocator);
 
     // `fetch` is a builtin and has no entry; the other two records do.
@@ -4917,7 +4919,7 @@ test "collectImportedFailableCalls answers every non-builtin record" {
             blocked += 1;
             try std.testing.expectEqual(zts.PathGenerator.BlockReason.not_relative, b.reason);
         },
-        .failable => return error.TestExpectedEqual,
+        .found => return error.TestExpectedEqual,
     };
     try std.testing.expectEqual(@as(usize, 1), clean);
     try std.testing.expectEqual(@as(usize, 1), blocked);
@@ -16552,4 +16554,131 @@ test "CHECK admits a type parameter whose own bound satisfies the bound of a gen
     try std.testing.expectEqual(@as(u32, 0), result.type_errors);
     try std.testing.expectEqual(@as(u32, 0), result.parse_errors);
     try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
+}
+
+/// A webhook handler that refuses each request without a valid signature. Its
+/// capsule does not name `authenticated`.
+const signed_webhook_handler =
+    \\import { env } from "zttp:env";
+    \\import { verifyWebhookSignature } from "zttp:auth";
+    \\
+    \\function handler(req: Request): Proof<Response, "no_secret_leakage"> {
+    \\  const secret = env("WEBHOOK_SECRET");
+    \\  if (secret === undefined) {
+    \\    return Response.json({ error: "not configured" }, { status: 500 });
+    \\  }
+    \\  const signature = req.headers.get("x-signature") ?? "";
+    \\  const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+    \\  if (!ok) {
+    \\    return Response.json({ error: "bad signature" }, { status: 401 });
+    \\  }
+    \\  return Response.json({ received: true });
+    \\}
+;
+
+test "authenticated: a key that the policy lists in env.public refuses the property" {
+    const allocator = std.testing.allocator;
+    var secret_key = try runCheckOnlyFromSourceWithOptions(allocator, signed_webhook_handler, "webhook.ts", .{
+        .policy_source = "{\"env\":{\"allow\":[\"WEBHOOK_SECRET\"]}}",
+        .required_properties = &.{"authenticated"},
+    });
+    defer secret_key.deinit(allocator);
+    try std.testing.expect(secret_key.properties.?.authenticated);
+    try std.testing.expectEqual(@as(u32, 0), secret_key.totalErrors());
+
+    var public_key = try runCheckOnlyFromSourceWithOptions(allocator, signed_webhook_handler, "webhook.ts", .{
+        .policy_source = "{\"env\":{\"allow\":[\"WEBHOOK_SECRET\"],\"public\":[\"WEBHOOK_SECRET\"]}}",
+        .required_properties = &.{"authenticated"},
+        .json_mode = true,
+    });
+    defer public_key.deinit(allocator);
+    try std.testing.expect(!public_key.properties.?.authenticated);
+    try std.testing.expectEqual(@as(u32, 1), public_key.totalErrors());
+    try std.testing.expectEqualStrings(
+        "zttp.json requiredProperties requires properties that the handler does not prove: authenticated",
+        diagnosticWithCode(&public_key, "ZTS000").?.message,
+    );
+}
+
+test "authenticated: the default profile does not demand the property from a public handler" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\function handler(req: Request): Response {
+        \\  return Response.json({ ok: true });
+        \\}
+    ;
+    var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "public.ts", .{ .json_mode = true });
+    defer result.deinit(allocator);
+    try std.testing.expect(!result.properties.?.authenticated);
+    try std.testing.expectEqual(@as(u32, 0), result.totalErrors());
+    try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
+}
+
+const signed_webhook_with_import =
+    \\import { env } from "zttp:env";
+    \\import { verifyWebhookSignature } from "zttp:auth";
+    \\import { note } from "./note.ts";
+    \\
+    \\function handler(req: Request): Proof<Response, "authenticated"> {
+    \\  const secret = env("WEBHOOK_SECRET");
+    \\  if (secret === undefined) {
+    \\    return Response.json({ error: "not configured" }, { status: 500 });
+    \\  }
+    \\  const label = note("webhook");
+    \\  const signature = req.headers.get("x-signature") ?? "";
+    \\  const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+    \\  if (!ok) {
+    \\    return Response.json({ error: label }, { status: 401 });
+    \\  }
+    \\  return Response.json({ label: label });
+    \\}
+;
+
+test "authenticated: an imported function that writes refuses the property" {
+    var clean = try SiblingFixture.init(signed_webhook_with_import);
+    defer clean.deinit();
+    try clean.add("note.ts",
+        \\export function note(label: string): string {
+        \\  return [label, "seen"].join(" ");
+        \\}
+        \\
+    );
+    var held = try clean.check();
+    defer held.deinit(std.testing.allocator);
+    try std.testing.expect(held.properties.?.authenticated);
+    try std.testing.expectEqual(@as(u32, 0), held.totalErrors());
+
+    var writer = try SiblingFixture.init(signed_webhook_with_import);
+    defer writer.deinit();
+    try writer.add("note.ts",
+        \\import { cacheSet } from "zttp:cache";
+        \\export function note(label: string): string {
+        \\  cacheSet("notes", "last", label);
+        \\  return label;
+        \\}
+        \\
+    );
+    var refused = try writer.check();
+    defer refused.deinit(std.testing.allocator);
+    try std.testing.expect(!refused.properties.?.authenticated);
+    try std.testing.expect(hasDiagnosticCode(&refused, "ZTS500"));
+}
+
+test "ZTS502 names the place of a handler property that a helper function declares" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\function label(name: string): Proof<string, "authenticated"> {
+        \\  return [name, "x"].join("-");
+        \\}
+        \\
+        \\function handler(req: Request): Response {
+        \\  return Response.text(label("a"));
+        \\}
+    ;
+    var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "helper.ts", .{ .json_mode = true });
+    defer result.deinit(allocator);
+    try std.testing.expectEqualStrings(
+        "`authenticated` is a property of a handler, not of a helper function. Name it in the handler's `Proof`.",
+        diagnosticWithCode(&result, "ZTS502").?.suggestion.?,
+    );
 }

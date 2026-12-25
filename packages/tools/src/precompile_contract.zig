@@ -788,6 +788,7 @@ pub fn foldDependencyProperties(
         props.stateless = false;
         props.retry_safe = false;
         props.fault_covered = false;
+        props.authenticated = false;
     }
     if (dependency) |held| {
         props.pure = props.pure and held.pure;
@@ -819,7 +820,7 @@ fn applyGraphPaths(
 ) !void {
     var path_module_facts = try zts.pipeline.buildModuleFacts(allocator, parsed, null);
     defer path_module_facts.deinit();
-    var imported_scan = try imports_mod.collectImportedFailableCalls(allocator, &path_module_facts, filename, null);
+    var imported_scan = try imports_mod.collectImportedCalls(allocator, .failable, &path_module_facts, filename, null);
     defer if (imported_scan) |*scan| scan.deinit(allocator);
     const path_effects = try analysis.pathEffectFacts();
     var gen = zts.PathGenerator.init(allocator, parsed.ir_view, atoms, path_effects);
@@ -836,6 +837,7 @@ fn applyGraphPaths(
     var fault_stamp = try check_run_mod.stampFaultCoverage(allocator, parsed.ir_view, &gen, &fc);
     defer fault_stamp.deinit(allocator);
     summary.takeFaultStamp(&fault_stamp);
+    try summary.takeAuthentication(allocator, &gen, handler_fn, try analysis.completedFlow(), &path_module_facts, filename, null);
     try applyContractFacts(allocator, contract, .{ .paths = &summary });
 }
 

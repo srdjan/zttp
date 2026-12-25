@@ -1,8 +1,11 @@
 # Design: a property for a passed authentication check (BET-1)
 
-Status: design accepted 2026-12-25 with option (a) of Decisions 7 to 12. AU-1 is built and
-held. AU-2 to AU-4 have no build approval. The live status of each unit is in the
-[plan DAG](../plan_dag.md). BET-1 is in the [product bets](../roadmap.md#product-bets).
+Status: built on 2026-12-25, with the replay red until the owner records the corpus again. The
+owner accepted the design with option (a) of Decisions 7 to 12, and approved the build with
+option (a) of Decision 18, for one re-record window. The build specification is at the end of
+this document, and it replaces each earlier statement that it contradicts. The live status of
+each unit is in the [plan DAG](../plan_dag.md). BET-1 is in the
+[product bets](../roadmap.md#product-bets).
 
 "Observed" means that a command ran on 2026-12-25 with the build of `main` at
 `ef19632a` plus the fetch option check. "Inferred" means that no check ran. The probes
@@ -67,7 +70,7 @@ Result of 2026-12-25: the fix ties a call only to a `const` name. The old build 
 handler above, and the new build refuses it with ZTS500 at the `return`. The replay in
 `test-expert-app` then fails with `ReplayMismatch`. With the fix and the old version number,
 the replay holds, so only the policy hash blocks it. Decision 7 (a) holds the commit for the
-next window. The patch is local, in `handoffs/2026-12-25-au-1-reassigned-check.patch`.
+next window, and Decision 18 (a) opened that window.
 
 ## Defect: a changed `fetch` response is a false proof today
 
@@ -85,8 +88,8 @@ return Response.json({ ok: true });
 A write to `r.status`, a write through an alias, and a write in a helper function have the
 same effect. AU-1 does not close this defect, because `r` is a `const` name. The defect does
 not reach authentication. A write to a `jwtVerify` result has no effect at run time, and
-`verifyWebhookSignature` returns a boolean. No unit owns the fix. The candidate fix is to
-refuse a write to a `fetch` response, or to make the record frozen at run time.
+`verifyWebhookSignature` returns a boolean. AU-5 owns the fix (Decision 20): `ok` and `status` of
+the response type become read-only, so the type checker refuses the write.
 
 ## Proposed rule
 
@@ -178,17 +181,17 @@ The help text and the documentation must state these limits.
 
 ## Units
 
-The turn budget of each unit is not measured. Each unit starts only after the owner
-decides.
+The build split AU-2 in three parts and added AU-5.
 
 | Unit | Work | Acceptance check |
 | --- | --- | --- |
-| AU-1 | Drop the tie between a call and a name at an assignment; raise the path analysis version | A corpus case refuses the reassigned check, and it fails without the fix; `test-expert-app` replay result recorded |
-| AU-2 | Declare the verifiers in the binding metadata, and add the reader of open paths with rules 1 to 3 | Each row of the evidence tables is a corpus case; a mutant that removes each rule fails a case |
-| AU-3 | Add rule 4 and the body mark | The header key and the constant payload are refused; the correct handlers hold |
-| AU-4 | Add the property name, the help text, the contract field, and the documentation in the re-record window | `test-expert-app` with the new recording; `scripts/verify.sh` |
-
-AU-1 comes first because AU-2 reads the same paths.
+| AU-1 | Tie a call only to a `const` name; path analysis version 8 | A corpus case refuses the reassigned check, and it fails without the fix |
+| AU-2a | Read the status of a same-file response helper | One corpus case holds, and one refuses a helper that answers 200 |
+| AU-2b | Declare the verifiers and the calls that may come before a check | `zig build test-diagnostic-corpus` |
+| AU-2c | The reader of the paths, `packages/zts/src/auth_coverage.zig` | Each wrong handler of the evidence and of the reviews is a corpus case |
+| AU-3 | Trust a verifier call only with correct arguments | The key, payload, and credential cases of the corpus |
+| AU-4 | The property name, the help text, the contract field, and the documentation | `test-expert-app` with the new recording; `scripts/verify.sh` |
+| AU-5 | Read-only `ok` and `status` of a response | The corpus case `fetch_response_ok_write` |
 
 ## Owner decisions
 
@@ -233,3 +236,194 @@ Decision 12: the payload that rule 4 accepts.
 - (a) Recommended: the unmodified body, or an array `join` that holds the unmodified
   body as one element. Some providers sign a timestamp together with the body.
 - (b) Only the unmodified body.
+
+## Build specification
+
+Written on 2026-12-25 for the review that a hard unit needs. "Observed" has the meaning that the
+start of this document gives it.
+
+### Facts that change the first design
+
+- The compiler accepts a write to the request. Observed: `req.body = "fixed"`,
+  `req.headers["x-sig"] = "x"`, `req.headers.set(...)`, and the same writes through an alias
+  pass `zttp check`. The payload rule must account for them.
+- A key rule that reads only labels accepts `env("K") ?? "dev-secret"`. The join of the two values
+  keeps the label `secret`, and a caller who knows the literal can sign when `K` is not set.
+- The type of `requestText(req).value` is `unknown`, and `verifyWebhookSignature` refuses it with
+  ZTS203. Handlers read the payload as `req.body ?? ""`.
+- Four of the eight handlers that agents wrote for the two JWT tasks answer a refusal through a
+  local helper, such as `return unauthorized();`. The path generator records their status as
+  unknown. Rule 2 then refuses a correct handler, and `fault_covered` refuses it today.
+
+### AU-1: tie a call only to a `const` name
+
+The held patch, with `path_analyzer_version` 8.
+
+### AU-2a: read the status of a same-file response helper
+
+`extractExprStatus` in `path_generator.zig` resolves a returned call by name to a same-file
+function through `namedFunctionBody`, which refuses an ambiguous or reassigned name. The status is
+known when a `return` is the only statement of that function and its value has a known status. A
+second helper call inside the function resolves in the same way, with a depth limit of 4. Every
+other shape stays unknown. The change shares the version increase of AU-1. It also lets
+`fault_covered` accept these handlers.
+
+### AU-2b: the binding metadata
+
+`FunctionBinding` gains two fields, in `packages/zts/src/module_binding/types.zig` and in its SDK
+twin.
+
+- `verifies: ?Verifier = null`, with `Verifier = struct { key_arg: u8, credential_arg: u8,
+  payload_arg: ?u8 }`. `jwtVerify` declares key 1 and credential 0. `verifyWebhookSignature`
+  declares payload 0, key 1, and credential 2.
+- `before_authentication: bool = false`: a call with the effect `write` that a caller may cause
+  before a check passed. The exports `logDebug`, `logInfo`, `logWarn`, `logError`, `rateCheck`,
+  `schemaCompile`, and `sql` declare it. An export with the effect `write` and no declaration is a
+  guarded effect, so a new export fails closed. `rateReset` and `schemaDrop` stay guarded.
+
+### AU-2c: the reader of the paths
+
+`packages/zts/src/auth_coverage.zig` reads a `PathGenerator` that already ran. It returns null when
+the property holds, or the first reason for a refusal with its place. The property holds when all of
+these are true:
+
+1. The record is complete: the paths are exhaustive, the handler has no route table, no function
+   value hides a call, and the effect row of the handler is not a lower bound.
+2. At least one path passed a trusted check. A path passed a check when one of its constraints is
+   `result_ok` or `stub_truthy` on the call site of that verifier call.
+3. Each guarded effect in the handler file is on a path as an I/O stub. The scan reads the whole
+   syntax tree, so a write in a function that no path enters is a refusal.
+4. No imported file calls or names a guarded effect, and the analysis can read each imported file.
+   The import scan runs only when the handler calls a verifier.
+5. No code in the handler file or in an imported file can change the request. Each property
+   assignment and each element assignment is a refusal. Each read of a member named `set`, `append`, or `delete` is a refusal too.
+6. Each other path has a known status of 400 or more, and it runs no guarded effect.
+
+### AU-3: the trusted verifier call
+
+A verifier call is trusted when all of these are true. Each argument resolves through `const` names,
+and a `?? ""` is permitted, because each verifier refuses an empty key and an empty credential.
+
+- Key: a call of `env` with a string literal. Any other fallback is refused. The flow labels of the
+  argument are exactly `secret`, so a name in `env.public` is refused.
+- Payload, when the binding declares one: the member `body` of the request parameter. It can also be
+  `.join` with a string literal on an array literal in the same expression. The array has no spread,
+  and one element is the body.
+- Credential: a header of the request parameter, with a literal name, and at most one `parseBearer`
+  around it. The flow labels hold `user_input` and nothing outside `{user_input, credential}`. So a
+  signature that the handler computes with its own key is refused, and so is a token from the cache.
+
+The flow interpreter records the labels: for each call of an export with `verifies`, one entry with
+the module, the node, and the joined labels of the key and of the credential. `FlowChecker` exposes
+the entries. A run that did not resolve the handler exposes no entry, so no call is trusted. The
+verdict of the existing flow properties does not change.
+
+### AU-4: the property
+
+- `authenticated` is a field of `HandlerProperties`, a `PropertyField`, and a row of `v1_specs` with
+  `opt_in = true`. The default profile, the collapsed ZTS500 of the default profile, and the
+  suggested `Proof` list leave out an opt-in name.
+- A handler that names it and does not hold it gets ZTS500 at the capsule. The suggestion names the
+  first refusal with its line: the open return or its status, the guarded call, the import, or the
+  argument that is not trusted. `requiredProperties` in `zttp.json` accepts the name.
+- The deploy output and the attestation grade it as `fault_covered`: a claim of the producer that
+  the kernel does not check.
+- The contract gains the boolean, and its version is 26.
+- A loss of the property between two versions has the severity `warning`, because the property is
+  opt-in. A capsule or `requiredProperties` enforces it.
+- The review card shows a refusal only when the handler names the property.
+
+### AU-5: read-only `ok` and `status` of a response
+
+The response type of `fetch` and `fetchWithRetry` declares the two fields `readonly`. The ambient type
+`Response` declares them `readonly` too. Without that, `return fetch(url)` is refused, because a
+record with a read-only field does not fit a type with a writable field. A write to a field of a
+`Response` that the handler built is therefore refused as well. The type checker refuses each write
+with ZTS215.
+
+### Precision limits of the first version
+
+The property refuses a correct handler with one of these shapes: a check inside a helper function,
+a negation of the check in a `const`, a `match` on the result of the check, a loop, recursion, a
+`routerMatch` table, a public route beside a protected route, a guarded effect in an imported file, a
+`let` key or payload, and an array `join` whose array has a name.
+
+### Limits of the claim
+
+The list "What the property does not say" applies, with one addition. The property reads the status
+of a refusal, not its content. A handler that puts stored data in a 401 response holds the
+property.
+
+### Results of the two reviews
+
+A Fable subagent looked for false proofs, and a Codex subagent looked for missing parts of the build.
+Each review ran on 2026-12-25 on the first specification. The build closes each item of this list,
+and a corpus case holds each false proof.
+
+- A `match` callback hid a captured name and a helper call. The generator now enters the callbacks
+  and does not resolve a captured name. The captured name was also a false `fault_covered`.
+- A write to the request removed a feasible path or changed the credential. Rule 5 closes this.
+- A literal fallback for the credential was accepted. The credential rule closes this.
+- The default profile, the suggestions, and the review card named the opt-in property. They do not now.
+
+One claim of the first specification was wrong. A new export that declares no effect does not fail
+closed, because the default effect is `read`. The author of a new export that writes must declare
+`write`.
+
+The build found one more false proof in its own change. The false side of `ok || other` recorded that
+the call failed, and fault coverage then read the call as covered, although the true side can answer
+200 after a failed call. The generator now records only a success there. The corpus case is
+`fault_covered_success_or_other`.
+
+A mutation round changed one rule of the reader or of the generator at a time. The corpus and the
+`authenticated` tests of `test-precompile` kill all 17 mutants. The round added the cases
+`authenticated_route_table` and `authenticated_branching_helper`. It also showed that one scan, for
+calls that the walk did not reach, refused only a correct handler with an unused function. The build
+does not contain that scan.
+
+### Results of the review of the build
+
+A Fable subagent and a Codex subagent read the finished change on 2026-12-25. Fable ran about 117
+handlers through `zts check`. The lead reproduced each finding below before the fix, and a corpus case
+holds each one.
+
+- A write to `req.headers.params` or to `req.headers[0]` passed, and the handler could then read that
+  value as the credential. Rule 5 had two exceptions for such writes. It has none now.
+- `req.headers?.set(...)` passed, because the scan did not read an optional chain.
+- `Proof<Response, "authenticated"> | Response` lost the property with no message. A capsule that the
+  compiler cannot read now selects every property, which includes the opt-in one.
+
+Two more changes have no corpus case. The analysis now refuses when the effect record of the handler
+is missing; no handler is known to cause that. The review card reports the loss of the property only
+when the handler named it.
+
+The review does not cover attacks on the flow labels. A safety filter of the review tool stopped that
+part, and nobody continued it.
+
+### Open false proof of `fault_covered`
+
+Observed on 2026-12-25 with the committed build `5009758e` and with this build. This handler proves
+`fault_covered`, and it answers 200 to a POST request with a bad signature:
+
+```ts
+const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+if (ok || req.method === "POST") {
+  return Response.json({ ok: true });
+}
+if (!ok) {
+  return Response.json({ error: "no" }, { status: 401 });
+}
+return Response.json({ ok: true });
+```
+
+The true side of an `||` has one path, with no condition. The path does not show that the call can
+have failed. The property `authenticated` refuses this handler. A fix must give the true side one path
+for each operand, as `falseCases` does for `&&`. That changes the recorded paths of more handlers, so
+it needs its own unit and an owner decision.
+
+### Open question: read-only request fields
+
+The compiler accepts a write to the request, such as `req.body = "fixed"`. Rule 5 refuses each such
+write for `authenticated`, but another property can still read a value that the handler changed. The
+fields `method`, `url`, `path`, `body`, and `headers` can become read-only, with `params` still
+writable. That changes `docs/ts-restrictions.md`, so it needs an owner decision.

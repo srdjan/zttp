@@ -346,6 +346,7 @@ References:
 - [TypeScript](typescript.md)
 - [Feature Detection](feature-detection.md)
 - [Restrictions to Proofs](restrictions-to-proofs.md)
+- [Caller Authentication](verification.md#caller-authentication)
 - [Canonicalize And Normalize](cli.md#canonicalize-and-normalize)
 - [Sound Mode](typescript.md#sound-mode)
 
@@ -437,6 +438,35 @@ the analyzer. It checks:
   configuration value needs that row, and `env.public` needs `env.allow`;
 - flow checks catch secret, credential, validation, injection, and PII issues
   where enough structure is visible.
+
+Use the property `authenticated` for a handler that must refuse each request
+without a valid signature or token:
+
+```ts
+import { env } from "zttp:env";
+import { verifyWebhookSignature } from "zttp:auth";
+import { cacheIncr } from "zttp:cache";
+
+export function handler(req: Request): Proof<Response, "authenticated"> {
+    const secret = env("WEBHOOK_SECRET");
+    if (secret === undefined) {
+        return Response.json({ error: "not configured" }, { status: 500 });
+    }
+    const signature = req.headers.get("x-signature") ?? "";
+    const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+    if (!ok) {
+        return Response.json({ error: "bad signature" }, { status: 401 });
+    }
+    const count = cacheIncr("webhooks", "accepted");
+    return Response.json({ count: count });
+}
+```
+
+`zttp check` refuses the handler when a request can get a success response, or can
+reach `fetch` or a write to the cache or the database, before the check passed. The property is opt-in: a handler with no
+`Proof` type does not need it. To demand it from a handler that does not name it,
+add it to `requiredProperties` in `zttp.json`. The rules and the limits are in
+[Caller Authentication](verification.md#caller-authentication).
 
 The proof card shows the current verdict and the property chips. See
 [Proofs and Receipts](proofs-and-receipts.md#reading-the-proof-card),

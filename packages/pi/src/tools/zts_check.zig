@@ -15,8 +15,8 @@ pub const tool: registry_mod.ToolDef = .{
     \\includes a "proof.properties" object with compiler-proven behavioral
     \\and data-flow properties such as pure, read_only, stateless,
     \\retry_safe, deterministic, idempotent, injection_safe,
-    \\state_isolated, fault_covered, result_safe, and related leakage /
-    \\validation flags. Use this to inspect the current on-disk proof state
+    \\state_isolated, fault_covered, authenticated, result_safe, and related
+    \\leakage / validation flags. Use this to inspect the current on-disk proof state
     \\of a file before editing. `propose_change_set` drafts are validated before
     \\they are written to disk, so use the compiler veto proof_card to
     \\validate post-edit properties instead.

@@ -20,6 +20,11 @@ export function handler(req: Request): Proof<Response, "fault_covered"> {
   if (!shared.ok) {
     return Response.json({ error: "upstream" }, { status: 502 });
   }
+  const typed: Response = fetch("https://api.example.com/typed");
+  typed.ok = true;
+  if (!typed.ok) {
+    return Response.json({ error: "upstream" }, { status: 502 });
+  }
   const passed = fetch("https://api.example.com/passed");
   accept(passed);
   if (!passed.ok) {

@@ -136,6 +136,15 @@ pub const FlowChecker = struct {
         return self.persistent_writes;
     }
 
+    /// The verifier calls that the last `check` visited. Empty when the check
+    /// could not follow the handler, so a caller trusts no call then. The slice
+    /// lives until the next `check` or `deinit`.
+    pub fn verifierCalls(self: *const FlowChecker) []const evaluator.VerifierCall {
+        if (self.evaluation_cleared) return &.{};
+        const analysis = self.evaluation orelse return &.{};
+        return analysis.verifier_calls.items;
+    }
+
     pub fn setTypeChecker(self: *FlowChecker, checker: *type_checker.TypeChecker) void {
         self.type_checker = checker;
     }

@@ -247,8 +247,8 @@ The fact covers the JavaScript heap only. A native store stays with the effect r
 
 The verifier resolves the handler's active spec set and discharges each
 name against the classified `HandlerProperties`. When the handler declares
-no `Proof<T, P>`, every supported v1 spec is active by default. A
-`Proof<T, P>` on the handler return type narrows the active set to exactly
+no `Proof<T, P>`, every supported v1 spec is active by default, except the
+opt-in name `authenticated`. A `Proof<T, P>` on the handler return type narrows the active set to exactly
 the names in the annotation. The machinery lives in `spec_discharge.zig`
 and runs after the analyzer pipeline so it has access to the full property
 set plus the imported module list.
@@ -265,7 +265,7 @@ Three diagnostic codes:
 
 - **ZTS500 - spec_not_discharged**: the corresponding property field is
   false. Cause-only specs (`deterministic`, `read_only`, `retry_safe`,
-  `idempotent`, `state_isolated`, `fault_covered`, `pure`, `stateless`,
+  `idempotent`, `state_isolated`, `fault_covered`, `authenticated`, `pure`, `stateless`,
   `result_safe`, `optional_safe`, `canonical`, `cost_bounded`) include a
   per-property `Try:` suggestion. Counterexample-rich specs
   (`no_secret_leakage`, `no_credential_leakage`, `input_validated`,
@@ -278,7 +278,7 @@ Three diagnostic codes:
   `zttp:cache` or `zttp:sql`. ZTS500 is suppressed for the same
   name so the agent does not enter repair against a contradiction.
 - **ZTS502 - spec_unknown_name**: the declared name is not in the v1
-  set.
+  set. A helper function that declares a handler property also gets ZTS502.
 
 Diagnostics are stored on `HandlerContract.spec_diagnostics`. Surfaces:
 the live HUD, the proof ledger
@@ -447,6 +447,46 @@ Results appear in:
 - `contract.json` under the `faultCoverage` section
 - `HandlerProperties.fault_covered` flag
 - Deployment manifest tags (`zttp:faultCovered`)
+
+### Caller Authentication
+
+The property `authenticated` says that each request that the handler does not refuse
+passed a check of its caller. It is opt-in: name it in the `Proof` type of the handler, or
+in `requiredProperties` in `zttp.json`. `packages/zts/src/auth_coverage.zig` reads the same
+paths as the fault coverage analysis.
+
+Two exports are a check: `jwtVerify` and `verifyWebhookSignature`. Each request path must
+end in one of these two ways:
+
+- a check that the analysis trusts passed on the path;
+- the path returns a known status of 400 or more, and it runs no guarded effect.
+
+A guarded effect is a write to the cache or the database, a `fetch` call, `rateReset`, or
+`schemaDrop`. A log call and `rateCheck` are not guarded, so a handler can log or limit a request
+before the check.
+
+The analysis trusts a check only when its arguments are correct:
+
+- The key is `env("NAME")` with a literal name. The policy must not list the name in
+  `env.public`. A fallback other than `""` is refused, because a caller can know a literal key.
+- The payload of `verifyWebhookSignature` is `req.body ?? ""`, or an array `join` that has the
+  body as one element. Some services sign a time and the body together.
+- The signature or token is a header of the request. A bearer header can go through `parseBearer`.
+
+ZTS500 names the first reason for a refusal, with its line. The property also refuses these
+correct handlers, because the analysis cannot read them:
+
+- a check inside a helper function;
+- a loop, recursion, or a `routerMatch` table in the handler;
+- a public route beside a protected route, such as `GET /health`;
+- a comparison with `timingSafeEqual`;
+- a write in an imported file, or an imported file that the analysis cannot read;
+- a write to a property of the request, or to a property of a value that can hold the request.
+
+The property does not say that the caller has the right to do the action. It does not find a
+replayed request, a wrong key in the environment, or a wrong `aud` or `iss` claim. It reads
+the status of a refusal, not its content. The deploy output grades the property as claimed,
+as it does for `fault_covered`: the acceptance kernel does not check it.
 
 ### Cost Envelope (Multiplicity)
 

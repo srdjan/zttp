@@ -642,7 +642,8 @@ test "appendEvent preserves existing hosted state bytes" {
             "\"properties\":{\"retrySafe\":false,\"readOnly\":true,\"deterministic\":true," ++
             "\"injectionSafe\":true,\"idempotent\":false,\"stateIsolated\":true," ++
             "\"noSecretLeakage\":true,\"noCredentialLeakage\":true,\"inputValidated\":true," ++
-            "\"piiContained\":true,\"resultsSafe\":true,\"faultCovered\":false}," ++
+            "\"piiContained\":true,\"resultsSafe\":true,\"faultCovered\":false," ++
+            "\"authenticated\":false}," ++
             "\"declaredSpecs\":[],\"intentAssertionCount\":0,\"intentDynamic\":false," ++
             "\"behaviorPathCount\":0,\"failurePathCount\":0}}\n",
         proof_row,

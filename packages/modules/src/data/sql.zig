@@ -37,6 +37,7 @@ pub const binding = sdk.ModuleBinding{
             .module_func = sqlRegisterImpl,
             .arg_count = 2,
             .effect = .write,
+            .before_authentication = true,
             .returns = .boolean,
             .param_types = &.{ .string, .string },
             .param_names = &.{ "name", "statement" },

@@ -398,7 +398,7 @@ Property regressions carry severity. Critical losses are `retry_safe`,
 `injection_safe`, `state_isolated`, `no_secret_leakage`,
 `no_credential_leakage`, `fault_covered`, `result_safe`, and
 `optional_safe`. Warning losses are `idempotent`, `deterministic`,
-`read_only`, `input_validated`, and `pii_contained`. Other losses and all
+`read_only`, `input_validated`, `pii_contained`, and `authenticated`. Other losses and all
 property gains are informational. The diff enumerates the canonical monotonic
 property set, so adding a proof property cannot silently bypass this policy.
 
@@ -461,7 +461,8 @@ Every `contract.json` carries a top-level `provenSpecs` array (the
 canonical, ordered list of properties the compiler proves true)
 alongside the existing `properties` object, plus a `declaredSpecs`
 array containing the effective active spec set. If the handler has no
-`Proof<...>` capsule, this array contains every supported v1 spec; an explicit
+`Proof<...>` capsule, this array contains every supported v1 spec except the
+opt-in `authenticated`; an explicit
 `Proof<T, P>` narrows it to the named specs. Both ride inside the signed
 JWS payload, so a third party can verify their provenance and diff two
 builds. The JWS does not independently establish those properties. A

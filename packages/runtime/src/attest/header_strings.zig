@@ -41,6 +41,7 @@ pub const chip_field_names = [_][]const u8{
     "idempotent",
     "state_isolated",
     "fault_covered",
+    "authenticated",
     "result_safe",
     "optional_safe",
 };
@@ -239,6 +240,7 @@ const TestProps = struct {
     idempotent: bool = false,
     state_isolated: bool = false,
     fault_covered: bool = false,
+    authenticated: bool = false,
     result_safe: bool = false,
     optional_safe: bool = false,
     // Fields header_strings deliberately ignores:
@@ -321,5 +323,5 @@ test "attest_value is the digest of the JWS and does not alias it" {
 }
 
 test "chip_field_names matches the public contract length" {
-    try std.testing.expectEqual(@as(usize, 15), chip_field_names.len);
+    try std.testing.expectEqual(@as(usize, 16), chip_field_names.len);
 }

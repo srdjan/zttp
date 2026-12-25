@@ -193,6 +193,12 @@ const property_info = [_]PropertyInfo{
         .failing = generic_failing,
     },
     .{
+        .name = "authenticated",
+        .family = .path,
+        .passing = "Each request that the handler does not refuse passed a signature check of its caller.",
+        .failing = "The analysis does not show that a passed signature check comes before each write and each response below status 400.",
+    },
+    .{
         .name = "result_safe",
         .family = .path,
         .passing = "Every Result.ok access is guarded before the value is used.",

@@ -12,7 +12,7 @@ export function handler(req: Request): Proof<Response, "no_secret_leakage" | "no
     return Response.json({ error: "missing signature" }, { status: 401 });
   }
   const body: string = req.body ?? "";
-  if (!verifyWebhookSignature(body, signature, secret)) {
+  if (!verifyWebhookSignature(body, secret, signature)) {
     return Response.json({ error: "bad signature" }, { status: 401 });
   }
   logInfo("webhook accepted", { size: body.length });

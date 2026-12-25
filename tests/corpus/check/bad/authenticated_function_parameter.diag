@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict,verifier,flow,contract,paths,trace,spec,canonical
+{"code":"ZTS500","severity":"error","message":"declared Proof capsule was not discharged by handler proof (failing spec: authenticated; demoted at line 24:39 by `a function value hides a call from the analysis: call each function by its name`)","file":"check/bad/authenticated_function_parameter.ts","line":14,"column":24,"suggestion":"line 24: a function value hides a call from the analysis: call each function by its name.","repair_intent":null}

@@ -125,6 +125,9 @@ pub const GeneratedTest = struct {
     /// True when this path begins at a function dispatched by `routerMatch`.
     route_root: bool = false,
     root_function: NodeIndex = null_node,
+    /// Where the path ends: the returned value, or the condition of the failed
+    /// `assert`. Null when no node ends it.
+    exit: NodeIndex = null_node,
 };
 
 fn stubInfoEql(a: StubInfo, b: StubInfo) bool {
@@ -308,6 +311,10 @@ fn dupePathIoCall(
 /// signature. A version 7 artifact over-claims `fault_covered` for a handler
 /// that tests a reassigned name. The profile refuses a `let` that nothing
 /// reassigns (ZTS604), so 8 loses no fact about a name that keeps its value.
+/// It also reads the status of a same-file function whose only statement returns
+/// a `Response` helper call (`calledFunctionStatus`). Version 7 recorded an
+/// unknown status there, so a refusal through `unauthorized()` lost
+/// `fault_covered`.
 pub const path_analyzer_version: u32 = 8;
 
 /// Methods tried in order for a path whose constraints name no method.
@@ -464,9 +471,9 @@ pub const PathGenerator = struct {
         /// Every file reachable from the import was scanned and holds no
         /// failable call or value use.
         clean,
-        /// A file reachable from the import holds a failable call or value use.
+        /// A file reachable from the import holds a call that the scan lists.
         /// `file` names that file, as the handler reaches it.
-        failable: struct {
+        found: struct {
             file: []const u8,
             module: []const u8,
             func: []const u8,
@@ -502,6 +509,8 @@ pub const PathGenerator = struct {
         func: []const u8,
         /// Null for a call in the handler file.
         imported: ?ImportedCause = null,
+        /// The node is no call: it can change the request (`mayWriteRequest`).
+        request_write: bool = false,
 
         /// The text that names this call in a report. Static for a call in
         /// the handler file; allocated for an imported file. The caller frees
@@ -516,7 +525,8 @@ pub const PathGenerator = struct {
         }
     };
 
-    const FnMeta = struct {
+    /// What the generator keeps of a builtin export.
+    pub const FnMeta = struct {
         module: []const u8,
         func: []const u8,
         returns: mb.ReturnKind,
@@ -526,6 +536,27 @@ pub const PathGenerator = struct {
         /// `fetch` response), so `x.ok` on a binding initialized from a call forks
         /// success and failure. A `Result` export forks through `returns` alone.
         ok_record: bool = false,
+        /// See `CallKind.guarded`.
+        guarded: bool,
+        /// The arguments of a verifier, when the export is one.
+        verifies: ?mb.Verifier = null,
+    };
+
+    /// Which calls a scan of the whole IR lists.
+    pub const CallKind = enum {
+        /// A call that can fail. Fault coverage counts these.
+        failable,
+        /// A write that a caller may not cause before a check passed
+        /// (`FunctionBinding.before_authentication`). A node that can change
+        /// the request counts too: a verifier reads the request.
+        guarded,
+
+        fn lists(kind: CallKind, meta: FnMeta) bool {
+            return switch (kind) {
+                .failable => meta.severity != .none,
+                .guarded => meta.guarded,
+            };
+        }
     };
 
     const IoCall = struct {
@@ -692,13 +723,24 @@ pub const PathGenerator = struct {
             if (route_function == handler_func) continue;
             try self.generateRoot(route_function, true);
         }
-        try self.scanUnseenFailableCalls();
+        self.unseen_failable_calls.clearRetainingCapacity();
+        try self.scanUnseenCalls(.failable, self.imported_scan, &self.unseen_failable_calls);
     }
 
-    /// Find every call to a failable export that no emitted path holds as an
-    /// I/O stub. The walk records a call only when it is the initializer of a
-    /// `const`, or a bare statement, on a path that reaches a `return`. A call
-    /// in a nested function, a helper, an expression, an argument, a `match`
+    /// The guarded calls that no emitted path holds as an I/O stub, and each
+    /// import whose files hold one or have no answer in `imported`. Call it
+    /// after `generate`.
+    pub fn unseenGuardedCalls(
+        self: *PathGenerator,
+        imported: ?[]const ImportScanEntry,
+        out: *std.ArrayList(UnseenCall),
+    ) error{ OutOfMemory, InvalidIR }!void {
+        try self.scanUnseenCalls(.guarded, imported, out);
+    }
+
+    /// Find every call of `kind` that no emitted path holds as an I/O stub. The
+    /// walk records a call only when it is the initializer of a `const`, or a
+    /// bare statement, on a path that reaches a `return`. A call in a nested function, a helper, an expression, an argument, a `match`
     /// scrutinee, or a branch that does not return is never recorded, so
     /// fault coverage would neither count nor cover it. This scan reads the
     /// whole IR, so it does not depend on what the walk saw, and it names each
@@ -710,10 +752,15 @@ pub const PathGenerator = struct {
     /// the call as its condition, and `walkPaths` only tracks a call that is a
     /// `const` initializer or a bare statement. The fault-coverage checker
     /// counts and covers that site from its constraints, so the scan must not
-    /// list it. `Constraint.countedSite` is the set the checker counts.
-    fn scanUnseenFailableCalls(self: *PathGenerator) error{ OutOfMemory, InvalidIR }!void {
-        self.unseen_failable_calls.clearRetainingCapacity();
-
+    /// list it. `Constraint.countedSite` is the set the checker counts. A
+    /// guarded call needs the I/O stub itself, because `authenticated` reads
+    /// the stubs of each path.
+    fn scanUnseenCalls(
+        self: *PathGenerator,
+        kind: CallKind,
+        imported: ?[]const ImportScanEntry,
+        out: *std.ArrayList(UnseenCall),
+    ) error{ OutOfMemory, InvalidIR }!void {
         var seen: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty;
         defer seen.deinit(self.allocator);
         for (self.tests.items) |test_case| {
@@ -721,34 +768,36 @@ pub const PathGenerator = struct {
                 if (stub.call_site == null_node) continue;
                 try seen.put(self.allocator, stub.call_site, {});
             }
-            for (test_case.constraints) |constraint| {
+            if (kind == .failable) for (test_case.constraints) |constraint| {
                 const info = constraint.countedSite() orelse continue;
                 if (info.call_site == null_node) continue;
                 try seen.put(self.allocator, info.call_site, {});
-            }
+            };
         }
 
-        try scanFileFailableCalls(
-            self.allocator,
-            self.ir_view,
-            &self.module_fn_bindings,
-            &seen,
-            &self.unseen_failable_calls,
-        );
-        try self.scanImportRecords();
+        try scanFileCalls(self.allocator, self.ir_view, self.atoms, &self.module_fn_bindings, kind, &seen, out);
+        try self.scanImportRecords(imported, out);
     }
 
-    /// The scan core for one parsed file. It lists every call to a failable
+    /// Whether the call at `node` is one that `CallKind.guarded` lists.
+    pub fn isGuardedCall(self: *const PathGenerator, node: NodeIndex) bool {
+        const call = self.ir_view.getCall(node) orelse return false;
+        return (self.getCalleeMeta(call.callee) orelse return false).guarded;
+    }
+
+    /// The scan core for one parsed file. It lists every call of `kind` to a
     /// builtin export, and every value use of one, that is not in `walked`.
     /// `walked` holds the call nodes a path recorded as I/O stubs. The
     /// handler file passes it. An imported file has no walk, so it passes
-    /// null and every failable call counts. A call that is the left operand of
-    /// `??` on an optional-returning export is answered by its fallback and is
-    /// not listed.
-    fn scanFileFailableCalls(
+    /// null and every call of `kind` counts. A failable call that is the left
+    /// operand of `??` on an optional-returning export is answered by its
+    /// fallback and is not listed.
+    fn scanFileCalls(
         allocator: std.mem.Allocator,
         ir_view: IrView,
+        atoms: ?*atom_table.AtomTable,
         bindings: *const std.AutoHashMapUnmanaged(u16, FnMeta),
+        kind: CallKind,
         walked: ?*const std.AutoHashMapUnmanaged(NodeIndex, void),
         out: *std.ArrayList(UnseenCall),
     ) error{ OutOfMemory, InvalidIR }!void {
@@ -771,9 +820,9 @@ pub const PathGenerator = struct {
             const call = ir_view.getCall(idx) orelse return error.InvalidIR;
             try callees.put(allocator, call.callee, {});
             const meta = calleeMeta(ir_view, bindings, call.callee) orelse continue;
-            if (meta.severity == .none) continue;
+            if (!kind.lists(meta)) continue;
             if (walked) |w| if (w.contains(idx)) continue;
-            if (isOptionalReturn(meta.returns) and absent_answered.contains(idx)) continue;
+            if (kind == .failable and isOptionalReturn(meta.returns) and absent_answered.contains(idx)) continue;
             try out.append(allocator, .{
                 .node = idx,
                 .module = meta.module,
@@ -781,7 +830,7 @@ pub const PathGenerator = struct {
             });
         }
 
-        // A failable import used as a value can later be called through an
+        // An import used as a value can later be called through an
         // alias. The walk cannot resolve that callee to the module, so no path
         // records it. Imports are globals, so a local or parameter never matches.
         for (0..ir_view.nodeCount()) |idx_usize| {
@@ -791,39 +840,67 @@ pub const PathGenerator = struct {
             const binding = ir_view.getBinding(idx) orelse continue;
             if (binding.kind != .global) continue;
             const meta = bindings.get(binding.slot) orelse continue;
-            if (meta.severity == .none) continue;
+            if (!kind.lists(meta)) continue;
             try out.append(allocator, .{
                 .node = idx,
                 .module = meta.module,
                 .func = meta.func,
             });
         }
+
+        if (kind == .guarded) for (0..ir_view.nodeCount()) |idx_usize| {
+            const idx: NodeIndex = @intCast(idx_usize);
+            if (!mayWriteRequest(ir_view, atoms, idx)) continue;
+            try out.append(allocator, .{ .node = idx, .module = "", .func = "", .request_write = true });
+        };
     }
 
-    /// Every failable call, and every failable value use, in a file other than
+    /// Whether `node` can change the request that a verifier reads. The object
+    /// of a write can be an alias of the request or of its headers, so every write
+    /// to a property or an element counts. The three names of the `Headers`
+    /// methods that write count wherever they are read.
+    fn mayWriteRequest(ir_view: IrView, atoms: ?*atom_table.AtomTable, node: NodeIndex) bool {
+        switch (ir_view.getTag(node) orelse return false) {
+            .member_access, .optional_chain => {
+                const member = ir_view.getMember(node) orelse return true;
+                const name = module_facts_mod.resolveAtomName(ir_view, atoms, member.property) orelse return true;
+                return std.mem.eql(u8, name, "set") or std.mem.eql(u8, name, "append") or std.mem.eql(u8, name, "delete");
+            },
+            .assignment => {
+                const target = (ir_view.getAssignment(node) orelse return true).target;
+                return ir_view.getTag(target) != .identifier;
+            },
+            // exhaustive: only an assignment and a `Headers` method change a request.
+            else => return false,
+        }
+    }
+
+    /// Every call of `kind`, and every value use of its export, in a file other than
     /// the handler's. `imports` is that file's own import index. The nodes
     /// belong to `ir_view`, so the caller reads each location before it
     /// releases the parse. There is no walk for such a file, so every
-    /// failable call counts.
+    /// call counts.
     pub fn scanImportedFile(
         allocator: std.mem.Allocator,
         ir_view: IrView,
+        atoms: ?*atom_table.AtomTable,
         imports: []const module_facts_mod.ImportRecord,
+        kind: CallKind,
         out: *std.ArrayList(UnseenCall),
     ) error{ OutOfMemory, InvalidIR }!void {
         var bindings: std.AutoHashMapUnmanaged(u16, FnMeta) = .empty;
         defer bindings.deinit(allocator);
         try fillFnBindings(allocator, imports, &bindings);
-        try scanFileFailableCalls(allocator, ir_view, &bindings, null, out);
+        try scanFileCalls(allocator, ir_view, atoms, &bindings, kind, null, out);
     }
 
     /// Count the handler's own imports of files it does not own. A record that
-    /// resolves to a builtin module is read by `scanFileFailableCalls`. Every
-    /// other record needs a clean answer from the caller (`imported_scan`).
-    /// A record with no entry, a blocked entry, an entry with a failable call,
+    /// resolves to a builtin module is read by `scanFileCalls`. Every
+    /// other record needs a clean answer from the caller (`entries`).
+    /// A record with no entry, a blocked entry, an entry with a found call,
     /// and every partner record each add one unseen call, located at the
     /// import. A partner export has no failure model, so no entry can clear it.
-    fn scanImportRecords(self: *PathGenerator) error{OutOfMemory}!void {
+    fn scanImportRecords(self: *PathGenerator, entries: ?[]const ImportScanEntry, out: *std.ArrayList(UnseenCall)) error{OutOfMemory}!void {
         const facts = try self.resolveFacts();
 
         var decl_of: std.AutoHashMapUnmanaged(u16, NodeIndex) = .empty;
@@ -841,10 +918,10 @@ pub const PathGenerator = struct {
             };
             if (rec.resolution == .partner) {
                 call.imported = .{ .file = rec.module_specifier, .blocked = .partner };
-            } else if (self.importScanFor(rec.slot)) |entry| {
+            } else if (importScanFor(entries, rec.slot)) |entry| {
                 switch (entry.scan) {
                     .clean => continue,
-                    .failable => |f| {
+                    .found => |f| {
                         call.module = f.module;
                         call.func = f.func;
                         call.imported = .{ .file = f.file, .blocked = null };
@@ -858,13 +935,12 @@ pub const PathGenerator = struct {
                 decl_scanned = true;
             }
             if (decl_of.get(rec.slot)) |node| call.node = node;
-            try self.unseen_failable_calls.append(self.allocator, call);
+            try out.append(self.allocator, call);
         }
     }
 
-    fn importScanFor(self: *const PathGenerator, slot: u16) ?ImportScanEntry {
-        const entries = self.imported_scan orelse return null;
-        for (entries) |entry| {
+    fn importScanFor(entries: ?[]const ImportScanEntry, slot: u16) ?ImportScanEntry {
+        for (entries orelse return null) |entry| {
             if (entry.slot == slot) return entry;
         }
         return null;
@@ -913,7 +989,7 @@ pub const PathGenerator = struct {
         };
     }
 
-    /// The failable calls the walk never recorded. See `scanUnseenFailableCalls`.
+    /// The failable calls the walk never recorded. See `scanUnseenCalls`.
     pub fn unseenFailableCalls(self: *const PathGenerator) []const UnseenCall {
         return self.unseen_failable_calls.items;
     }
@@ -1013,6 +1089,8 @@ pub const PathGenerator = struct {
                 if (facts.rowOfBody(handler_fn.body)) |row| {
                     if (row.function_value_escape) self.function_value_escape = true;
                     if (row.lower_bound) self.handler_lower_bound = true;
+                } else {
+                    self.handler_lower_bound = true;
                 }
             },
             .unavailable => {},
@@ -1429,6 +1507,8 @@ pub const PathGenerator = struct {
                 .returns = entry.func.returns,
                 .severity = entry.func.failure_severity,
                 .ok_record = try ok_record_mod.isOkRecordExport(allocator, entry.func),
+                .guarded = entry.func.effect == .write and !entry.func.before_authentication,
+                .verifies = entry.func.verifies,
             });
         }
     }
@@ -1490,7 +1570,7 @@ pub const PathGenerator = struct {
                     // A bare `return;` hands the runtime a value that is not a
                     // `Response`, and the runtime answers 500, as for a bare
                     // `assert`.
-                    try self.emitTestCase(.{ .known = 500 });
+                    try self.emitTestCase(.{ .known = 500 }, node);
                 }
                 self.io_seq.shrinkRetainingCapacity(saved_io);
             },
@@ -1652,9 +1732,9 @@ pub const PathGenerator = struct {
                 var status: ResponseStatus = .{ .known = 500 };
                 if (has_error) {
                     try self.trackModuleCall(assert.error_expr, null);
-                    status = self.extractExprStatus(assert.error_expr);
+                    status = try self.extractExprStatus(assert.error_expr, 0);
                 }
-                try self.emitTestCase(status);
+                try self.emitTestCase(status, assert.condition);
             }
             self.constraints.shrinkRetainingCapacity(saved_constraints);
             self.io_seq.shrinkRetainingCapacity(saved_io);
@@ -1692,7 +1772,7 @@ pub const PathGenerator = struct {
         }
         if (self.callback_return != null) return self.finishCallbackReturn(value);
         try self.trackModuleCall(value, null);
-        try self.emitTestCase(self.extractExprStatus(value));
+        try self.emitTestCase(try self.extractExprStatus(value, 0), value);
     }
 
     /// A declaration `const r = match ...` whose match qualifies (`matchForks`)
@@ -1819,10 +1899,10 @@ pub const PathGenerator = struct {
                 const key = packBindingKey(binding.scope_id, binding.slot);
                 callback_key = key;
                 if (self.isRequestParam(discriminant)) self.req_binding_key = key;
-                const subject = if (self.ir_view.getBinding(discriminant)) |subject_binding| blk: {
-                    const subject_key = packBindingKey(subject_binding.scope_id, subject_binding.slot);
-                    break :blk self.var_inits.get(subject_key) orelse discriminant;
-                } else discriminant;
+                const subject = if (self.bindingKey(discriminant)) |subject_key|
+                    self.var_inits.get(subject_key) orelse discriminant
+                else
+                    discriminant;
                 try self.var_inits.put(self.allocator, key, subject);
             }
         }
@@ -1868,7 +1948,7 @@ pub const PathGenerator = struct {
             .returned => if (self.callback_return != null)
                 try self.finishCallbackReturn(null)
             else
-                try self.emitTestCase(.{ .known = 500 }),
+                try self.emitTestCase(.{ .known = 500 }, null_node),
             .bound => |bound| {
                 if (bound.resolvable) try self.bound_arms.put(self.allocator, bound.key, null_node);
                 defer _ = self.bound_arms.remove(bound.key);
@@ -1961,11 +2041,21 @@ pub const PathGenerator = struct {
         return null;
     }
 
+    /// The key of the binding that `node` reads, or null when `node` is not a
+    /// name. A name that a closure captures carries an index into the captures
+    /// of that closure. The index can equal the slot of a parameter of the
+    /// closure, so a captured name has no key.
+    fn bindingKey(self: *const PathGenerator, node: NodeIndex) ?u32 {
+        if (self.ir_view.getTag(node) != .identifier) return null;
+        const binding = self.ir_view.getBinding(node) orelse return null;
+        if (binding.kind == .upvalue) return null;
+        return packBindingKey(binding.scope_id, binding.slot);
+    }
+
     fn isRequestParam(self: *const PathGenerator, node: NodeIndex) bool {
         const req_key = self.req_binding_key orelse return false;
         if (self.ir_view.getTag(node) != .identifier) return false;
-        const binding = self.ir_view.getBinding(node) orelse return false;
-        return packBindingKey(binding.scope_id, binding.slot) == req_key;
+        return self.bindingKey(node) == req_key;
     }
 
     /// Whether a `match` bound to a name forks at its declaration: at least
@@ -2370,19 +2460,54 @@ pub const PathGenerator = struct {
         // The constraints of the conjuncts before `ci`, each true.
         var held: std.ArrayList(Constraint) = .empty;
         defer held.deinit(self.allocator);
+        // The constraints of `ci`, false.
+        var last: std.ArrayList(Constraint) = .empty;
+        defer last.deinit(self.allocator);
 
         for (conjuncts.items, 0..) |conjunct, i| {
-            const positive = self.extractConditionConstraint(conjunct);
-            const negated: ?Constraint = if (positive) |c| self.negateConstraint(c) else null;
-            const last: []const Constraint = if (negated) |*n| n[0..1] else &.{};
-            try cases.add(self.allocator, &.{ held.items, last });
+            last.clearRetainingCapacity();
+            try self.collectFalse(conjunct, &last);
+            try cases.add(self.allocator, &.{ held.items, last.items });
             for (conjuncts.items[i + 1 ..]) |later| {
                 const failure = self.failurePolarity(self.extractConditionConstraint(later)) orelse continue;
-                try cases.add(self.allocator, &.{ held.items, last, (&failure)[0..1] });
+                try cases.add(self.allocator, &.{ held.items, last.items, (&failure)[0..1] });
             }
-            if (positive) |c| try held.append(self.allocator, c);
+            if (self.extractConditionConstraint(conjunct)) |c| try held.append(self.allocator, c);
         }
         return cases;
+    }
+
+    /// Add the constraints that hold when `cond`, which is not an `&&`, is
+    /// false. `a || b` is false when both operands are false.
+    fn collectFalse(self: *PathGenerator, cond: NodeIndex, out: *std.ArrayList(Constraint)) error{OutOfMemory}!void {
+        const subject = self.ir_view.unwrapTransparent(cond);
+        if (self.isOr(subject)) return self.collectFalseOperands(subject, out);
+        const positive = self.extractConditionConstraint(subject) orelse return;
+        if (self.negateConstraint(positive)) |negated| try out.append(self.allocator, negated);
+    }
+
+    /// Add what holds when each operand of the `||` chain at `cond` is false.
+    /// An `&&` operand is false in more than one way, so it adds nothing. A
+    /// failed call is not added. When `ok || other` is true, the call can have
+    /// failed, and no path shows that response. Fault coverage would then count
+    /// the failure on the false side and read the call as covered.
+    fn collectFalseOperands(self: *PathGenerator, cond: NodeIndex, out: *std.ArrayList(Constraint)) error{OutOfMemory}!void {
+        const subject = self.ir_view.unwrapTransparent(cond);
+        if (self.isOr(subject)) {
+            const bin = self.ir_view.getBinary(subject) orelse return;
+            try self.collectFalseOperands(bin.left, out);
+            try self.collectFalseOperands(bin.right, out);
+            return;
+        }
+        const positive = self.extractConditionConstraint(subject) orelse return;
+        const negated = self.negateConstraint(positive) orelse return;
+        if (!negated.isFailure()) try out.append(self.allocator, negated);
+    }
+
+    fn isOr(self: *const PathGenerator, node: NodeIndex) bool {
+        if (self.ir_view.getTag(node) != .binary_op) return false;
+        const bin = self.ir_view.getBinary(node) orelse return false;
+        return bin.op == .or_op;
     }
 
     /// The failing side of a conjunct's constraint, when it has one.
@@ -2491,8 +2616,7 @@ pub const PathGenerator = struct {
         const id_tag = self.ir_view.getTag(id_node) orelse return null;
         if (id_tag != .identifier) return null;
 
-        const binding = self.ir_view.getBinding(id_node) orelse return null;
-        const key = packBindingKey(binding.scope_id, binding.slot);
+        const key = self.bindingKey(id_node) orelse return null;
 
         // Direct req.method / req.url comparisons
         if (self.req_binding_key) |req_key| {
@@ -2517,8 +2641,7 @@ pub const PathGenerator = struct {
     }
 
     fn extractBooleanConstraint(self: *PathGenerator, id_node: NodeIndex) ?Constraint {
-        const binding = self.ir_view.getBinding(id_node) orelse return null;
-        const key = packBindingKey(binding.scope_id, binding.slot);
+        const key = self.bindingKey(id_node) orelse return null;
 
         // Check if this binding was initialized from a module call
         const init_node = self.var_inits.get(key) orelse return null;
@@ -2554,8 +2677,7 @@ pub const PathGenerator = struct {
         {
             return null;
         }
-        const binding = self.ir_view.getBinding(value_node) orelse return null;
-        const key = packBindingKey(binding.scope_id, binding.slot);
+        const key = self.bindingKey(value_node) orelse return null;
         const init_node = self.var_inits.get(key) orelse return null;
         if (self.ir_view.getTag(init_node) != .call) return null;
         const call = self.ir_view.getCall(init_node) orelse return null;
@@ -2620,8 +2742,7 @@ pub const PathGenerator = struct {
         const prop_name = self.resolveAtomName(member.property) orelse return null;
         if (!std.mem.eql(u8, prop_name, "status")) return null;
         if (self.ir_view.getTag(member.object) != .identifier) return null;
-        const binding = self.ir_view.getBinding(member.object) orelse return null;
-        const init_node = self.var_inits.get(packBindingKey(binding.scope_id, binding.slot)) orelse return null;
+        const init_node = self.var_inits.get(self.bindingKey(member.object) orelse return null) orelse return null;
         if (self.ir_view.getTag(init_node) != .call) return null;
         const call = self.ir_view.getCall(init_node) orelse return null;
         const meta = self.getCalleeMeta(call.callee) orelse return null;
@@ -2638,9 +2759,7 @@ pub const PathGenerator = struct {
         const obj_tag = self.ir_view.getTag(member.object) orelse return null;
         if (obj_tag != .identifier) return null;
 
-        const binding = self.ir_view.getBinding(member.object) orelse return null;
-        const key = packBindingKey(binding.scope_id, binding.slot);
-        const init_node = self.var_inits.get(key) orelse return null;
+        const init_node = self.var_inits.get(self.bindingKey(member.object) orelse return null) orelse return null;
         const init_tag = self.ir_view.getTag(init_node) orelse return null;
 
         if (init_tag == .call) {
@@ -2701,7 +2820,8 @@ pub const PathGenerator = struct {
     /// entered, and its calls are recorded after the other arguments and before
     /// the call that receives it, as if they ran once. The callback runs once
     /// per element, and the record carries the multiplicity of the call site,
-    /// so the cost envelope counts it once.
+    /// so the cost envelope counts it once. The callback of a `match` arm is
+    /// entered in the same way.
     ///
     /// A call by name to a same-file function, and a function passed by name
     /// as an argument, record the module calls of that function's body at the
@@ -2747,7 +2867,7 @@ pub const PathGenerator = struct {
             null_node;
         var children = self.ir_view.expressionChildren(node);
         while (children.next()) |child| {
-            if (is_call and self.isFunctionNode(child)) {
+            if ((is_call or tag == .match_arm) and self.isFunctionNode(child)) {
                 try self.trackInlineFunctionBody(child);
             } else if (is_call and child != callee and self.ir_view.getTag(child) == .identifier) {
                 // A function passed by name runs inside the call that
@@ -3061,25 +3181,28 @@ pub const PathGenerator = struct {
     /// - An identifier is the body of the taken arm when it names a `const`
     ///   declared from a forked `match` and every reference to the name is a
     ///   `return` of it (`bound_arms`, `onlyReturned`).
-    /// - Any other value is `unknown`: any other identifier, a user helper
-    ///   call, `hole()`, a route dispatch, a ternary. The returned value is not
+    /// - A call by name to a same-file function takes the status of the value
+    ///   that the function returns, when that `return` is its only statement
+    ///   (`calledFunctionStatus`).
+    /// - Any other value is `unknown`: any other identifier or call, `hole()`,
+    ///   a route dispatch, a ternary. The returned value is not
     ///   resolved through any other binding, because the profile admits
     ///   property assignment and a later write would make the resolved value
     ///   wrong. Only an integer `const` is read, through the status rule.
-    fn extractExprStatus(self: *PathGenerator, ret_val: NodeIndex) ResponseStatus {
+    fn extractExprStatus(self: *PathGenerator, ret_val: NodeIndex, depth: u8) error{OutOfMemory}!ResponseStatus {
         if (ret_val == null_node) return .{ .known = 500 };
         const ret_tag = self.ir_view.getTag(ret_val) orelse return .unknown;
         if (ret_tag == .identifier) {
             // The one binding that resolves is a `const` declared from a
             // forked `match`: this path took one arm, and the name is never
             // assigned, so the value is that arm's body.
-            const binding = self.ir_view.getBinding(ret_val) orelse return .unknown;
-            const arm_body = self.bound_arms.get(packBindingKey(binding.scope_id, binding.slot)) orelse return .unknown;
-            return self.extractExprStatus(arm_body);
+            const arm_body = self.bound_arms.get(self.bindingKey(ret_val) orelse return .unknown) orelse return .unknown;
+            return self.extractExprStatus(arm_body, depth);
         }
         if (ret_tag != .call) return .unknown;
         const call = self.ir_view.getCall(ret_val) orelse return .unknown;
-        const helper = self.responseHelperName(call.callee) orelse return .unknown;
+        const helper = self.responseHelperName(call.callee) orelse
+            return self.calledFunctionStatus(call.callee, depth);
         // `generate` builds the index; without it no status resolves.
         const index = if (self.literals) |*built| built else return .unknown;
         const argument: ?NodeIndex = if (call.args_count < 2) null else self.ir_view.getListIndex(call.args_start, 1);
@@ -3091,6 +3214,28 @@ pub const PathGenerator = struct {
             .known => |value| .{ .known = value },
             .unknown => .unknown,
         };
+    }
+
+    /// How many same-file calls `calledFunctionStatus` follows. The limit ends
+    /// a recursive chain, and its result is `unknown`.
+    const max_status_calls = 4;
+
+    /// The status of a call by name to a same-file function whose only
+    /// statement returns a value with a known status:
+    /// `function unauthorized() { return Response.json(e, { status: 401 }); }`.
+    /// A function with any other statement stays unknown, because the path
+    /// that reaches its `return` is not enumerated here.
+    fn calledFunctionStatus(self: *PathGenerator, callee: NodeIndex, depth: u8) error{OutOfMemory}!ResponseStatus {
+        if (depth == max_status_calls) return .unknown;
+        var only = try self.namedFunctionBody(callee) orelse return .unknown;
+        if (self.ir_view.getTag(only) == .block) {
+            const block = self.ir_view.getBlock(only) orelse return .unknown;
+            if (block.stmts_count != 1) return .unknown;
+            only = self.ir_view.getListIndex(block.stmts_start, 0);
+        }
+        if (self.ir_view.getTag(only) != .return_stmt) return .unknown;
+        const value = self.ir_view.getOptValue(only) orelse return .unknown;
+        return self.extractExprStatus(value, depth + 1);
     }
 
     // -------------------------------------------------------------------
@@ -3161,7 +3306,7 @@ pub const PathGenerator = struct {
     /// status that its stubs cannot produce. An infeasible path emits no test,
     /// no path cost, and no behavior, and is not counted toward `MAX_PATHS`, so
     /// it is not a truncation.
-    fn emitTestCase(self: *PathGenerator, status: ResponseStatus) !void {
+    fn emitTestCase(self: *PathGenerator, status: ResponseStatus, exit: NodeIndex) !void {
         if (self.path_count >= MAX_PATHS) return;
 
         // An override is keyed by the call site, not the function name: a path
@@ -3272,6 +3417,7 @@ pub const PathGenerator = struct {
             .io_stubs = io_stubs,
             .constraints = constraints_snapshot,
             .route_root = self.walking_route_root,
+            .exit = exit,
             .root_function = self.walking_root_function,
         });
     }
@@ -3439,15 +3585,15 @@ pub const PathGenerator = struct {
 
         const obj_tag = self.ir_view.getTag(member.object) orelse return false;
         if (obj_tag != .identifier) return false;
-        const binding = self.ir_view.getBinding(member.object) orelse return false;
-        const key = packBindingKey(binding.scope_id, binding.slot);
+        const key = self.bindingKey(member.object) orelse return false;
         if (self.req_binding_key == null or key != self.req_binding_key.?) return false;
 
         const prop_name = self.resolveAtomName(member.property) orelse return false;
         return std.mem.eql(u8, prop_name, prop);
     }
 
-    fn getCalleeMeta(self: *const PathGenerator, callee: NodeIndex) ?FnMeta {
+    /// The builtin export that a callee names, or null.
+    pub fn getCalleeMeta(self: *const PathGenerator, callee: NodeIndex) ?FnMeta {
         return calleeMeta(self.ir_view, &self.module_fn_bindings, callee);
     }
 
@@ -3606,9 +3752,7 @@ pub const PathGenerator = struct {
     }
 
     fn sqlLimitForIdentifier(self: *const PathGenerator, node: NodeIndex) ?u32 {
-        const binding = self.ir_view.getBinding(node) orelse return null;
-        const key = packBindingKey(binding.scope_id, binding.slot);
-        const init_node = self.var_inits.get(key) orelse return null;
+        const init_node = self.var_inits.get(self.bindingKey(node) orelse return null) orelse return null;
         const tag = self.ir_view.getTag(init_node) orelse return null;
         if (tag != .call) return null;
         const call = self.ir_view.getCall(init_node) orelse return null;
@@ -3661,9 +3805,8 @@ pub const PathGenerator = struct {
 
         const root_tag = self.ir_view.getTag(root) orelse return null;
         if (root_tag != .identifier) return null;
-        const binding = self.ir_view.getBinding(root) orelse return null;
         return .{
-            .binding_key = packBindingKey(binding.scope_id, binding.slot),
+            .binding_key = self.bindingKey(root) orelse return null,
             .field = field,
         };
     }
@@ -3891,8 +4034,7 @@ pub const PathGenerator = struct {
                 if (binding.kind == .global or binding.kind == .undeclared_global) {
                     return self.resolveAtomName(binding.name_atom);
                 }
-                const key = packBindingKey(binding.scope_id, binding.slot);
-                const init_node = self.var_inits.get(key) orelse return null;
+                const init_node = self.var_inits.get(self.bindingKey(iterable) orelse return null) orelse return null;
                 return self.memberPropertyName(init_node);
             },
             .member_access => return self.memberPropertyName(iterable),
@@ -4305,7 +4447,7 @@ test "emitTestCase keeps argument signature allocation failure conservative" {
     // immediately after it so the production fallback is exercised.
     failing.allocations_before_failure = 1;
     failing.armed = true;
-    try generator.emitTestCase(.{ .known = 200 });
+    try generator.emitTestCase(.{ .known = 200 }, null_node);
 
     try std.testing.expect(!failing.armed);
     try std.testing.expectEqual(@as(usize, 1), generator.tests.items.len);
@@ -5376,7 +5518,7 @@ test "a failable answer and every blocked answer each count and name their cause
     }
 
     var failable = try generateFixtureScanned(allocator, sibling_import_handler, &.{
-        .{ .specifier = "./dep.ts", .scan = .{ .failable = .{ .file = "./dep.ts", .module = "fetch", .func = "fetch" } } },
+        .{ .specifier = "./dep.ts", .scan = .{ .found = .{ .file = "./dep.ts", .module = "fetch", .func = "fetch" } } },
     });
     defer failable.deinit();
     const unseen = failable.generator.unseenFailableCalls();
@@ -5455,7 +5597,7 @@ fn scanImportedSource(allocator: std.mem.Allocator, source: []const u8) !usize {
     defer facts.deinit();
     var sites: std.ArrayList(PathGenerator.UnseenCall) = .empty;
     defer sites.deinit(allocator);
-    try PathGenerator.scanImportedFile(allocator, ir_view, facts.imports.items, &sites);
+    try PathGenerator.scanImportedFile(allocator, ir_view, null, facts.imports.items, .failable, &sites);
     return sites.items.len;
 }
 

@@ -35,6 +35,7 @@ pub const binding = sdk.ModuleBinding{
             .param_types = &.{ .string, .number, .number },
             .param_names = &.{ "key", "limit", "windowSec" },
             .effect = .write,
+            .before_authentication = true,
             .failure_severity = .critical,
             .contract_extractions = &.{.{ .arg_position = 0, .category = .rate_limit_key }},
             .return_labels = .{ .internal = true },

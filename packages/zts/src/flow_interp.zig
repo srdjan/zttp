@@ -229,6 +229,7 @@ pub const CaptureTable = struct {
 pub const ModuleId = flow_value.ModuleId;
 /// One write that a request makes to state that outlives the request.
 pub const PersistentWrite = flow_rules.PersistentWrite;
+pub const VerifierCall = flow_rules.VerifierCall;
 
 pub const FunctionRef = flow_rules.FunctionRef;
 
@@ -290,6 +291,8 @@ pub const FlowInterp = struct {
     /// handler pass of the last `analyzeHandler`. Each is unique by node,
     /// module, and stack.
     persistent_writes: std.ArrayList(PersistentWrite) = .empty,
+    /// The verifier calls of the last run, unique by node and module.
+    verifier_calls: std.ArrayList(VerifierCall) = .empty,
     /// The entry state of the handler pass that runs now. It is set only
     /// while `analyzePersistentHandler` runs a request pass, and nothing is
     /// recorded while it is null: module initialization and the other roots
@@ -575,6 +578,7 @@ pub const FlowInterp = struct {
         self.completions = .empty;
         self.unresolved_list = .empty;
         self.persistent_writes = .empty;
+        self.verifier_calls = .empty;
         self.pass_entry = null;
         self.phase = .initialization;
         self.sink_events = .empty;
@@ -856,6 +860,7 @@ pub const FlowInterp = struct {
         self.completions = .empty;
         self.unresolved_list = .empty;
         self.persistent_writes = .empty;
+        self.verifier_calls = .empty;
         self.pass_entry = null;
         self.sink_events = .empty;
         self.loop_frames = .empty;
@@ -2171,6 +2176,20 @@ pub const FlowInterp = struct {
         try self.persistent_writes.append(self.mem(), .{ .node = node, .module = self.active_module, .stack = stack });
     }
 
+    /// Record the labels of the key and the credential of a verifier call. A
+    /// second visit of the call adds its labels to the first.
+    fn noteVerifierCall(self: *FlowInterp, node: NodeIndex, verifier: mb.Verifier, args: []const Value, st: *const State) Error!void {
+        const key = (try self.deepFlow(st, &.{argAt(args, verifier.key_arg)})).labels;
+        const credential = (try self.deepFlow(st, &.{argAt(args, verifier.credential_arg)})).labels;
+        for (self.verifier_calls.items) |*known| {
+            if (known.node != node or known.module != self.active_module) continue;
+            known.key = LabelSet.mergeValues(known.key, key);
+            known.credential = LabelSet.mergeValues(known.credential, credential);
+            return;
+        }
+        try self.verifier_calls.append(self.mem(), .{ .node = node, .module = self.active_module, .key = key, .credential = credential });
+    }
+
     // --- virtual-module exports (P5b) ---
 
     /// The export that a callee identifier names, or null. A local binding of
@@ -2283,6 +2302,7 @@ pub const FlowInterp = struct {
     /// transform them or choose among them. Nothing here removes a label.
     fn applyExportCall(self: *FlowInterp, node: NodeIndex, c: ir.Node.CallExpr, resolved: ModuleExport, args: []const Value, st: *State) Error!Value {
         self.observed_sources = LabelSet.mergeValues(self.observed_sources, try self.declaredLabels(resolved, c));
+        if (resolved.func.verifies) |verifier| try self.noteVerifierCall(node, verifier, args, st);
         var origin: ?flow_evidence.Origin = null;
         // Replay-pure exports run for real. Stubbing them would erase
         // callback I/O and the runtime brands of native Dict/Bytes values.

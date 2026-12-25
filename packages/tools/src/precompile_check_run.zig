@@ -20,7 +20,7 @@ const imports_mod = @import("precompile_imports.zig");
 const ImportReader = imports_mod.ImportReader;
 const FlowModuleGraph = imports_mod.FlowModuleGraph;
 const flowModulesForSingleModule = imports_mod.flowModulesForSingleModule;
-const collectImportedFailableCalls = imports_mod.collectImportedFailableCalls;
+const collectImportedCalls = imports_mod.collectImportedCalls;
 const findHandlerFunction = zts.findHandlerFunction;
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
@@ -174,6 +174,39 @@ pub const PathAnalysis = struct {
     /// Whoever takes the cause for a contract moves this to the contract and
     /// sets it null; otherwise `deinit` frees it.
     fault_unseen_snippet_owned: ?[]const u8 = null,
+    /// Null until `takeAuthentication` runs.
+    authentication: ?Authentication = null,
+
+    /// The `authenticated` answer. A null cause means that the property holds.
+    const Authentication = struct { refused: ?handler_contract.PropertyCause };
+
+    /// Read `authenticated` from the paths of `generator` and the verifier
+    /// calls of the completed flow pass. The import scan runs only when the
+    /// flow pass saw a verifier call, so other handlers do not pay for it.
+    pub fn takeAuthentication(
+        self: *PathAnalysis,
+        allocator: std.mem.Allocator,
+        generator: *zts.PathGenerator,
+        handler_fn: ir.NodeIndex,
+        flow: *const zts.FlowChecker,
+        module_facts: *const zts.pipeline.ModuleFacts,
+        handler_path: []const u8,
+        import_reader: ?ImportReader,
+    ) !void {
+        const calls = flow.verifierCalls();
+        var imported = if (calls.len > 0)
+            try collectImportedCalls(allocator, .guarded, module_facts, handler_path, import_reader)
+        else
+            null;
+        defer if (imported) |*scan| scan.deinit(allocator);
+        const entries = if (imported) |scan| scan.entries.items else null;
+        const refusal = try zts.authenticationRefusal(allocator, generator, handler_fn, calls, entries);
+        self.authentication = .{ .refused = if (refusal) |found| .{
+            .line = found.line,
+            .column = found.column,
+            .snippet = found.reason.text(),
+        } else null };
+    }
 
     pub fn deinit(self: *PathAnalysis, allocator: std.mem.Allocator) void {
         if (self.fault_unseen_snippet_owned) |snippet| allocator.free(snippet);
@@ -507,7 +540,9 @@ pub fn applyContractFacts(
             props.max_io_depth = paths.max_io_depth;
             props.cost_bounded = paths.cost_bounded;
             props.fault_covered = paths.fault_clean;
+            if (paths.authentication) |answer| props.authenticated = answer.refused == null;
         }
+        contract.property_provenance.authenticated = if (paths.authentication) |answer| answer.refused else null;
         contract.property_provenance.fault_covered = paths.fault_unseen_cause;
         // The cause borrows its snippet, so the contract takes the
         // allocation that backs it.
@@ -540,7 +575,7 @@ fn analyzeHandlerPaths(
     // Fault coverage reads every file the handler imports, because a failable
     // call there is on no path of this handler. A null scan (no filesystem)
     // leaves each such import counted as unseen.
-    var imported = try collectImportedFailableCalls(state_allocator, module_facts, handler_path, import_reader);
+    var imported = try collectImportedCalls(state_allocator, .failable, module_facts, handler_path, import_reader);
     defer if (imported) |*scan| scan.deinit(state_allocator);
     const path_effects = try analysis_session.pathEffectFacts();
     var generator = zts.PathGenerator.init(state_allocator, ir_view, atoms, path_effects);
@@ -559,6 +594,8 @@ fn analyzeHandlerPaths(
     try checker.analyze();
     var stamp = try stampFaultCoverage(output_allocator, ir_view, &generator, &checker);
     analysis.takeFaultStamp(&stamp);
+    const flow = try analysis_session.completedFlow();
+    try analysis.takeAuthentication(state_allocator, &generator, handler_fn, flow, module_facts, handler_path, import_reader);
     return analysis;
 }
 

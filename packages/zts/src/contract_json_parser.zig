@@ -392,6 +392,7 @@ const PropertiesWire = struct {
     injectionSafe: bool = false,
     stateIsolated: bool = false,
     faultCovered: bool = false,
+    authenticated: bool = false,
     resultSafe: bool = false,
     optionalSafe: bool = false,
     postOnly: bool = false,
@@ -1259,6 +1260,7 @@ fn projectProperties(
         .injection_safe = value.injectionSafe,
         .state_isolated = value.stateIsolated,
         .fault_covered = value.faultCovered,
+        .authenticated = value.authenticated,
         .result_safe = value.resultSafe,
         .optional_safe = value.optionalSafe,
         .post_only = value.postOnly,
@@ -1795,7 +1797,7 @@ test "parseFromJson compatibility matrix preserves duplicate trailing and overfl
         version: u32,
     }{
         .{ .json = "{\"version\":1,\"version\":23} trailing", .version = 23 },
-        .{ .json = "{\"version\":99999999999999999999}", .version = 25 },
+        .{ .json = "{\"version\":99999999999999999999}", .version = 26 },
     };
     for (cases) |case| {
         var contract = try parseFromJson(std.testing.allocator, case.json);
@@ -1853,7 +1855,7 @@ test "parseFromJson keeps raw structural keys and appends repeated collections" 
     var contract = try parseFromJson(std.testing.allocator, json);
     defer contract.deinit(std.testing.allocator);
 
-    try std.testing.expectEqual(@as(u32, 25), contract.version);
+    try std.testing.expectEqual(@as(u32, 26), contract.version);
     try std.testing.expectEqual(@as(usize, 2), contract.modules.items.len);
     try std.testing.expectEqualStrings("zttp:env", contract.modules.items[0]);
     try std.testing.expectEqualStrings("zttp:cache", contract.modules.items[1]);

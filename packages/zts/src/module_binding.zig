@@ -96,6 +96,7 @@ comptime {
 pub const EffectClass = types.EffectClass;
 pub const ReturnKind = types.ReturnKind;
 pub const DeclaredSignature = types.DeclaredSignature;
+pub const Verifier = types.Verifier;
 pub const FailureSeverity = types.FailureSeverity;
 pub const DataLabel = types.DataLabel;
 pub const LabelSet = types.LabelSet;

@@ -47,7 +47,7 @@ const reported_names = blk: {
 
 // A new `HandlerProperties` field is a row above or is named here.
 const unreported_properties = zts.HandlerProperties.exclusions(
-    &.{ "has_egress", "no_secret_leakage", "no_credential_leakage", "input_validated", "pii_contained", "fault_covered", "post_only", "canonical", "cost_bounded" },
+    &.{ "has_egress", "no_secret_leakage", "no_credential_leakage", "input_validated", "pii_contained", "fault_covered", "authenticated", "post_only", "canonical", "cost_bounded" },
     "outside this report's ten boolean rows",
 ) ++ zts.HandlerProperties.exclusions(
     &.{"max_io_depth"},

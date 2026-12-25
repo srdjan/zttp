@@ -1,5 +1,5 @@
 {
-  "version": 25,
+  "version": 26,
   "handler": {
     "path": "handler.ts",
     "line": 12,
@@ -193,6 +193,7 @@
     "injectionSafe": true,
     "stateIsolated": true,
     "faultCovered": true,
+    "authenticated": true,
     "resultSafe": true,
     "optionalSafe": true,
     "postOnly": true,
@@ -200,7 +201,7 @@
     "costBounded": true,
     "maxIoDepth": 3
   },
-  "provenSpecs": ["pure", "read_only", "stateless", "retry_safe", "deterministic", "no_secret_leakage", "no_credential_leakage", "input_validated", "pii_contained", "idempotent", "injection_safe", "state_isolated", "fault_covered", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded"],
+  "provenSpecs": ["pure", "read_only", "stateless", "retry_safe", "deterministic", "no_secret_leakage", "no_credential_leakage", "input_validated", "pii_contained", "idempotent", "injection_safe", "state_isolated", "fault_covered", "authenticated", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded"],
   "intent": {
     "dynamic": true,
     "assertions": [

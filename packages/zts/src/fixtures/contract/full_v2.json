@@ -193,6 +193,7 @@
     "injection_safe": true,
     "state_isolated": true,
     "fault_covered": true,
+    "authenticated": true,
     "result_safe": true,
     "optional_safe": true,
     "post_only": true,
@@ -200,7 +201,7 @@
     "cost_bounded": true,
     "max_io_depth": 3
   },
-  "proven_specs": ["pure", "read_only", "stateless", "retry_safe", "deterministic", "no_secret_leakage", "no_credential_leakage", "input_validated", "pii_contained", "idempotent", "injection_safe", "state_isolated", "fault_covered", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded"],
+  "proven_specs": ["pure", "read_only", "stateless", "retry_safe", "deterministic", "no_secret_leakage", "no_credential_leakage", "input_validated", "pii_contained", "idempotent", "injection_safe", "state_isolated", "fault_covered", "authenticated", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded"],
   "intent": {
     "dynamic": true,
     "assertions": [

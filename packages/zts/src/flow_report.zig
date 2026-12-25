@@ -160,6 +160,9 @@ const not_flow_properties = HandlerProperties.exclusions(
     &.{"fault_covered"},
     "decided by the fault coverage checker",
 ) ++ HandlerProperties.exclusions(
+    &.{"authenticated"},
+    "decided by auth_coverage.zig from the enumerated paths",
+) ++ HandlerProperties.exclusions(
     &.{ "result_safe", "optional_safe" },
     "decided by the handler verifier",
 ) ++ HandlerProperties.exclusions(

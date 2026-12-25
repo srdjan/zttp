@@ -37,6 +37,7 @@ pub const Properties = struct {
     state_isolated: bool = false,
     max_io_depth: ?u32 = null,
     fault_covered: bool = false,
+    authenticated: bool = false,
     result_safe: bool = false,
     optional_safe: bool = false,
 };
@@ -518,6 +519,7 @@ pub fn fromHandlerContract(allocator: std.mem.Allocator, hc: *const HandlerContr
         .state_isolated = hp.state_isolated,
         .max_io_depth = hp.max_io_depth,
         .fault_covered = hp.fault_covered,
+        .authenticated = hp.authenticated,
         .result_safe = hp.result_safe,
         .optional_safe = hp.optional_safe,
     } else .{};
@@ -1012,8 +1014,8 @@ test "fromHandlerContract copies every HandlerProperties field that Properties c
                 compared += 1;
             }
         }
-        // The floor: seventeen of the twenty fields are carried.
-        try std.testing.expectEqual(@as(usize, 17), compared);
+        // The floor: eighteen of the 21 fields are carried.
+        try std.testing.expectEqual(@as(usize, 18), compared);
     }
 }
 

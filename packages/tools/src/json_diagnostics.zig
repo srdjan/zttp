@@ -424,7 +424,7 @@ fn writeProofEnvelopeJson(
         // Properties
         if (c.properties) |props| {
             try writer.writeAll(",\"properties\":{");
-            try writer.print("\"retry_safe\":{},\"idempotent\":{},\"injection_safe\":{},\"deterministic\":{},\"read_only\":{},\"state_isolated\":{},\"fault_covered\":{}", .{
+            try writer.print("\"retry_safe\":{},\"idempotent\":{},\"injection_safe\":{},\"deterministic\":{},\"read_only\":{},\"state_isolated\":{},\"fault_covered\":{},\"authenticated\":{}", .{
                 props.retry_safe,
                 props.idempotent,
                 props.injection_safe,
@@ -432,6 +432,7 @@ fn writeProofEnvelopeJson(
                 props.read_only,
                 props.state_isolated,
                 props.fault_covered,
+                props.authenticated,
             });
             try writer.writeByte('}');
         }

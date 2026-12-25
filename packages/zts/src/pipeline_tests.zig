@@ -3689,7 +3689,7 @@ test "contract-only graph sessions omit every supplied source selection" {
                 try testing.expectEqual(@as(usize, 0), capsule.declared.items.len);
             }
             try testing.expect(contract.declared_specs_implicit);
-            const defaults = @import("spec_discharge.zig").v1_spec_names;
+            const defaults = @import("spec_discharge.zig").default_spec_names;
             try testing.expect(defaults.len > 1);
             try testing.expectEqual(defaults.len, contract.declared_specs.items.len);
             for (defaults) |expected| {
@@ -3847,8 +3847,8 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         &abi_contract,
         "isDict",
         "boolean",
-        3276,
-        "d894b515b3b0280b6bcb61c53ed75ce6bc524b68c1b3c6ea2b10257c1b2dcabc",
+        3304,
+        "5bcfc001cca919c90b0b63507bfc78a69d2e32d3deb0f9895abde0fd6cb42d61",
     );
 
     const helper_source =
@@ -3865,8 +3865,8 @@ test "explicit omitted selection preserves native ABI holes and hides authored s
         &helper_contract,
         "helper",
         "unknown",
-        3280,
-        "c0f574fcecbaf62b0acd7d9f9d4e43220b98de94f0e4cdc3856f36f87bc1cea4",
+        3308,
+        "21151ecfda9a7a9a38d7b366ac38dc3090843ba723cc9b8b7056a78f96e8a416",
     );
 }
 

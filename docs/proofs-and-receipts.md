@@ -288,7 +288,7 @@ on a clean session.
 Two classes of property feed Counterexamples differently:
 
 The cause-only set (`deterministic`, `read_only`, `retry_safe`,
-`idempotent`, `state_isolated`, `fault_covered`) is structural. The
+`idempotent`, `state_isolated`, `fault_covered`, `authenticated`) is structural. The
 verifier classifies the property from the IR and, when it demotes the
 property, records a `PropertyCause` with the file line, column, and
 snippet that produced the demotion. The Counterexample frame pairs that
@@ -416,7 +416,9 @@ The same rule covers the response status of a path. The compiler reads a status
 only where it can prove the runtime answer: `Response.json`, `text`, `html`, and
 `rawJson` with no options (200) or a literal `status`, `Response.redirect` (302,
 or its literal second argument), an integer literal outside 100 to 599 (500), and
-a bare `return;` (500). Any other returned value has an unknown status: a helper
+a bare `return;` (500). A call by name to a function of the same file has the status
+of its value when a `return` is the only statement of that function, such as
+`unauthorized()`. Any other returned value has an unknown status: another helper
 call, a returned name, a computed or ternary status, a spread, an options value
 held in a name, `hole()`, and a `routerMatch` dispatch. The compiler resolves a
 status through a name in one case only: a `const` bound to a `match` whose arm

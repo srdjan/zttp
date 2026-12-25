@@ -172,6 +172,9 @@ const loss_severity_rows = [_]LossRow{
     .{ .name = "deterministic", .severity = .warning },
     .{ .name = "read_only", .severity = .warning },
     .{ .name = "input_validated", .severity = .warning },
+    // Opt-in. A capsule or `requiredProperties` enforces it, so its loss in a
+    // handler that never named it is a report and not a breaking change.
+    .{ .name = "authenticated", .severity = .warning },
     .{ .name = "pii_contained", .severity = .warning },
     .{ .name = "pure", .severity = .info },
     .{ .name = "stateless", .severity = .info },

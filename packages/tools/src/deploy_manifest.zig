@@ -60,6 +60,9 @@ pub const ProvenFacts = struct {
 
     // Fault coverage
     fault_covered: bool = false,
+
+    // Caller check
+    authenticated: bool = false,
 };
 
 // -------------------------------------------------------------------------
@@ -110,6 +113,7 @@ pub fn extractProvenFacts(
             .pii_contained = if (contract.properties) |p| p.pii_contained else false,
             .results_safe = if (contract.verification) |v| v.results_safe else false,
             .fault_covered = if (contract.properties) |p| p.fault_covered else false,
+            .authenticated = if (contract.properties) |p| p.authenticated else false,
         },
         .routes_buf = routes_buf,
     };
@@ -353,8 +357,8 @@ test "extractProvenFacts copies every HandlerProperties field that ProvenFacts c
                 compared += 1;
             }
         }
-        // The floor: eleven of the twenty fields are carried.
-        try std.testing.expectEqual(@as(usize, 11), compared);
+        // The floor: twelve of the 21 fields are carried.
+        try std.testing.expectEqual(@as(usize, 12), compared);
     }
 }
 

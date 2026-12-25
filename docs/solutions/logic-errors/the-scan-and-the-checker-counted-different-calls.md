@@ -75,7 +75,7 @@ Both consumers use it:
 // FaultCoverageChecker.analyze (packages/zts/src/fault_coverage.zig:281)
 const info: StubInfo = c.countedSite() orelse continue;
 
-// PathGenerator.scanUnseenFailableCalls (packages/zts/src/path_generator.zig:590)
+// PathGenerator.scanUnseenCalls (packages/zts/src/path_generator.zig:590)
 for (test_case.constraints) |constraint| {
     const info = constraint.countedSite() orelse continue;
     if (info.call_site == null_node) continue;

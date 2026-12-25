@@ -51,7 +51,7 @@ pub const Property = enum {
 // The census probes claim only the leak properties they refute. A new `HandlerProperties` field
 // is claimed above or named here.
 const unclaimed_properties = zts.HandlerProperties.exclusions(
-    &.{ "pure", "read_only", "stateless", "retry_safe", "deterministic", "has_egress", "input_validated", "pii_contained", "idempotent", "max_io_depth", "state_isolated", "fault_covered", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded" },
+    &.{ "pure", "read_only", "stateless", "retry_safe", "deterministic", "has_egress", "input_validated", "pii_contained", "idempotent", "max_io_depth", "state_isolated", "fault_covered", "authenticated", "result_safe", "optional_safe", "post_only", "canonical", "cost_bounded" },
     "the flow census refutes secret, credential, and injection leaks only",
 );
 

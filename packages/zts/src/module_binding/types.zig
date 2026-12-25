@@ -46,6 +46,9 @@ pub const ReturnKind = sdk.ReturnKind;
 /// what stops a mistyped signature from degrading quietly.
 pub const DeclaredSignature = sdk.binding.DeclaredSignature;
 
+/// The arguments of an export whose passed result authenticates the caller.
+pub const Verifier = sdk.binding.Verifier;
+
 // -------------------------------------------------------------------------
 // Failure severity classification
 // -------------------------------------------------------------------------
@@ -345,6 +348,13 @@ pub const FunctionBinding = struct {
     /// carry the value.
     derives_from_args: bool = false,
 
+    /// The arguments of a verifier. See the SDK field of the same name.
+    verifies: ?Verifier = null,
+
+    /// Whether a caller may cause this write before a check passed. See the SDK
+    /// field of the same name.
+    before_authentication: bool = false,
+
     /// Failure severity classification for fault coverage analysis.
     /// Determines how the fault coverage checker treats a 2xx response
     /// on this function's failure path.
@@ -513,6 +523,17 @@ pub fn validateBindings(comptime bindings: []const ModuleBinding) void {
                 if (f.declassifies.has(.validated) or f.declassifies.has(.unknown) or f.declassifies.has(.nondeterministic)) {
                     @compileError(b.specifier ++ "." ++ f.name ++ " declassifies `validated`, `unknown` or `nondeterministic`; those are facts about the value's history or about the checker, not labels an export may discharge");
                 }
+            }
+            if (f.verifies) |verifier| {
+                if (verifier.key_arg >= f.arg_count or verifier.credential_arg >= f.arg_count or (verifier.payload_arg orelse 0) >= f.arg_count) {
+                    @compileError(b.specifier ++ "." ++ f.name ++ " declares `verifies` with an argument that it does not take");
+                }
+                if (f.failure_severity == .none) {
+                    @compileError(b.specifier ++ "." ++ f.name ++ " declares `verifies` but no failure severity; the path analysis forks only on a failable export");
+                }
+            }
+            if (f.before_authentication and f.effect != .write) {
+                @compileError(b.specifier ++ "." ++ f.name ++ " declares `before_authentication` but no write effect; only a write needs a check");
             }
             if (f.laws.len > 0) {
                 if (findDuplicateLawKind(f.laws)) |kind| {

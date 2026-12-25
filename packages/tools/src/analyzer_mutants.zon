@@ -168,8 +168,8 @@
         .{
             .id = "fault-coverage-unseen-call-location",
             .file = "packages/zts/src/path_generator.zig",
-            .old = "            if (isOptionalReturn(meta.returns) and absent_answered.contains(idx)) continue;\n            try out.append(allocator, .{\n                .node = idx,\n",
-            .new = "            if (isOptionalReturn(meta.returns) and absent_answered.contains(idx)) continue;\n            try out.append(allocator, .{\n                .node = if (walked == null) idx else null_node,\n",
+            .old = "            if (kind == .failable and isOptionalReturn(meta.returns) and absent_answered.contains(idx)) continue;\n            try out.append(allocator, .{\n                .node = idx,\n",
+            .new = "            if (kind == .failable and isOptionalReturn(meta.returns) and absent_answered.contains(idx)) continue;\n            try out.append(allocator, .{\n                .node = if (walked == null) idx else null_node,\n",
             .killed_by = .{"fault_coverage.test.typed module initializer reports the exact unseen benign call"},
             .equivalent = null,
         },

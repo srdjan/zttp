@@ -16,6 +16,7 @@ const descriptors = @import("descriptors.zig");
 pub const EffectClass = descriptors.EffectClass;
 pub const ReturnKind = descriptors.ReturnKind;
 pub const DeclaredSignature = descriptors.DeclaredSignature;
+pub const Verifier = descriptors.Verifier;
 pub const FailureSeverity = descriptors.FailureSeverity;
 pub const ModuleCapability = descriptors.ModuleCapability;
 pub const ModuleCapabilityError = descriptors.ModuleCapabilityError;
@@ -125,6 +126,13 @@ pub const FunctionBinding = struct {
     /// it clears - `mask` exists to make a secret printable, and unioning its
     /// input back in would defeat the export.
     derives_from_args: bool = false,
+    /// Set on an export whose passed result authenticates the caller. The
+    /// property `authenticated` counts a check only when the export declares it.
+    verifies: ?Verifier = null,
+    /// A caller may cause this write before a check passed: a log line, a rate
+    /// count, a registration. A write export that does not declare it is
+    /// guarded, so `authenticated` refuses it on a path with no passed check.
+    before_authentication: bool = false,
     failure_severity: FailureSeverity = .none,
     laws: []const Law = &.{},
 };

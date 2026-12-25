@@ -82,6 +82,16 @@ pub const DeclaredSignature = struct {
     returns: []const u8,
 };
 
+/// The arguments of an export whose passed result authenticates the caller: a
+/// result `ok` or `true` says that the holder of the key made the credential.
+pub const Verifier = struct {
+    key_arg: u8,
+    /// The value that the caller presents: a token or a signature.
+    credential_arg: u8,
+    /// The text that the credential signs. Null when the credential holds it.
+    payload_arg: ?u8 = null,
+};
+
 pub const FailureSeverity = enum {
     critical,
     expected,
@@ -240,6 +250,8 @@ pub const FunctionDescriptor = struct {
     declassify_bound_max: ?u32 = null,
     declassifies: LabelSet = .{},
     derives_from_args: bool = false,
+    verifies: ?Verifier = null,
+    before_authentication: bool = false,
     failure_severity: FailureSeverity = .none,
     laws: []const Law = &.{},
 };

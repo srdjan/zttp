@@ -18,7 +18,7 @@ pub const binding = sdk.ModuleBinding{
         // limit (schemaCompileImpl). No failure severity: a schema that did not
         // compile makes validateJson, validateObject, and coerceJson answer
         // `schema not found` (decodeValue), and those are critical (R4 D8).
-        .{ .name = "schemaCompile", .module_func = schemaCompileImpl, .arg_count = 2, .effect = .write, .returns = .boolean, .param_types = &.{ .string, .string }, .param_names = &.{ "name", "schemaJson" }, .traceable = false, .contract_extractions = &.{.{ .category = .schema_compile }} },
+        .{ .name = "schemaCompile", .module_func = schemaCompileImpl, .arg_count = 2, .effect = .write, .before_authentication = true, .returns = .boolean, .param_types = &.{ .string, .string }, .param_names = &.{ "name", "schemaJson" }, .traceable = false, .contract_extractions = &.{.{ .category = .schema_compile }} },
         .{
             .name = "validateJson",
             .module_func = validateJsonImpl,

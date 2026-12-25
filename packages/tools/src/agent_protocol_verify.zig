@@ -404,8 +404,8 @@ test "verify uses a refusal override after one captured root read" {
         payload.get("source_digest").?.string,
     );
     const results = payload.get("results").?.array;
-    try testing.expectEqual(@as(usize, 19), results.items.len);
-    try testing.expectEqual(@as(usize, 19), zts.proof_trace.verifiers.len);
+    try testing.expectEqual(@as(usize, 20), results.items.len);
+    try testing.expectEqual(@as(usize, 20), zts.proof_trace.verifiers.len);
     for (results.items, zts.proof_trace.verifiers) |result, verifier| {
         try testing.expectEqualStrings(
             verifier.id,

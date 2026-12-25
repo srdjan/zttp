@@ -40,6 +40,7 @@ pub const ImportedFile = struct {
     source_owner: zts.DirectCheckSource,
     root: ir.NodeIndex,
     view: zts.IrView,
+    atoms: ?*zts.AtomTable,
     module_facts: zts.pipeline.ModuleFacts,
 
     /// Every read, admission, parse, validation, or facts failure is `Unreadable`.
@@ -74,6 +75,7 @@ pub const ImportedFile = struct {
         const parsed = zts.parsedModuleFromDirectCheck(&self.source_owner) orelse return error.Unreadable;
         self.root = parsed.root;
         self.view = parsed.ir_view;
+        self.atoms = parsed.atoms;
         self.module_facts = zts.pipeline.buildModuleFacts(
             allocator,
             parsed,
@@ -420,8 +422,9 @@ fn isRelativeSpecifier(specifier: []const u8) bool {
 /// A partner record, a bare specifier, a file that cannot be resolved, read,
 /// stripped, or parsed, and a chain past `max_import_depth` each give a
 /// blocking entry.
-pub fn collectImportedFailableCalls(
+pub fn collectImportedCalls(
     allocator: std.mem.Allocator,
+    kind: zts.PathGenerator.CallKind,
     facts: *const zts.pipeline.ModuleFacts,
     handler_path: []const u8,
     /// Where each imported file's bytes come from; null is the working tree.
@@ -466,7 +469,7 @@ pub fn collectImportedFailableCalls(
                 try visited.ensureUnusedCapacity(allocator, 1);
                 visited.putAssumeCapacityNoClobber(try allocator.dupe(u8, handler_resolved), {});
 
-                const result = try scanImportedFileTree(allocator, &out, &visited, path, rec.module_specifier, handler_dir, 1, reader);
+                const result = try scanImportedFileTree(allocator, kind, &out, &visited, path, rec.module_specifier, handler_dir, 1, reader);
                 const key = try allocator.dupe(u8, path);
                 errdefer allocator.free(key);
                 try memo.put(allocator, key, result);
@@ -497,11 +500,12 @@ fn importedFileDisplay(
     return out.own(allocator, path);
 }
 
-/// Scan one file, then every relative import of it, for failable calls. The
-/// first failable call or the first blocking cause ends the walk, so the answer
+/// Scan one file, then every relative import of it, for calls of `kind`. The
+/// first such call or the first blocking cause ends the walk, so the answer
 /// names one file. `display` is how the report names this file.
 fn scanImportedFileTree(
     allocator: std.mem.Allocator,
+    kind: zts.PathGenerator.CallKind,
     out: *ImportedFaultScan,
     visited: *std.StringHashMapUnmanaged(void),
     path: []const u8,
@@ -531,12 +535,12 @@ fn scanImportedFileTree(
 
     var sites: std.ArrayList(zts.PathGenerator.UnseenCall) = .empty;
     defer sites.deinit(allocator);
-    zts.PathGenerator.scanImportedFile(allocator, file.view, module_facts.imports.items, &sites) catch |err| switch (err) {
+    zts.PathGenerator.scanImportedFile(allocator, file.view, file.atoms, module_facts.imports.items, kind, &sites) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidIR => return blocked(display, .unreadable),
     };
     if (sites.items.len > 0) {
-        return .{ .failable = .{
+        return .{ .found = .{
             .file = display,
             .module = sites.items[0].module,
             .func = sites.items[0].func,
@@ -556,10 +560,10 @@ fn scanImportedFileTree(
         const child = try resolveCheckImportPath(allocator, base_dir, rec.module_specifier);
         defer allocator.free(child);
         const child_display = try importedFileDisplay(allocator, out, handler_dir, child);
-        const result = try scanImportedFileTree(allocator, out, visited, child, child_display, handler_dir, depth + 1, reader);
+        const result = try scanImportedFileTree(allocator, kind, out, visited, child, child_display, handler_dir, depth + 1, reader);
         switch (result) {
             .clean => {},
-            .failable, .blocked => return result,
+            .found, .blocked => return result,
         }
     }
     return .clean;
