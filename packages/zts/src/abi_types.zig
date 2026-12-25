@@ -94,6 +94,17 @@ fn addField(
     };
 }
 
+fn addReadonlyField(
+    pool: *TypePool,
+    allocator: std.mem.Allocator,
+    name: []const u8,
+    type_idx: TypeIndex,
+) type_pool_mod.RecordField {
+    var field = addField(pool, allocator, name, type_idx);
+    field.readonly = true;
+    return field;
+}
+
 /// Register the handler-facing global types in `env`.
 ///
 /// The fields are the ones `http.zig` sets on a constructed response, read off
@@ -113,15 +124,11 @@ fn addField(
 pub fn populateHandlerAbiTypes(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
     if (env.getTypeAlias(RESPONSE_TYPE_NAME) != null) return;
 
-    var status = addField(pool, allocator, "status", pool.idx_number);
-    status.readonly = true;
-    var ok = addField(pool, allocator, "ok", pool.idx_boolean);
-    ok.readonly = true;
     const shape = pool.addRecord(allocator, &.{
         addField(pool, allocator, "body", pool.idx_string),
-        status,
+        addReadonlyField(pool, allocator, "status", pool.idx_number),
         addField(pool, allocator, "statusText", pool.idx_string),
-        ok,
+        addReadonlyField(pool, allocator, "ok", pool.idx_boolean),
     });
     if (shape == null_type_idx) return;
 
@@ -157,6 +164,11 @@ pub fn populateHandlerAbiTypes(env: *TypeEnv, pool: *TypePool, allocator: std.me
 /// `params` is not set by the runtime. A router handler assigns it
 /// (`req.params = found.params`) and then reads it, which is the shipped
 /// idiom; declaring it is what keeps both halves of that idiom typed.
+///
+/// The other data fields of the request that the client sent are read-only, so
+/// the value that a signature check reads is the value that the handler uses.
+/// The keys of `headers` are not declared, so this covers the field and not a
+/// write to one header.
 fn populateRequestType(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
     if (env.getTypeAlias(REQUEST_TYPE_NAME) != null) return;
 
@@ -167,12 +179,12 @@ fn populateRequestType(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Alloca
     const json_fn = pool.addFunctionWithReturn(allocator, no_params, pool.idx_unknown);
 
     const shape = pool.addRecord(allocator, &.{
-        addField(pool, allocator, "url", pool.idx_string),
-        addField(pool, allocator, "method", pool.idx_string),
-        addField(pool, allocator, "path", pool.idx_string),
+        addReadonlyField(pool, allocator, "url", pool.idx_string),
+        addReadonlyField(pool, allocator, "method", pool.idx_string),
+        addReadonlyField(pool, allocator, "path", pool.idx_string),
         addField(pool, allocator, "query", object_ref),
-        addField(pool, allocator, "body", optional_string),
-        addField(pool, allocator, "headers", object_ref),
+        addReadonlyField(pool, allocator, "body", optional_string),
+        addReadonlyField(pool, allocator, "headers", object_ref),
         addField(pool, allocator, "params", object_ref),
         addField(pool, allocator, "text", text_fn),
         addField(pool, allocator, "json", json_fn),

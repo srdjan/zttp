@@ -263,6 +263,7 @@ boolean to text.
 | A write to the `length` of a string, an array, or a tuple | ZTS200 | A new array, built with `slice` or spread |
 | A mutating method on a `readonly` array | ZTS215 | A new array, or remove `readonly` from the type |
 | A write to a `readonly` field | ZTS215 | A new record |
+| A write to `method`, `url`, `path`, `body`, or `headers` of a request, or to `status` or `ok` of a response | ZTS215 | A `const` with the new value, or a new `Response` |
 | A `dictEntries` round trip through `dictFromEntries` that changes only values or drops entries | ZTS627 (advisory) | `dictMapValues(d, f)` or `dictFilter(d, p)` |
 | A `reduce` over `dictEntries(d)` | ZTS628 (advisory) | `dictFold(d, f, init)` |
 

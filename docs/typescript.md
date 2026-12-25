@@ -340,6 +340,13 @@ The profile has no `Readonly<T>`. Mark each field `readonly`, or write
 The fields `status` and `ok` of a `Response` are read-only. This includes the
 response of `fetch` and `fetchWithRetry`. A write to one gets ZTS215.
 
+The fields `method`, `url`, `path`, `body`, and `headers` of a `Request` are also
+read-only. The field `params` stays writable, because a router handler assigns the
+matched parameters to it. The field `query` also stays writable. A write to one header is
+still accepted, because the type of `headers` does not declare its keys. To pass a `Request` to a helper that takes a
+record, mark the fields of the parameter type, as in `{ readonly method: string }`.
+Without the modifier, the helper could change the request, and the call gets ZTS203.
+
 ### No Utility Types
 
 The profile has no utility types. `Pick`, `Omit`, `Partial`, `Required`, and

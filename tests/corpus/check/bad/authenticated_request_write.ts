@@ -1,4 +1,4 @@
-// The write makes the second comparison true for a GET request, which the paths do not show.
+// The write would make the second comparison true for a GET request. The type of a request refuses it.
 import { env } from "zttp:env";
 import { verifyWebhookSignature } from "zttp:auth";
 

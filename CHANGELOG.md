@@ -43,6 +43,11 @@ For releases prior to v0.16 see git tags and
   `fetch` and `fetchWithRetry`. A write to one gets ZTS215. Before, `r.ok = true` after a
   failed `fetch` still proved `fault_covered`. Build a new `Response` with the status that
   you need.
+- The fields `method`, `url`, `path`, `body`, and `headers` of a `Request` are read-only.
+  A write to one gets ZTS215. Bind the new value to a `const`. A `Request` no longer fits
+  a helper parameter with writable fields, such as `{ method: string }`, and the call gets
+  ZTS203. Write `{ readonly method: string }`. The fields `params` and
+  `query` stay writable.
 - `fault_covered` is no longer proven for a handler that assigns a new value to the name
   that holds the result of a check, such as `let ok = verifyWebhookSignature(...); ok = true;`.
   Bind the result to a `const`.

@@ -16235,8 +16235,8 @@ test "a router match on a request whose route operands vary is not deterministic
         \\}
         \\const routes = { "GET /0": a, "GET /1": b };
         \\export function handler(req: Request): Proof<Response, "deterministic"> {
-        \\  req.url = ["/", String(Date.now() % 2)].join("");
-        \\  const found = routerMatch(routes, req);
+        \\  const url = ["/", String(Date.now() % 2)].join("");
+        \\  const found = routerMatch(routes, { method: "GET", url: url });
         \\  if (found !== undefined) {
         \\    return found.handler(req);
         \\  }

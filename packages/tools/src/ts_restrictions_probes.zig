@@ -1051,6 +1051,19 @@ const refusal_rows_b = [_]RefusalRow{
         .clean = c(top("type R = { readonly a: number };\nfunction g(r: R): R {\n  return { a: 2 };\n}")),
     },
     .{
+        .key = "A write to `method`, `url`, `path`, `body`, or `headers` of a request, or to `status` or `ok` of a response",
+        .refused = &.{
+            r("method", top("function g(req: Request): string {\n  req.method = \"POST\";\n  return req.method;\n}")),
+            r("url", top("function g(req: Request): string {\n  req.url = \"/x\";\n  return req.url;\n}")),
+            r("path", top("function g(req: Request): string {\n  req.path = \"/x\";\n  return req.path;\n}")),
+            r("body", top("function g(req: Request): string {\n  req.body = \"x\";\n  return req.url;\n}")),
+            r("headers", top("function g(req: Request): string {\n  req.headers = { a: \"b\" };\n  return req.url;\n}")),
+            r("status", top("function g(): Response {\n  const res = Response.text(\"a\");\n  res.status = 201;\n  return res;\n}")),
+            r("ok", top("function g(): Response {\n  const res = Response.text(\"a\");\n  res.ok = false;\n  return res;\n}")),
+        },
+        .clean = c(top("function g(req: Request): Response {\n  const body = [req.body ?? \"\", \"x\"].join(\"\");\n  return Response.text(body, { status: 201 });\n}")),
+    },
+    .{
         .key = "A `dictEntries` round trip through `dictFromEntries` that changes only values or drops entries",
         .refused = &.{
             r("dictEntries", dict_round_trip),
