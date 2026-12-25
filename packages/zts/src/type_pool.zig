@@ -2348,6 +2348,7 @@ pub const TypePool = struct {
                 try writer.writeAll("{ ");
                 for (self.getRecordFields(idx), 0..) |field, i| {
                     if (i > 0) try writer.writeAll("; ");
+                    if (field.readonly) try writer.writeAll("readonly ");
                     try writer.writeAll(self.getName(field.name_start, field.name_len));
                     if (field.optional) try writer.writeByte('?');
                     try writer.writeAll(": ");

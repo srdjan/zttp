@@ -421,8 +421,8 @@ call, a returned name, a computed or ternary status, a spread, an options value
 held in a name, `hole()`, and a `routerMatch` dispatch. The compiler resolves a
 status through a name in one case only: a `const` bound to a `match` whose arm
 returns a `Response`, when every reference to the name is a `return` of it. Any
-other reference, such as a closure, an alias, or a helper argument, can write
-`status` before the return, so the status is then unknown.
+other reference, such as a closure, an alias, or a helper argument, can change the
+response before the return, so the status is then unknown.
 An unknown status equals no known status. It equals another unknown status only
 for an identical program, under the rule above. Two handlers whose status is
 unknown and whose trees differ are `breaking`. The contract writes an unknown

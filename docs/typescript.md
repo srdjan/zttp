@@ -336,6 +336,9 @@ cfg.port = 8080;     // ERROR: cannot assign to readonly property
 The profile has no `Readonly<T>`. Mark each field `readonly`, or write
 `readonly T[]` for an array.
 
+The fields `status` and `ok` of a `Response` are read-only. This includes the
+response of `fetch` and `fetchWithRetry`. A write to one gets ZTS215.
+
 ### No Utility Types
 
 The profile has no utility types. `Pick`, `Omit`, `Partial`, `Required`, and

@@ -300,7 +300,15 @@ fn dupePathIoCall(
 /// function bound with `let` stay unexpanded.
 /// Version 7 enters fluent-match callbacks and follows their return and
 /// fallthrough continuations without evaluating the match subject twice.
-pub const path_analyzer_version: u32 = 7;
+///
+/// 8 ties a name to its initializer only when the name is a `const`. Version 7
+/// also tied a `let`, and an assignment did not end the tie. So
+/// `let ok = verifyWebhookSignature(...); ok = true;` still counted as a passed
+/// check, and `fault_covered` was proven for a handler that accepts a forged
+/// signature. A version 7 artifact over-claims `fault_covered` for a handler
+/// that tests a reassigned name. The profile refuses a `let` that nothing
+/// reassigns (ZTS604), so 8 loses no fact about a name that keeps its value.
+pub const path_analyzer_version: u32 = 8;
 
 /// Methods tried in order for a path whose constraints name no method.
 const request_method_candidates = [_][]const u8{ "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS" };
@@ -331,7 +339,8 @@ pub const PathGenerator = struct {
     /// Borrowed; must outlive the generator. Null means build a private one.
     facts: ?*const module_facts_mod.ModuleFacts = null,
     owned_facts: ?module_facts_mod.ModuleFacts = null,
-    /// Variable init tracking: packed(scope, slot) -> NodeIndex of init expression.
+    /// Initializer of each `const`: packed(scope, slot) -> NodeIndex. A `let`
+    /// has no entry, because an assignment can replace its initializer.
     var_inits: std.AutoHashMapUnmanaged(u32, NodeIndex),
     /// Request parameter binding key.
     req_binding_key: ?u32,
@@ -1445,7 +1454,7 @@ pub const PathGenerator = struct {
             if (stmt_tag != .var_decl) continue;
 
             const vd = self.ir_view.getVarDecl(stmt_idx) orelse continue;
-            if (vd.init == null_node) continue;
+            if (vd.init == null_node or vd.kind != .@"const") continue;
 
             const key = packBindingKey(vd.binding.scope_id, vd.binding.slot);
             try self.var_inits.put(self.allocator, key, vd.init);
@@ -1547,7 +1556,7 @@ pub const PathGenerator = struct {
                 const vd = self.ir_view.getVarDecl(node) orelse return;
                 if (vd.init != null_node) {
                     const key = packBindingKey(vd.binding.scope_id, vd.binding.slot);
-                    try self.var_inits.put(self.allocator, key, vd.init);
+                    if (vd.kind == .@"const") try self.var_inits.put(self.allocator, key, vd.init);
                     try self.trackModuleCall(vd.init, key);
                 }
             },
@@ -1706,7 +1715,7 @@ pub const PathGenerator = struct {
         if (!try self.matchForks(match_data)) return false;
 
         const key = packBindingKey(vd.binding.scope_id, vd.binding.slot);
-        try self.var_inits.put(self.allocator, key, vd.init);
+        if (vd.kind == .@"const") try self.var_inits.put(self.allocator, key, vd.init);
         try self.trackModuleCall(match_data.discriminant, null);
         const resolvable = vd.kind == .@"const" and self.onlyReturned(key, vd.binding.name_atom);
         try self.forkArms(match_data, 0, .{ .bound = .{

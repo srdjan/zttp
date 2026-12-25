@@ -1054,7 +1054,8 @@ fn signatureCorpusDigest(allocator: std.mem.Allocator, out_members: *usize) ![32
 // Measured twice from the retained Phase 3 signature surface.
 // Moved 2026-11-02 when a Result return took its error type from
 // `module_result_errors.zig` and a Result parameter took `error?: unknown`.
-const frozen_signature_digest = "c8ae92fec66875616c65ffffd720f1d7767f77769d800a3bbdc09a212ea41ce1";
+// Moved 2026-12-25 when `ok` and `status` of a `fetch` response became `readonly`.
+const frozen_signature_digest = "aecc82bbb86a3f6cd1b65a658926d044577dd8444c8593c5643cee1cf226193e";
 
 test "frozen signature corpus: the gate has an input before it has a verdict" {
     // The floor. A corpus that is empty, or an emitter that writes nothing,

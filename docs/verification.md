@@ -437,7 +437,8 @@ A handler with no failable I/O site holds `fault_covered` when the other conditi
 A 2xx fallback on an upstream failure does not block the property. It is reported in `upstreamFallbackSites` and the proof trace summary.
 
 A handler that proved `fault_covered` under an earlier analysis can lose it
-when a `fetch` moves into a callback. The upgrade verifier
+when a `fetch` moves into a callback. Path analysis version 8 also refuses a handler that
+assigns a new value to the name that holds the result of a check. The upgrade verifier
 (`packages/tools/src/upgrade_verifier.zig`) classifies a lost `fault_covered` as a critical
 regression. The policy hash includes the path analysis version. An older
 contract no longer matches and is rebuilt.

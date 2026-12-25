@@ -38,6 +38,13 @@ For releases prior to v0.16 see git tags and
   `maxResponseBytes`. Correct or remove each other member, which includes
   `max_response_bytes`, `timeoutMs`, and the removed `durable`. The runtime no
   longer reads `max_response_bytes`.
+- The fields `status` and `ok` of a `Response` are read-only, also for the response of
+  `fetch` and `fetchWithRetry`. A write to one gets ZTS215. Before, `r.ok = true` after a
+  failed `fetch` still proved `fault_covered`. Build a new `Response` with the status that
+  you need.
+- `fault_covered` is no longer proven for a handler that assigns a new value to the name
+  that holds the result of a check, such as `let ok = verifyWebhookSignature(...); ok = true;`.
+  Bind the result to a `const`.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

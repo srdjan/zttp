@@ -107,14 +107,21 @@ fn addField(
 /// the other direction and the sibling direction: `Response` is not
 /// interchangeable with another branded record of the same shape, and a
 /// response is not silently a `{ status: number }` an author declared.
+///
+/// `status` and `ok` are read-only. A write to `ok` of a `fetch` response made a
+/// failed call look like a success, and `fault_covered` was then a false proof.
 pub fn populateHandlerAbiTypes(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
     if (env.getTypeAlias(RESPONSE_TYPE_NAME) != null) return;
 
+    var status = addField(pool, allocator, "status", pool.idx_number);
+    status.readonly = true;
+    var ok = addField(pool, allocator, "ok", pool.idx_boolean);
+    ok.readonly = true;
     const shape = pool.addRecord(allocator, &.{
         addField(pool, allocator, "body", pool.idx_string),
-        addField(pool, allocator, "status", pool.idx_number),
+        status,
         addField(pool, allocator, "statusText", pool.idx_string),
-        addField(pool, allocator, "ok", pool.idx_boolean),
+        ok,
     });
     if (shape == null_type_idx) return;
 

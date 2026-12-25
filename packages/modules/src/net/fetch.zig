@@ -81,7 +81,7 @@ pub const binding = sdk.ModuleBinding{
             // export declared before.
             .signature = .{
                 .params = &.{ "string", "FetchOptions" },
-                .returns = "{ ok: boolean; status: number; statusText: string; body: string; error?: string; details?: string; headers: { get: (name: string) => string | undefined; has: (name: string) => boolean }; json: () => unknown; text: () => string }",
+                .returns = "{ readonly ok: boolean; readonly status: number; statusText: string; body: string; error?: string; details?: string; headers: { get: (name: string) => string | undefined; has: (name: string) => boolean }; json: () => unknown; text: () => string }",
             },
             .return_labels = .{ .external = true },
             .contract_extractions = &.{
@@ -110,7 +110,7 @@ pub const binding = sdk.ModuleBinding{
             // is data from the host, not from the arguments.
             .signature = .{
                 .params = &.{ "string", "FetchOptions", "object" },
-                .returns = "{ ok: boolean; status: number; statusText: string; body: string; error?: string; details?: string; headers: { get: (name: string) => string | undefined; has: (name: string) => boolean }; json: () => unknown; text: () => string }",
+                .returns = "{ readonly ok: boolean; readonly status: number; statusText: string; body: string; error?: string; details?: string; headers: { get: (name: string) => string | undefined; has: (name: string) => boolean }; json: () => unknown; text: () => string }",
             },
             .return_labels = .{ .external = true },
             .contract_extractions = &.{

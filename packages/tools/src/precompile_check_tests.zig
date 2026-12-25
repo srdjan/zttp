@@ -10422,7 +10422,7 @@ const bound_property_written = match_import ++
     \\  const r = match(req.method)
     \\    .with("GET", () => Response.json({ a: 1 }, { status: 200 }))
     \\    .otherwise(() => Response.json({ a: 3 }, { status: 404 }));
-    \\  r.status = 500;
+    \\  r.statusText = "changed";
     \\  return r;
     \\}
 ;
@@ -10443,21 +10443,21 @@ const bound_written_through_alias = match_import ++
     \\    .with("GET", () => Response.json({ a: 1 }, { status: 200 }))
     \\    .otherwise(() => Response.json({ a: 3 }, { status: 404 }));
     \\  const q = r;
-    \\  q.status = 500;
+    \\  q.statusText = "changed";
     \\  return r;
     \\}
 ;
 
 const bound_passed_to_helper = match_import ++
-    \\function setStatus(res: Response): number {
-    \\  res.status = 500;
+    \\function setStatusText(res: Response): number {
+    \\  res.statusText = "changed";
     \\  return 1;
     \\}
     \\function handler(req: Request): Proof<Response, "deterministic"> {
     \\  const r = match(req.method)
     \\    .with("GET", () => Response.json({ a: 1 }, { status: 200 }))
     \\    .otherwise(() => Response.json({ a: 3 }, { status: 404 }));
-    \\  const n = setStatus(r);
+    \\  const n = setStatusText(r);
     \\  return r;
     \\}
 ;
