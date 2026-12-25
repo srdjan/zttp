@@ -794,17 +794,21 @@ const record_corpus = [_]RecordCase{
     },
     .{
         .name = "weather-egress",
-        .prompt = "Create a handler in handler.ts that reads a `city` query parameter and " ++
-            "fetches the current weather for that city from https://api.open-meteo.com/v1/forecast " ++
-            "using zttp:fetch, returning the JSON response.",
-        // The success path needs egress, which the offline replay has no way to
-        // serve. The missing-parameter path is the part of the task that can be
-        // demonstrated without a network, so that is what this asserts.
+        .prompt = "Create a handler in handler.ts that reads the `latitude` and `longitude` " ++
+            "query parameters and fetches the current weather for that position from " ++
+            "https://api.open-meteo.com/v1/forecast using zttp:fetch, returning the JSON response.",
+        // Until 2026-12-25 the prompt asked for a `city` query, which this API does not
+        // have. The API refuses a request without a position, so a green handler for that
+        // prompt always answered 502 in production.
         .intent = .{
             .tests_jsonl =
-            \\{"type":"test","name":"a request with no city is rejected"}
+            \\{"type":"test","name":"a request with no position is rejected"}
             \\{"type":"request","method":"GET","url":"/","headers":{},"body":""}
             \\{"type":"expect","status":400}
+            \\{"type":"test","name":"the upstream weather reaches the response body"}
+            \\{"type":"request","method":"GET","url":"/?latitude=52.52&longitude=13.41","headers":{},"body":""}
+            \\{"type":"io","seq":0,"module":"fetch","fn":"fetch","args":["https://api.open-meteo.com/v1/forecast"],"result":{"status":200,"body":"{\"current_weather\":{\"temperature\":7.5}}"}}
+            \\{"type":"expect","status":200,"bodyContains":"\"temperature\":7.5"}
             \\
             ,
         },
@@ -905,11 +909,10 @@ const record_corpus = [_]RecordCase{
         // read field by field. `weather-egress` passes its query through the
         // init object, but nothing in the corpus set a method and headers there.
         //
-        // It also carries the intent spec `weather-egress` says cannot exist.
-        // That comment predates the fetch io stub: runtime_http.zig serves
-        // `{"module":"fetch","fn":"fetch"}` from the replay state, so the
-        // success path is assertable offline. Checked before recording - a stub
-        // with the wrong body fails the assertion, so it is load-bearing.
+        // The fetch io stub makes the success path assertable offline:
+        // runtime_http.zig serves `{"module":"fetch","fn":"fetch"}` from the
+        // replay state. Checked before recording - a stub with the wrong body
+        // fails the assertion, so it is load-bearing.
         .name = "egress-options",
         .prompt = "Create a handler in handler.ts that calls " ++
             "https://api.example.com/v1/status with fetch from zttp:fetch, passing an init " ++
