@@ -36,7 +36,8 @@ For releases prior to v0.16 see git tags and
   exist, such as a misspelled `query`, with ZTS203. `fetch` ignored such an
   option before. The options are `method`, `headers`, `body`, `query`, and
   `maxResponseBytes`. Correct or remove each other member, which includes
-  `max_response_bytes`, `timeoutMs`, and the removed `durable`.
+  `max_response_bytes`, `timeoutMs`, and the removed `durable`. The runtime no
+  longer reads `max_response_bytes`.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

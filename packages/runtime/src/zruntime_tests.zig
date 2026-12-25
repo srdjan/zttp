@@ -1759,7 +1759,6 @@ test "zttp fetch returns structured errors for invalid init and allowlist failur
         \\    badMethodError: fetch({ url: "http://localhost", method: "BOGUS" }).json().error,
         \\    badBodyError: fetch("http://localhost", { body: 42 }).json().error,
         \\    badCamelMaxError: fetch("http://localhost", { maxResponseBytes: "large" }).json().error,
-        \\    badSnakeMaxError: fetch("http://localhost", { max_response_bytes: "large" }).json().error,
         \\    missingUrlError: fetch({ method: "GET" }).json().error,
         \\    hostBlockedError: fetch("http://example.com").json().error,
         \\  });
@@ -1788,7 +1787,6 @@ test "zttp fetch returns structured errors for invalid init and allowlist failur
     try std.testing.expectEqualStrings("InvalidMethod", obj.get("badMethodError").?.string);
     try std.testing.expectEqualStrings("InvalidBody", obj.get("badBodyError").?.string);
     try std.testing.expectEqualStrings("InvalidMaxResponseBytes", obj.get("badCamelMaxError").?.string);
-    try std.testing.expectEqualStrings("InvalidMaxResponseBytes", obj.get("badSnakeMaxError").?.string);
     try std.testing.expectEqualStrings("InvalidUrl", obj.get("missingUrlError").?.string);
     try std.testing.expectEqualStrings("HostNotAllowed", obj.get("hostBlockedError").?.string);
 }
@@ -3253,7 +3251,7 @@ test "zttp fetch enforces response byte limits" {
     try std.testing.expectEqual(@as(i64, 599), obj.get("status").?.integer);
     try std.testing.expectEqual(false, obj.get("ok").?.bool);
     try std.testing.expectEqualStrings("ResponseTooLarge", obj.get("error").?.string);
-    try std.testing.expectEqualStrings("response exceeded max_response_bytes", obj.get("details").?.string);
+    try std.testing.expectEqualStrings("response exceeded maxResponseBytes", obj.get("details").?.string);
 }
 
 test "zttp fetch reaches a server on an IPv6 address" {

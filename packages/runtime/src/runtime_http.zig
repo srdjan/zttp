@@ -840,14 +840,6 @@ fn parseFetchInitOptions(
             return fetchInitError(rt, allocator, &options, "InvalidMaxResponseBytes", "maxResponseBytes out of range");
         };
         options.max_response_bytes = @min(options.max_response_bytes, @max(@as(usize, 1), req_max));
-    } else if (getDynamicProperty(rt.ctx, init, pool, "max_response_bytes")) |max_val| {
-        if (!max_val.isInt()) {
-            return fetchInitError(rt, allocator, &options, "InvalidMaxResponseBytes", "max_response_bytes must be integer");
-        }
-        const req_max = std.math.cast(usize, max_val.getInt()) orelse {
-            return fetchInitError(rt, allocator, &options, "InvalidMaxResponseBytes", "max_response_bytes out of range");
-        };
-        options.max_response_bytes = @min(options.max_response_bytes, @max(@as(usize, 1), req_max));
     }
 
     if (getObjectProperty(rt.ctx, init, pool, zq.Atom.headers, "headers")) |headers_val| {
@@ -1095,7 +1087,7 @@ fn outboundExchange(rt: View, input: ExchangeInput, failure: *ExchangeFailure) !
     errdefer owned_head.deinit(allocator);
 
     const response_body = readResponseBody(&response, allocator, input.max_response_bytes) catch |err| switch (err) {
-        error.StreamTooLong => return failure.set("ResponseTooLarge", "response exceeded max_response_bytes"),
+        error.StreamTooLong => return failure.set("ResponseTooLarge", "response exceeded maxResponseBytes"),
         else => return failure.set(deadline.failCode("ResponseReadFailed"), @errorName(err)),
     };
     errdefer allocator.free(response_body);
