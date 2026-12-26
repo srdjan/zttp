@@ -1,7 +1,8 @@
 # Plan: rederive the path analysis subsystem
 
-Status: proposal, 2026-12-25. No unit is approved. The plan names each unit, its
-measurement, and its check. It authorizes no code change.
+Status: PA-1, PA-6, and Decision PA-B are done, 2026-12-25. The owner chose option (a) of
+Decisions PA-A and PA-B and approved PA-1 on that day. PA-2 to PA-5 are proposals: the plan
+authorizes no code change for them. The results are in section 10.
 
 ## 1. Summary
 
@@ -207,7 +208,9 @@ Stop PA-2 if the branch count of `path_generator.zig` falls by fewer than 40, or
 verdict changes. PA-4 can move a text that the recorded corpus pins. If the replay fails,
 stop and report it, because a new recording needs the owner.
 
-### Decisions for the owner
+### Decisions of the owner
+
+The owner chose option (a) of both decisions on 2026-12-25.
 
 **Decision PA-A: the walk of a handler with no final `return`.**
 (a) Add a limit on walk steps and report `truncated` (recommended). The output for a
@@ -230,3 +233,33 @@ changes the order of the stages.
 - The fail-closed values: a missing import entry refuses, and an unread answer is false.
 - The two quoted source lines of `path_generator.zig` in `analyzer_mutants.zon`, unless
   the same commit moves the row.
+
+## 10. Progress
+
+| Unit | Commit | Result |
+|---|---|---|
+| PA-B | `1c2b5229` | `verify` reads `requiredProperties`, as `check` does. The test gave `"success":true` before the change |
+| PA-1 | `72d972e8` | Eight corpus cases, seven precompile tests, and eight mutant rows. No production code changed |
+| PA-6 | `3968b87d` | The walk stops after 131072 condition cases. 40 and 120 `if`s with no `return` take 0.16 s |
+
+PA-1 gave each unknown survivor of section 4 a cause.
+
+| Guard | Cause |
+|---|---|
+| Module of a call | A new test. Without the guard, a check in an imported file makes a public key of the handler count as a secret |
+| Handler path count | A new corpus case, `authenticated_unused_route_table` |
+| Function value escape | A new corpus case, `authenticated_stored_function` |
+| Request parameter | A new corpus case, `authenticated_callback_request` |
+| Route count | The handler path count covers it |
+| Label `user_input` | The guard for the request parameter covers it |
+| Other labels | The guard for a write that the walk does not see covers it |
+| Handler lower bound | No test. The only inputs found that need the guard are valid handlers, which it refuses |
+
+The handler lower bound gives a false refusal. A handler that calls `["a", "b"].map((t) => t)`
+after a correct check does not hold `authenticated`, with the reason "a function value hides a
+call from the analysis". No unit covers this.
+
+PA-6 found a second cause of the same delay. A `const` declaration whose `match` arms call a
+module forks the walk, and `MAX_PATHS` did not stop it. The check of 18 such declarations took
+1.88 s, and the check of 40 now takes 0.13 s. The largest count of condition cases in the
+handlers of this repository is 48.
