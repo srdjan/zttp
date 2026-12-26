@@ -160,6 +160,9 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` reads an alias of an optional type, such as `type Name = string | undefined`, as
+  an optional type. `person.name ?? ""` is a `string` when the field has the type `Name`.
+  Before, the check gave a false ZTS204.
 - `zttp check` accepts a conditional expression whose condition makes a branch correct, such as
   `value === undefined ? 0 : value` as a `number`. Before, it gave a false ZTS204.
 - `zttp check` proves `authenticated`, `cost_bounded`, `read_only`, and `total` for a function that

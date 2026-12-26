@@ -3475,16 +3475,25 @@ pub const TypeChecker = struct {
     }
 
     /// The type left when the absence that `kind` names is removed from
-    /// `current`, or null when `current` is not a type that may be absent in
-    /// that way.
-    fn removeAbsence(self: *const TypeChecker, current: TypeIndex, kind: AbsentKind) ?TypeIndex {
+    /// `named`, or null when `named` is not a type that may be absent in that
+    /// way. An alias of an optional type is an optional type, so a name is
+    /// followed, also where it is a union member.
+    fn removeAbsence(self: *const TypeChecker, named: TypeIndex, kind: AbsentKind) ?TypeIndex {
+        return self.removeAbsenceAt(named, kind, 0);
+    }
+
+    fn removeAbsenceAt(self: *const TypeChecker, named: TypeIndex, kind: AbsentKind, depth: u8) ?TypeIndex {
+        // Only a recursive alias, which ZTS212 refuses, gets this deep.
+        if (depth > 16) return null;
         const pool = self.env.pool;
+        const current = self.env.resolveRef(named);
         switch (pool.getTag(current) orelse return null) {
             // `t_nullable` is `T | undefined`. It carries no `null`, so a
             // `null` test over it removes nothing and installs no guard.
             .t_nullable => {
                 if (kind == .null_only) return null;
-                return pool.getNullableInner(current);
+                const inner = pool.getNullableInner(current);
+                return self.removeAbsenceAt(inner, kind, depth + 1) orelse inner;
             },
             // `string | undefined` written out is the same type as `string?`
             // and narrows the same way. Only the `t_nullable` spelling was
@@ -3497,17 +3506,21 @@ pub const TypeChecker = struct {
                 // so bailing out here left exactly those unions unnarrowable:
                 // `if (m === undefined) return;` over a seventeen-member enum
                 // installed nothing and the value stayed nullable afterwards.
-                const members = pool.getUnionMembers(current);
                 var kept: std.ArrayListUnmanaged(TypeIndex) = .empty;
                 defer kept.deinit(self.allocator);
                 var saw_absent = false;
-                for (members) |member| {
-                    const tag = pool.getTag(member) orelse continue;
+                for (0..pool.getUnionMembers(current).len) |i| {
+                    // Read again for each member: a removal below adds a union,
+                    // which can move the list of members.
+                    const member = pool.getUnionMembers(current)[i];
+                    const tag = pool.getTag(self.env.resolveRef(member)) orelse continue;
                     if (kind.removes(tag)) {
                         saw_absent = true;
                         continue;
                     }
-                    kept.append(self.allocator, member) catch return null;
+                    const present = self.removeAbsenceAt(member, kind, depth + 1);
+                    if (present != null) saw_absent = true;
+                    kept.append(self.allocator, present orelse member) catch return null;
                 }
                 if (!saw_absent or kept.items.len == 0) return null;
                 return pool.addUnion(self.allocator, kept.items);
