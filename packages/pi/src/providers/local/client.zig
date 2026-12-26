@@ -19,6 +19,7 @@ const json_writer = @import("../json_writer.zig");
 const chat_completions = @import("../chat_completions.zig");
 const response_fields = @import("../response_fields.zig");
 const response_sanitize = @import("../response_sanitize.zig");
+const exchange = @import("../exchange.zig");
 const max_response_body_bytes = response_sanitize.max_response_body_bytes;
 const max_response_json_depth = response_sanitize.max_response_json_depth;
 const max_value_depth = response_fields.max_value_depth;
@@ -37,9 +38,7 @@ pub const default_model = model_registry.defaultForProvider(.local).id;
 pub const default_max_tokens = model_registry.defaultForProvider(.local).request_policy.max_output_tokens;
 
 pub fn effectiveBaseUrl(raw: ?[]const u8) []const u8 {
-    const value = raw orelse return default_base_url;
-    const trimmed = std.mem.trim(u8, value, " \t\r\n");
-    return if (trimmed.len == 0) default_base_url else trimmed;
+    return exchange.effectiveBaseUrl(raw, default_base_url);
 }
 
 const chat_completions_path = "/v1/chat/completions";
@@ -120,115 +119,16 @@ pub const Client = struct {
         arena: std.mem.Allocator,
         transcript: *const transcript_mod.Transcript,
         extra_user_text: ?[]const u8,
-        post_fn: anytype,
+        comptime post_fn: anytype,
     ) !loop.ModelCallResult {
+        // `post_fn` classifies its own HTTP failure, so each body it returns is ok.
+        const transport = struct {
+            fn call(turn_arena: std.mem.Allocator, config: Config, body: []const u8) !exchange.TransportResponse {
+                return .{ .ok = try post_fn(turn_arena, config, body) };
+            }
+        };
         try validateBaseUrl(self.config.base_url);
-        var snapshot = try model_request.createSnapshot(arena, .{
-            .config = .{
-                .provider = .local,
-                .model = self.config.model,
-                .max_output_tokens = self.config.max_tokens,
-                .stream = false,
-                .system_prompt = self.config.system_prompt,
-                .tools_json = self.config.tools_json,
-                .reserve_tokens = self.config.reserve_tokens,
-                .purpose = self.config.purpose,
-                .cache_policy = self.config.cache_policy,
-            },
-            .transcript = transcript,
-            .extra_user_text = extra_user_text,
-        });
-        defer snapshot.deinit(arena);
-        const request = try chat_completions.prepareSnapshot(arena, &snapshot);
-        const diagnostics_enabled = if (self.capture) |sink| sink.diagnostics_fn != null else false;
-        const started_ns = if (diagnostics_enabled) monotonicNowNs() else null;
-        const raw_response = post_fn(arena, self.config, request.body) catch |err| {
-            if (diagnostics_enabled) {
-                var inspection: ResponseInspection = .{};
-                inspection.addWarning(.transport_failed);
-                self.recordResponseDiagnostics(
-                    &inspection,
-                    elapsedMs(started_ns),
-                    err,
-                );
-            }
-            return err;
-        };
-        const latency_ms = elapsedMs(started_ns);
-        var inspection: ResponseInspection = .{};
-        const response = parseSanitizedResponseWithInspection(
-            arena,
-            raw_response,
-            if (diagnostics_enabled) &inspection else null,
-        ) catch |err| {
-            if (diagnostics_enabled) {
-                inspection.addWarning(.sanitizer_rejected_response);
-                self.recordResponseDiagnostics(
-                    &inspection,
-                    latency_ms,
-                    err,
-                );
-            }
-            return err;
-        };
-        if (self.capture) |sink| {
-            sink.record(&snapshot, response.bytes) catch |err| {
-                if (diagnostics_enabled) {
-                    inspection.addWarning(.capture_rejected_response);
-                    self.recordResponseDiagnostics(
-                        &inspection,
-                        latency_ms,
-                        err,
-                    );
-                }
-                return err;
-            };
-        }
-        const result = decodeResponseValue(
-            arena,
-            request.digest,
-            response.bytes,
-            response.value,
-            null,
-        ) catch |err| {
-            if (diagnostics_enabled) {
-                inspection.addWarning(.decoder_rejected_response);
-                self.recordResponseDiagnostics(
-                    &inspection,
-                    latency_ms,
-                    err,
-                );
-            }
-            return err;
-        };
-        if (diagnostics_enabled) {
-            self.recordResponseDiagnostics(
-                &inspection,
-                latency_ms,
-                null,
-            );
-        }
-        return result;
-    }
-
-    fn recordResponseDiagnostics(
-        self: *Client,
-        inspection: *const ResponseInspection,
-        latency_ms: ?u64,
-        failure: ?anyerror,
-    ) void {
-        const sink = self.capture orelse return;
-        sink.recordDiagnostics(.{
-            .provider = .local,
-            .model = self.config.model,
-        }, .{
-            .latency_ms = latency_ms,
-            .finish_reason = inspection.finish_reason,
-            .completion_tokens = inspection.completion_tokens,
-            .field_presence = inspection.field_presence,
-            .parser_warnings = inspection.warningSlice(),
-            .failure = failure,
-        });
+        return exchange.sendTurn(.local, reasoning_rule, self.config, self.capture, arena, transcript, extra_user_text, transport.call, decodeExchange);
     }
 };
 
@@ -255,10 +155,7 @@ pub fn validateBaseUrl(url: []const u8) ClientError!void {
 
 fn endpointUrl(arena: std.mem.Allocator, base_url: []const u8) ![]u8 {
     try validateBaseUrl(base_url);
-    return arena.print("{s}{s}", .{
-        std.mem.trimEnd(u8, base_url, "/"),
-        chat_completions_path,
-    });
+    return exchange.endpointUrl(arena, base_url, chat_completions_path);
 }
 
 /// Verify that the developer-managed server is healthy and exposes the exact
@@ -446,6 +343,16 @@ fn parseSanitizedResponseWithInspection(
     return response_sanitize.parseSanitizedResponseWithInspection(arena, response_body, inspection, reasoning_rule);
 }
 
+/// The local decode reports no change-set rejection to the diagnostics.
+fn decodeExchange(
+    arena: std.mem.Allocator,
+    request_digest: [32]u8,
+    response: SanitizedResponse,
+    _: *?propose_change_set.RejectionShape,
+) !loop.ModelCallResult {
+    return decodeResponseValue(arena, request_digest, response.bytes, response.value, null);
+}
+
 fn decodeResponseValue(
     arena: std.mem.Allocator,
     request_digest: [32]u8,
@@ -454,24 +361,10 @@ fn decodeResponseValue(
     observed: ?*?propose_change_set.RejectionShape,
 ) !loop.ModelCallResult {
     if (response_body.len > max_response_body_bytes) return ClientError.ResponseTooLarge;
-    if (root != .object) return ClientError.UnexpectedResponseShape;
-    const choices_value = root.object.get("choices") orelse return ClientError.UnexpectedResponseShape;
-    if (choices_value != .array or choices_value.array.items.len == 0) return ClientError.EmptyResponse;
-    const choice = choices_value.array.items[0];
-    if (choice != .object) return ClientError.UnexpectedResponseShape;
-
-    const finish_reason = try optionalString(choice.object.get("finish_reason"));
-    if (finish_reason) |reason| {
-        if (std.mem.eql(u8, reason, "length")) return ClientError.OutputTruncated;
-        // The same rule as the DeepSeek client: every other finish ends the
-        // reply on partial text, so only a natural stop or a tool call may decode.
-        if (!std.mem.eql(u8, reason, "stop") and !std.mem.eql(u8, reason, "tool_calls")) {
-            return ClientError.AbnormalFinish;
-        }
-    }
-    const message = choice.object.get("message") orelse return ClientError.UnexpectedResponseShape;
-    if (message != .object) return ClientError.UnexpectedResponseShape;
-    const content = try optionalString(message.object.get("content"));
+    const choice = try exchange.firstChoice(root);
+    const finish_reason = choice.finish_reason;
+    const message = choice.message;
+    const content = choice.content;
     const response_digest = sha256(response_body);
 
     const usage = try decodeUsage(root.object.get("usage"));

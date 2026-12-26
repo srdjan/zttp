@@ -56,6 +56,7 @@ packages/pi/
       tool_catalog.zig    # provider-neutral ordered model-tool catalog
       chat_completions.zig # Chat Completions body writer shared by local and deepseek
       response_sanitize.zig # response parse, inspection, and reasoning removal shared by local and deepseek
+      exchange.zig        # one model turn (snapshot, post, capture, decode) shared by local and deepseek
       local/              # MLX-LM Chat Completions decoder, readiness
       deepseek/           # DeepSeek Chat Completions client, decoder, endpoint policy
     registry/
