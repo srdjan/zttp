@@ -85,6 +85,9 @@ For releases prior to v0.16 see git tags and
   `Proof<string, "total">` or `Effects<number, "clock">`, with ZTS061. Before, it refused
   the raw type only outside a capsule. Declare a named type and return it, such as
   `type Label = { text: string };`.
+- `zttp check` refuses an intersection that holds a field of the wrong type, also when the field
+  is optional in the target type. Before, `{ a: string } & { b: number }` fit `{ a?: number }`.
+  The check gives ZTS200, ZTS203, or ZTS204. Correct the type of the field.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

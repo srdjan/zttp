@@ -2147,19 +2147,37 @@ pub const TypePool = struct {
         const target_is_result = self.isResultRecord(target);
         for (tgt_fields) |tgt_f| {
             const tgt_name = self.getName(tgt_f.name_start, tgt_f.name_len);
-            var found = false;
+            var match: FieldMatch = .absent;
             for (src_members) |member| {
-                if (self.findAssignableFieldInType(ctx, member, tgt_name, tgt_f.type_idx, tgt_f.optional, tgt_f.readonly or target_is_result, 0)) {
-                    found = true;
-                    break;
-                }
+                match = match.join(self.matchFieldInType(ctx, member, tgt_name, tgt_f.type_idx, tgt_f.optional, tgt_f.readonly or target_is_result, 0));
+                if (match == .fits) break;
             }
-            if (!found and self.typeHasUnknownFields(ctx, source, 0) and
-                !self.assignableIn(ctx, self.idx_unknown, tgt_f.type_idx)) return false;
-            if (!found and !tgt_f.optional) return false;
+            switch (match) {
+                .fits => {},
+                .refused => return false,
+                .absent => {
+                    if (!tgt_f.optional) return false;
+                    if (self.typeHasUnknownFields(ctx, source, 0) and
+                        !self.assignableIn(ctx, self.idx_unknown, tgt_f.type_idx)) return false;
+                },
+            }
         }
         return true;
     }
+
+    /// How the members of an intersection answer for one field of a target
+    /// record. One member that fits is enough: the value has every member type.
+    /// `refused` is not `absent`: an optional target field may be missing, but
+    /// a field that is there must have the type.
+    const FieldMatch = enum {
+        absent,
+        refused,
+        fits,
+
+        fn join(a: FieldMatch, b: FieldMatch) FieldMatch {
+            return @enumFromInt(@max(@intFromEnum(a), @intFromEnum(b)));
+        }
+    };
 
     /// What a named member of an intersection names. A name that the resolver
     /// does not know stays a name, and a name holds no field.
@@ -2179,7 +2197,7 @@ pub const TypePool = struct {
         return false;
     }
 
-    fn findAssignableFieldInType(
+    fn matchFieldInType(
         self: *const TypePool,
         ctx: *AssignCtx,
         source: TypeIndex,
@@ -2188,29 +2206,32 @@ pub const TypePool = struct {
         target_optional: bool,
         target_covariant: bool,
         depth: u8,
-    ) bool {
-        if (depth > 16) return false;
+    ) FieldMatch {
+        if (depth > 16) return .refused;
         const resolved = self.resolveMember(ctx, source);
-        const tag = self.getTag(resolved) orelse return false;
+        const tag = self.getTag(resolved) orelse return .refused;
         if (tag == .t_intersection) {
+            var match: FieldMatch = .absent;
             for (self.getIntersectionMembers(resolved)) |member| {
-                if (self.findAssignableFieldInType(ctx, member, target_name, target_type, target_optional, target_covariant, depth + 1)) return true;
+                match = match.join(self.matchFieldInType(ctx, member, target_name, target_type, target_optional, target_covariant, depth + 1));
+                if (match == .fits) break;
             }
-            return false;
+            return match;
         }
-        if (tag != .t_record) return false;
+        // Only a record can show that a field is absent.
+        if (tag != .t_record) return .refused;
         for (self.getRecordFields(resolved)) |src_f| {
             const src_name = self.getName(src_f.name_start, src_f.name_len);
             if (std.mem.eql(u8, src_name, target_name)) {
                 // An optional source field does not satisfy a required target field.
-                if (src_f.optional and !target_optional) return false;
-                if (src_f.readonly and !target_covariant) return false;
-                if (!self.assignableIn(ctx, src_f.type_idx, target_type)) return false;
-                if (!target_covariant and !self.assignableIn(ctx, target_type, src_f.type_idx)) return false;
-                return true;
+                if (src_f.optional and !target_optional) return .refused;
+                if (src_f.readonly and !target_covariant) return .refused;
+                if (!self.assignableIn(ctx, src_f.type_idx, target_type)) return .refused;
+                if (!target_covariant and !self.assignableIn(ctx, target_type, src_f.type_idx)) return .refused;
+                return .fits;
             }
         }
-        return false;
+        return .absent;
     }
 
     fn isFunctionAssignable(self: *const TypePool, ctx: *AssignCtx, source: TypeIndex, target: TypeIndex) bool {
