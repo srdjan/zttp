@@ -264,7 +264,7 @@ pub const ConnectionPool = struct {
             if (requests_on_connection > 0 and pending_request_bytes.bytes.len == 0 and !self.waitForNextRequest(fd)) break;
             _ = arena.reset(.{ .retain_with_limit = 64 * 1024 });
             const req_allocator = arena.allocator();
-            const outcome = self.handleSingleRequestSync(fd, requests_on_connection, req_allocator, &pending_request_bytes) catch break;
+            const outcome = self.handleSingleRequestSync(fd, req_allocator, &pending_request_bytes) catch break;
             requests_on_connection += 1;
 
             if (outcome == .close) break;
@@ -318,12 +318,9 @@ pub const ConnectionPool = struct {
     pub fn handleSingleRequestSync(
         self: *ConnectionPool,
         fd: std.posix.fd_t,
-        request_num: u32,
         req_allocator: std.mem.Allocator,
         pending: *PendingRequestBytes,
     ) !RequestOutcome {
-        _ = request_num;
-
         var is_head = false;
         const request_data = self.readRequestData(fd, req_allocator, pending, &is_head) catch |err| {
             if (err == error.EndOfStream or err == error.ConnectionResetByPeer or err == error.WouldBlock) return .close;

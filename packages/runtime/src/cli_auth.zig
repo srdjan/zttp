@@ -65,7 +65,7 @@ pub fn authCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void
 
     const sub = argv[0];
     if (std.mem.eql(u8, sub, "deepseek")) {
-        try authProviderSet(allocator, providerByLabel("deepseek").?, argv[1..]);
+        try authProviderSet(allocator, providerByLabel("deepseek").?);
         return;
     }
     if (std.mem.eql(u8, sub, "status")) {
@@ -115,9 +115,7 @@ pub fn printAuthHelp() !void {
 fn authProviderSet(
     allocator: std.mem.Allocator,
     provider: Provider,
-    argv: []const []const u8,
 ) !void {
-    _ = argv;
     if (!stdinIsTty()) {
         std.debug.print(
             "zttp auth {s} needs an interactive terminal to prompt for the key.\n" ++
@@ -151,7 +149,7 @@ fn authProviderSet(
         std.debug.print("No key entered. Nothing saved.\n", .{});
         return error.EmptyKey;
     }
-    if (!looksLikeApiKey(provider, key)) {
+    if (!looksLikeApiKey(key)) {
         std.debug.print(
             "That does not look like a {s} key (expected at least 20 characters).\n" ++
                 "Nothing saved. Re-run `zttp auth {s}` and try again.\n",
@@ -520,8 +518,7 @@ fn readSecretLine(allocator: std.mem.Allocator) ![]u8 {
     return allocator.realloc(raw, trimmed.len);
 }
 
-fn looksLikeApiKey(provider: Provider, key: []const u8) bool {
-    _ = provider;
+fn looksLikeApiKey(key: []const u8) bool {
     return key.len >= 20;
 }
 
@@ -559,9 +556,8 @@ fn maskKey(key: []const u8) [32]u8 {
 // ---------------------------------------------------------------------------
 
 test "looksLikeApiKey: only checks length" {
-    const deepseek = providerByLabel("deepseek").?;
-    try std.testing.expect(!looksLikeApiKey(deepseek, "short"));
-    try std.testing.expect(looksLikeApiKey(deepseek, "anything-longer-than-twenty-chars"));
+    try std.testing.expect(!looksLikeApiKey("short"));
+    try std.testing.expect(looksLikeApiKey("anything-longer-than-twenty-chars"));
 }
 
 test "retired provider labels stay revocable" {

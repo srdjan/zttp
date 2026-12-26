@@ -1461,7 +1461,7 @@ test "threaded handleSingleRequestSync returns 413 for oversized body" {
     var pending: ConnectionPool.PendingRequestBytes = .{};
     defer pending.deinit(pool.allocator);
 
-    const outcome = try pool.handleSingleRequestSync(fds[0], 0, allocator, &pending);
+    const outcome = try pool.handleSingleRequestSync(fds[0], allocator, &pending);
     try std.testing.expectEqual(ConnectionPool.RequestOutcome.close, outcome);
 
     // The oversized request gets a real 413 response, not a silent connection drop.
@@ -1543,7 +1543,7 @@ test "threaded handleSingleRequestSync responds with 431 and 400 on framing and 
         var pending: ConnectionPool.PendingRequestBytes = .{};
         defer pending.deinit(pool.allocator);
 
-        const outcome = try pool.handleSingleRequestSync(fds[0], 0, req_alloc, &pending);
+        const outcome = try pool.handleSingleRequestSync(fds[0], req_alloc, &pending);
         try std.testing.expectEqual(ConnectionPool.RequestOutcome.close, outcome);
         // Unblock writer_thread immediately if it still has unread bytes queued
         // (e.g. after 431 short-circuits reading an oversized header).
