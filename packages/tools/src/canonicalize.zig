@@ -1855,12 +1855,7 @@ pub const ResidualDiagnostic = struct {
     }
 };
 
-/// Normalize a handler file: read it, then drive `normalizeSource`.
-pub fn normalize(allocator: std.mem.Allocator, file: []const u8) !NormalizeResult {
-    return normalizeWithSchema(allocator, file, null);
-}
-
-/// `normalize` for a handler whose analysis needs a SQL schema. A `zttp:sql`
+/// Normalize a handler file: read it, then normalize the source. A `zttp:sql`
 /// query is type-checked against the schema, so without one every pass fails
 /// with `MissingSqlSchema` and the file cannot be normalized at all - it is not
 /// that the file resists rewriting, it is that the analysis never ran.

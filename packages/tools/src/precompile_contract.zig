@@ -144,17 +144,6 @@ pub const MultiModuleBuild = struct {
 /// The file-import signature table of one module: for each file import, the
 /// signature or value type that the checked target module exports under the
 /// imported name, or none. Rows and strings live in `arena`.
-pub fn fileImportSignatures(
-    arena: std.mem.Allocator,
-    graph: *const zts.modules.ModuleGraph,
-    module_path: []const u8,
-    view: zts.IrView,
-    atoms: *zts.AtomTable,
-    exports: *const zts.ExportedSignatures,
-) !zts.FileImportSignatures {
-    return fileImportSignaturesInternal(arena, graph, module_path, view, atoms, exports, null);
-}
-
 pub fn fileImportSignaturesWithTypes(
     arena: std.mem.Allocator,
     graph: *const zts.modules.ModuleGraph,

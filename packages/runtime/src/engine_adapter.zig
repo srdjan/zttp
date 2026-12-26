@@ -24,10 +24,6 @@ pub const Timer = zq.compat.Timer;
 pub const Mutex = zq.compat.Mutex;
 pub const RwLock = zq.compat.RwLock;
 
-pub fn readFile(allocator: std.mem.Allocator, path: []const u8, max_bytes: usize) ![]const u8 {
-    return zq.file_io.readFile(allocator, path, max_bytes);
-}
-
 pub fn sourceIdentityForPath(path: []const u8) SourceIdentity {
     return zq.sourceIdentityForPath(path);
 }

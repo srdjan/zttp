@@ -250,12 +250,6 @@ pub fn discoverProjectPathsBounded(
     return project_config_mod.discoverAnalysisContext(allocator, start_path, stop_at_dir);
 }
 
-pub fn discoverProjectPolicySource(allocator: std.mem.Allocator, start_path: ?[]const u8) !?[]u8 {
-    var paths = try discoverProjectPaths(allocator, start_path);
-    defer paths.deinit(allocator);
-    return try paths.readPolicySource(allocator);
-}
-
 /// Single-path wrapper for callers that need only a SQL schema.
 /// A broken manifest degrades to schema-less analysis here rather than failing
 /// the edit, which is what these callers have always done. Caller frees the

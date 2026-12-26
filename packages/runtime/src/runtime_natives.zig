@@ -102,17 +102,6 @@ pub const HeaderAssignMode = enum {
     append,
 };
 
-pub fn statusTextFor(status: u16) []const u8 {
-    return zq.statusTextFor(status);
-}
-
-pub fn normalizeStatus(status_val: zq.JSValue, default_status: u16) u16 {
-    if (!status_val.isInt()) return default_status;
-    const raw = status_val.getInt();
-    if (raw < 100 or raw > 599) return 500;
-    return @intCast(raw);
-}
-
 pub fn getGlobalPrototype(ctx: *zq.Context, ctor_atom: zq.Atom) ?*zq.JSObject {
     const ctor_val = ctx.getGlobal(ctor_atom) orelse return null;
     if (!ctor_val.isObject()) return null;

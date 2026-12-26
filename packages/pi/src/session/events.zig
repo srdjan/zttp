@@ -921,13 +921,6 @@ fn isTranscriptKind(kind: EventKind) bool {
     };
 }
 
-pub fn nextEntryId(allocator: std.mem.Allocator, events_path: []const u8) !EntryId {
-    if (!zts.file_io.fileExists(allocator, events_path)) return 1;
-    var writer = try JournalWriter.openExisting(allocator, events_path);
-    defer writer.deinit();
-    return writer.sequence.next_entry_id;
-}
-
 pub fn copyJournal(
     allocator: std.mem.Allocator,
     source_path: []const u8,

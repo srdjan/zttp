@@ -99,14 +99,6 @@ pub fn isStructural(name: []const u8) bool {
     return classify(name) == .structural;
 }
 
-pub const bool_property_count: usize = blk: {
-    var count: usize = 0;
-    for (@typeInfo(ui_payload.PropertiesSnapshot).@"struct".field_names) |field| {
-        if (@FieldType(ui_payload.PropertiesSnapshot, field) == bool) count += 1;
-    }
-    break :blk count;
-};
-
 pub fn boolPropertyIndexOf(name: []const u8) ?usize {
     var current: usize = 0;
     inline for (@typeInfo(ui_payload.PropertiesSnapshot).@"struct".field_names) |field| {
