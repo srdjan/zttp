@@ -526,8 +526,8 @@ const refusal_rows_a = [_]RefusalRow{
     },
     .{
         .key = "An exported function that reaches a capability with no `Effects<...>` return ceiling",
-        .refused = &.{r("Effects<...>", top("import { env } from \"zttp:env\";\ntype B<T> = Proof<T, \"read_only\">;\nexport function f(): B<string> {\n  return env(\"A\") ?? \"\";\n}"))},
-        .clean = c(top("import { env } from \"zttp:env\";\ntype B<T> = Proof<T, \"read_only\">;\nexport function f(): B<Effects<string, \"env\" | \"policy_check\">> {\n  return env(\"A\") ?? \"\";\n}")),
+        .refused = &.{r("Effects<...>", top("import { env } from \"zttp:env\";\ntype Name = { name: string };\ntype B<T> = Proof<T, \"read_only\">;\nexport function f(): B<Name> {\n  return { name: env(\"A\") ?? \"\" };\n}"))},
+        .clean = c(top("import { env } from \"zttp:env\";\ntype Name = { name: string };\ntype B<T> = Proof<T, \"read_only\">;\nexport function f(): B<Effects<Name, \"env\" | \"policy_check\">> {\n  return { name: env(\"A\") ?? \"\" };\n}")),
     },
     .{
         .key = "A module-internal function that declares an `Effects<...>` ceiling",
@@ -1217,6 +1217,7 @@ const refusal_rows_b = [_]RefusalRow{
         .refused = &.{
             r("", top("export function g(a: string): string {\n  return a;\n}")),
             r("", top("export function g(): Proof<string, \"deterministic\"> {\n  return \"a\";\n}")),
+            r("", top("type B<T> = Proof<T, \"deterministic\">;\nexport function g(): B<string> {\n  return \"a\";\n}")),
         },
         .clean = c(top(nominal_alias ++ "type B<T> = Proof<T, \"deterministic\">;\nexport function g(a: Id): B<Id> {\n  return a;\n}")),
     },

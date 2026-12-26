@@ -1286,7 +1286,7 @@ test "R7c census: tool diagnostics equal production over tests/corpus" {
     try testing.expectEqual(@as(usize, 110), error_codes.count());
     try testing.expectEqual(@as(usize, 1), tier_result);
     try testing.expectEqual(@as(usize, 16), tier_intent);
-    try testing.expectEqual(@as(usize, 246), tier_help);
+    try testing.expectEqual(@as(usize, 248), tier_help);
     try testing.expectEqual(@as(usize, 18), tier_other);
 }
 

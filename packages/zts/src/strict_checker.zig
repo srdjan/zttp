@@ -22,7 +22,6 @@ const literal_node = @import("zts-engine").literal_node;
 const repair_intent_mod = @import("repair_intent.zig");
 const module_facts_mod = @import("module_facts.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
-const abi_types = @import("abi_types.zig");
 const builtin_modules = @import("zts-engine").builtin_modules;
 const known_globals = @import("zts-base").known_globals;
 const guard_catalog = @import("zts-base").guard_catalog;
@@ -36,6 +35,7 @@ const null_node = ir.null_node;
 const TypeEnv = type_env_mod.TypeEnv;
 const FunctionSig = type_env_mod.FunctionSig;
 const TypeChecker = type_checker_mod.TypeChecker;
+const TypeIndex = type_pool_mod.TypeIndex;
 const null_type_idx = type_pool_mod.null_type_idx;
 
 /// The closed severity set (spec 4.8). Only `.err` may fail a check: a
@@ -1375,8 +1375,7 @@ pub const StrictChecker = struct {
     }
 
     /// ZTS061: an exported signature is a contract another file reads, so its
-    /// raw open types must be named. The source spelling is load-bearing: a
-    /// structural scalar alias resolves to the same TypeIndex as its base.
+    /// raw open types must be named. The message shows the source spelling.
     fn checkExportedBoundaryTypes(self: *StrictChecker, node: NodeIndex) void {
         if (self.allow_raw_exported_boundary) return;
         const func = self.ir_view.getFunction(node) orelse return;
@@ -1390,14 +1389,14 @@ pub const StrictChecker = struct {
         if (sig.param_count == func.params_count) {
             for (0..func.params_count) |i| {
                 const annotation = env.getFunctionParameterSpelling(source_sig.reference, @intCast(i)) orelse continue;
-                const raw = rawBoundaryBase(env, annotation) orelse continue;
+                const raw = exposedRawType(env, annotation, sig.param_types[i]) orelse continue;
                 const param = self.ir_view.getListIndex(func.params_start, @intCast(i));
                 self.addRawBoundaryDiagnostic(param, "parameter", annotation, raw);
             }
         }
 
         if (env.getFunctionReturnSpelling(source_sig.reference)) |annotation| {
-            if (rawBoundaryBase(env, annotation)) |raw| {
+            if (exposedRawType(env, annotation, sig.return_type)) |raw| {
                 self.addRawBoundaryDiagnostic(node, "return", annotation, raw);
             }
         }
@@ -2174,151 +2173,42 @@ fn isArrayMutator(name: []const u8) bool {
     return false;
 }
 
-/// The type `T` of a `Proof<T, P>` or `Effects<T, S>` annotation. A capsule adds
-/// facts to `T`, so an exported signature exposes what `T` exposes.
-fn capsuleValueType(annotation: []const u8) ?[]const u8 {
-    for ([_][]const u8{ "Proof", "Effects" }) |capsule| {
-        if (!std.mem.startsWith(u8, annotation, capsule)) continue;
-        const rest = std.mem.trim(u8, annotation[capsule.len..], " \t\r\n");
-        if (rest.len < 2 or rest[0] != '<' or rest[rest.len - 1] != '>') return null;
-        const arguments = rest[1 .. rest.len - 1];
-        return arguments[0 .. topLevelIndex(arguments, ',') orelse arguments.len];
-    }
-    return null;
+/// The raw open type that a value of type `idx` exposes, or null when the type
+/// has an identity or a structure. An alias of `string` is `string`: only a
+/// brand closes it. A capsule, an array, and a union expose what they hold. A
+/// union that an alias declares is a named shape, so it exposes nothing. A
+/// signature holds the resolved type of an alias, so the annotation says whether
+/// the whole type is one.
+fn exposedRawType(env: *const TypeEnv, annotation: []const u8, idx: TypeIndex) ?[]const u8 {
+    const is_alias = env.getTypeAlias(std.mem.trim(u8, annotation, " \t\r\n")) != null;
+    // A recursive alias of arrays, such as `type Nest = Nest[]`, has no last element.
+    var remaining: u32 = 256;
+    return rawOpenType(env, idx, is_alias, &remaining);
 }
 
-/// The first `needle` outside each quote, bracket pair, and type argument list.
-fn topLevelIndex(text: []const u8, needle: u8) ?usize {
-    var depth: u32 = 0;
-    var quote: ?u8 = null;
-    var escaped = false;
-    for (text, 0..) |c, i| {
-        if (quote) |q| {
-            if (escaped) {
-                escaped = false;
-            } else if (c == '\\') {
-                escaped = true;
-            } else if (c == q) {
-                quote = null;
-            }
-            continue;
-        }
-        if (c == needle and depth == 0) return i;
-        switch (c) {
-            '\'', '"', '`' => quote = c,
-            '<', '{', '[', '(' => depth += 1,
-            '}', ']', ')' => depth -|= 1,
-            // The `>` of `=>` closes nothing.
-            '>' => if (i == 0 or text[i - 1] != '=') {
-                depth -|= 1;
-            },
-            // exhaustive: every other character leaves the quote and nesting state unchanged.
-            else => {},
-        }
-    }
-    return null;
-}
-
-/// Return the raw open type at the base of `annotation`, or null when the
-/// annotation names a declared/ABI/closed type. Arrays inherit the decision
-/// from their element, including nested and readonly arrays.
-fn rawBoundaryBase(env: ?*const TypeEnv, annotation: []const u8) ?[]const u8 {
-    var text = std.mem.trim(u8, annotation, " \t\r\n");
-    if (std.mem.startsWith(u8, text, "readonly")) {
-        const after = text["readonly".len..];
-        if (after.len > 0 and std.ascii.isWhitespace(after[0])) {
-            text = std.mem.trim(u8, after, " \t\r\n");
-        }
-    }
-
-    while (stripOuterParens(text)) |inner| {
-        text = inner;
-    }
-    while (text.len >= 2 and text[text.len - 2] == '[' and text[text.len - 1] == ']') {
-        text = std.mem.trim(u8, text[0 .. text.len - 2], " \t\r\n");
-        while (stripOuterParens(text)) |inner| {
-            text = inner;
-        }
-    }
-
-    if (topLevelIndex(text, '|')) |bar| {
-        return rawBoundaryBase(env, text[0..bar]) orelse rawBoundaryBase(env, text[bar + 1 ..]);
-    }
-    if (capsuleValueType(text)) |value| return rawBoundaryBase(env, value);
-
-    if (abi_types.isBoundaryTypeAnnotation(text)) return null;
-    for ([_][]const u8{ "string", "number", "boolean", "object", "unknown" }) |raw| {
-        if (std.mem.eql(u8, text, raw)) return raw;
-    }
-
-    // What is left is a name. Only `nominal` mints an identity, so a
-    // `structural` alias over a raw scalar is a rename: it *is* `string` for
-    // assignability, `expose("raw")` is accepted, and the boundary closes
-    // nothing. Resolve the name and judge what it actually denotes.
-    //
-    // Array and readonly wrappers were stripped above, and a union recurses
-    // member by member, so `Text[]`, `readonly Text[]`, and `Text | Request`
-    // all reach here as the bare alias name.
-    return transparentRawAlias(env orelse return null, text);
-}
-
-/// The raw built-in a name resolves to when nothing along the way brands it, or
-/// null when the name carries an identity or real structure.
-fn transparentRawAlias(env: *const TypeEnv, name: []const u8) ?[]const u8 {
-    var current = env.getTypeAlias(name) orelse return null;
-
-    // An alias over an array of a transparent scalar is transparent too.
-    while (env.pool.getTag(current)) |tag| {
-        if (tag != .t_array) break;
-        current = env.pool.getArrayElement(current);
-    }
-
-    // A brand stops the walk: that is the whole point of `nominal`.
-    if (env.pool.isNominal(current)) return null;
-
-    return switch (env.pool.getTag(current) orelse return null) {
+fn rawOpenType(env: *const TypeEnv, idx: TypeIndex, inside_alias: bool, remaining: *u32) ?[]const u8 {
+    if (remaining.* == 0) return null;
+    remaining.* -= 1;
+    const pool = env.pool;
+    const declared = inside_alias or pool.getTag(idx) == .t_ref;
+    const resolved = env.resolveRef(idx);
+    const value = env.stripProofMarkers(resolved);
+    if (value != resolved) return rawOpenType(env, value, declared, remaining);
+    if (pool.isNominal(value)) return null;
+    return switch (pool.getTag(value) orelse return null) {
         .t_string => "string",
         .t_number => "number",
         .t_boolean => "boolean",
-        .t_unknown_type => "unknown",
-        // exhaustive: any other tag is a structured or named type, and exposes no raw built-in.
+        .t_unknown_type => if (value == pool.idx_json_value) null else "unknown",
+        .t_ref => if (std.mem.eql(u8, pool.getRefName(value), "object")) "object" else null,
+        .t_array => rawOpenType(env, pool.getArrayElement(value), declared, remaining),
+        .t_nullable => if (declared) null else rawOpenType(env, pool.getNullableInner(value), declared, remaining),
+        .t_union => if (declared) null else for (pool.getUnionMembers(value)) |member| {
+            if (rawOpenType(env, member, declared, remaining)) |raw| break raw;
+        } else null,
+        // exhaustive: any other tag is a structured or closed type, and exposes no raw built-in.
         else => null,
     };
-}
-
-/// Strip one pair of parentheses only when it encloses the whole annotation.
-fn stripOuterParens(annotation: []const u8) ?[]const u8 {
-    const text = std.mem.trim(u8, annotation, " \t\r\n");
-    if (text.len < 2 or text[0] != '(' or text[text.len - 1] != ')') return null;
-
-    var depth: u32 = 0;
-    var quote: ?u8 = null;
-    var escaped = false;
-    for (text, 0..) |c, i| {
-        if (quote) |q| {
-            if (escaped) {
-                escaped = false;
-            } else if (c == '\\') {
-                escaped = true;
-            } else if (c == q) {
-                quote = null;
-            }
-            continue;
-        }
-        switch (c) {
-            '\'', '"', '`' => quote = c,
-            '(' => depth += 1,
-            ')' => {
-                if (depth == 0) return null;
-                depth -= 1;
-                if (depth == 0 and i != text.len - 1) return null;
-            },
-            // exhaustive: every other character leaves the quote and nesting state unchanged.
-            else => {},
-        }
-    }
-    if (depth != 0) return null;
-    return std.mem.trim(u8, text[1 .. text.len - 1], " \t\r\n");
 }
 
 fn bindingKey(binding: ir.BindingRef) u32 {
