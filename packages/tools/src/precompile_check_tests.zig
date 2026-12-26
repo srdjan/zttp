@@ -17212,3 +17212,12 @@ test "ZTS502 names the place of a handler property that a helper function declar
         diagnosticWithCode(&result, "ZTS502").?.suggestion.?,
     );
 }
+
+// These suites read every tracked handler. Only `test-precompile` has this file as its root, so
+// they run once in the aggregate. An import in `precompile.zig` runs them in each root that
+// imports the precompiler.
+test {
+    _ = @import("pipeline_mutation_tests.zig");
+    _ = @import("flow_false_proofs.zig");
+    _ = @import("flow_precision_expectations.zig");
+}

@@ -480,7 +480,7 @@ const commands = [_]cli_help.Command{
 
 pub fn main(init: std.process.Init.Minimal) !void {
     var debug_alloc: if (builtin.mode == .debug) std.heap.SafeAllocator else void =
-        if (builtin.mode == .debug) .init(std.heap.page_allocator, .{}) else {};
+        if (builtin.mode == .debug) .init(std.heap.page_allocator, .{ .stack_trace_frames = 0 }) else {};
     defer if (builtin.mode == .debug) {
         _ = debug_alloc.deinit();
     };

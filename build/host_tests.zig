@@ -17,7 +17,10 @@ pub const HostTestRoot = struct {
     /// The pi roots consume the shared tool cores through named modules
     /// rather than relative imports, so their file graphs stay disjoint.
     pi_modules: bool = false,
-    standin_only: bool = false,
+    /// Run only the tests whose name holds this text. The other tests of the root run in
+    /// `test-expert-app`.
+    filter: ?[]const u8 = null,
+    unseeded_rules: bool = false,
     needs_install: bool = false,
     /// Focused subsets remain callable; their enclosing root runs in the aggregate.
     aggregate: bool = true,
@@ -74,8 +77,8 @@ const host_test_roots = [_]HostTestRoot{
     // never needs an API key, and does not transitively pull in the
     // tools/skills tests, so it stays fast.
     .{ .owner = .pi, .src = "src/cassette_tests.zig", .step = "test-cassette", .desc = "Run pi provider cassette harness tests (offline)", .project_config = true, .pi_modules = true, .aggregate = false },
-    .{ .owner = .pi, .src = "src/recorder_smoke_tests.zig", .step = "test-recorder-smoke", .desc = "Run provider-free recorder capture and replay smoke test", .project_config = true, .pi_modules = true },
-    .{ .owner = .pi, .src = "src/standin_tests.zig", .step = "test-standin", .desc = "Run the deterministic stand-in through the real expert loop", .project_config = true, .pi_modules = true, .standin_only = true },
+    .{ .owner = .pi, .src = "src/recorder_smoke_tests.zig", .step = "test-recorder-smoke", .desc = "Run provider-free recorder capture and replay smoke test", .project_config = true, .pi_modules = true, .filter = "recorder captures" },
+    .{ .owner = .pi, .src = "src/standin_tests.zig", .step = "test-standin", .desc = "Run the deterministic stand-in through the real expert loop", .project_config = true, .pi_modules = true, .filter = "stand-in", .unseeded_rules = true },
 };
 
 /// Build every root in `host_test_roots` and the MLX gate.
@@ -112,7 +115,7 @@ pub fn add(ctx: Context, gates: proof_gates.Result, test_step: *std.Build.Step) 
             .pi => ctx.pi_dep,
         };
         const tests = ctx.addTest(.{
-            .filters = if (root.standin_only) &.{"stand-in"} else ctx.test_filters,
+            .filters = if (root.filter) |filter| b.dupeStrings(&.{filter}) else ctx.test_filters,
             .root_module = b.createModule(.{
                 .root_source_file = owner_dep.path(root.src),
                 .target = b.graph.host,
@@ -129,7 +132,7 @@ pub fn add(ctx: Context, gates: proof_gates.Result, test_step: *std.Build.Step) 
         if (root.pi_modules) {
             tests.root_module.addImport("zts_cli", ctx.pi_zts_cli_host_mod);
         }
-        if (root.standin_only) tests.root_module.addOptions("unseeded_rules", unseeded_rules);
+        if (root.unseeded_rules) tests.root_module.addOptions("unseeded_rules", unseeded_rules);
         const run = ctx.addRunTest(tests);
         if (root.needs_install) run.step.dependOn(b.getInstallStep());
         // The expert replay takes its write mode from the compiled option
@@ -158,7 +161,7 @@ pub fn add(ctx: Context, gates: proof_gates.Result, test_step: *std.Build.Step) 
             }
         }
         step.dependOn(&run.step);
-        if (root.standin_only) gates.residual_guards_drift_step.dependOn(step);
+        if (root.unseeded_rules) gates.residual_guards_drift_step.dependOn(step);
     }
 
     // Explicit real-model gate. It is intentionally absent from the aggregate

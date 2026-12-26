@@ -59,7 +59,7 @@ through the `zts_cli` named module, so a test root that imports them by
 relative path collects none of their tests. The table entry is what runs them.
 
 `test-recorder-smoke` captures a loopback response, stores its request digest, and replays the stored bytes through production APIs.
-The dedicated unfiltered step needs no provider credential. Full-flow simulator tests separately enforce request checkpoint matching.
+The step runs only that test, because `test-expert-app` runs the other tests of its root. It needs no provider credential. Full-flow simulator tests separately enforce request checkpoint matching.
 
 `test-cassette` covers provider response parsing and assembly. The simulator
 tests in `test-expert-app` cover the versioned full-flow contract: strict loading, request checkpoint
