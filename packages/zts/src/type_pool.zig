@@ -1811,6 +1811,16 @@ pub const TypePool = struct {
             return self.isObjectLikeIn(ctx, source, 0);
         }
 
+        // One type parameter has two forms: `T` alone is a `t_generic_param`,
+        // and the `T` in `{ v: T }` is a `t_ref`. The name decides for both. A
+        // parameter of a callee does not reach here, because ZTS208 refuses a
+        // call that leaves one unbound.
+        const src_is_name = src_tag == .t_ref or src_tag == .t_generic_param;
+        const tgt_is_name = tgt_tag == .t_ref or tgt_tag == .t_generic_param;
+        if (src_is_name and tgt_is_name) {
+            return std.mem.eql(u8, self.getRefName(source), self.getRefName(target));
+        }
+
         // Same primitive tags
         if (src_tag == tgt_tag and self.nominalConstruction(source) != .opaque_value) {
             return switch (src_tag) {
@@ -1857,7 +1867,6 @@ pub const TypePool = struct {
                     break :blk self.assignableIn(ctx, self.getDictValue(source), self.getDictValue(target));
                 },
                 .t_literal_string, .t_literal_number, .t_literal_bool => self.literalEquals(source, target),
-                .t_ref => std.mem.eql(u8, self.getRefName(source), self.getRefName(target)),
                 // Mutable tuples are invariant per slot for the same reason as
                 // mutable arrays; readonly tuple targets stay covariant.
                 .t_tuple => blk: {
@@ -1987,9 +1996,8 @@ pub const TypePool = struct {
             return false;
         }
 
-        // D1 amendment A1 is applied: an unresolved name reaching here is not
-        // assignable, whether a `t_ref` or a `t_generic_param` stands on either
-        // side. `firstUnresolvedName`
+        // D1 amendment A1 is applied: an unresolved name is assignable only to
+        // the same name, which the step above decided. `firstUnresolvedName`
         // below is the reporting half, so a caller can tell an unresolved name
         // (ZTS206) apart from a real mismatch (ZTS200).
         //

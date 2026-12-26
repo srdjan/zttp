@@ -11592,9 +11592,7 @@ test "narrowing: a closure in a loop body that assigns only its own local leaves
     );
 }
 
-/// A generic `apply` whose callback result is passed to `needS`. `apply`'s own
-/// `return f(2)` reports one ZTS204 (a generic-return limitation), so every
-/// case below expects `return_type = 1`.
+/// A generic `apply` whose callback result is passed to `needS`.
 fn callbackReturning(comptime body: []const u8) []const u8 {
     const head =
         \\function needS(s: string): number {
@@ -11623,7 +11621,7 @@ test "callback return type: a return inside an if joins the callback type" {
             \\    }
             \\    return "s";
         ),
-        .{ .arg_type = 1, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
     );
 }
 
@@ -11637,7 +11635,7 @@ test "callback return type: a return inside a for...of joins the callback type" 
             \\    }
             \\    return "s";
         ),
-        .{ .arg_type = 1, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
     );
 }
 
@@ -11672,7 +11670,7 @@ test "callback return type: a callback whose only return is in a loop stays refu
             \\      return z;
             \\    }
         ),
-        .{ .arg_type = 1, .return_type = 1, .ambiguous = 1 },
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 1 },
     );
     // A literal return types at once. A loop that runs zero times returns
     // nothing, so the callback type is `number | undefined` and not the
@@ -11683,7 +11681,7 @@ test "callback return type: a callback whose only return is in a loop stays refu
             \\      return 5;
             \\    }
         ),
-        .{ .arg_type = 1, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
     );
 }
 
@@ -11697,7 +11695,7 @@ test "callback return type: a return after the loop covers the fall-through" {
             \\    }
             \\    return 6;
         ),
-        .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 },
     );
 }
 
@@ -11711,7 +11709,7 @@ test "callback return type: an if whose return can be skipped adds undefined" {
             \\      return 5;
             \\    }
         ),
-        .{ .arg_type = 1, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
     );
     // An `else` that does not return leaves the same path open.
     try expectKindCounts(
@@ -11722,7 +11720,7 @@ test "callback return type: an if whose return can be skipped adds undefined" {
             \\      const w = 1;
             \\    }
         ),
-        .{ .arg_type = 1, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
     );
 }
 
@@ -11734,7 +11732,7 @@ test "callback return type: a covering return keeps an if from adding undefined"
             \\    }
             \\    return 6;
         ),
-        .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 },
     );
     try expectKindCounts(
         loopOnlyCallback(
@@ -11744,7 +11742,7 @@ test "callback return type: a covering return keeps an if from adding undefined"
             \\      return 6;
             \\    }
         ),
-        .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 },
     );
     // Nested: both inner branches return, so the outer `if` is covered too.
     try expectKindCounts(
@@ -11759,7 +11757,7 @@ test "callback return type: a covering return keeps an if from adding undefined"
             \\      return 7;
             \\    }
         ),
-        .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 },
+        .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 },
     );
 }
 

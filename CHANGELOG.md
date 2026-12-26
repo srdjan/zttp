@@ -160,6 +160,9 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` accepts a value of a type parameter inside a record, array, or union of the same
+  parameter, such as `function wrap<T>(value: T): { value: T } { return { value: value }; }`.
+  Before, it gave a false ZTS204.
 - `zttp check` reads an alias of an optional type, such as `type Name = string | undefined`, as
   an optional type. `person.name ?? ""` is a `string` when the field has the type `Name`.
   Before, the check gave a false ZTS204.
