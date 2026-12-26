@@ -4394,6 +4394,28 @@ test "normalizeSource composes nested legacy matches inside out" {
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
+test "normalizeSource numbers the callbacks of nested legacy matches from the outside in" {
+    const source =
+        "type Command = { readonly kind: \"echo\"; readonly text: string } | { readonly kind: \"stop\" };\n" ++
+        "function run(a: Command, b: Command): string {\n" ++
+        "  return match (a) { when { kind: \"echo\", text }: match (b) { when { kind: \"echo\", text: other }: other, default: text }, default: \"none\" };\n" ++
+        "}\n";
+    const expected =
+        "import { match } from \"zttp:core\";\n" ++
+        "type Command = { readonly kind: \"echo\"; readonly text: string } | { readonly kind: \"stop\" };\n" ++
+        "function run(a: Command, b: Command): string {\n" ++
+        "  return match(a).with({ kind: \"echo\" }, (matchValue) => { const text = matchValue.text; return match(b).with({ kind: \"echo\" }, (matchValue2) => { const other = matchValue2.text; return other; }).otherwise(() => text); }).otherwise(() => \"none\");\n" ++
+        "}\n";
+    var normalized = try normalizeSourceWithOptions(
+        std.testing.allocator,
+        source,
+        "handler.ts",
+        .{ .layout = false },
+    );
+    defer normalized.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings(expected, normalized.canonical_source);
+}
+
 test "normalizeSource keeps a line comment outside the generated callback suffix" {
     const source =
         "function choose(value: string): string {\n" ++

@@ -297,13 +297,12 @@ fn matchReplacement(
     var default_body: ?[]u8 = null;
     defer if (default_body) |body| allocator.free(body);
     for (records.arms(record)) |arm| {
-        const body = try renderNestedMatches(allocator, records, arm.body_span, match_alias, descriptor, authority, next_callback);
         if (arm.pattern_span == null) {
+            const body = try renderNestedMatches(allocator, records, arm.body_span, match_alias, descriptor, authority, next_callback);
             if (default_body != null) allocator.free(default_body.?);
             default_body = body;
             continue;
         }
-        defer allocator.free(body);
         var pattern: std.ArrayListUnmanaged(u8) = .empty;
         defer pattern.deinit(allocator);
         var bindings: std.ArrayListUnmanaged(PatternBinding) = .empty;
@@ -317,6 +316,9 @@ fn matchReplacement(
         const callback = try freshCallbackName(allocator, authority, next_callback);
         defer allocator.free(callback);
         try appendStructuredPattern(allocator, &pattern, &bindings, authority, arm.pattern_node, callback, descriptor);
+        // The rewriter takes the name of a callback before it renders the body.
+        const body = try renderNestedMatches(allocator, records, arm.body_span, match_alias, descriptor, authority, next_callback);
+        defer allocator.free(body);
         try output.print(allocator, ".with({s}, ", .{pattern.items});
         if (bindings.items.len == 0) {
             try output.print(allocator, "() => {s})", .{body});
