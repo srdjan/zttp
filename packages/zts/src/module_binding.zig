@@ -30,56 +30,35 @@ pub const types = @import("module_binding/types.zig");
 
 // --- capabilities ---------------------------------------------------------
 pub const ModuleHandle = capabilities.ModuleHandle;
-pub const ModuleFn = capabilities.ModuleFn;
-pub const ActiveModuleToken = capabilities.ActiveModuleToken;
+const ModuleFn = capabilities.ModuleFn;
 pub const ModuleCapability = capabilities.ModuleCapability;
-pub const ModuleCapabilityError = capabilities.ModuleCapabilityError;
-pub const ActiveCapabilityError = capabilities.ActiveCapabilityError;
+const ModuleCapabilityError = capabilities.ModuleCapabilityError;
 pub const capability_count = capabilities.capability_count;
 pub const capabilityHash = capabilities.capabilityHash;
-pub const wrapModuleFn = capabilities.wrapModuleFn;
+const wrapModuleFn = capabilities.wrapModuleFn;
 pub const wrapNativeFnWithCapabilities = capabilities.wrapNativeFnWithCapabilities;
 pub const wrapModuleFnWithCapabilities = capabilities.wrapModuleFnWithCapabilities;
 pub const handleToContext = capabilities.handleToContext;
 pub const contextToHandle = capabilities.contextToHandle;
-pub const activeModuleOwnsStateSlot = capabilities.activeModuleOwnsStateSlot;
+const activeModuleOwnsStateSlot = capabilities.activeModuleOwnsStateSlot;
 pub const hasCapability = capabilities.hasCapability;
-pub const requireCapability = capabilities.requireCapability;
+const requireCapability = capabilities.requireCapability;
 pub const pushActiveModuleContext = capabilities.pushActiveModuleContext;
 pub const popActiveModuleContext = capabilities.popActiveModuleContext;
-pub const nowMsForActiveModule = capabilities.nowMsForActiveModule;
-pub const nowNsForActiveModule = capabilities.nowNsForActiveModule;
-pub const fillRandomForActiveModule = capabilities.fillRandomForActiveModule;
-pub const writeStderrForActiveModule = capabilities.writeStderrForActiveModule;
+const nowMsForActiveModule = capabilities.nowMsForActiveModule;
+const fillRandomForActiveModule = capabilities.fillRandomForActiveModule;
+const writeStderrForActiveModule = capabilities.writeStderrForActiveModule;
 pub const allowSdkSqlitePath = capabilities.allowSdkSqlitePath;
-pub const readEnvForActiveModule = capabilities.readEnvForActiveModule;
-pub const readEnvChecked = capabilities.readEnvChecked;
-pub const sqliteCapabilityChecked = capabilities.sqliteCapabilityChecked;
-pub const openSqliteDbChecked = capabilities.openSqliteDbChecked;
-pub const hmacSha256ForActiveModule = capabilities.hmacSha256ForActiveModule;
-pub const sha256ForActiveModule = capabilities.sha256ForActiveModule;
-pub const allowsCacheNamespaceForActiveModule = capabilities.allowsCacheNamespaceForActiveModule;
-pub const allowsCacheNamespaceChecked = capabilities.allowsCacheNamespaceChecked;
-pub const allowsEnvForActiveModule = capabilities.allowsEnvForActiveModule;
-pub const allowsEnvChecked = capabilities.allowsEnvChecked;
-pub const allowsSqlQueryForActiveModule = capabilities.allowsSqlQueryForActiveModule;
-pub const allowsSqlQueryChecked = capabilities.allowsSqlQueryChecked;
-pub const allowsSqlWriteForActiveModule = capabilities.allowsSqlWriteForActiveModule;
-pub const allowsSqlWriteChecked = capabilities.allowsSqlWriteChecked;
+const openSqliteDbChecked = capabilities.openSqliteDbChecked;
+const hmacSha256ForActiveModule = capabilities.hmacSha256ForActiveModule;
+const sha256ForActiveModule = capabilities.sha256ForActiveModule;
+const allowsCacheNamespaceForActiveModule = capabilities.allowsCacheNamespaceForActiveModule;
+const allowsEnvForActiveModule = capabilities.allowsEnvForActiveModule;
+const allowsSqlQueryForActiveModule = capabilities.allowsSqlQueryForActiveModule;
+const allowsSqlWriteForActiveModule = capabilities.allowsSqlWriteForActiveModule;
 
 // --- bridge ---------------------------------------------------------------
 pub const sdk_bridge = bridge.sdk_bridge;
-pub const createString = bridge.createString;
-pub const extractString = bridge.extractString;
-pub const extractInt = bridge.extractInt;
-pub const extractFloat = bridge.extractFloat;
-pub const resultOk = bridge.resultOk;
-pub const resultErr = bridge.resultErr;
-pub const resultErrValue = bridge.resultErrValue;
-pub const resultErrs = bridge.resultErrs;
-pub const throwError = bridge.throwError;
-pub const getAllocator = bridge.getAllocator;
-pub const getStateAllocator = bridge.getStateAllocator;
 
 // The SDK bridge is part of the binary ABI. Referencing the module alone does
 // not force analysis of its contents, so the export family needs this anchor
@@ -109,10 +88,10 @@ pub const IntrinsicDeclaration = types.IntrinsicDeclaration;
 pub const FunctionBinding = types.FunctionBinding;
 pub const ModuleBinding = types.ModuleBinding;
 pub const validateBindings = types.validateBindings;
-pub const findDuplicateLawKind = types.findDuplicateLawKind;
+const findDuplicateLawKind = types.findDuplicateLawKind;
 const findDuplicateRequiredCapability = types.findDuplicateRequiredCapability;
-pub const findFunctionInRegistry = types.findFunctionInRegistry;
-pub const hasInverseLawPointingTo = types.hasInverseLawPointingTo;
+const findFunctionInRegistry = types.findFunctionInRegistry;
+const hasInverseLawPointingTo = types.hasInverseLawPointingTo;
 
 /// Whether a result that reads this capability can differ between two runs of
 /// the same request: a clock, a random source, the network, and stored data.

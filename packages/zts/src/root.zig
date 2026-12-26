@@ -63,10 +63,6 @@ const compiler = @import("zts-compiler");
 
 const std = @import("std");
 const diagnostic_projection = compiler.diagnostic_projection;
-// The contract extraction pass. Named here rather than through
-// `handler_contract.zig`, which holds the contract's data and serialization and
-// must not drag the extractor's dependencies along behind an alias.
-const contract_builder = compiler.contract_builder;
 
 // ============================================================================
 // Internal implementation modules (no cross-release stability guarantee).
@@ -159,7 +155,6 @@ pub const GC = gc.GC;
 pub const GCConfig = gc.GCConfig;
 pub const Heap = heap.Heap;
 pub const LockFreePool = pool.LockFreePool;
-pub const Runtime = pool.LockFreePool.Runtime;
 pub const Interpreter = interpreter.Interpreter;
 pub const Opcode = bytecode.Opcode;
 pub const FunctionBytecode = bytecode.FunctionBytecode;
@@ -172,7 +167,6 @@ pub const HiddenClassIndex = object.HiddenClassIndex;
 pub const HiddenClassPool = object.HiddenClassPool;
 pub const JSObject = object.JSObject;
 pub const NativeFn = object.NativeFn;
-pub const InlineCache = object.InlineCache;
 pub const JSString = string.JSString;
 pub const StringTable = string.StringTable;
 pub const createString = string.createString;
@@ -192,24 +186,16 @@ pub const IrView = parser.IrView;
 // code generation and the optimizer record on the way to final bytecode. These
 // are producer surfaces: nothing here decides anything, and the acceptance
 // kernel in `packages/proof-checker` never imports them.
-pub const ProofIr = compiler.proof_ir.ProofIr;
-pub const ProofIrNode = compiler.proof_ir.Node;
 pub const ProofIrTag = compiler.proof_ir.Tag;
 pub const ProofRule = compiler.proof_ir.Rule;
 pub const ProofEvidence = compiler.proof_ir.Evidence;
-pub const ProofEmission = compiler.proof_ir.Emission;
-pub const ProofJump = compiler.proof_ir.Jump;
 pub const lowerProofIr = compiler.proof_ir.lower;
 pub const ProofResolver = compiler.proof_ir.Resolver;
 pub const buildProofEvidence = compiler.proof_ir.buildEvidence;
 pub const proofHasResultEvents = compiler.proof_ir.hasResultEvents;
 pub const foldProofEvidence = compiler.proof_ir.foldEvidence;
-pub const ProofFoldError = compiler.proof_ir.FoldError;
 pub const compilerProofRuleAt = compiler.proof_ir.ruleAt;
-pub const deriveProofResults = compiler.proof_ir.deriveResults;
-pub const proofIrNodeDomain = compiler.proof_ir.node_domain;
 pub const TranslationRecorder = engine.translation_witness.Recorder;
-pub const TranslationRewrite = engine.translation_witness.Rewrite;
 pub const TranslationRewriteKind = engine.translation_witness.RewriteKind;
 pub const StripDiagnostic = base.source_diagnostics.StripDiagnostic;
 pub const StripDiagnosticKind = base.source_diagnostics.StripDiagnosticKind;
@@ -219,10 +205,8 @@ pub const SourcePosition = base.source_diagnostics.Position;
 /// One syntax error the parser recorded. `DiagnosticProjection.writeParseErrors`
 /// renders a list of them for a human.
 pub const ParseError = parser.ParseError;
-pub const SourceKind = engine.source_frontend.SourceKind;
 pub const PrepareSourceError = engine.source_frontend.PrepareError;
 pub const DirectCheckSource = engine.source_frontend.DirectCheckSource;
-pub const DirectCheckOutcome = engine.source_frontend.DirectCheckOutcome;
 pub const classifySourcePath = engine.source_frontend.classifyPath;
 pub const prepareErrorForAdmissionFailure = engine.source_frontend.prepareErrorForAdmissionFailure;
 pub const SourceObservationError = engine.source_frontend.SourceObservationError;
@@ -339,18 +323,13 @@ test "direct check bridge returns one owner's accepted capabilities" {
 }
 
 pub const BytecodeCache = bytecode_cache.BytecodeCache;
-pub const BytecodeOptimizer = bytecode_opt.BytecodeOptimizer;
-pub const optimizeBytecode = bytecode_opt.optimizeBytecode;
 pub const OptStats = bytecode_opt.OptStats;
 pub const HandlerAnalyzer = handler_analyzer.HandlerAnalyzer;
 pub const HandlerVerifier = handler_verifier.HandlerVerifier;
 pub const findHandlerFunction = compiler.handler_function.findHandlerFunction;
-pub const BoolChecker = bool_checker.BoolChecker;
 pub const FlowChecker = flow_checker.FlowChecker;
 pub const PathGenerator = path_generator.PathGenerator;
 pub const TypePool = type_pool.TypePool;
-pub const TypePoolError = type_pool.TypePoolError;
-pub const TypeIndex = type_pool.TypeIndex;
 pub const null_type_idx = type_pool.null_type_idx;
 pub const parseTypeText = compiler.type_syntax_lowering.parseTypeText;
 /// Structural identity of a type, for a consumer that needs to say two types
@@ -364,14 +343,8 @@ pub const TypeChecker = type_checker.TypeChecker;
 pub const TypeDiagnostic = type_checker.Diagnostic;
 pub const StrictChecker = strict_checker.StrictChecker;
 pub const EffectAnalyzer = effect_inference.Analyzer;
-pub const EffectRow = effect_inference.EffectRow;
 pub const FunctionEffect = effect_inference.FunctionEffect;
-pub const EffectFacts = effect_inference.EffectFacts;
-pub const EffectFactsRef = effect_inference.EffectFactsRef;
-pub const EffectFactsOptions = effect_inference.EffectFactsOptions;
-pub const buildEffectFacts = effect_inference.buildEffectFacts;
 pub const BytecodeVerifier = bytecode_verifier;
-pub const ContractBuilder = contract_builder.ContractBuilder;
 pub const HandlerContract = handler_contract.HandlerContract;
 pub const CoreProfile = handler_contract.CoreProfile;
 pub const SourceIdentity = handler_contract.SourceIdentity;
@@ -716,9 +689,6 @@ test "DiagnosticProjection exposes stable tagged checker codes" {
 pub const SpecDiagnostic = handler_contract.SpecDiagnostic;
 pub const writeContractJson = handler_contract.writeContractJson;
 pub const HandlerPolicy = handler_policy.HandlerPolicy;
-/// The policy a source parses to, or null when it does not parse. Expert tools
-/// read `env.public` from it without reaching the internal `handler_policy` module.
-pub const parsePolicyJsonOrNull = handler_policy.parsePolicyJsonOrNull;
 /// The policy a source parses to, or the parse error. The expert refuses a change
 /// set when the project policy does not parse. Caller calls `deinit`.
 pub const parsePolicyJson = handler_policy.parsePolicyJson;
@@ -728,12 +698,7 @@ pub const v1_spec_names = compiler.spec_discharge.v1_spec_names;
 /// A `did you mean` hint for an unknown property name, or a fixed fallback line. Caller frees.
 pub const suggestionForUnknownProperty = compiler.spec_discharge.suggestionForUnknown;
 pub const RuntimePolicy = handler_policy.RuntimePolicy;
-pub const PolicyInput = policy.PolicyInput;
-pub const PolicyResult = policy.PolicyResult;
-pub const LocalPolicyChecker = policy.LocalPolicyChecker;
 pub const PatternDispatchTable = bytecode.PatternDispatchTable;
-pub const HandlerPattern = bytecode.HandlerPattern;
-pub const HandlerFlags = bytecode.HandlerFlags;
 pub const TraceRecorder = trace.TraceRecorder;
 pub const TRACE_STATE_SLOT = trace.TRACE_STATE_SLOT;
 

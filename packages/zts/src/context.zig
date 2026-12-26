@@ -26,16 +26,7 @@ pub const ContextConfig = struct {
     use_http_string_cache: bool = true, // Cache common HTTP strings
 };
 
-/// Re-exports: the HTTP/JSX caches live in http_cache.zig, which the runtime
-/// and http.zig import directly. `Context.http` holds the one instance.
-pub const HttpRequestShape = http_cache_mod.HttpRequestShape;
-pub const HttpResponseShape = http_cache_mod.HttpResponseShape;
-pub const HttpHeadersShape = http_cache_mod.HttpHeadersShape;
-pub const HttpRequestHeadersShape = http_cache_mod.HttpRequestHeadersShape;
-pub const VnodeShape = http_cache_mod.VnodeShape;
-pub const HttpShapeCache = http_cache_mod.HttpShapeCache;
-pub const HttpStringCache = http_cache_mod.HttpStringCache;
-pub const HttpCache = http_cache_mod.HttpCache;
+const HttpCache = http_cache_mod.HttpCache;
 
 pub const SmallIntStringCache = struct {
     /// Cached string representations for integers 0-999

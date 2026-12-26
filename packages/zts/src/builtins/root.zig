@@ -32,23 +32,12 @@ const addMethodDynamic = helpers.addMethodDynamic;
 const addMethodDynamicWithId = helpers.addMethodDynamicWithId;
 
 // Public re-exports consumed by other codebase modules
-pub const JsonError = json.JsonError;
 
 // Functions referenced by external code
 pub const jsonParse = json.jsonParse;
 pub const jsonStringify = json.jsonStringify;
-pub const jsonTryParse = json.jsonTryParse;
 pub const parseJsonValue = json.parseJsonValue;
-pub const createResultOk = helpers.createResultOk;
-pub const createResultErr = helpers.createResultErr;
-pub const valueToStringSimple = helpers.valueToStringSimple;
-pub const dateNow = date.dateNow;
-pub const math_constants = math.math_constants;
-pub const allocFloat = helpers.allocFloat;
-pub const getStringData = helpers.getStringData;
-pub const errorToString = err.errorToString;
 pub const typeErrorConstructor = err.typeErrorConstructor;
-pub const rangeErrorConstructor = err.rangeErrorConstructor;
 
 // Math functions used by interpreter fast paths
 pub const mathFloor = math.mathFloor;
