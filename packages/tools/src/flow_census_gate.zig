@@ -46,6 +46,7 @@
 //! verdict, outcome, and diagnostic codes. It changes no verdict.
 
 const std = @import("std");
+const gate_report = @import("gate_report.zig");
 const precompile = @import("precompile.zig");
 const probes_mod = @import("flow_census_probes.zig");
 
@@ -70,11 +71,7 @@ pub const FailureKind = enum {
     unexplained_mismatch,
 };
 
-pub const Failure = struct {
-    kind: FailureKind,
-    path: []const u8,
-    detail: []const u8,
-};
+pub const Failure = gate_report.Failure(FailureKind);
 
 pub const CheckFn = *const fn (gpa: std.mem.Allocator, source: []const u8, handler_path: []const u8) anyerror!precompile.CheckResult;
 
@@ -153,21 +150,11 @@ pub const Report = struct {
         self.arena.deinit();
     }
 
-    pub fn has(self: *const Report, kind: FailureKind) bool {
-        for (self.failures.items) |failure| {
-            if (failure.kind == kind) return true;
-        }
-        return false;
-    }
-
-    fn add(self: *Report, kind: FailureKind, path: []const u8, comptime fmt: []const u8, args: anytype) !void {
-        const a = self.arena.allocator();
-        try self.failures.append(a, .{
-            .kind = kind,
-            .path = try a.dupe(u8, path),
-            .detail = try a.print(fmt, args),
-        });
-    }
+    const methods = gate_report.Methods(Report, FailureKind);
+    pub const has = methods.has;
+    const add = methods.add;
+    const expect = methods.expect;
+    const expectAt = methods.expectAt;
 };
 
 // ---------------------------------------------------------------------------
@@ -637,17 +624,6 @@ fn goodCensus(a: std.mem.Allocator) ![]Probe {
     return probes;
 }
 
-fn expectFailureAt(report: *const Report, kind: FailureKind, path: []const u8) !void {
-    for (report.failures.items) |failure| {
-        if (failure.kind == kind and std.mem.eql(u8, failure.path, path)) return;
-    }
-    for (report.failures.items) |failure| {
-        std.debug.print("got [{s}] {s}: {s}\n", .{ @tagName(failure.kind), failure.path, failure.detail });
-    }
-    std.debug.print("expected [{s}] at {s} and did not find it\n", .{ @tagName(kind), path });
-    return error.ProbeNotRejected;
-}
-
 /// Apply one mutation to a good census and require the gate to name the
 /// failure it should. Every `FailureKind` is a case of the switch, so a new
 /// kind does not compile until it has a probe.
@@ -673,14 +649,14 @@ fn mutate(kind: FailureKind) !void {
             options.floors.total = good.len + 1;
             var report = try env.run(good, options);
             defer report.deinit();
-            try expectFailureAt(&report, kind, "census");
+            try report.expectAt(kind, "census");
         },
         .group_below_floor => {
             var options = tinyOptions();
             options.floors.extended = 1;
             var report = try env.run(good, options);
             defer report.deinit();
-            try expectFailureAt(&report, kind, "extended");
+            try report.expectAt(kind, "extended");
         },
         .column_below_floor => {
             var options = tinyOptions();
@@ -695,14 +671,14 @@ fn mutate(kind: FailureKind) !void {
             doubled[good.len] = good[0];
             var report = try env.run(doubled, tinyOptions());
             defer report.deinit();
-            try expectFailureAt(&report, kind, "p_ref");
+            try report.expectAt(kind, "p_ref");
         },
         .missing_reason => {
             const changed = try a.dupe(Probe, good);
             changed[1].reason = "";
             var report = try env.run(changed, tinyOptions());
             defer report.deinit();
-            try expectFailureAt(&report, kind, "p_hold");
+            try report.expectAt(kind, "p_hold");
         },
         .scratch_failed => {
             // A file name inside a directory that does not exist cannot be written.
@@ -712,14 +688,14 @@ fn mutate(kind: FailureKind) !void {
             changed[0].files = files;
             var report = try env.run(changed, tinyOptions());
             defer report.deinit();
-            try expectFailureAt(&report, kind, "p_ref");
+            try report.expectAt(kind, "p_ref");
         },
         .check_crashed => {
             const changed = try a.dupe(Probe, good);
             changed[1] = try tinyProbe(a, .{ .name = "p_hold", .marker = "// crash", .expect = .hold, .label = .clean, .sink = .log });
             var report = try env.run(changed, tinyOptions());
             defer report.deinit();
-            try expectFailureAt(&report, kind, "p_hold");
+            try report.expectAt(kind, "p_hold");
         },
         .no_verdict => {
             // A type error is not a refusal of the leak: the probe must fail.
@@ -727,7 +703,7 @@ fn mutate(kind: FailureKind) !void {
             changed[0] = try tinyProbe(a, .{ .name = "p_ref", .marker = "// type_error", .expect = .refuse, .label = .secret, .sink = .log });
             var report = try env.run(changed, tinyOptions());
             defer report.deinit();
-            try expectFailureAt(&report, kind, "p_ref");
+            try report.expectAt(kind, "p_ref");
         },
         .unexplained_mismatch => {
             // p_hold is held, so expecting a refusal makes it a fail_open.
@@ -735,7 +711,7 @@ fn mutate(kind: FailureKind) !void {
             changed[1] = try tinyProbe(a, .{ .name = "p_hold", .marker = "// held", .expect = .refuse, .label = .clean, .sink = .log });
             var report = try env.run(changed, tinyOptions());
             defer report.deinit();
-            try expectFailureAt(&report, kind, "p_hold");
+            try report.expectAt(kind, "p_hold");
         },
     }
 }

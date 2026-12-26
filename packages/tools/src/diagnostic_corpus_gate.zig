@@ -54,6 +54,7 @@
 //! policy, declaration, and schema inputs directly. The gate passes none.
 
 const std = @import("std");
+const gate_report = @import("gate_report.zig");
 const precompile = @import("precompile.zig");
 const instruction_counter = @import("instruction_counter.zig");
 const zts = @import("zts");
@@ -107,11 +108,7 @@ pub const FailureKind = enum {
     bad_budget_row,
 };
 
-pub const Failure = struct {
-    kind: FailureKind,
-    path: []const u8,
-    detail: []const u8,
-};
+pub const Failure = gate_report.Failure(FailureKind);
 
 pub const CheckFn = *const fn (gpa: std.mem.Allocator, source: []const u8, handler_path: []const u8) anyerror!precompile.CheckResult;
 
@@ -258,21 +255,11 @@ pub const Report = struct {
         self.arena.deinit();
     }
 
-    pub fn has(self: *const Report, kind: FailureKind) bool {
-        for (self.failures.items) |failure| {
-            if (failure.kind == kind) return true;
-        }
-        return false;
-    }
-
-    fn add(self: *Report, kind: FailureKind, path: []const u8, comptime fmt: []const u8, args: anytype) !void {
-        const a = self.arena.allocator();
-        try self.failures.append(a, .{
-            .kind = kind,
-            .path = try a.dupe(u8, path),
-            .detail = try a.print(fmt, args),
-        });
-    }
+    const methods = gate_report.Methods(Report, FailureKind);
+    pub const has = methods.has;
+    const add = methods.add;
+    const expect = methods.expect;
+    const expectAt = methods.expectAt;
 };
 
 fn splitName(file_name: []const u8) ?struct { stem: []const u8, ext: []const u8 } {
@@ -926,13 +913,7 @@ fn seedScratch(dir: std.Io.Dir) !void {
 fn expectFailure(dir: std.Io.Dir, options: Options, kind: FailureKind) !void {
     var report = try runCorpus(testing.allocator, testing.io, dir, options);
     defer report.deinit();
-    if (!report.has(kind)) {
-        for (report.failures.items) |failure| {
-            std.debug.print("got [{s}] {s}: {s}\n", .{ @tagName(failure.kind), failure.path, failure.detail });
-        }
-        std.debug.print("expected [{s}] and did not find it\n", .{@tagName(kind)});
-        return error.ProbeNotRejected;
-    }
+    try report.expect(kind);
 }
 
 fn alwaysCrashes(_: std.mem.Allocator, _: []const u8, _: []const u8) anyerror!precompile.CheckResult {
@@ -1135,14 +1116,7 @@ fn scratchRatchet(allow_text: []const u8) Ratchet {
 fn expectFailureAt(dir: std.Io.Dir, options: Options, kind: FailureKind, path: []const u8) !void {
     var report = try runCorpus(testing.allocator, testing.io, dir, options);
     defer report.deinit();
-    for (report.failures.items) |failure| {
-        if (failure.kind == kind and std.mem.eql(u8, failure.path, path)) return;
-    }
-    for (report.failures.items) |failure| {
-        std.debug.print("got [{s}] {s}: {s}\n", .{ @tagName(failure.kind), failure.path, failure.detail });
-    }
-    std.debug.print("expected [{s}] at {s} and did not find it\n", .{ @tagName(kind), path });
-    return error.ProbeNotRejected;
+    try report.expectAt(kind, path);
 }
 
 /// Every verdict that the ratchet can give a code or the universe. A new
