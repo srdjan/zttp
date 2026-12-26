@@ -13,11 +13,6 @@ const mb = @import("../../module_binding.zig");
 const builtin_modules = @import("../../builtin_modules.zig");
 const module_specifier = @import("zts-base").module_specifier;
 
-/// Effect classification for virtual module functions.
-/// Used by the contract builder to derive handler-level properties
-/// (pure, read_only, retry_safe) at compile time.
-pub const EffectClass = @import("zttp-sdk").EffectClass;
-
 /// Resolution result
 pub const ResolveResult = union(enum) {
     /// Virtual module with native implementations

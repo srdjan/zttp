@@ -11,15 +11,13 @@
 const std = @import("std");
 const sdk = @import("zttp-sdk");
 const object = @import("../object.zig");
-const resolver = @import("../modules/internal/resolver.zig");
 const capabilities = @import("capabilities.zig");
 
 const ModuleCapability = capabilities.ModuleCapability;
 const ModuleFn = capabilities.ModuleFn;
 const wrapModuleFn = capabilities.wrapModuleFn;
 
-/// Re-export EffectClass from resolver
-pub const EffectClass = resolver.EffectClass;
+pub const EffectClass = sdk.EffectClass;
 
 // -------------------------------------------------------------------------
 // Return type classification
