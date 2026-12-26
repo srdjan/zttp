@@ -151,13 +151,6 @@ pub fn getStringDataCtx(val: value.JSValue, ctx: *context.Context) ?[]const u8 {
     return getStringData(val);
 }
 
-/// Opaque-pointer variant for callers (e.g. cmp.zig) that cannot import
-/// context.zig without creating a circular dependency. Same as getStringData.
-pub fn getStringDataAnyCtx(val: value.JSValue, ctx: ?*anyopaque) ?[]const u8 {
-    _ = ctx;
-    return getStringData(val);
-}
-
 pub fn toNumber(val: value.JSValue) ?f64 {
     return val.toNumber();
 }

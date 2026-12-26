@@ -5,7 +5,6 @@
 const std = @import("std");
 const value = @import("../value.zig");
 const string = @import("../string.zig");
-const helpers = @import("../builtins/helpers.zig");
 
 /// Ordering of two values, or `null` when the operands are "unordered" (a NaN
 /// operand, or an operand that does not coerce to a number). Per ECMAScript
@@ -13,25 +12,8 @@ const helpers = @import("../builtins/helpers.zig");
 /// `NaN < 5`, `undefined > 0` - so callers must treat `null` as false, not as
 /// a thrown error. Two strings order lexicographically (byte-wise over UTF-8,
 /// matching the engine's string equality semantics); this is the single
-/// source of truth for `<`/`<=`/`>`/`>=` across the interpreter and both JIT
-/// tiers (Context.jitCompare), so string relational comparisons agree on
-/// every tier.
-///
-/// Context-aware callers (interpreter, JIT) should use compareValuesCtx and
-/// pass the request Context (the string accessor currently ignores it).
-/// compareValues is kept for context-free sites
-/// (tests, analyzer-only paths) and delegates to compareValuesCtx(a, b, null).
+/// source of truth for `<`/`<=`/`>`/`>=`.
 pub inline fn compareValues(a: value.JSValue, b: value.JSValue) ?std.math.Order {
-    return compareValuesCtx(a, b, null);
-}
-
-/// Context-aware variant. Pass `ctx` as `*Context` cast to `*anyopaque` to
-/// carry the request context; pass `null` for the
-/// context-free path. The `?*anyopaque` indirection avoids a
-/// circular import: context.zig imports cmp.zig, and cmp.zig imports
-/// helpers.zig which imports context.zig, so cmp.zig cannot name *Context
-/// directly.
-pub inline fn compareValuesCtx(a: value.JSValue, b: value.JSValue, ctx: ?*anyopaque) ?std.math.Order {
     // Integer fast path
     if (a.isInt() and b.isInt()) {
         return std.math.order(a.getInt(), b.getInt());
@@ -44,7 +26,7 @@ pub inline fn compareValuesCtx(a: value.JSValue, b: value.JSValue, ctx: ?*anyopa
     // machinery does not bloat every inlined comparison site (a measured ~9%
     // recursion-benchmark regression when inlined).
     if (a.isAnyString() and b.isAnyString()) {
-        return orderStrings(a, b, ctx);
+        return orderStrings(a, b);
     }
     // Float comparison
     const an = a.toNumber() orelse return null;
@@ -53,10 +35,10 @@ pub inline fn compareValuesCtx(a: value.JSValue, b: value.JSValue, ctx: ?*anyopa
     return std.math.order(an, bn);
 }
 
-/// Cold string-ordering path; see the call site in `compareValuesCtx`.
-noinline fn orderStrings(a: value.JSValue, b: value.JSValue, ctx: ?*anyopaque) ?std.math.Order {
-    const ab = helpers.getStringDataAnyCtx(a, ctx) orelse return null;
-    const bb = helpers.getStringDataAnyCtx(b, ctx) orelse return null;
+/// Cold string-ordering path; see the call site in `compareValues`.
+noinline fn orderStrings(a: value.JSValue, b: value.JSValue) ?std.math.Order {
+    const ab = a.stringBytes() orelse return null;
+    const bb = b.stringBytes() orelse return null;
     return string.compareStrings(ab, bb);
 }
 

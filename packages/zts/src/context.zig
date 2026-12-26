@@ -745,23 +745,23 @@ pub const Context = struct {
         return try self.atoms.intern(bytes);
     }
 
-    pub fn lessThanCtx(self: *Context, a: value.JSValue, b: value.JSValue) bool {
-        const o = cmp.compareValuesCtx(a, b, self) orelse return false;
+    pub fn lessThanCtx(_: *Context, a: value.JSValue, b: value.JSValue) bool {
+        const o = cmp.compareValues(a, b) orelse return false;
         return o == .lt;
     }
 
-    pub fn lessEqualCtx(self: *Context, a: value.JSValue, b: value.JSValue) bool {
-        const o = cmp.compareValuesCtx(a, b, self) orelse return false;
+    pub fn lessEqualCtx(_: *Context, a: value.JSValue, b: value.JSValue) bool {
+        const o = cmp.compareValues(a, b) orelse return false;
         return o == .lt or o == .eq;
     }
 
-    pub fn greaterThanCtx(self: *Context, a: value.JSValue, b: value.JSValue) bool {
-        const o = cmp.compareValuesCtx(a, b, self) orelse return false;
+    pub fn greaterThanCtx(_: *Context, a: value.JSValue, b: value.JSValue) bool {
+        const o = cmp.compareValues(a, b) orelse return false;
         return o == .gt;
     }
 
-    pub fn greaterEqualCtx(self: *Context, a: value.JSValue, b: value.JSValue) bool {
-        const o = cmp.compareValuesCtx(a, b, self) orelse return false;
+    pub fn greaterEqualCtx(_: *Context, a: value.JSValue, b: value.JSValue) bool {
+        const o = cmp.compareValues(a, b) orelse return false;
         return o == .gt or o == .eq;
     }
 
