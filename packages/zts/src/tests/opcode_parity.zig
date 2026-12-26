@@ -105,7 +105,7 @@ const ushr_neg_code = [_]u8{ op(.push_i8), 0xFF, op(.push_i8), 0, op(.ushr), op(
 // cannot, per spec); `1 / -Infinity` PRODUCES -0 arithmetically rather than
 // just round-tripping a constant. checkExpected asserts the sign bit via
 // expect_neg_zero (expectEqual passes for -0 vs +0, so a plain expected_num
-// of 0 would be vacuous), and sameValue compares zero signs across tiers.
+// of 0 would be vacuous).
 const neg_zero_const_code = [_]u8{ op(.push_const), 0, 0, op(.ret) };
 const neg_zero_consts = [_]JSValue{JSValue.fromFloat(-0.0)};
 const div_neg_zero_code = [_]u8{ op(.push_i8), 1, op(.push_const), 0, 0, op(.div), op(.ret) };
@@ -309,20 +309,6 @@ fn buildFunc(case: Case) bytecode.FunctionBytecode {
         .source_map = null,
         .line_table = null,
     };
-}
-
-/// Numerically/structurally equal across tiers. Identical NaN-box encoding is the
-/// fast path (ints, bools, inline doubles); an overflowing add may box its f64
-/// result differently per tier, so fall back to numeric comparison. Zeros compare
-/// by sign bit (SameValue, not ==): a tier returning +0 where another returns -0
-/// is a real divergence that `an == bn` would wave through.
-fn sameValue(a: JSValue, b: JSValue) bool {
-    if (a.raw == b.raw) return true;
-    const an = a.toNumber() orelse return false;
-    const bn = b.toNumber() orelse return false;
-    if (std.math.isNan(an) and std.math.isNan(bn)) return true;
-    if (an == 0 and bn == 0) return std.math.signbit(an) == std.math.signbit(bn);
-    return an == bn;
 }
 
 fn checkExpected(case: Case, result: JSValue) !void {

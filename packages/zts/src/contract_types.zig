@@ -1822,8 +1822,8 @@ pub const HandlerContract = struct {
     /// running binary was linked with.
     policy_hash: [32]u8 = @as([32]u8, @splat(0)),
     /// SHA-256 of the embedded Wasm policy artifact (Phase 2). All-zeros
-    /// means no Wasm policy is present; the runtime falls back to the
-    /// in-process LocalPolicyChecker. Non-zero values are verified at startup
+    /// means no Wasm policy is present; the runtime decides with its
+    /// RuntimePolicy allowlists. Non-zero values are verified at startup
     /// against the artifact on disk before the WasmPool is populated.
     wasm_policy_hash: [32]u8 = @as([32]u8, @splat(0)),
 

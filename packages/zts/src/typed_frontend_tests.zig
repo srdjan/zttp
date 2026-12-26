@@ -249,168 +249,6 @@ fn lowerOwnedRoot(
     return env.finishParsedTypeRoot(try type_syntax_lowering.loweredChild(lowered, root, lowered.len));
 }
 
-const TypePair = struct {
-    left: TypeIndex,
-    right: TypeIndex,
-};
-
-fn orderedTypeEqual(
-    allocator: std.mem.Allocator,
-    left_pool: *const TypePool,
-    left_root: TypeIndex,
-    right_pool: *const TypePool,
-    right_root: TypeIndex,
-) !bool {
-    try left_pool.ensureHealthy();
-    try right_pool.ensureHealthy();
-    var pending: std.ArrayListUnmanaged(TypePair) = .empty;
-    defer pending.deinit(allocator);
-    try pending.append(allocator, .{ .left = left_root, .right = right_root });
-
-    while (pending.pop()) |pair| {
-        if (pair.left == null_type_idx or pair.right == null_type_idx) {
-            if (pair.left != pair.right) return false;
-            continue;
-        }
-        const left_nominal = left_pool.isNominal(pair.left);
-        const right_nominal = right_pool.isNominal(pair.right);
-        if (left_nominal != right_nominal) return false;
-        if (left_nominal and !std.mem.eql(
-            u8,
-            left_pool.nominalName(pair.left),
-            right_pool.nominalName(pair.right),
-        )) return false;
-        const left_tag = left_pool.getTag(pair.left) orelse return false;
-        const right_tag = right_pool.getTag(pair.right) orelse return false;
-        if (left_tag != right_tag) return false;
-        switch (left_tag) {
-            .t_boolean,
-            .t_number,
-            .t_string,
-            .t_null,
-            .t_bytes,
-            .t_undefined,
-            .t_void,
-            .t_never,
-            .t_unknown_type,
-            .t_error,
-            => {},
-            .t_record => {
-                const left = left_pool.getRecordFields(pair.left);
-                const right = right_pool.getRecordFields(pair.right);
-                if (left.len != right.len) return false;
-                for (left, right) |a, b| {
-                    if (!std.mem.eql(
-                        u8,
-                        left_pool.getName(a.name_start, a.name_len),
-                        right_pool.getName(b.name_start, b.name_len),
-                    )) return false;
-                    if (a.optional != b.optional or a.readonly != b.readonly) return false;
-                    try pending.append(allocator, .{ .left = a.type_idx, .right = b.type_idx });
-                }
-            },
-            .t_array => {
-                if (left_pool.isReadonlyArray(pair.left) != right_pool.isReadonlyArray(pair.right)) return false;
-                try pending.append(allocator, .{
-                    .left = left_pool.getArrayElement(pair.left),
-                    .right = right_pool.getArrayElement(pair.right),
-                });
-            },
-            .t_tuple => {
-                const left = left_pool.getTupleElements(pair.left);
-                const right = right_pool.getTupleElements(pair.right);
-                if (left.len != right.len) return false;
-                for (left, right) |a, b| try pending.append(allocator, .{ .left = a, .right = b });
-            },
-            .t_function => {
-                const left = left_pool.getFunctionInfo(pair.left);
-                const right = right_pool.getFunctionInfo(pair.right);
-                if (left.params.len != right.params.len) return false;
-                for (left.params, right.params) |a, b| {
-                    if (!std.mem.eql(
-                        u8,
-                        left_pool.getName(a.name_start, a.name_len),
-                        right_pool.getName(b.name_start, b.name_len),
-                    )) return false;
-                    if (a.optional != b.optional) return false;
-                    try pending.append(allocator, .{ .left = a.type_idx, .right = b.type_idx });
-                }
-                try pending.append(allocator, .{ .left = left.ret, .right = right.ret });
-            },
-            .t_union => {
-                const left = left_pool.getUnionMembers(pair.left);
-                const right = right_pool.getUnionMembers(pair.right);
-                if (left.len != right.len) return false;
-                for (left, right) |a, b| try pending.append(allocator, .{ .left = a, .right = b });
-            },
-            .t_intersection => {
-                const left = left_pool.getIntersectionMembers(pair.left);
-                const right = right_pool.getIntersectionMembers(pair.right);
-                if (left.len != right.len) return false;
-                for (left, right) |a, b| try pending.append(allocator, .{ .left = a, .right = b });
-            },
-            .t_literal_string => {
-                const left = left_pool.getLiteralStringValue(pair.left) orelse return false;
-                const right = right_pool.getLiteralStringValue(pair.right) orelse return false;
-                if (!std.mem.eql(u8, left, right)) return false;
-            },
-            .t_literal_number, .t_literal_bool => {
-                const left = left_pool.getData(pair.left) orelse return false;
-                const right = right_pool.getData(pair.right) orelse return false;
-                if (!std.meta.eql(left, right)) return false;
-            },
-            .t_template_literal => {
-                const left = left_pool.getTemplateParts(pair.left);
-                const right = right_pool.getTemplateParts(pair.right);
-                if (left.len != right.len) return false;
-                for (left, right) |a, b| {
-                    if (a.kind != b.kind) return false;
-                    switch (a.kind) {
-                        .literal => if (!std.mem.eql(
-                            u8,
-                            left_pool.getName(a.name_start, a.name_len),
-                            right_pool.getName(b.name_start, b.name_len),
-                        )) return false,
-                        .type_slot => try pending.append(allocator, .{
-                            .left = a.type_idx,
-                            .right = b.type_idx,
-                        }),
-                    }
-                }
-            },
-            .t_nullable => try pending.append(allocator, .{
-                .left = left_pool.getNullableInner(pair.left),
-                .right = right_pool.getNullableInner(pair.right),
-            }),
-            .t_ref, .t_generic_param => if (!std.mem.eql(
-                u8,
-                left_pool.getRefName(pair.left),
-                right_pool.getRefName(pair.right),
-            )) return false,
-            .t_generic_app => {
-                const left = left_pool.getGenericAppInfo(pair.left);
-                const right = right_pool.getGenericAppInfo(pair.right);
-                if (left.args.len != right.args.len) return false;
-                try pending.append(allocator, .{ .left = left.base, .right = right.base });
-                for (left.args, right.args) |left_arg, right_arg| {
-                    try pending.append(allocator, .{ .left = left_arg, .right = right_arg });
-                }
-            },
-            .t_dict => {
-                try pending.append(allocator, .{
-                    .left = left_pool.getDictKey(pair.left),
-                    .right = right_pool.getDictKey(pair.right),
-                });
-                try pending.append(allocator, .{
-                    .left = left_pool.getDictValue(pair.left),
-                    .right = right_pool.getDictValue(pair.right),
-                });
-            },
-        }
-    }
-    return true;
-}
-
 const CountingAllocator = struct {
     backing: std.mem.Allocator,
     alloc_calls: usize = 0,
@@ -433,14 +271,6 @@ const CountingAllocator = struct {
                 .free = countFree,
             },
         };
-    }
-
-    fn sameRuntimeShape(self: CountingAllocator, other: CountingAllocator) bool {
-        return self.alloc_calls == other.alloc_calls and
-            self.resize_calls == other.resize_calls and
-            self.remap_calls == other.remap_calls and
-            self.free_calls == other.free_calls and
-            self.live_bytes == other.live_bytes;
     }
 
     fn countAlloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
@@ -648,36 +478,6 @@ fn expectFirstFunctionSliceLowering(parser: *const JsParser) !void {
     try std.testing.expectEqual(TypeTag.t_number, pool.getTag(number).?);
     try std.testing.expectEqual(TypeTag.t_string, pool.getTag(parameter_string).?);
     try std.testing.expectEqual(TypeTag.t_string, pool.getTag(return_string).?);
-}
-
-fn expectSeedAnnotationLowersToNumber(parser: *const JsParser) !void {
-    const store = &parser.type_store;
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    var application_bases = try store.planApplicationBasesWithIr(
-        std.testing.allocator,
-        parserIrView(parser),
-    );
-    defer application_bases.deinit();
-    const lowered = try std.testing.allocator.alloc(TypeIndex, store.nodes.items.len);
-    defer std.testing.allocator.free(lowered);
-    @memset(lowered, null_type_idx);
-
-    const annotation = store.annotations.items[0];
-    const number = try lowerOwnedRoot(
-        std.testing.allocator,
-        store,
-        &pool,
-        &env,
-        lowered,
-        &application_bases,
-        annotation.root,
-        annotation.node_range,
-        annotation.raw_span,
-    );
-    try std.testing.expectEqual(TypeTag.t_number, pool.getTag(number).?);
 }
 
 fn expectParsedStoreValid(
@@ -4974,12 +4774,6 @@ fn expectTag(pool: *const TypePool, idx: TypeIndex, tag: TypeTag) !void {
     try std.testing.expectEqual(tag, pool.getTag(idx).?);
 }
 
-fn expectLiteralNumber(pool: *const TypePool, idx: TypeIndex, value: i16) !void {
-    try expectTag(pool, idx, .t_literal_number);
-    const data = pool.getData(idx).?;
-    try std.testing.expectEqual(value, @as(i16, @bitCast(data.a)));
-}
-
 test "direct compound family and semantic quirk census is exhaustive" {
     const allocator = std.testing.allocator;
     var pool = TypePool.init(allocator);
@@ -6634,28 +6428,6 @@ fn functionWrapper(view: engine.parser.IrView, owner: NodeIndex) ?NodeIndex {
         if (declaration.init == owner) return node;
     }
     return null;
-}
-
-fn expectSameTypeDiagnostic(
-    left: type_checker_mod.Diagnostic,
-    left_view: engine.parser.IrView,
-    right: type_checker_mod.Diagnostic,
-    right_view: engine.parser.IrView,
-) !void {
-    try std.testing.expectEqual(left.kind, right.kind);
-    try std.testing.expectEqualStrings(left.message, right.message);
-    try std.testing.expect(std.meta.eql(left_view.getLoc(left.node).?, right_view.getLoc(right.node).?));
-}
-
-fn expectSameStrictDiagnostic(
-    left: strict_checker_mod.Diagnostic,
-    left_view: engine.parser.IrView,
-    right: strict_checker_mod.Diagnostic,
-    right_view: engine.parser.IrView,
-) !void {
-    try std.testing.expectEqual(left.kind, right.kind);
-    try std.testing.expectEqualStrings(left.message, right.message);
-    try std.testing.expect(std.meta.eql(left_view.getLoc(left.node).?, right_view.getLoc(right.node).?));
 }
 
 test "direct source pilot preserves runtime types owners checks and capsules" {
