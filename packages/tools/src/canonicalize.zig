@@ -1009,7 +1009,12 @@ pub fn applyStatementIntent(
     var one = [_]Repair{only};
     const candidate = try applyRepairs(allocator, source, &one);
     errdefer allocator.free(candidate);
-    const validated = try selectValidated(allocator, source, &one, virtual_path, null, null, null);
+    const validated = try selectValidated(allocator, source, &one, .{
+        .virtual_path = virtual_path,
+        .sql_schema_path = null,
+        .policy_source = null,
+        .import_reader = null,
+    });
     defer allocator.free(validated);
     if (validated.len != 1) return error.UnsupportedRepairIntent;
     return candidate;
@@ -1612,6 +1617,29 @@ fn selectNonOverlapping(
     return keep.toOwnedSlice(allocator);
 }
 
+/// The inputs that every analysis of one file's candidate sources shares.
+const CheckContext = struct {
+    virtual_path: []const u8,
+    sql_schema_path: ?[]const u8,
+    policy_source: ?[]const u8,
+    import_reader: ?precompile_imports.ImportReader,
+
+    fn run(
+        self: CheckContext,
+        allocator: std.mem.Allocator,
+        source: []const u8,
+        observer: ?precompile.AnalysisObserver,
+    ) !precompile.CheckResult {
+        return precompile.runCheckOnlyFromSourceWithOptions(allocator, source, self.virtual_path, .{
+            .sql_schema_path = self.sql_schema_path,
+            .policy_source = self.policy_source,
+            .json_mode = true,
+            .import_reader = self.import_reader,
+            .analysis_observer = observer,
+        });
+    }
+};
+
 /// Keep only repairs whose registered method discharges the exact splice.
 /// This is the shared authority for the normalizer and single-intent apply
 /// path: a planned row or an undecided kernel term is not an edit.
@@ -1619,10 +1647,7 @@ fn selectValidated(
     allocator: std.mem.Allocator,
     source: []const u8,
     repairs: []const Repair,
-    virtual_path: []const u8,
-    sql_schema_path: ?[]const u8,
-    policy_source: ?[]const u8,
-    import_reader: ?precompile_imports.ImportReader,
+    context: CheckContext,
 ) ![]const Repair {
     var keep: std.ArrayListUnmanaged(Repair) = .empty;
     errdefer keep.deinit(allocator);
@@ -1644,18 +1669,7 @@ fn selectValidated(
                 .candidate = candidate,
                 .repair = repair,
             };
-            var candidate_check = try precompile.runCheckOnlyFromSourceWithOptions(
-                allocator,
-                candidate,
-                virtual_path,
-                .{
-                    .sql_schema_path = sql_schema_path,
-                    .policy_source = policy_source,
-                    .json_mode = true,
-                    .import_reader = import_reader,
-                    .analysis_observer = capture.observer(),
-                },
-            );
+            var candidate_check = try context.run(allocator, candidate, capture.observer());
             defer candidate_check.deinit(allocator);
             if (candidate_check.analyzer_error) |err| return err;
             const hard_errors = candidate_check.parse_errors + candidate_check.link_errors +
@@ -2429,13 +2443,10 @@ fn dependenciesAreNormalized(
 fn migrateLegacyBatch(
     allocator: std.mem.Allocator,
     source: []const u8,
-    virtual_path: []const u8,
-    import_reader: ?precompile_imports.ImportReader,
-    sql_schema_path: ?[]const u8,
-    policy_source: ?[]const u8,
+    context: CheckContext,
 ) !LegacyMigrationOutcome {
     var owner: zts.DirectCheckSource = undefined;
-    try owner.initCompileInPlace(allocator, allocator, source, virtual_path);
+    try owner.initCompileInPlace(allocator, allocator, source, context.virtual_path);
     defer owner.deinit();
     const records = owner.legacyRepairRecords();
     const original_authority = MigrationParseAuthority{
@@ -2558,7 +2569,7 @@ fn migrateLegacyBatch(
         return .{ .no_forms = null };
     }
     if (edits.items.len > 0) {
-        if (!try dependenciesAreNormalized(allocator, original_authority, virtual_path, import_reader, 0)) return .refused;
+        if (!try dependenciesAreNormalized(allocator, original_authority, context.virtual_path, context.import_reader, 0)) return .refused;
     }
 
     var prefix: std.ArrayListUnmanaged(u8) = .empty;
@@ -2598,13 +2609,7 @@ fn migrateLegacyBatch(
 
     var typed_capture = TypedMigrationCapture{ .allocator = allocator, .source = typed_source };
     defer typed_capture.deinit();
-    var migrated_check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, typed_source, virtual_path, .{
-        .json_mode = true,
-        .import_reader = import_reader,
-        .sql_schema_path = sql_schema_path,
-        .policy_source = policy_source,
-        .analysis_observer = typed_capture.observer(),
-    });
+    var migrated_check = try context.run(allocator, typed_source, typed_capture.observer());
     var migrated_check_owned = true;
     defer if (migrated_check_owned) migrated_check.deinit(allocator);
     if (migrated_check.analyzer_error) |err| return err;
@@ -2614,7 +2619,7 @@ fn migrateLegacyBatch(
         return .{ .no_forms = migrated_check };
     }
     if (edits.items.len == 0) {
-        if (!try dependenciesAreNormalized(allocator, original_authority, virtual_path, import_reader, 0)) return .refused;
+        if (!try dependenciesAreNormalized(allocator, original_authority, context.virtual_path, context.import_reader, 0)) return .refused;
     }
 
     var nominal_edits: std.ArrayListUnmanaged(LegacyBatchEdit) = .empty;
@@ -2672,13 +2677,7 @@ fn migrateLegacyBatch(
         .candidate_source = candidate,
         .intents = intents.items,
     };
-    var candidate_check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, candidate, virtual_path, .{
-        .json_mode = true,
-        .import_reader = import_reader,
-        .sql_schema_path = sql_schema_path,
-        .policy_source = policy_source,
-        .analysis_observer = validation_capture.observer(),
-    });
+    var candidate_check = try context.run(allocator, candidate, validation_capture.observer());
     var candidate_check_owned = true;
     defer if (candidate_check_owned) candidate_check.deinit(allocator);
     if (candidate_check.analyzer_error) |err| return err;
@@ -2737,8 +2736,12 @@ pub fn normalizeSourceWithOptions(
     virtual_path: []const u8,
     options: NormalizeOptions,
 ) !NormalizeResult {
-    const sql_schema_path = options.sql_schema_path;
-    const policy_source = options.policy_source;
+    const context = CheckContext{
+        .virtual_path = virtual_path,
+        .sql_schema_path = options.sql_schema_path,
+        .policy_source = options.policy_source,
+        .import_reader = options.import_reader,
+    };
     var current = try allocator.dupe(u8, source);
     errdefer allocator.free(current);
     var trace: std.ArrayListUnmanaged(RepairIntent) = .empty;
@@ -2757,7 +2760,7 @@ pub fn normalizeSourceWithOptions(
             repairPolicy.isGradable(.replace_legacy_assert);
         if (!legacy_checked and legacy_migration_validated) {
             legacy_checked = true;
-            const outcome = migrateLegacyBatch(allocator, current, virtual_path, options.import_reader, sql_schema_path, policy_source) catch |err| switch (err) {
+            const outcome = migrateLegacyBatch(allocator, current, context) catch |err| switch (err) {
                 error.UnsupportedRefactor, error.OverlappingRepairs => LegacyMigrationOutcome.refused,
                 else => return err,
             };
@@ -2788,12 +2791,7 @@ pub fn normalizeSourceWithOptions(
             break;
         }
         if (current_check == null) {
-            current_check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, current, virtual_path, .{
-                .sql_schema_path = sql_schema_path,
-                .policy_source = policy_source,
-                .json_mode = true,
-                .import_reader = options.import_reader,
-            });
+            current_check = try context.run(allocator, current, null);
             if (current_check.?.analyzer_error) |err| return err;
         }
         const check = &current_check.?;
@@ -2811,25 +2809,9 @@ pub fn normalizeSourceWithOptions(
         defer stmt_result.deinit(allocator);
         try buildSpanRepairs(allocator, current, check.json_diagnostics.items, &stmt_result);
 
-        const line_repairs = try selectValidated(
-            allocator,
-            current,
-            result.repairs.items,
-            virtual_path,
-            sql_schema_path,
-            policy_source,
-            options.import_reader,
-        );
+        const line_repairs = try selectValidated(allocator, current, result.repairs.items, context);
         defer allocator.free(line_repairs);
-        const span_repairs = try selectValidated(
-            allocator,
-            current,
-            stmt_result.repairs.items,
-            virtual_path,
-            sql_schema_path,
-            policy_source,
-            options.import_reader,
-        );
+        const span_repairs = try selectValidated(allocator, current, stmt_result.repairs.items, context);
         defer allocator.free(span_repairs);
 
         if (line_repairs.len == 0 and span_repairs.len == 0) {
@@ -2837,7 +2819,7 @@ pub fn normalizeSourceWithOptions(
             break;
         }
 
-        const Step = struct { next: []u8, intents: []const RepairIntent, intents_owned: bool };
+        const Step = struct { next: []u8, intents: []const RepairIntent };
         const step: ?Step = blk: {
             if (line_repairs.len > 0) {
                 const next = applyRepairs(allocator, current, line_repairs) catch |err| switch (err) {
@@ -2853,7 +2835,7 @@ pub fn normalizeSourceWithOptions(
                 };
                 const intents = try allocator.alloc(RepairIntent, line_repairs.len);
                 for (line_repairs, 0..) |repair, index| intents[index] = repair.intent;
-                break :blk .{ .next = next, .intents = intents, .intents_owned = true };
+                break :blk .{ .next = next, .intents = intents };
             }
             // No line-derived repairs this pass: apply the innermost
             // non-overlapping subset of span repairs, post-order.
@@ -2869,7 +2851,7 @@ pub fn normalizeSourceWithOptions(
             };
             const intents = try allocator.alloc(RepairIntent, subset.len);
             for (subset, 0..) |rw, i| intents[i] = rw.intent;
-            break :blk .{ .next = next, .intents = intents, .intents_owned = true };
+            break :blk .{ .next = next, .intents = intents };
         };
         const s = step orelse break;
         const next = s.next;
@@ -2881,17 +2863,12 @@ pub fn normalizeSourceWithOptions(
         // unmasks are deliberately ignored: they are latent properties of the
         // handler, not introduced by the rewrite, and removing the masking
         // strict error is exactly the canonicalization we want.
-        var next_check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, next, virtual_path, .{
-            .sql_schema_path = sql_schema_path,
-            .policy_source = policy_source,
-            .json_mode = true,
-            .import_reader = options.import_reader,
-        });
+        var next_check = try context.run(allocator, next, null);
         var next_check_owned = true;
         defer if (next_check_owned) next_check.deinit(allocator);
         if (next_check.analyzer_error) |err| {
             allocator.free(next);
-            if (s.intents_owned) allocator.free(s.intents);
+            allocator.free(s.intents);
             return err;
         }
         const hard_errors = next_check.parse_errors + next_check.link_errors + next_check.type_errors + next_check.bool_errors;
@@ -2899,7 +2876,7 @@ pub fn normalizeSourceWithOptions(
         const parse_fixed = check.parse_errors > 0 and hard_errors == 0;
         if (hard_errors > 0 or (!parse_fixed and next_band >= cur_band)) {
             allocator.free(next);
-            if (s.intents_owned) allocator.free(s.intents);
+            allocator.free(s.intents);
             break;
         }
 
@@ -2908,10 +2885,10 @@ pub fn normalizeSourceWithOptions(
         // allocations remain `current` and `trace` (both covered by errdefer).
         {
             errdefer allocator.free(next);
-            errdefer if (s.intents_owned) allocator.free(s.intents);
+            errdefer allocator.free(s.intents);
             for (s.intents) |intent| try trace.append(allocator, intent);
         }
-        if (s.intents_owned) allocator.free(s.intents);
+        allocator.free(s.intents);
         allocator.free(current);
         current = next;
         if (current_check) |*old| old.deinit(allocator);
@@ -2956,14 +2933,7 @@ pub fn normalizeSourceWithOptions(
     else if (current_check) |*checked|
         try collectCanonicalResidualDiagnosticsFromCheck(allocator, checked)
     else
-        try collectCanonicalResidualDiagnostics(
-            allocator,
-            current,
-            virtual_path,
-            sql_schema_path,
-            policy_source,
-            options.import_reader,
-        );
+        try collectCanonicalResidualDiagnostics(allocator, current, context);
     errdefer {
         for (residual_diagnostics.items) |*diag| diag.deinit(allocator);
         residual_diagnostics.deinit(allocator);
@@ -3023,17 +2993,9 @@ fn countBand(diagnostics: []const precompile.json_diag.JsonDiagnostic) u32 {
 fn collectCanonicalResidualDiagnostics(
     allocator: std.mem.Allocator,
     source: []const u8,
-    virtual_path: []const u8,
-    sql_schema_path: ?[]const u8,
-    policy_source: ?[]const u8,
-    import_reader: ?precompile_imports.ImportReader,
+    context: CheckContext,
 ) !std.ArrayListUnmanaged(ResidualDiagnostic) {
-    var check = try precompile.runCheckOnlyFromSourceWithOptions(allocator, source, virtual_path, .{
-        .sql_schema_path = sql_schema_path,
-        .policy_source = policy_source,
-        .json_mode = true,
-        .import_reader = import_reader,
-    });
+    var check = try context.run(allocator, source, null);
     defer check.deinit(allocator);
 
     if (check.analyzer_error) |err| return err;
@@ -5061,10 +5023,7 @@ fn m3RepairSelected(source: []const u8, repair: Repair) !bool {
         std.testing.allocator,
         source,
         &.{repair},
-        "handler.ts",
-        null,
-        null,
-        null,
+        .{ .virtual_path = "handler.ts", .sql_schema_path = null, .policy_source = null, .import_reader = null },
     );
     defer std.testing.allocator.free(selected);
     return selected.len == 1;
