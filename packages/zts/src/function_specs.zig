@@ -196,7 +196,7 @@ pub fn dischargeWithStateWriters(
             .pure = fe.row.pure and !writes_state,
             .read_only = fe.row.readOnly() and !writes_state,
             .deterministic = fe.row.deterministic and !writes_state,
-            .recursive = fe.row.recursive,
+            .recursive = effects.reachesRecursion(fe.body_node),
             .lower_bound = fe.row.lower_bound,
             .function_value_escape = fe.row.function_value_escape,
             .escape_site = effects.functionValueEscape(),

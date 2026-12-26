@@ -96,8 +96,9 @@ function fullName(u: User): Proof<string, "pure" | "total"> {
 }
 ```
 
-The v1 capsule properties are `total` (every path returns a value),
-`pure`, `read_only`, and `deterministic`. A helper that declares a
+The v1 capsule properties are `total` (every path returns a value, and no
+call leads to a recursive function), `pure`, `read_only`, and
+`deterministic`. A helper that declares a
 capsule it cannot satisfy fails with ZTS500; an unknown name fails with
 ZTS502. Proven and trivially-clean helpers compose into the caller's
 proof; an effectful helper with no capsule that breaks a property the

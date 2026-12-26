@@ -86,6 +86,9 @@ For releases prior to v0.16 see git tags and
   the raw type only outside a capsule. An alias of the capsule, or a generic alias such as
   `type B<T> = Proof<T, "total">` applied as `B<string>`, hides nothing. Declare a named type
   and return it, such as `type Label = { text: string };`.
+- `zttp check` refuses `total` for a function that calls a recursive function, directly or
+  through other functions, with ZTS500. Before, it refused only the recursive function itself.
+  Remove the recursion, or remove `total` from the capsule.
 - `zttp check` refuses an intersection that holds a field of the wrong type, also when the field
   is optional in the target type. Before, `{ a: string } & { b: number }` fit `{ a?: number }`.
   The check gives ZTS200, ZTS203, or ZTS204. Correct the type of the field.

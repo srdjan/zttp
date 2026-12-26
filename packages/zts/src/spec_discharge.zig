@@ -711,14 +711,16 @@ pub const capsule_property_names = blk: {
 };
 
 /// Facts the compiler proved about one function, used to discharge its
-/// declared capsule. A recursive function is unproven for `total` only:
-/// termination is what a recursive fixed point leaves open, while the effect
-/// row behind the other three properties converges over the cycle.
+/// declared capsule. A function that reaches a recursive function is unproven
+/// for `total` only: termination is what a recursive fixed point leaves open,
+/// while the effect row behind the other three properties converges over the
+/// cycle.
 pub const CapsuleFacts = struct {
     total: bool = false,
     pure: bool = false,
     read_only: bool = false,
     deterministic: bool = false,
+    /// The function is recursive, or a call from it leads to a recursive one.
     recursive: bool = false,
     /// The row these facts came from is a lower bound: the function calls
     /// through a value the compiler could not resolve. Every field above is
@@ -793,7 +795,8 @@ const lower_bound_capsule_suggestion =
     "can be proved about it; call the helper by name instead.";
 
 const recursive_capsule_suggestion =
-    "a recursive function has no termination proof, so its `total` property cannot be discharged; " ++
+    "a recursive function has no termination proof, and this function is one or calls one, so its " ++
+    "`total` property cannot be discharged; " ++
     "inline or remove the recursion, or drop `total` from the capsule.";
 
 /// The `total` refusal for an escaped function value. It names the first
