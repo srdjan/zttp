@@ -211,10 +211,9 @@ pub const Arena = struct {
     }
 
     /// Get current usage statistics
-    /// Includes overflow allocations in total usage calculations
+    /// The high watermark includes overflow allocations.
     pub fn getStats(self: *const Arena) ArenaStats {
         const arena_used = @intFromPtr(self.ptr) - @intFromPtr(self.base);
-        const total_used = arena_used + self.overflow_bytes;
         // Include overflow in high watermark for accurate peak tracking
         const effective_watermark = @max(self.high_watermark, arena_used) + self.overflow_bytes;
         return .{
@@ -224,7 +223,6 @@ pub const Arena = struct {
             .alloc_count = self.alloc_count,
             .overflow_bytes = self.overflow_bytes,
             .overflow_count = self.overflow_count,
-            .usage_percent = @as(f32, @floatFromInt(total_used)) / @as(f32, @floatFromInt(self.size)) * 100.0,
         };
     }
 
@@ -366,7 +364,6 @@ pub const ArenaStats = struct {
     alloc_count: u64,
     overflow_bytes: usize,
     overflow_count: u64,
-    usage_percent: f32,
 };
 
 /// Hybrid allocator that routes between persistent and ephemeral allocations

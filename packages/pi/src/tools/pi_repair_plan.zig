@@ -331,7 +331,7 @@ fn writeObserved(observed: *Observed, view: zts_cli.precompile.CheckedView) !voi
         if (!goalRequested(goals, tag)) continue;
         const loc = mappedLoc(observed, ir_view, diag.node) orelse continue;
         witness_index += 1;
-        const plan = repair_plan.fromFlowDiagnostic(diag, tag, .{ .line = loc.line, .column = loc.column }) orelse {
+        const plan = repair_plan.fromFlowDiagnostic(tag, .{ .line = loc.line, .column = loc.column }) orelse {
             try observed.unplanned_flow.append(allocator, .{
                 .code = zts.DiagnosticProjection.code(.flow, diag.kind),
                 .line = loc.line,

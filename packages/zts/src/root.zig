@@ -867,89 +867,14 @@ pub const RepairPolicy = struct {
         return &repair_validator.rows;
     }
 
-    pub fn findValidator(intent: RepairIntent) ?Validator {
-        return repair_validator.find(intent);
-    }
-
-    pub fn isGradable(intent: RepairIntent) bool {
-        return repair_validator.gradable(intent);
-    }
-
+    pub const findValidator = repair_validator.find;
+    pub const isGradable = repair_validator.gradable;
     /// Allocating and fallible because M2 parses both sides. Every other
     /// method is total; the allocator is here for the one that compares trees.
-    pub fn validateApplication(
-        allocator: std.mem.Allocator,
-        intent: RepairIntent,
-        original: []const u8,
-        repaired: []const u8,
-        line: u32,
-    ) error{OutOfMemory}!Discharge {
-        return repair_validator.validateApplication(allocator, intent, original, repaired, line);
-    }
-
-    pub fn validateMigrationApplication(
-        allocator: std.mem.Allocator,
-        intent: RepairIntent,
-        original: []const u8,
-        repaired: []const u8,
-        input: MigrationSourceInput,
-    ) error{OutOfMemory}!Discharge {
-        return repair_validator.validateMigrationApplication(allocator, intent, original, repaired, input);
-    }
-
-    pub fn validateSpanApplication(
-        allocator: std.mem.Allocator,
-        intent: RepairIntent,
-        diagnostic_code: []const u8,
-        original_source: []const u8,
-        repaired_source: []const u8,
-        start_offset: usize,
-        end_offset: usize,
-        original_snapshot: []const u8,
-        replacement: []const u8,
-        line: u32,
-    ) error{OutOfMemory}!Discharge {
-        return repair_validator.validateSpanApplication(
-            allocator,
-            intent,
-            diagnostic_code,
-            original_source,
-            repaired_source,
-            start_offset,
-            end_offset,
-            original_snapshot,
-            replacement,
-            line,
-        );
-    }
-
-    pub fn validateSpanApplicationWithSource(
-        allocator: std.mem.Allocator,
-        intent: RepairIntent,
-        diagnostic_code: []const u8,
-        original_source: []const u8,
-        repaired_source: []const u8,
-        start_offset: usize,
-        end_offset: usize,
-        original_snapshot: []const u8,
-        replacement: []const u8,
-        line: u32,
-        candidate: CandidateAuthority,
-    ) error{OutOfMemory}!Discharge {
-        return repair_validator.validateSpanApplicationWithSource(
-            allocator,
-            intent,
-            diagnostic_code,
-            original_source,
-            repaired_source,
-            start_offset,
-            end_offset,
-            original_snapshot,
-            replacement,
-            line,
-            candidate,
-        );
-    }
+    pub const validateApplication = repair_validator.validateApplication;
+    pub const validateMigrationApplication = repair_validator.validateMigrationApplication;
+    pub const validateSpanApplication = repair_validator.validateSpanApplication;
+    pub const validateSpanApplicationWithSource = repair_validator.validateSpanApplicationWithSource;
 };
 
 test "stable RepairPolicy exposes validator catalog and discharge" {

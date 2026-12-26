@@ -7408,7 +7408,7 @@ pub const TypeChecker = struct {
     /// refuse a first argument whose type is known and is not a string.
     ///
     /// The runtime reads a string and sends an empty body, or an empty
-    /// `Location`, for any other value (`http.zig` `getStringArgWithCtx`), with
+    /// `Location`, for any other value (`http.zig` `getStringArg`), with
     /// status 200 or the redirect status. An argument with no type is admitted,
     /// as for every builtin row.
     fn checkResponseStringArg(self: *TypeChecker, call: Node.CallExpr) void {

@@ -134,8 +134,6 @@ pub const PropertiesChange = struct {
     field: []const u8,
     old_value: bool,
     new_value: bool,
-    old_label: ?[]const u8 = null,
-    new_label: ?[]const u8 = null,
 };
 
 /// How much a lost proven property matters. The single owner of the loss
@@ -572,10 +570,6 @@ fn costClassOf(contract: *const HandlerContract) ?handler_contract.BoundClass {
     return envelope.total.class();
 }
 
-fn costClassLabel(class: ?handler_contract.BoundClass) []const u8 {
-    return if (class) |c| c.asString() else "absent";
-}
-
 /// How a diff reads the two contracts.
 pub const DiffOptions = struct {
     /// True only when the caller has shown that both contracts come from the
@@ -773,8 +767,6 @@ pub fn diffContractsWithOptions(
             .field = "cost_class",
             .old_value = old_cost_class != null,
             .new_value = new_cost_class != null,
-            .old_label = costClassLabel(old_cost_class),
-            .new_label = costClassLabel(new_cost_class),
         });
     }
 

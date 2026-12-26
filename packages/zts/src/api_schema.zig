@@ -100,7 +100,7 @@ fn writeSchema(
             defer _ = seen.remove(type_idx);
             return writeTupleSchema(writer, allocator, env, type_idx, seen);
         },
-        .t_union => return writeLiteralUnionSchema(writer, allocator, env, type_idx, seen),
+        .t_union => return writeLiteralUnionSchema(writer, env, type_idx),
         .t_ref => {
             // Check and mark the ref BEFORE resolving the alias so recursive
             // type aliases (`type Node = { next?: Node }`) terminate instead
@@ -201,13 +201,9 @@ fn writeTupleSchema(
 
 fn writeLiteralUnionSchema(
     writer: anytype,
-    allocator: std.mem.Allocator,
     env: *const TypeEnv,
     type_idx: TypeIndex,
-    seen: *SeenSet,
 ) anyerror!bool {
-    _ = allocator;
-    _ = seen;
     const pool = env.pool;
     const members = pool.getUnionMembers(type_idx);
     if (members.len == 0) return false;

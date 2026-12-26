@@ -1403,14 +1403,12 @@ pub const JSObject = extern struct {
 
     pub const ObjectFlags = packed struct(u8) {
         extensible: bool = true,
-        is_exotic: bool = false, // Array, TypedArray, etc.
         is_callable: bool = false,
-        has_small_array: bool = false, // Dense array optimization
         is_generator: bool = false, // Generator function (function*)
         is_async: bool = false, // Never set; the bit keeps the flag layout stable
         is_arena: bool = false, // Allocated from request arena (ephemeral)
         // `new` is rejected at parse time, so there is no is_constructor bit.
-        _reserved: u1 = 0,
+        _reserved: u3 = 0,
     };
 
     /// Create a new object
@@ -1479,7 +1477,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .array,
-            .flags = .{ .is_exotic = true, .has_small_array = true, .is_arena = true },
+            .flags = .{ .is_arena = true },
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -1498,7 +1496,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .dict,
-            .flags = .{ .is_exotic = true, .is_arena = true },
+            .flags = .{ .is_arena = true },
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -1519,7 +1517,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .bytes,
-            .flags = .{ .is_exotic = true, .is_arena = true },
+            .flags = .{ .is_arena = true },
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -2192,7 +2190,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .array,
-            .flags = .{ .is_exotic = true, .has_small_array = true },
+            .flags = .{},
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -2214,7 +2212,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .dict,
-            .flags = .{ .is_exotic = true },
+            .flags = .{},
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -2234,7 +2232,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .bytes,
-            .flags = .{ .is_exotic = true },
+            .flags = .{},
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -2314,7 +2312,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .range_iterator,
-            .flags = .{ .is_exotic = true },
+            .flags = .{},
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,
@@ -2338,7 +2336,7 @@ pub const JSObject = extern struct {
             .hidden_class_idx = class_idx,
             .prototype = null,
             .class_id = .range_iterator,
-            .flags = .{ .is_exotic = true, .is_arena = true },
+            .flags = .{ .is_arena = true },
             .inline_slots = @as([INLINE_SLOT_COUNT]value.JSValue, @splat(value.JSValue.undefined_val)),
             .overflow_slots = null,
             .overflow_capacity = 0,

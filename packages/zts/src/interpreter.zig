@@ -55,11 +55,6 @@ pub const Interpreter = struct {
     /// Each entry can cache up to 4 (hidden_class, slot_offset) pairs
     pic_cache: [IC_CACHE_SIZE]PolymorphicInlineCache,
 
-    /// Distance from current pc to the opcode that initiated the call.
-    /// Default 2 for .call/.call_method (opcode + argc).
-    /// Set to 4 for .push_const_call (opcode + u16 + argc).
-    call_opcode_offset: usize = 2,
-
     // Perf counters, read by `zig build bench`. `backedge_count` also amortizes
     // the deadline check.
     backedge_count: u32 = 0, // Back-edge counter
@@ -1536,9 +1531,7 @@ pub const Interpreter = struct {
                 const argc: u8 = self.pc[2];
                 self.pc += 3;
                 try self.ctx.push(try alloc.getConstant(self, const_idx));
-                self.call_opcode_offset = 4;
                 try call.doCall(self, argc, false);
-                self.call_opcode_offset = 2;
                 continue :sw @fromBackingInt(@intCast(self.pc[0]));
             },
             // Never emitted: the get_field_call fusion is deleted. The opcode
@@ -2016,9 +2009,7 @@ pub const Interpreter = struct {
                 // cache_idx (u16) is reserved for a future direct-index fast path;
                 // feedback currently flows through feedback_site_map keyed on bc offset.
                 self.pc += 3;
-                self.call_opcode_offset = 4;
                 try call.doCall(self, argc, false);
-                self.call_opcode_offset = 2;
                 continue :sw @fromBackingInt(@intCast(self.pc[0]));
             },
 

@@ -272,7 +272,7 @@ pub fn responseRawJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const valu
     }
 
     // Get the pre-serialized JSON string
-    const json_str = try getStringArgWithCtx(args[0], ctx);
+    const json_str = try getStringArg(args[0]);
 
     var status: u16 = 200;
     if (args.len > 1 and args[1].isObject()) {
@@ -291,7 +291,7 @@ pub fn responseText(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
         return createResponse(ctx, "", 200, "text/plain; charset=utf-8");
     }
 
-    const text = try getStringArgWithCtx(args[0], ctx);
+    const text = try getStringArg(args[0]);
     var status: u16 = 200;
     if (args.len > 1 and args[1].isObject()) {
         const init = object.JSObject.fromValue(args[1]);
@@ -309,7 +309,7 @@ pub fn responseHtml(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
         return createResponse(ctx, "", 200, "text/html; charset=utf-8");
     }
 
-    const html = try getStringArgWithCtx(args[0], ctx);
+    const html = try getStringArg(args[0]);
     var status: u16 = 200;
     if (args.len > 1 and args[1].isObject()) {
         const init = object.JSObject.fromValue(args[1]);
@@ -327,7 +327,7 @@ pub fn responseRedirect(ctx_ptr: *anyopaque, _: value.JSValue, args: []const val
         return value.JSValue.undefined_val;
     }
 
-    const url = try getStringArgWithCtx(args[0], ctx);
+    const url = try getStringArg(args[0]);
     var status: u16 = 302;
     if (args.len > 1 and args[1].isInt()) {
         status = normalizeStatus(status, args[1]);
@@ -364,7 +364,7 @@ pub fn responseConstructor(ctx_ptr: *anyopaque, _: value.JSValue, args: []const 
 
     // Get body from first argument
     if (args.len > 0 and args[0].isAnyString()) {
-        body = try getStringArgWithCtx(args[0], ctx);
+        body = try getStringArg(args[0]);
     }
 
     // Get init options from second argument
@@ -383,7 +383,7 @@ pub fn responseConstructor(ctx_ptr: *anyopaque, _: value.JSValue, args: []const 
                 const ct_atom = ctx.atoms.intern("Content-Type") catch return createResponse(ctx, body, status, content_type);
                 if (headers_obj.getProperty(pool, ct_atom)) |ct| {
                     if (ct.isAnyString()) {
-                        content_type = try getStringArgWithCtx(ct, ctx);
+                        content_type = try getStringArg(ct);
                     }
                 }
             }
@@ -508,7 +508,7 @@ fn renderNode(ctx: *context.Context, node: value.JSValue, writer: *std.Io.Writer
 
     // Handle string-like values (flat, slice)
     if (node.isAnyString()) {
-        const text = try getStringArgWithCtx(node, ctx);
+        const text = try getStringArg(node);
         try escapeHtml(text, writer);
         return;
     }
@@ -594,7 +594,7 @@ fn renderNode(ctx: *context.Context, node: value.JSValue, writer: *std.Io.Writer
 
         // HTML element
         if (tag_val.isAnyString()) {
-            const tag_data = try getStringArgWithCtx(tag_val, ctx);
+            const tag_data = try getStringArg(tag_val);
             try writer.writeByte('<');
             try writer.writeAll(tag_data);
 
@@ -762,7 +762,7 @@ fn renderRawChildren(ctx: *context.Context, children: value.JSValue, writer: any
     if (children.isNull() or children.isUndefined()) return;
 
     if (children.isAnyString()) {
-        const text = try getStringArgWithCtx(children, ctx);
+        const text = try getStringArg(children);
         try writer.writeAll(text);
         return;
     }
@@ -796,8 +796,7 @@ fn renderRawChildren(ctx: *context.Context, children: value.JSValue, writer: any
 // Helpers
 // ============================================================================
 
-fn getStringArgWithCtx(val: value.JSValue, ctx: ?*context.Context) ![]const u8 {
-    _ = ctx;
+fn getStringArg(val: value.JSValue) ![]const u8 {
     if (val.isString()) {
         return val.toPtr(string.JSString).data();
     }

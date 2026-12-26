@@ -137,11 +137,9 @@ pub fn fromVerifierDiagnostic(
 }
 
 pub fn fromFlowDiagnostic(
-    diag: flow_checker.Diagnostic,
     tag: counterexample.PropertyTag,
     target: SourceSpan,
 ) ?Plan {
-    _ = diag;
     return switch (tag) {
         .no_secret_leakage, .no_credential_leakage => .{
             .kind = .redact_sensitive_sink,
@@ -256,14 +254,7 @@ test "verifier diagnostics map to narrow repair plans" {
 }
 
 test "flow diagnostics map to property repair plans" {
-    const diag = flow_checker.Diagnostic{
-        .severity = .err,
-        .kind = .secret_in_response,
-        .node = 0,
-        .message = "secret reaches response",
-        .help = null,
-    };
-    const plan = fromFlowDiagnostic(diag, .no_secret_leakage, .{ .line = 7, .column = 17 }) orelse return error.MissingPlan;
+    const plan = fromFlowDiagnostic(.no_secret_leakage, .{ .line = 7, .column = 17 }) orelse return error.MissingPlan;
     try std.testing.expectEqual(RepairKind.redact_sensitive_sink, plan.kind);
     try std.testing.expectEqual(EditIntentKind.insert_guard_before_line, plan.edit_intent.kind);
     try std.testing.expect(std.mem.find(u8, plan.edit_intent.template, "return Response") != null);

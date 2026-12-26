@@ -67,7 +67,6 @@ pub const SmallIntStringCache = struct {
 
 /// Call frame on the call stack
 pub const CallFrame = struct {
-    return_pc: usize,
     return_sp: usize,
     return_fp: usize,
     func: value.JSValue,
@@ -856,12 +855,11 @@ pub const Context = struct {
     }
 
     /// Push call frame
-    pub fn pushFrame(self: *Context, func: value.JSValue, this: value.JSValue, return_pc: usize) !void {
+    pub fn pushFrame(self: *Context, func: value.JSValue, this: value.JSValue) !void {
         if (self.call_depth >= self.call_stack.len) {
             return error.CallStackOverflow;
         }
         self.call_stack[self.call_depth] = .{
-            .return_pc = return_pc,
             .return_sp = self.sp,
             .return_fp = self.fp,
             .func = func,
@@ -994,7 +992,7 @@ test "Context pushFrame and popFrame" {
     defer ctx.deinit();
 
     // Push a frame
-    try ctx.pushFrame(value.JSValue.undefined_val, value.JSValue.undefined_val, 0);
+    try ctx.pushFrame(value.JSValue.undefined_val, value.JSValue.undefined_val);
     try std.testing.expectEqual(@as(usize, 1), ctx.call_depth);
 
     // Pop the frame
@@ -1163,11 +1161,11 @@ test "Context stack overflow surfaces typed errors" {
     // (this is the cap that bounds unbounded handler recursion).
     var frames: usize = 0;
     while (frames < ctx.call_stack.len) : (frames += 1) {
-        try ctx.pushFrame(value.JSValue.undefined_val, value.JSValue.undefined_val, 0);
+        try ctx.pushFrame(value.JSValue.undefined_val, value.JSValue.undefined_val);
     }
     try std.testing.expectError(
         error.CallStackOverflow,
-        ctx.pushFrame(value.JSValue.undefined_val, value.JSValue.undefined_val, 0),
+        ctx.pushFrame(value.JSValue.undefined_val, value.JSValue.undefined_val),
     );
 }
 

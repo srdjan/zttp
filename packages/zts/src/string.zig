@@ -57,9 +57,8 @@ pub const JSString = extern struct {
     pub const Flags = packed struct(u8) {
         is_unique: bool = false, // Interned string
         is_ascii: bool = false, // All bytes < 128
-        is_numeric: bool = false, // Valid array index
         hash_computed: bool = false,
-        _reserved: u4 = 0,
+        _reserved: u5 = 0,
     };
 
     /// Get string data (const version)
@@ -262,7 +261,6 @@ pub fn createSlice(allocator: std.mem.Allocator, parent: *JSString, offset: u32,
         .flags = .{
             .is_unique = false,
             .is_ascii = parent.flags.is_ascii, // Inherit from parent
-            .is_numeric = false, // Slices are rarely valid indices
             .hash_computed = false,
         },
         .len = len,
@@ -281,7 +279,6 @@ pub fn createSliceWithArena(arena: *arena_mod.Arena, parent: *JSString, offset: 
         .flags = .{
             .is_unique = false,
             .is_ascii = parent.flags.is_ascii,
-            .is_numeric = false,
             .hash_computed = false,
         },
         .len = len,
@@ -675,7 +672,6 @@ pub const StringTable = struct {
             .flags = .{
                 .is_unique = true,
                 .is_ascii = isAscii(s),
-                .is_numeric = isArrayIndex(s) != null,
                 .hash_computed = true,
             },
             .len = @intCast(s.len),
@@ -706,7 +702,6 @@ pub fn createString(allocator: std.mem.Allocator, s: []const u8) !*JSString {
         .flags = .{
             .is_unique = false,
             .is_ascii = isAscii(s),
-            .is_numeric = isArrayIndex(s) != null,
             .hash_computed = false,
         },
         .len = @intCast(s.len),
@@ -736,7 +731,6 @@ pub fn createStringWithArena(arena: *arena_mod.Arena, s: []const u8) ?*JSString 
         .flags = .{
             .is_unique = false,
             .is_ascii = isAscii(s),
-            .is_numeric = isArrayIndex(s) != null,
             .hash_computed = false,
         },
         .len = @intCast(s.len),
@@ -764,7 +758,6 @@ pub fn concatStrings(allocator: std.mem.Allocator, a: *const JSString, b: *const
         .flags = .{
             .is_unique = false,
             .is_ascii = a.flags.is_ascii and b.flags.is_ascii,
-            .is_numeric = false, // Concatenation rarely produces valid index
             .hash_computed = false,
         },
         .len = total_len,
@@ -812,7 +805,6 @@ pub fn concatMany(allocator: std.mem.Allocator, strings: []const *const JSString
         .flags = .{
             .is_unique = false,
             .is_ascii = all_ascii,
-            .is_numeric = false,
             .hash_computed = false,
         },
         .len = total_len,

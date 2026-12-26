@@ -152,7 +152,7 @@ pub fn callBytecodeFunction(
     var succeeded = false;
     defer popStateEx(self, !succeeded);
 
-    try self.ctx.pushFrame(func_val, this_val, @intFromPtr(self.pc));
+    try self.ctx.pushFrame(func_val, this_val);
     errdefer {
         closeUpvaluesAbove(self, 0);
         _ = self.ctx.popFrame();

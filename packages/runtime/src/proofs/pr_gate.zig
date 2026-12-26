@@ -1837,7 +1837,7 @@ test "lostProperties: keeps true-to-false monotonic booleans with their severity
         // it with presence bits, and a class that disappears is not a lost
         // property here (`cost_bounded` carries the cost proof).
         .{ .field = "max_io_depth", .old_value = true, .new_value = false },
-        .{ .field = "cost_class", .old_value = true, .new_value = false, .old_label = "constant", .new_label = null },
+        .{ .field = "cost_class", .old_value = true, .new_value = false },
     });
 
     const lost = try lostProperties(arena_state.allocator(), &diff);

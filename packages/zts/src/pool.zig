@@ -24,15 +24,13 @@ pub const PoolConfig = struct {
     use_hybrid_allocation: bool = true,
 };
 
-/// The runtime-lifetime arena plus a count of what it hands out. The struct
+/// The runtime-lifetime arena plus a count of its allocations. The struct
 /// lives behind a pointer, so the allocator it returns keeps a stable address.
-/// One thread uses a runtime at a time, so the counters are plain integers.
+/// One thread uses a runtime at a time, so the counter is a plain integer.
 const LifetimeAllocator = struct {
     arena: std.heap.ArenaAllocator,
     /// Calls to alloc, plus resize and remap calls that grow a block.
     allocs: u64 = 0,
-    /// Bytes handed out by those calls.
-    bytes: u64 = 0,
 
     fn init(backing: std.mem.Allocator) LifetimeAllocator {
         return .{ .arena = std.heap.ArenaAllocator.init(backing) };
@@ -55,7 +53,6 @@ const LifetimeAllocator = struct {
         const self: *LifetimeAllocator = @ptrCast(@alignCast(ctx));
         const result = self.arena.allocator().rawAlloc(len, alignment, ret_addr) orelse return null;
         self.allocs += 1;
-        self.bytes += len;
         return result;
     }
 
@@ -81,7 +78,6 @@ const LifetimeAllocator = struct {
     fn countGrowth(self: *LifetimeAllocator, old_len: usize, new_len: usize) void {
         if (new_len <= old_len) return;
         self.allocs += 1;
-        self.bytes += new_len - old_len;
     }
 };
 
@@ -327,23 +323,13 @@ pub const LockFreePool = struct {
             return snapshot;
         }
 
-        /// Get arena statistics (if hybrid allocation enabled)
-        pub fn getArenaStats(self: *const Runtime) ?arena_mod.ArenaStats {
-            if (self.request_arena) |arena| {
-                return arena.getStats();
-            }
-            return null;
-        }
-
         /// Get cumulative runtime statistics
         pub fn getStats(self: *const Runtime) RuntimeStats {
             return .{
                 .request_count = self.request_count,
                 .peak_arena_usage = self.peak_arena_usage,
                 .overflow_count = self.overflow_count,
-                .current_arena_stats = self.getArenaStats(),
                 .lifetime_allocs = self.lifetime_arena.allocs,
-                .lifetime_bytes = self.lifetime_arena.bytes,
             };
         }
 
@@ -369,11 +355,8 @@ pub const LockFreePool = struct {
         request_count: u64,
         peak_arena_usage: usize,
         overflow_count: u64,
-        current_arena_stats: ?arena_mod.ArenaStats,
         /// Allocations the lifetime arena has served since the runtime was built.
         lifetime_allocs: u64,
-        /// Bytes the lifetime arena has handed out since the runtime was built.
-        lifetime_bytes: u64,
     };
 
     pub fn init(allocator: std.mem.Allocator, config: PoolConfig) !LockFreePool {
