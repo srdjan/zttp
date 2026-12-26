@@ -6,7 +6,6 @@ const value = h.value;
 const object = h.object;
 const context = h.context;
 const string = h.string;
-const http = h.http;
 
 const getObject = h.getObject;
 const getCallFn = h.getCallFn;
@@ -592,7 +591,7 @@ pub fn arrayToSorted(ctx: *context.Context, this: value.JSValue, args: []const v
         const call_fn = getCallFn(ctx) orelse return value.JSValue.undefined_val;
         const CompareCtx = struct {
             ctx: *context.Context,
-            call_fn: http.CallFunctionFn,
+            call_fn: context.CallFunctionFn,
             callback: *object.JSObject,
             // std.mem.sort cannot propagate: keep the first callback error here and return it after the sort.
             first_error: *?anyerror,
@@ -665,6 +664,8 @@ pub fn arrayToSorted(ctx: *context.Context, this: value.JSValue, args: []const v
     result.setArrayLength(len);
     return result.toValue();
 }
+
+const http = @import("../http.zig");
 
 test "arrayToSorted sorts non-string elements without an allocator mismatch" {
     // Regression: the sort comparator coerces non-string elements to strings via

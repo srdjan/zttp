@@ -5,8 +5,6 @@ pub const object = @import("../object.zig");
 pub const context = @import("../context.zig");
 pub const string = @import("../string.zig");
 pub const heap = @import("../heap.zig");
-pub const http = @import("../http.zig");
-pub const trace_mod = @import("../trace.zig");
 
 pub const ImplFn = *const fn (*context.Context, value.JSValue, []const value.JSValue) value.JSValue;
 pub const ImplFnTry = *const fn (*context.Context, value.JSValue, []const value.JSValue) anyerror!value.JSValue;
@@ -112,13 +110,13 @@ pub fn valueToStringSimple(allocator: std.mem.Allocator, val: value.JSValue) !*s
     return try string.createString(allocator, "");
 }
 
-pub fn getCallFn(ctx: *context.Context) ?http.CallFunctionFn {
+pub fn getCallFn(ctx: *context.Context) ?context.CallFunctionFn {
     return ctx.call_function_callback;
 }
 
 /// Invoke a JS callback via a cached call function pointer. The callback's
 /// error is returned unchanged: a caller must not continue with a made-up value.
-pub fn invokeCallback(ctx: *context.Context, call_fn: http.CallFunctionFn, func_obj: *object.JSObject, call_args: []const value.JSValue) !value.JSValue {
+pub fn invokeCallback(ctx: *context.Context, call_fn: context.CallFunctionFn, func_obj: *object.JSObject, call_args: []const value.JSValue) !value.JSValue {
     return call_fn(ctx, func_obj, call_args);
 }
 

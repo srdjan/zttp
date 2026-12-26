@@ -5020,7 +5020,7 @@ pub const TypeChecker = struct {
     }
 
     /// How deep the values of a type can nest, for `JSON.stringify`, which
-    /// gives up at 512 levels (`JSON_MAX_DEPTH` in http.zig).
+    /// gives up at 512 levels (`JSON_MAX_DEPTH` in builtins/json.zig).
     const JsonDepth = enum {
         /// Every value is nested fewer than 512 levels deep.
         bounded,

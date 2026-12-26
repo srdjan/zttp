@@ -166,7 +166,7 @@ fn collectAllNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue) anye
 
 const testing = std.testing;
 const gc_mod = @import("../../gc.zig");
-const http = helpers.http;
+const http = @import("../../http.zig");
 
 const Harness = struct {
     arena: std.heap.ArenaAllocator,

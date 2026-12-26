@@ -4,7 +4,6 @@ const h = @import("helpers.zig");
 const value = h.value;
 const object = h.object;
 const context = h.context;
-const http = h.http;
 const string = h.string;
 
 const createResultOk = h.createResultOk;
@@ -201,6 +200,8 @@ fn testWrapErr(_: *anyopaque, _: value.JSValue, args: []const value.JSValue) any
 fn testReturnPayload(_: *anyopaque, _: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
     return if (args.len > 0) args[0] else value.JSValue.undefined_val;
 }
+
+const http = @import("../http.zig");
 
 test "native Result exposes compatibility fields" {
     const allocator = std.testing.allocator;

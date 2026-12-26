@@ -5,7 +5,8 @@ const value = h.value;
 const object = h.object;
 const context = h.context;
 const string = h.string;
-const http = h.http;
+const dict_mod = @import("../dict.zig");
+const json_utils = @import("zts-base").json_utils;
 
 const createResultOk = h.createResultOk;
 const createResultErr = h.createResultErr;
@@ -56,8 +57,7 @@ pub fn jsonStringify(ctx: *context.Context, this: value.JSValue, args: []const v
 
     const val = args[0];
 
-    // Use shared JSON serialization from http module
-    const json_js = http.valueToJsonString(ctx, val) catch |err| switch (err) {
+    const json_js = valueToJsonString(ctx, val) catch |err| switch (err) {
         error.NonStringDictKey => {
             ctx.throwException(value.JSValue.exception_val);
             return value.JSValue.undefined_val;
@@ -65,6 +65,209 @@ pub fn jsonStringify(ctx: *context.Context, this: value.JSValue, args: []const v
         else => return value.JSValue.undefined_val,
     };
     return value.JSValue.fromPtr(json_js);
+}
+
+// ============================================================================
+// JSON writer
+// ============================================================================
+
+const JsonWriteError = std.Io.Writer.Error || error{ JsonDepthExceeded, NonStringDictKey };
+
+/// Estimate JSON size for buffer pre-allocation
+fn estimateJsonSize(val: value.JSValue) usize {
+    if (val.isObject()) {
+        const obj = object.JSObject.fromValue(val);
+        if (obj.class_id == .array) {
+            return 32 + obj.getArrayLength() * 16;
+        }
+        // Conservative estimate for objects (property count not directly accessible)
+        return 256;
+    }
+    if (val.isString()) {
+        const str = val.toPtr(string.JSString);
+        return str.len + 2; // quotes
+    }
+    return 32;
+}
+
+/// Fast integer to string writing (avoids format string parsing overhead)
+fn writeInt(writer: *std.Io.Writer, val: i32) JsonWriteError!void {
+    var n: u32 = if (val < 0)
+        @intCast(-@as(i64, val))
+    else
+        @intCast(val);
+    var buf: [12]u8 = undefined; // -2147483648 is 11 chars + null
+    var i: usize = buf.len;
+
+    const negative = val < 0;
+
+    // Write digits in reverse
+    if (n == 0) {
+        i -= 1;
+        buf[i] = '0';
+    } else {
+        while (n > 0) {
+            i -= 1;
+            buf[i] = @intCast((n % 10) + '0');
+            n /= 10;
+        }
+    }
+
+    if (negative) {
+        i -= 1;
+        buf[i] = '-';
+    }
+
+    try writer.writeAll(buf[i..]);
+}
+
+pub fn resetSerializationWriter(aw: *std.Io.Writer.Allocating) void {
+    const retain_limit = 64 * 1024;
+    if (aw.writer.buffer.len <= retain_limit) {
+        aw.clearRetainingCapacity();
+        return;
+    }
+    const allocator = aw.allocator;
+    aw.deinit();
+    aw.* = .init(allocator);
+}
+
+/// Convert a JSValue to a JS string using the reusable JSON buffer.
+pub fn valueToJsonString(ctx: *context.Context, val: value.JSValue) !*string.JSString {
+    const aw = &ctx.json_writer;
+    defer resetSerializationWriter(aw);
+    try aw.ensureTotalCapacity(estimateJsonSize(val));
+    try writeJsonDepth(ctx, val, &aw.writer, 0);
+    return try ctx.createStringPtr(aw.written());
+}
+
+/// Maximum object/array nesting depth that the writer accepts.
+const JSON_MAX_DEPTH: u32 = 512;
+
+fn writeJsonDepth(ctx: *context.Context, val: value.JSValue, writer: *std.Io.Writer, depth: u32) JsonWriteError!void {
+    if (depth >= JSON_MAX_DEPTH) return error.JsonDepthExceeded;
+    return writeJson(ctx, val, writer, depth);
+}
+
+pub fn writeJson(ctx: *context.Context, val: value.JSValue, writer: *std.Io.Writer, depth: u32) JsonWriteError!void {
+    if (val.isNull()) {
+        try writer.writeAll("null");
+    } else if (val.isUndefined()) {
+        try writer.writeAll("null");
+    } else if (val.isTrue()) {
+        try writer.writeAll("true");
+    } else if (val.isFalse()) {
+        try writer.writeAll("false");
+    } else if (val.isInt()) {
+        try writeInt(writer, val.getInt());
+    } else if (val.isFloat64()) {
+        const f = val.getFloat64();
+        // Handle special float values
+        if (std.math.isNan(f) or std.math.isInf(f)) {
+            try writer.writeAll("null");
+        } else {
+            try writer.print("{d}", .{f});
+        }
+    } else if (val.isAnyString()) {
+        // Handle all string types: flat strings and slices
+        const data = blk: {
+            if (val.isString()) {
+                break :blk val.toPtr(string.JSString).data();
+            } else {
+                // String slice
+                const slice = val.toPtr(string.SliceString);
+                break :blk slice.data();
+            }
+        };
+        try json_utils.writeJsonString(writer, data);
+    } else if (val.isObject()) {
+        const obj = object.JSObject.fromValue(val);
+        // A Dict keeps its entries in the object's own slots and carries no
+        // hidden-class properties, so the property walk below saw an empty
+        // object and served `{}` - every key and value dropped, with a 200 and
+        // no diagnostic. `stringifyJson` in `modules/data/json_mod.zig` has
+        // always handled the class; this is the second encoder, and it did
+        // not. Spec 6.4 encodes a string-keyed Dict in insertion order.
+        if (obj.class_id == .dict) {
+            try writer.writeByte('{');
+            const total = dict_mod.count(obj);
+            var written: u32 = 0;
+            var i: u32 = 0;
+            while (i < total) : (i += 1) {
+                const key = dict_mod.keyAt(obj, i);
+                // A non-string key has no JSON spelling. Skipping it would be
+                // the same silent loss this arm exists to end, so the whole
+                // encode fails and the caller sees it.
+                if (!key.isAnyString()) return JsonWriteError.NonStringDictKey;
+                if (written > 0) try writer.writeByte(',');
+                written += 1;
+                try writeJsonDepth(ctx, key, writer, depth + 1);
+                try writer.writeByte(':');
+                try writeJsonDepth(ctx, dict_mod.valueAt(obj, i), writer, depth + 1);
+            }
+            try writer.writeByte('}');
+            return;
+        }
+        if (obj.class_id == .array) {
+            try writer.writeByte('[');
+            const len = obj.getArrayLength();
+            for (0..len) |i| {
+                if (i > 0) try writer.writeByte(',');
+                // Use getIndex for array elements (stored in inline_slots[1..])
+                if (obj.getIndex(@intCast(i))) |elem| {
+                    try writeJsonDepth(ctx, elem, writer, depth + 1);
+                } else {
+                    try writer.writeAll("null");
+                }
+            }
+            try writer.writeByte(']');
+        } else {
+            try writer.writeByte('{');
+            var first = true;
+
+            // Get properties from the pool using SoA layout
+            const pool = ctx.hidden_class_pool orelse {
+                try writer.writeByte('}');
+                return;
+            };
+            const class_idx = obj.hidden_class_idx;
+            if (!class_idx.isNone()) {
+                const idx = class_idx.toInt();
+                if (idx < pool.count) {
+                    const prop_count = pool.property_counts.items[idx];
+                    if (prop_count > 0) {
+                        const start = pool.properties_starts.items[idx];
+                        if (start + prop_count > pool.property_names.items.len or
+                            start + prop_count > pool.property_offsets.items.len)
+                        {
+                            try writer.writeByte('}');
+                            return;
+                        }
+                        const names = pool.property_names.items[start..][0..prop_count];
+                        const offsets = pool.property_offsets.items[start..][0..prop_count];
+
+                        for (names, offsets) |prop_name, prop_offset| {
+                            const v = obj.getSlot(prop_offset);
+                            if (v.isUndefined()) continue;
+
+                            // Get property name from atom table
+                            const name = ctx.atoms.getName(prop_name) orelse continue;
+
+                            if (!first) try writer.writeByte(',');
+                            first = false;
+
+                            try json_utils.writeJsonString(writer, name);
+                            try writer.writeByte(':');
+                            try writeJsonDepth(ctx, v, writer, depth + 1);
+                        }
+                    }
+                }
+            }
+            try writer.writeByte('}');
+        }
+    } else {
+        try writer.writeAll("null");
+    }
 }
 
 // ============================================================================

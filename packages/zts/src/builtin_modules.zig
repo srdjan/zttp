@@ -502,6 +502,7 @@ const ImmutabilityHarness = struct {
     const dict_mod = @import("dict.zig");
     const bytes_impl = @import("bytes.zig");
     const helpers = @import("builtins/helpers.zig");
+    const http = @import("http.zig");
     const util_mod = @import("modules/internal/util.zig");
     const sdk = @import("zttp-sdk");
 
@@ -526,12 +527,12 @@ const ImmutabilityHarness = struct {
         h.ctx = try Context.init(allocator, &h.gc, .{});
         h.fetch_calls = 0;
         h.tmp_dir = null;
-        helpers.http.setCallFunctionCallback(h.ctx, dispatchCallback);
+        http.setCallFunctionCallback(h.ctx, dispatchCallback);
         return h;
     }
 
     fn destroy(self: *ImmutabilityHarness) void {
-        helpers.http.clearCallFunctionCallback(self.ctx);
+        http.clearCallFunctionCallback(self.ctx);
         self.ctx.deinit();
         self.gc.deinit();
         self.arena.deinit();

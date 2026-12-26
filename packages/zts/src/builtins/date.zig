@@ -2,7 +2,7 @@ const h = @import("helpers.zig");
 const value = h.value;
 const context = h.context;
 const compat = h.compat;
-const trace_mod = h.trace_mod;
+const trace_mod = @import("../trace.zig");
 
 const allocFloat = h.allocFloat;
 
