@@ -115,10 +115,16 @@ pub const PropertyMeta = struct {
     field: []const u8,
     json_key: []const u8,
     label: []const u8,
-    /// A handler holds this property only when it asks for it. A card does not
-    /// show a refusal that the handler did not ask about.
-    opt_in: bool = false,
 };
+
+/// Whether a handler owes `meta` only when it asks for it. A card does not show
+/// a refusal that the handler did not ask about. A property with no spec is not
+/// opt-in.
+fn isOptIn(comptime meta: PropertyMeta) bool {
+    return comptime for (zts.spec_discharge.v1_specs) |spec| {
+        if (std.mem.eql(u8, spec.name, meta.field)) break spec.opt_in;
+    } else false;
+}
 
 pub const property_metas = [_]PropertyMeta{
     .{ .field = "retry_safe", .json_key = "retrySafe", .label = "retry-safe" },
@@ -133,7 +139,7 @@ pub const property_metas = [_]PropertyMeta{
     .{ .field = "pii_contained", .json_key = "piiContained", .label = "pii-contained" },
     .{ .field = "results_safe", .json_key = "resultsSafe", .label = "results-safe" },
     .{ .field = "fault_covered", .json_key = "faultCovered", .label = "fault-covered" },
-    .{ .field = "authenticated", .json_key = "authenticated", .label = "authenticated", .opt_in = true },
+    .{ .field = "authenticated", .json_key = "authenticated", .label = "authenticated" },
 };
 
 // The three set-completeness flags of ReviewFacts. A literal set that turns dynamic
@@ -553,7 +559,7 @@ pub fn deriveDelta(
     errdefer demoted.deinit(allocator);
     inline for (property_metas) |meta| {
         // A handler that never named an opt-in property owes nobody its loss.
-        if (!meta.opt_in or namesSpec(b, meta.field) or namesSpec(current, meta.field)) {
+        if (!isOptIn(meta) or namesSpec(b, meta.field) or namesSpec(current, meta.field)) {
             try recordChange(allocator, &promoted, &demoted, meta, @field(b.properties, meta.field), @field(current.properties, meta.field));
         }
     }
@@ -676,7 +682,7 @@ pub const ProofCard = struct {
     /// Whether the card shows `meta`. An opt-in property appears when it holds
     /// or when the handler names it.
     pub fn shows(self: *const ProofCard, comptime meta: PropertyMeta) bool {
-        return !meta.opt_in or @field(self.current.properties, meta.field) or namesSpec(self.current, meta.field);
+        return !isOptIn(meta) or @field(self.current.properties, meta.field) or namesSpec(self.current, meta.field);
     }
 
     /// Build a card view of an existing DeployReview. The card borrows every

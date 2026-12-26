@@ -1469,7 +1469,7 @@ pub const TypeChecker = struct {
                 .result_subject = result_subject,
             });
         }
-        self.checkFetchOptionNames(value, self.current_return_type);
+        self.checkFetchOptionNames(value, inferred, self.current_return_type);
     }
 
     /// Record the type of a for-of element variable. An array binds its
@@ -1665,7 +1665,7 @@ pub const TypeChecker = struct {
                     const key = bindingKey(binding);
 
                     if (declared != null_type_idx and inferred != null_type_idx and !self.holdsAliasBreach(declared)) {
-                        self.checkFetchOptionNames(vd.init, declared);
+                        self.checkFetchOptionNames(vd.init, inferred, declared);
                         if (!self.isExprAssignableTo(vd.init, inferred, declared)) {
                             const migration = self.implicitNominalMigrationEvidence(node, declared, inferred);
                             self.addTypeMismatchWithIntent(
@@ -2064,7 +2064,7 @@ pub const TypeChecker = struct {
                             if (val_type != null_type_idx and !self.isExprAssignableTo(asgn.value, val_type, declared)) {
                                 self.addTypeMismatch(node, declared, val_type);
                             }
-                            self.checkFetchOptionNames(asgn.value, declared);
+                            self.checkFetchOptionNames(asgn.value, val_type, declared);
                         }
                         // A present value narrows a nullable binding to its inner
                         // type. A nullable value leaves the narrowing killed.
@@ -5222,7 +5222,7 @@ pub const TypeChecker = struct {
             const arg = self.ir_view.getListIndex(call.args_start, @intCast(position));
             if (self.ir_view.getTag(arg) == .spread) return null_type_idx;
             const param = row.paramAt(position) orelse return null_type_idx;
-            if (param == .any_or_node) continue;
+            if (self.admitsByForm(param, arg)) continue;
             const arg_type = self.inferType(arg);
             const unknown_type = arg_type == null_type_idx or pool.mentionsError(arg_type);
             // `h` returns a node for any attributes, and an empty literal has no type.
@@ -7528,12 +7528,17 @@ pub const TypeChecker = struct {
     }
 
     fn explicitValue(self: *const TypeChecker, literal: Node.ObjectExpr, name: []const u8) ?NodeIndex {
+        return (self.explicitProperty(literal, name) orelse return null).value;
+    }
+
+    /// The property that spells `name` in `literal`. A spread spells no name.
+    fn explicitProperty(self: *const TypeChecker, literal: Node.ObjectExpr, name: []const u8) ?Node.PropertyExpr {
         for (0..literal.properties_count) |i| {
             const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
             if (self.ir_view.getTag(member) != .object_property) continue;
             const property = self.ir_view.getProperty(member) orelse continue;
             const key = self.propertyKeyName(property.key) orelse continue;
-            if (std.mem.eql(u8, name, key)) return property.value;
+            if (std.mem.eql(u8, name, key)) return property;
         }
         return null;
     }
@@ -9276,6 +9281,25 @@ pub const TypeChecker = struct {
         } else |_| self.markAllocationFailure();
     }
 
+    /// Whether the form of `arg` is enough for `param` to admit it. A literal, a
+    /// function, and a `!` or `-` give no HTML node, and an object literal gives
+    /// a record. Inference of an object literal adds a record to the type pool,
+    /// which has a limit, so it runs only when the answer needs it.
+    fn admitsByForm(self: *const TypeChecker, param: builtin_results.Param, arg: NodeIndex) bool {
+        const tag = self.ir_view.getTag(arg) orelse return false;
+        return switch (param) {
+            .any_or_node => true,
+            .any => switch (tag) {
+                .object_literal, .array_literal, .function_expr, .arrow_function, .unary_op => true,
+                .lit_int, .lit_float, .lit_string, .lit_bool, .lit_null, .lit_undefined => true,
+                // exhaustive: any other form can give an HTML node, so its type decides.
+                else => false,
+            },
+            .attributes => tag == .object_literal,
+            .number, .string, .function, .object, .tag => false,
+        };
+    }
+
     /// Whether a value of `arg_type` is what the row parameter `param`
     /// admits. A union, a nullable, a scalar, and every other type may not be
     /// an object at runtime, and `Object.keys` then returns `undefined`.
@@ -9340,7 +9364,7 @@ pub const TypeChecker = struct {
             const arg = self.ir_view.getListIndex(call.args_start, @intCast(position));
             if (self.ir_view.getTag(arg) == .spread) continue;
             const param = row.paramAt(position) orelse continue;
-            if (param == .any_or_node) continue;
+            if (self.admitsByForm(param, arg)) continue;
             const arg_type = self.inferType(arg);
             if (arg_type == null_type_idx or pool.mentionsError(arg_type)) continue;
             if (self.rowParamAdmits(param, arg_type)) continue;
@@ -9601,19 +9625,19 @@ pub const TypeChecker = struct {
                 if (!self.isExprAssignableTo(arg_idx, arg_type, param_type)) {
                     self.addArgTypeMismatch(arg_idx, param_type, arg_type);
                 }
-                self.checkFetchOptionNames(arg_idx, param_type);
+                self.checkFetchOptionNames(arg_idx, arg_type, param_type);
             }
         }
     }
 
-    /// Report ZTS203 for the first member of `expr` that `FetchOptions` does
-    /// not have, where `target` is `FetchOptions`. Record assignability is
-    /// width subtyping, so a misspelled option is otherwise accepted, and the
-    /// runtime then ignores it.
-    fn checkFetchOptionNames(self: *TypeChecker, expr: NodeIndex, target: TypeIndex) void {
+    /// Report ZTS203 for the first member of `expr`, whose type is `expr_type`,
+    /// that `FetchOptions` does not have, where `target` is `FetchOptions`.
+    /// Record assignability is width subtyping, so a misspelled option is
+    /// otherwise accepted, and the runtime then ignores it.
+    fn checkFetchOptionNames(self: *TypeChecker, expr: NodeIndex, expr_type: TypeIndex, target: TypeIndex) void {
         const options = self.env.fetch_options;
         if (options == null_type_idx or self.resolvedType(target) != options) return;
-        const name = self.firstMemberOutside(self.inferType(expr), options, 0) orelse return;
+        const name = self.firstMemberOutside(expr_type, options, 0) orelse return;
         if (self.unknownFetchOptionMessage(name)) |msg| {
             self.addDiagnostic(.{
                 .severity = .err,
@@ -9668,13 +9692,7 @@ pub const TypeChecker = struct {
     fn explicitKey(self: *const TypeChecker, expr: NodeIndex, name: []const u8) ?NodeIndex {
         if (self.ir_view.getTag(expr) != .object_literal) return null;
         const literal = self.ir_view.getObject(expr) orelse return null;
-        for (0..literal.properties_count) |i| {
-            const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
-            const property = self.ir_view.getProperty(member) orelse continue;
-            const key = self.propertyKeyName(property.key) orelse continue;
-            if (std.mem.eql(u8, name, key)) return property.key;
-        }
-        return null;
+        return (self.explicitProperty(literal, name) orelse return null).key;
     }
 
     // -------------------------------------------------------------------

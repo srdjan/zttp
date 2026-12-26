@@ -8,6 +8,7 @@ const std = @import("std");
 const zts = @import("zts");
 const writeJsonString = zts.writeJsonString;
 const project_config_mod = @import("project_config");
+const CheckContext = @import("check_context.zig").CheckContext;
 const precompile = @import("precompile.zig");
 const json_diag = precompile.json_diag;
 const expert_meta = @import("expert_meta.zig");
@@ -64,12 +65,8 @@ pub fn collect(
         };
         defer if (policy_source) |src| scratch.free(src);
 
-        var result = precompile.runCheckOnlyWithOptions(scratch, path, .{
-            .sql_schema_path = analysis_ctx.sqlite,
-            .policy_source = policy_source,
-            .required_properties = analysis_ctx.required_properties,
-            .json_mode = true,
-        }) catch |err| {
+        const context = CheckContext{ .analysis = analysis_ctx, .policy_source = policy_source, .explicit_sql_schema = null };
+        var result = precompile.runCheckOnlyWithOptions(scratch, path, context.options(true)) catch |err| {
             const fake: Diagnostic = .{
                 .code = zts.DiagnosticCatalog.driverCode(.compiler_io_failure),
                 .severity = "error",

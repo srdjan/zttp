@@ -173,11 +173,10 @@ pub const PathAnalysis = struct {
     /// Whoever takes the cause for a contract moves this to the contract and
     /// sets it null; otherwise `deinit` frees it.
     fault_cause_snippet_owned: ?[]const u8 = null,
-    /// Null until `takeAuthentication` runs.
-    authentication: ?Authentication = null,
-
-    /// The `authenticated` answer. A null cause means that the property holds.
-    const Authentication = struct { refused: ?handler_contract.PropertyCause };
+    /// The `authenticated` answer. False until `takeAuthentication` runs.
+    authenticated: bool = false,
+    /// Why `takeAuthentication` refused, or null.
+    authentication_cause: ?handler_contract.PropertyCause = null,
 
     /// Read `authenticated` from the paths of `generator` and the verifier
     /// calls of the completed flow pass. The import scan runs only when the
@@ -200,11 +199,12 @@ pub const PathAnalysis = struct {
         defer if (imported) |*scan| scan.deinit(allocator);
         const entries = if (imported) |scan| scan.entries.items else null;
         const refusal = try zts.authenticationRefusal(allocator, generator, handler_fn, calls, entries);
-        self.authentication = .{ .refused = if (refusal) |found| .{
+        self.authenticated = refusal == null;
+        self.authentication_cause = if (refusal) |found| .{
             .line = found.line,
             .column = found.column,
             .snippet = found.reason.text(),
-        } else null };
+        } else null;
     }
 
     pub fn deinit(self: *PathAnalysis, allocator: std.mem.Allocator) void {
@@ -539,9 +539,9 @@ pub fn applyContractFacts(
             props.max_io_depth = paths.max_io_depth;
             props.cost_bounded = paths.cost_bounded;
             props.fault_covered = paths.fault_clean;
-            if (paths.authentication) |answer| props.authenticated = answer.refused == null;
+            props.authenticated = paths.authenticated;
         }
-        contract.property_provenance.authenticated = if (paths.authentication) |answer| answer.refused else null;
+        contract.property_provenance.authenticated = paths.authentication_cause;
         contract.property_provenance.fault_covered = paths.fault_cause;
         // The cause borrows its snippet, so the contract takes the
         // allocation that backs it.
@@ -559,7 +559,10 @@ pub fn applyContractFacts(
     }
 }
 
-fn analyzeHandlerPaths(
+/// Enumerate the paths of `handler_fn`, and read the fault coverage and the
+/// `authenticated` answer from them. The files that the handler imports decide
+/// both. Caller owns the result.
+pub fn analyzeHandlerPaths(
     state_allocator: std.mem.Allocator,
     output_allocator: std.mem.Allocator,
     ir_view: zts.IrView,
@@ -646,7 +649,7 @@ pub fn stampFaultCoverage(
         .cause_snippet_owned = null,
     };
     if (unseen.len > 0) {
-        const loc = if (unseen[0].node == ir.null_node) null else ir_view.getLoc(unseen[0].node);
+        const loc = ir_view.getLoc(unseen[0].node);
         const described = try unseen[0].describe(output_allocator);
         if (described.owned) stamp.cause_snippet_owned = described.text;
         stamp.cause = .{
@@ -656,11 +659,7 @@ pub fn stampFaultCoverage(
         };
     } else for (report.diagnostics) |diagnostic| {
         if (diagnostic.severity != .warning) continue;
-        // The checker borrows the name from the path, so the same name is the same path.
-        const exit = for (checker.tests) |path| {
-            if (path.name.ptr == diagnostic.path_name.ptr) break path.exit;
-        } else ir.null_node;
-        const loc = if (exit == ir.null_node) null else ir_view.getLoc(exit);
+        const loc = ir_view.getLoc(diagnostic.exit);
         const answer = switch (diagnostic.status) {
             .known => "a success",
             .unknown => "a status that the analysis cannot read",

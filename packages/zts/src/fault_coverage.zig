@@ -68,6 +68,8 @@ pub const Diagnostic = struct {
     func_name: []const u8,
     module_name: []const u8,
     path_name: []const u8,
+    /// Where the path ends. See `GeneratedTest.exit`.
+    exit: path_gen.NodeIndex = path_gen.null_node,
     status: ResponseStatus,
     message: []const u8,
 };
@@ -281,25 +283,38 @@ pub const FaultCoverageChecker = struct {
             .unknown => {},
         }
         for (test_case.io_stubs.items) |stub| {
+            // Most calls end here, before the entry lookup allocates its key.
+            if (readsResult(test_case, stub.call_site) or lookupSeverity(stub.module, stub.func) != .critical) continue;
             const entry = try self.getOrPutEntry(
                 seen,
                 stub.module,
                 stub.func,
                 routedCallSiteId(test_case, stub.call_site, stub.seq),
             ) orelse continue;
-            if (entry.severity != .critical or !entry.has_failure_path) continue;
-            if (readsResult(test_case, stub.call_site)) continue;
+            if (!entry.has_failure_path) continue;
             entry.flagged = true;
-            try self.diagnostics.append(self.allocator, .{
-                .severity = .warning,
-                .kind = .unread_critical_result,
-                .func_name = entry.func,
-                .module_name = entry.module,
-                .path_name = test_case.name,
-                .status = test_case.expected_status,
-                .message = "handler can return 2xx without reading an auth/validation result",
-            });
+            try self.note(entry, test_case, .warning, .unread_critical_result, "handler can return 2xx without reading an auth/validation result");
         }
+    }
+
+    fn note(
+        self: *FaultCoverageChecker,
+        entry: *const CallSiteEntry,
+        test_case: GeneratedTest,
+        severity: Severity,
+        kind: DiagnosticKind,
+        message: []const u8,
+    ) !void {
+        try self.diagnostics.append(self.allocator, .{
+            .severity = severity,
+            .kind = kind,
+            .func_name = entry.func,
+            .module_name = entry.module,
+            .path_name = test_case.name,
+            .exit = test_case.exit,
+            .status = test_case.expected_status,
+            .message = message,
+        });
     }
 
     fn checkFailurePath(
@@ -307,8 +322,7 @@ pub const FaultCoverageChecker = struct {
         entry: *CallSiteEntry,
         test_case: GeneratedTest,
     ) !void {
-        const status = test_case.expected_status;
-        switch (status) {
+        switch (test_case.expected_status) {
             .known => |code| if (code < 200 or code >= 300) return,
             .unknown => return self.recordUnknownStatus(entry, test_case),
         }
@@ -316,29 +330,11 @@ pub const FaultCoverageChecker = struct {
         switch (entry.severity) {
             .critical => {
                 entry.flagged = true;
-                const message = "handler returns 2xx when auth/validation fails";
-                try self.diagnostics.append(self.allocator, .{
-                    .severity = .warning,
-                    .kind = .success_on_critical_failure,
-                    .func_name = entry.func,
-                    .module_name = entry.module,
-                    .path_name = test_case.name,
-                    .status = status,
-                    .message = message,
-                });
+                try self.note(entry, test_case, .warning, .success_on_critical_failure, "handler returns 2xx when auth/validation fails");
             },
             .upstream => {
                 entry.upstream_fallback = true;
-                const message = "handler returns 2xx on upstream failure (graceful degradation?)";
-                try self.diagnostics.append(self.allocator, .{
-                    .severity = .info,
-                    .kind = .success_on_upstream_failure,
-                    .func_name = entry.func,
-                    .module_name = entry.module,
-                    .path_name = test_case.name,
-                    .status = status,
-                    .message = message,
-                });
+                try self.note(entry, test_case, .info, .success_on_upstream_failure, "handler returns 2xx on upstream failure (graceful degradation?)");
             },
             .expected, .none => {},
         }
@@ -353,30 +349,13 @@ pub const FaultCoverageChecker = struct {
         entry: *CallSiteEntry,
         test_case: GeneratedTest,
     ) !void {
+        const message = "the failure path returns a status the analysis cannot read";
         switch (entry.severity) {
             .critical => {
                 entry.flagged = true;
-                try self.diagnostics.append(self.allocator, .{
-                    .severity = .warning,
-                    .kind = .unknown_status_on_critical_failure,
-                    .func_name = entry.func,
-                    .module_name = entry.module,
-                    .path_name = test_case.name,
-                    .status = .unknown,
-                    .message = "the failure path returns a status the analysis cannot read",
-                });
+                try self.note(entry, test_case, .warning, .unknown_status_on_critical_failure, message);
             },
-            .upstream => {
-                try self.diagnostics.append(self.allocator, .{
-                    .severity = .info,
-                    .kind = .unknown_status_on_upstream_failure,
-                    .func_name = entry.func,
-                    .module_name = entry.module,
-                    .path_name = test_case.name,
-                    .status = .unknown,
-                    .message = "the failure path returns a status the analysis cannot read",
-                });
-            },
+            .upstream => try self.note(entry, test_case, .info, .unknown_status_on_upstream_failure, message),
             .expected, .none => {},
         }
     }
@@ -544,6 +523,7 @@ test "typed critical 2xx and upstream fallback keep distinct fault reports" {
             .func_name = "decodeQuery",
             .module_name = "decode",
             .path_name = "path 1 !result.ok",
+            .exit = critical.paths.generator.getTests()[0].exit,
             .status = .{ .known = 202 },
             .message = "handler returns 2xx when auth/validation fails",
         }},
@@ -575,6 +555,7 @@ test "typed critical 2xx and upstream fallback keep distinct fault reports" {
             .func_name = "fetch",
             .module_name = "fetch",
             .path_name = "path 1 !result.ok",
+            .exit = upstream.paths.generator.getTests()[0].exit,
             .status = .{ .known = 202 },
             .message = "handler returns 2xx on upstream failure (graceful degradation?)",
         }},

@@ -1172,25 +1172,18 @@ fn fetchModuleReplay(rt: View, args: []const zq.JSValue) !zq.JSValue {
     const state = rt.ctx.getModuleState(zq.trace.ReplayState, zq.trace.REPLAY_STATE_SLOT) orelse {
         return createFetchErrorResponse(rt, "ReplayNotConfigured", "fetch replay state is not installed");
     };
-    const entry_opt = if (replayNextIs(state, "http", "fetchSync")) blk: {
-        const inner = state.nextIO("http", "fetchSync");
-        // Traced zttp:fetch records fetchSync first, then the outer module
-        // wrapper. Replay executes the module implementation directly, so it
-        // must consume both rows to keep the cursor aligned.
-        if (replayNextIs(state, "fetch", "fetch")) {
-            _ = state.nextIO("fetch", "fetch");
-        }
-        break :blk inner;
-    } else state.nextIO("fetch", "fetch");
-    const entry = entry_opt orelse {
+    const traced = state.peekMatches("http", "fetchSync");
+    const module_name = if (traced) "http" else "fetch";
+    const fn_name = if (traced) "fetchSync" else "fetch";
+    const entry = state.nextIO(module_name, fn_name) orelse {
         return createFetchErrorResponse(rt, "ReplayMiss", "no recorded zttp:fetch response");
     };
+    // Traced zttp:fetch records fetchSync first, then the outer module
+    // wrapper. Replay executes the module implementation directly, so it
+    // must consume both rows to keep the cursor aligned.
+    if (traced and state.peekMatches("fetch", "fetch")) _ = state.nextIO("fetch", "fetch");
     // Each of the two rows holds the arguments of the call.
-    if (entry.isFor("http", "fetchSync")) {
-        state.checkArgs(rt.ctx, "http", "fetchSync", entry, args);
-    } else {
-        state.checkArgs(rt.ctx, "fetch", "fetch", entry, args);
-    }
+    state.checkArgs(rt.ctx, module_name, fn_name, entry, args);
 
     const status_raw = zq.trace.findJsonIntValue(entry.result_json, "\"status\"") orelse 200;
     const status: u16 = @intCast(@max(100, @min(599, status_raw)));
@@ -1222,13 +1215,6 @@ fn fetchModuleReplay(rt: View, args: []const zq.JSValue) !zq.JSValue {
         try copyRecordedFetchHeaders(rt, created.headers, headers);
     }
     return created.value;
-}
-
-fn replayNextIs(state: *const zq.trace.ReplayState, module_name: []const u8, fn_name: []const u8) bool {
-    const cursor: usize = @intCast(state.cursor);
-    if (cursor >= state.io_calls.len) return false;
-    const entry = state.io_calls[cursor];
-    return std.mem.eql(u8, entry.module, module_name) and std.mem.eql(u8, entry.func, fn_name);
 }
 
 fn copyRecordedFetchHeaders(rt: View, headers_obj: *zq.JSObject, headers_json: []const u8) !void {

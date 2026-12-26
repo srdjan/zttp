@@ -20,6 +20,7 @@ const builtin_modules = @import("zts-engine").builtin_modules;
 const module_facts_mod = @import("module_facts.zig");
 const route_resolution = @import("route_resolution.zig");
 const effect_inference = @import("effect_inference.zig");
+const flow_rules = @import("flow_rules.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
 const mb = @import("zts-engine").module_binding;
 const type_pool_mod = @import("type_pool.zig");
@@ -478,7 +479,7 @@ pub const PathGenerator = struct {
     /// The answer for one import record of the handler.
     pub const ImportScan = union(enum) {
         /// Every file reachable from the import was scanned and holds no
-        /// failable call or value use.
+        /// call or value use of the scanned kind.
         clean,
         /// A file reachable from the import holds a call that the scan lists.
         /// `file` names that file, as the handler reaches it.
@@ -500,7 +501,7 @@ pub const PathGenerator = struct {
         scan: ImportScan,
     };
 
-    /// Where a failable call sits when it is not in the handler file.
+    /// Where a listed call sits when it is not in the handler file.
     pub const ImportedCause = struct {
         /// The sibling file, or the import specifier when no file was reached.
         file: []const u8,
@@ -509,7 +510,7 @@ pub const PathGenerator = struct {
         blocked: ?BlockReason,
     };
 
-    /// A call to a failable export that the walk never recorded on a path.
+    /// A call of the scanned kind that the walk never recorded on a path.
     pub const UnseenCall = struct {
         /// The call node in the handler file. For an imported file, the
         /// `import_decl` node in the handler that binds the record.
@@ -750,8 +751,9 @@ pub const PathGenerator = struct {
 
     /// Find every call of `kind` that no emitted path holds as an I/O stub. The
     /// walk records a call only when it is the initializer of a `const`, or a
-    /// bare statement, on a path that reaches a `return`. A call in a nested function, a helper, an expression, an argument, a `match`
-    /// scrutinee, or a branch that does not return is never recorded, so
+    /// bare statement, on a path that reaches a `return`. A call in a nested
+    /// function, a helper, an expression, an argument, a `match` scrutinee, or
+    /// a branch that does not return is never recorded, so
     /// fault coverage would neither count nor cover it. This scan reads the
     /// whole IR, so it does not depend on what the walk saw, and it names each
     /// call the walk missed. A call that is the left operand of `??` on an
@@ -867,14 +869,15 @@ pub const PathGenerator = struct {
 
     /// Whether `node` can change the request that a verifier reads. The object
     /// of a write can be an alias of the request or of its headers, so every write
-    /// to a property or an element counts. The three names of the `Headers`
-    /// methods that write count wherever they are read.
+    /// to a property or an element counts. The names of the `Headers` methods that
+    /// write count wherever they are read.
     fn mayWriteRequest(ir_view: IrView, atoms: ?*atom_table.AtomTable, node: NodeIndex) bool {
         switch (ir_view.getTag(node) orelse return false) {
             .member_access, .optional_chain => {
                 const member = ir_view.getMember(node) orelse return true;
                 const name = module_facts_mod.resolveAtomName(ir_view, atoms, member.property) orelse return true;
-                return std.mem.eql(u8, name, "set") or std.mem.eql(u8, name, "append") or std.mem.eql(u8, name, "delete");
+                const row = flow_rules.findRow(&flow_rules.runtime_prototype_rows, "Headers.prototype", name) orelse return false;
+                return row.rule == .header_write or row.rule == .header_delete;
             },
             .assignment => {
                 const target = (ir_view.getAssignment(node) orelse return true).target;
@@ -1236,8 +1239,10 @@ pub const PathGenerator = struct {
         if (is_truncated or self.unresolved_route_dispatch or self.route_composition_unmodeled) {
             const unbounded_desc = try allocator.dupe(
                 u8,
-                if (is_truncated)
-                    "path enumeration truncated at 1024"
+                if (self.cases_truncated)
+                    std.fmt.comptimePrint("path enumeration truncated at {d} cases of one condition", .{MAX_CONDITION_CASES})
+                else if (is_truncated)
+                    std.fmt.comptimePrint("path enumeration truncated at {d}", .{MAX_PATHS})
                 else if (self.route_composition_unmodeled)
                     "routerMatch dispatch composition is not modeled"
                 else
@@ -1907,10 +1912,7 @@ pub const PathGenerator = struct {
                 const key = packBindingKey(binding.scope_id, binding.slot);
                 callback_key = key;
                 if (self.isRequestParam(discriminant)) self.req_binding_key = key;
-                const subject = if (self.bindingKey(discriminant)) |subject_key|
-                    self.var_inits.get(subject_key) orelse discriminant
-                else
-                    discriminant;
+                const subject = self.constInit(discriminant) orelse discriminant;
                 try self.var_inits.put(self.allocator, key, subject);
             }
         }
@@ -1991,7 +1993,7 @@ pub const PathGenerator = struct {
         var held: std.ArrayList(Constraint) = .empty;
         defer held.deinit(self.allocator);
         for (tests.items) |test_constraint| {
-            const negation: ?Constraint = if (test_constraint) |c| self.negateConstraint(c) else null;
+            const negation: ?Constraint = if (test_constraint) |c| negateConstraint(c) else null;
             const last: []const Constraint = if (negation) |*n| n[0..1] else &.{};
             try negated.add(self.allocator, &.{ held.items, last });
             if (test_constraint) |c| {
@@ -2060,9 +2062,13 @@ pub const PathGenerator = struct {
         return packBindingKey(binding.scope_id, binding.slot);
     }
 
+    /// The initializer of the `const` that `node` reads, or null.
+    fn constInit(self: *const PathGenerator, node: NodeIndex) ?NodeIndex {
+        return self.var_inits.get(self.bindingKey(node) orelse return null);
+    }
+
     fn isRequestParam(self: *const PathGenerator, node: NodeIndex) bool {
         const req_key = self.req_binding_key orelse return false;
-        if (self.ir_view.getTag(node) != .identifier) return false;
         return self.bindingKey(node) == req_key;
     }
 
@@ -2241,14 +2247,9 @@ pub const PathGenerator = struct {
                 try self.trackModuleCall(if_s.else_branch, null);
             }
         } else if (then_always) {
-            // Then-branch returns, no else: fork then-path, continue for fall-through
-            // The condition runs before the fork: both paths and the
-            // fall-through carry its module calls.
-            try self.trackModuleCall(if_s.condition, null);
-            var sides = try self.conditionSides(if_s.condition);
-            defer sides.deinit(self.allocator);
-            try self.walkBranchCases(&sides.when_true, if_s.then_branch, after);
-            try self.walkBranchCases(&sides.when_false, null_node, after);
+            // The then-branch returns and there is no else: the false side is
+            // the fall-through.
+            try self.forkIf(if_s, after);
         } else {
             // Neither always returns: just recurse normally
             try self.walkPaths(stmt_idx);
@@ -2468,7 +2469,7 @@ pub const PathGenerator = struct {
         errdefer sides.deinit(self.allocator);
         const op = self.chainOp(subject) orelse {
             const holds = self.extractConditionConstraint(subject);
-            const fails = if (holds) |c| self.negateConstraint(c) else null;
+            const fails = if (holds) |c| negateConstraint(c) else null;
             try sides.when_true.add(self.allocator, &.{if (holds) |*c| c[0..1] else &.{}});
             try sides.when_false.add(self.allocator, &.{if (fails) |*c| c[0..1] else &.{}});
             return sides;
@@ -2569,7 +2570,7 @@ pub const PathGenerator = struct {
         }
         const c = self.extractConditionConstraint(subject) orelse return;
         if (c.isFailure()) return out.append(self.allocator, c);
-        const negated = self.negateConstraint(c) orelse return;
+        const negated = negateConstraint(c);
         if (negated.isFailure()) try out.append(self.allocator, negated);
     }
 
@@ -2582,15 +2583,28 @@ pub const PathGenerator = struct {
         const base = self.constraints.items.len;
         try self.constraints.appendSlice(self.allocator, cases.slice(k));
         for (base..self.constraints.items.len) |i| {
-            if (!self.conflictsWithEarlier(i)) continue;
+            if (!self.conflictsWithEarlier(i) and try self.statusCanHold(self.constraints.items[i])) continue;
             self.constraints.shrinkRetainingCapacity(base);
             return false;
         }
         return true;
     }
 
-    fn extractConditionConstraint(self: *PathGenerator, cond: NodeIndex) ?Constraint {
-        const subject = self.ir_view.unwrapTransparent(cond);
+    /// Whether some response satisfies `c` and each other test of the status or
+    /// of `ok` of its call. True for a constraint that tests neither.
+    fn statusCanHold(self: *const PathGenerator, c: Constraint) error{OutOfMemory}!bool {
+        const site = switch (c) {
+            .status_is => |s| s.stub.call_site,
+            .result_ok, .result_not_ok => |info| info.call_site,
+            .req_method, .req_method_not, .req_url, .req_url_not, .stub_truthy, .stub_falsy => return true,
+        };
+        return try self.solveStatus(site) != null;
+    }
+
+    /// The constraint that holds where `subject` is true, or null when the
+    /// generator solves none. The caller splits each `!`, `&&`, and `||`, and
+    /// each transparent wrapper, before it asks.
+    fn extractConditionConstraint(self: *PathGenerator, subject: NodeIndex) ?Constraint {
         const tag = self.ir_view.getTag(subject) orelse return null;
 
         switch (tag) {
@@ -2602,27 +2616,17 @@ pub const PathGenerator = struct {
                 if (bin.op == .strict_eq or bin.op == .strict_neq) {
                     // Check pattern: identifier === "literal"
                     if (self.extractLiteralComparison(bin.left, bin.right)) |c| {
-                        return if (bin.op == .strict_eq) c else self.negateConstraint(c);
+                        return if (bin.op == .strict_eq) c else negateConstraint(c);
                     }
                     // Reverse: "literal" === identifier
                     if (self.extractLiteralComparison(bin.right, bin.left)) |c| {
-                        return if (bin.op == .strict_eq) c else self.negateConstraint(c);
+                        return if (bin.op == .strict_eq) c else negateConstraint(c);
                     }
                     if (self.extractOptionalAbsentComparison(bin.left, bin.right)) |c| {
-                        return if (bin.op == .strict_eq) c else self.negateConstraint(c);
+                        return if (bin.op == .strict_eq) c else negateConstraint(c);
                     }
                     if (self.extractOptionalAbsentComparison(bin.right, bin.left)) |c| {
-                        return if (bin.op == .strict_eq) c else self.negateConstraint(c);
-                    }
-                }
-            },
-
-            .unary_op => {
-                // !expr -> negate
-                const unary = self.ir_view.getUnary(subject) orelse return null;
-                if (unary.op == .not) {
-                    if (self.extractConditionConstraint(unary.operand)) |c| {
-                        return self.negateConstraint(c);
+                        return if (bin.op == .strict_eq) c else negateConstraint(c);
                     }
                 }
             },
@@ -2660,9 +2664,6 @@ pub const PathGenerator = struct {
         if (self.isReqMemberAccess(id_node, "method")) return .{ .req_method = value };
         if (self.isReqMemberAccess(id_node, "url") or self.isReqMemberAccess(id_node, "path")) return .{ .req_url = value };
 
-        const id_tag = self.ir_view.getTag(id_node) orelse return null;
-        if (id_tag != .identifier) return null;
-
         const key = self.bindingKey(id_node) orelse return null;
 
         // Direct req.method / req.url comparisons
@@ -2688,10 +2689,8 @@ pub const PathGenerator = struct {
     }
 
     fn extractBooleanConstraint(self: *PathGenerator, id_node: NodeIndex) ?Constraint {
-        const key = self.bindingKey(id_node) orelse return null;
-
         // Check if this binding was initialized from a module call
-        const init_node = self.var_inits.get(key) orelse return null;
+        const init_node = self.constInit(id_node) orelse return null;
         const init_tag = self.ir_view.getTag(init_node) orelse return null;
 
         if (init_tag == .call) {
@@ -2719,13 +2718,8 @@ pub const PathGenerator = struct {
         value_node: NodeIndex,
         undefined_node: NodeIndex,
     ) ?Constraint {
-        if (self.ir_view.getTag(value_node) != .identifier or
-            self.ir_view.getTag(undefined_node) != .lit_undefined)
-        {
-            return null;
-        }
-        const key = self.bindingKey(value_node) orelse return null;
-        const init_node = self.var_inits.get(key) orelse return null;
+        if (self.ir_view.getTag(undefined_node) != .lit_undefined) return null;
+        const init_node = self.constInit(value_node) orelse return null;
         if (self.ir_view.getTag(init_node) != .call) return null;
         const call = self.ir_view.getCall(init_node) orelse return null;
         const meta = self.getCalleeMeta(call.callee) orelse return null;
@@ -2788,8 +2782,7 @@ pub const PathGenerator = struct {
         const member = self.ir_view.getMember(node) orelse return null;
         const prop_name = self.resolveAtomName(member.property) orelse return null;
         if (!std.mem.eql(u8, prop_name, "status")) return null;
-        if (self.ir_view.getTag(member.object) != .identifier) return null;
-        const init_node = self.var_inits.get(self.bindingKey(member.object) orelse return null) orelse return null;
+        const init_node = self.constInit(member.object) orelse return null;
         if (self.ir_view.getTag(init_node) != .call) return null;
         const call = self.ir_view.getCall(init_node) orelse return null;
         const meta = self.getCalleeMeta(call.callee) orelse return null;
@@ -2802,11 +2795,8 @@ pub const PathGenerator = struct {
         const prop_name = self.resolveAtomName(member.property) orelse return null;
         if (!std.mem.eql(u8, prop_name, "ok")) return null;
 
-        // Object should be an identifier bound to a result-producing call
-        const obj_tag = self.ir_view.getTag(member.object) orelse return null;
-        if (obj_tag != .identifier) return null;
-
-        const init_node = self.var_inits.get(self.bindingKey(member.object) orelse return null) orelse return null;
+        // The object must be a name bound to a call that produces a result.
+        const init_node = self.constInit(member.object) orelse return null;
         const init_tag = self.ir_view.getTag(init_node) orelse return null;
 
         if (init_tag == .call) {
@@ -2821,7 +2811,7 @@ pub const PathGenerator = struct {
         return null;
     }
 
-    fn negateConstraint(_: *const PathGenerator, c: Constraint) ?Constraint {
+    fn negateConstraint(c: Constraint) Constraint {
         return switch (c) {
             .req_method => |m| .{ .req_method_not = m },
             .req_method_not => |m| .{ .req_method = m },
@@ -3555,8 +3545,6 @@ pub const PathGenerator = struct {
         self: *PathGenerator,
         stub_overrides: *std.AutoHashMapUnmanaged(NodeIndex, []const u8),
     ) error{OutOfMemory}!bool {
-        var requirements: std.ArrayList(status_check.Requirement) = .empty;
-        defer requirements.deinit(self.allocator);
         for (self.constraints.items, 0..) |c, i| {
             const first = switch (c) {
                 .status_is => |s| s,
@@ -3571,27 +3559,34 @@ pub const PathGenerator = struct {
             }
             if (seen_before) continue;
 
-            requirements.clearRetainingCapacity();
-            var ok_state: ?bool = null;
-            for (self.constraints.items) |other| {
-                switch (other) {
-                    .status_is => |s| if (s.stub.call_site == site) {
-                        try requirements.append(self.allocator, .{ .comparison = s.comparison, .expect = s.expect });
-                    },
-                    .result_ok => |info| if (info.call_site == site) {
-                        ok_state = true;
-                    },
-                    .result_not_ok => |info| if (info.call_site == site) {
-                        ok_state = false;
-                    },
-                    // exhaustive: other constraints name no status requirement for this call.
-                    else => {},
-                }
-            }
-            const status = status_check.chooseStatus(ok_state, requirements.items) orelse return false;
+            const status = try self.solveStatus(site) orelse return false;
             try stub_overrides.put(self.allocator, site, statusStub(status));
         }
         return true;
+    }
+
+    /// The status that satisfies each test of the status and of `ok` of the call
+    /// at `site` on this path, or null when no status does.
+    fn solveStatus(self: *const PathGenerator, site: NodeIndex) error{OutOfMemory}!?u16 {
+        var requirements: std.ArrayList(status_check.Requirement) = .empty;
+        defer requirements.deinit(self.allocator);
+        var ok_state: ?bool = null;
+        for (self.constraints.items) |c| {
+            switch (c) {
+                .status_is => |s| if (s.stub.call_site == site) {
+                    try requirements.append(self.allocator, .{ .comparison = s.comparison, .expect = s.expect });
+                },
+                .result_ok => |info| if (info.call_site == site) {
+                    ok_state = true;
+                },
+                .result_not_ok => |info| if (info.call_site == site) {
+                    ok_state = false;
+                },
+                // exhaustive: other constraints name no status requirement for this call.
+                else => {},
+            }
+        }
+        return status_check.chooseStatus(ok_state, requirements.items);
     }
 
     fn snapshotPathCost(self: *PathGenerator) !void {
@@ -3639,11 +3634,7 @@ pub const PathGenerator = struct {
         if (tag != .member_access) return false;
         const member = self.ir_view.getMember(node) orelse return false;
 
-        const obj_tag = self.ir_view.getTag(member.object) orelse return false;
-        if (obj_tag != .identifier) return false;
-        const key = self.bindingKey(member.object) orelse return false;
-        if (self.req_binding_key == null or key != self.req_binding_key.?) return false;
-
+        if (!self.isRequestParam(member.object)) return false;
         const prop_name = self.resolveAtomName(member.property) orelse return false;
         return std.mem.eql(u8, prop_name, prop);
     }
@@ -3808,7 +3799,7 @@ pub const PathGenerator = struct {
     }
 
     fn sqlLimitForIdentifier(self: *const PathGenerator, node: NodeIndex) ?u32 {
-        const init_node = self.var_inits.get(self.bindingKey(node) orelse return null) orelse return null;
+        const init_node = self.constInit(node) orelse return null;
         const tag = self.ir_view.getTag(init_node) orelse return null;
         if (tag != .call) return null;
         const call = self.ir_view.getCall(init_node) orelse return null;
@@ -3859,8 +3850,6 @@ pub const PathGenerator = struct {
             root = inner.object;
         }
 
-        const root_tag = self.ir_view.getTag(root) orelse return null;
-        if (root_tag != .identifier) return null;
         return .{
             .binding_key = self.bindingKey(root) orelse return null,
             .field = field,
@@ -4090,7 +4079,7 @@ pub const PathGenerator = struct {
                 if (binding.kind == .global or binding.kind == .undeclared_global) {
                     return self.resolveAtomName(binding.name_atom);
                 }
-                const init_node = self.var_inits.get(self.bindingKey(iterable) orelse return null) orelse return null;
+                const init_node = self.constInit(iterable) orelse return null;
                 return self.memberPropertyName(init_node);
             },
             .member_access => return self.memberPropertyName(iterable),
@@ -6011,6 +6000,9 @@ test "a condition nested forty levels deep reports truncation" {
     defer fixture.deinit();
 
     try std.testing.expectEqual(PathGenerator.Coverage.truncated, fixture.generator.coverage());
+    var envelope = try fixture.generator.buildCostEnvelope(allocator);
+    defer envelope.deinit(allocator);
+    try std.testing.expectEqualStrings("path enumeration truncated at 256 cases of one condition", envelope.total.unbounded.desc);
 }
 
 test "forty ifs that each fork on a module call stop at MAX_PATHS" {
@@ -6033,6 +6025,28 @@ test "forty ifs that each fork on a module call stop at MAX_PATHS" {
 
     try std.testing.expectEqual(@as(usize, PathGenerator.MAX_PATHS), fixture.generator.getTests().len);
     try std.testing.expectEqual(PathGenerator.Coverage.truncated, fixture.generator.coverage());
+}
+
+test "forty ifs that each test the status of one call give one path for each answer" {
+    const allocator = std.testing.allocator;
+    // Two tests of one status can exclude each other, so a walk that finds it
+    // only at the end of a path visits 2^40 of them.
+    for ([_][]const u8{ "r.status === 404", "r.status === 429 || r.status === 502" }, [_]usize{ 2, 3 }) |condition, paths| {
+        var source_buf: std.ArrayList(u8) = .empty;
+        defer source_buf.deinit(allocator);
+        try source_buf.appendSlice(allocator, "import { cacheSet } from \"zttp:cache\";\nimport { fetch } from \"zttp:fetch\";\nfunction handler(req) {\n  const r = fetch(\"https://api.example.com/x\");\n");
+        for (0..40) |i| {
+            const branch = try allocator.print("  if ({s}) {{ cacheSet(\"ns\", \"k{d}\", \"v\"); }}\n", .{ condition, i });
+            defer allocator.free(branch);
+            try source_buf.appendSlice(allocator, branch);
+        }
+        try source_buf.appendSlice(allocator, "  return Response.text(\"ok\");\n}\n");
+        var fixture = try generateFixture(allocator, source_buf.items);
+        defer fixture.deinit();
+
+        try std.testing.expectEqual(paths, fixture.generator.getTests().len);
+        try std.testing.expectEqual(PathGenerator.Coverage.exhaustive, fixture.generator.coverage());
+    }
 }
 
 test "generate cleans every fatal allocation failure through short-circuit cases" {

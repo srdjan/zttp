@@ -11026,6 +11026,19 @@ test "html node: Response.json refuses the result of h with ZTS213" {
     , "Response.json cannot encode this payload: HTML node is not a JSON value");
 }
 
+test "html node: a file with five hundred JSON.stringify calls stays under the type pool limit" {
+    const allocator = std.testing.allocator;
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(allocator);
+    for (0..500) |i| {
+        const function = try allocator.print("function f{d}(): string {{ return JSON.stringify({{ a{d}: 1, b{d}: {{ c{d}: 2, d{d}: {{ e{d}: 3, f{d}: 4 }} }}, g{d}: 5, h{d}: {{ i{d}: 6, j{d}: 7 }} }}); }}\n", .{ i, i, i, i, i, i, i, i, i, i, i });
+        defer allocator.free(function);
+        try source.appendSlice(allocator, function);
+    }
+    try source.appendSlice(allocator, "function handler(req: Request): Response { return Response.text(f0()); }\n");
+    try expectNoTypeDiagnostic(source.items);
+}
+
 test "html node: String refuses the result of h and accepts a value with no known type" {
     try expectOneArgMismatch(
         \\function handler(req: Request): Response { return Response.html(String(h("p", {}, "x"))); }

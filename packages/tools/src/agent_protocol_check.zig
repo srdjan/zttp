@@ -6,6 +6,7 @@ const project_config_mod = @import("project_config");
 const agent_identity = @import("agent_identity.zig");
 const module_graph_record = @import("module_graph_record.zig");
 const json_diagnostics = @import("json_diagnostics.zig");
+const CheckContext = @import("check_context.zig").CheckContext;
 const precompile = @import("precompile.zig");
 const policy_catalog = zts.PolicyCatalog;
 const repairPolicy = zts.RepairPolicy;
@@ -41,12 +42,8 @@ pub fn runCheck(
     const policy_source = try analysis_ctx.readPolicySource(allocator);
     defer if (policy_source) |src| allocator.free(src);
 
-    var result = precompile.runCheckOnlyFromSourceWithOptions(allocator, source, file.absolute_path, .{
-        .json_mode = true,
-        .sql_schema_path = analysis_ctx.sqlite,
-        .policy_source = policy_source,
-        .required_properties = analysis_ctx.required_properties,
-    }) catch |err| switch (err) {
+    const context = CheckContext{ .analysis = analysis_ctx, .policy_source = policy_source, .explicit_sql_schema = null };
+    var result = precompile.runCheckOnlyFromSourceWithOptions(allocator, source, file.absolute_path, context.options(true)) catch |err| switch (err) {
         // The v1 path reports this as a ZTS700 diagnostic rather than a crash;
         // the v2 wire keeps it a diagnostic too, so the two surfaces agree on
         // what a missing schema is.

@@ -182,19 +182,22 @@ fn faultCoveredSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) s
     const found = cause orelse return allocator.dupe(u8, row);
     return switch (contract_types.faultCauseKind(found.snippet)) {
         .unseen_call => allocator.dupe(u8, row),
-        .path => if (found.line == 0)
-            allocator.print("{s}: " ++ fault_path_suggestion, .{found.snippet})
-        else
-            allocator.print("line {d}: {s}: " ++ fault_path_suggestion, .{ found.line, found.snippet }),
+        .path => causeText(allocator, found, ": " ++ fault_path_suggestion),
     };
+}
+
+/// The snippet of `cause` and `tail`, after the line when the cause has one.
+/// Caller owns the result.
+fn causeText(allocator: std.mem.Allocator, cause: PropertyCause, comptime tail: []const u8) std.mem.Allocator.Error![]u8 {
+    if (cause.line == 0) return allocator.print("{s}" ++ tail, .{cause.snippet});
+    return allocator.print("line {d}: {s}" ++ tail, .{ cause.line, cause.snippet });
 }
 
 /// The remedy for a failed `authenticated`: the reason that the path reader
 /// recorded, with its line. Caller owns the result.
 fn authenticatedSuggestion(allocator: std.mem.Allocator, cause: ?PropertyCause) std.mem.Allocator.Error![]u8 {
     const found = cause orelse return allocator.dupe(u8, suggestionFor("authenticated") orelse "");
-    if (found.line == 0) return allocator.print("{s}.", .{found.snippet});
-    return allocator.print("line {d}: {s}.", .{ found.line, found.snippet });
+    return causeText(allocator, found, ".");
 }
 
 /// Per-property HUD suggestion strings. Mandatory for cause-only specs so
@@ -545,25 +548,25 @@ fn appendNotDischarged(
     // A write to module state that removed this property replaces the
     // generic text. A recorded cause of another kind keeps its own text.
     const write_cause = if (provenance) |p| p.stateWriteCauseFor(name) else null;
+    const own_cause = if (provenance) |p| p.causeFor(name) else null;
     const suggestion = if (write_cause) |cause|
         (if (cause.file) |file|
             try dependencyWriteSuggestion(allocator, file, cause.line, name)
         else
             try stateWriteSuggestion(allocator, cause.line))
     else if (std.mem.eql(u8, name, "deterministic"))
-        try deterministicSuggestion(allocator, if (provenance) |p| p.deterministic else null)
+        try deterministicSuggestion(allocator, own_cause)
     else if (std.mem.eql(u8, name, "fault_covered"))
-        try faultCoveredSuggestion(allocator, if (provenance) |p| p.fault_covered else null)
+        try faultCoveredSuggestion(allocator, own_cause)
     else if (std.mem.eql(u8, name, "authenticated"))
-        try authenticatedSuggestion(allocator, if (provenance) |p| p.authenticated else null)
+        try authenticatedSuggestion(allocator, own_cause)
     else if (suggestionFor(name)) |s|
         try allocator.dupe(u8, s)
     else
         null;
     errdefer if (suggestion) |s| allocator.free(s);
     // The diagnostic owns the file of its cause; the provenance borrows it.
-    const recorded: ?PropertyCause = if (provenance) |p| p.causeFor(name) orelse write_cause else null;
-    const cause: ?PropertyCause = if (recorded) |c| try c.cloneOwned(allocator) else null;
+    const cause: ?PropertyCause = if (own_cause orelse write_cause) |c| try c.cloneOwned(allocator) else null;
     errdefer if (cause) |c| {
         if (c.file) |f| allocator.free(f);
     };

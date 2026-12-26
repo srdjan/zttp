@@ -820,24 +820,8 @@ fn applyGraphPaths(
 ) !void {
     var path_module_facts = try zts.pipeline.buildModuleFacts(allocator, parsed, null);
     defer path_module_facts.deinit();
-    var imported_scan = try imports_mod.collectImportedCalls(allocator, .failable, &path_module_facts, filename, null);
-    defer if (imported_scan) |*scan| scan.deinit(allocator);
-    const path_effects = try analysis.pathEffectFacts();
-    var gen = zts.PathGenerator.init(allocator, parsed.ir_view, atoms, path_effects);
-    defer gen.deinit();
-    gen.facts = &path_module_facts;
-    gen.setImportedScan(if (imported_scan) |scan| scan.entries.items else null);
-    try gen.generate(handler_fn);
-
-    var summary = try check_run_mod.summarizeGeneratedPaths(allocator, &gen, true);
+    var summary = try check_run_mod.analyzeHandlerPaths(allocator, allocator, parsed.ir_view, atoms, &path_module_facts, analysis, handler_fn, filename, true, null);
     defer summary.deinit(allocator);
-    var fc = zts.FaultCoverageChecker.init(allocator, gen.getTests());
-    defer fc.deinit();
-    try fc.analyze();
-    var fault_stamp = try check_run_mod.stampFaultCoverage(allocator, parsed.ir_view, &gen, &fc);
-    defer fault_stamp.deinit(allocator);
-    summary.takeFaultStamp(&fault_stamp);
-    try summary.takeAuthentication(allocator, &gen, handler_fn, try analysis.completedFlow(), &path_module_facts, filename, null);
     try applyContractFacts(allocator, contract, .{ .paths = &summary });
 }
 

@@ -82,7 +82,7 @@ pub const HandlerPool = struct {
     /// mismatch that is, by definition, only visible on cache hits.
     cache_disabled: std.atomic.Value(bool),
     runtime_init_mutex: compat.Mutex,
-    /// Bumped by reloadSourceGeneration / setDevCapabilityPolicy so idle runtimes rebuild
+    /// Bumped by reloadSourceGeneration / installDevPolicyGeneration so idle runtimes rebuild
     /// lazily on their next acquire (under runtime_init_mutex) instead of being
     /// torn down from the reload thread while a worker may be executing on them.
     reload_generation: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
@@ -387,10 +387,6 @@ pub const HandlerPool = struct {
     /// an immutable pool generation and invalidate idle runtimes so they
     /// re-create enforcing it. Checked-out runtimes retain the prior generation
     /// until release.
-    pub fn setDevCapabilityPolicy(self: *Self, policy: zq.RuntimePolicy) !void {
-        return self.installDevPolicyGeneration(.{ .policy = policy }, null);
-    }
-
     pub fn installDevPolicyGeneration(
         self: *Self,
         incoming: SourcePolicy,
@@ -3086,9 +3082,9 @@ test "policy swap retains the old generation for an in-flight runtime" {
     try std.testing.expectEqual(@as(u64, 1), old_generation.id);
     try std.testing.expectEqual(old_generation.id, old_lease.runtime.ctx.policy_generation);
 
-    try pool.setDevCapabilityPolicy(.{
+    try pool.installDevPolicyGeneration(.{ .policy = .{
         .env = .{ .enabled = true, .values = &.{"NEW_KEY"} },
-    });
+    } }, null);
 
     var new_lease = try pool.acquireWorkerRuntime();
     defer new_lease.deinit();
@@ -3115,7 +3111,7 @@ test "fallible policy and handler swaps leave the active generation unchanged" {
         .env = .{ .enabled = true, .values = &duplicate },
     };
 
-    try std.testing.expectError(error.DuplicateEntry, pool.setDevCapabilityPolicy(invalid));
+    try std.testing.expectError(error.DuplicateEntry, pool.installDevPolicyGeneration(.{ .policy = invalid }, null));
     try std.testing.expect(pool.policy_generation == old_generation);
     try std.testing.expectEqual(old_reload, pool.reload_generation.load(.acquire));
 

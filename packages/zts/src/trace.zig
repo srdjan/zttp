@@ -678,10 +678,20 @@ pub const StubMismatches = struct {
     /// with no arguments states nothing about them, so it fits every call. Text
     /// that does not parse has no value to compare, so it fits no call.
     fn stubFits(self: *StubMismatches, stub_args_json: []const u8, call_args_json: []const u8) bool {
-        const stub = std.json.parseFromSliceLeaky(std.json.Value, self.arena, stub_args_json, .{}) catch return false;
+        return self.compareArgs(stub_args_json, call_args_json) catch |err| switch (err) {
+            error.OutOfMemory => {
+                self.incomplete = true;
+                return true;
+            },
+            // exhaustive: every other error is text that is not JSON.
+            else => false,
+        };
+    }
+
+    fn compareArgs(self: *StubMismatches, stub_args_json: []const u8, call_args_json: []const u8) !bool {
+        const stub = try std.json.parseFromSliceLeaky(std.json.Value, self.arena, stub_args_json, .{});
         if (stub == .array and stub.array.items.len == 0) return true;
-        const call = std.json.parseFromSliceLeaky(std.json.Value, self.arena, call_args_json, .{}) catch return false;
-        return sameJsValue(stub, call);
+        return sameJsValue(stub, try std.json.parseFromSliceLeaky(std.json.Value, self.arena, call_args_json, .{}));
     }
 };
 
@@ -779,6 +789,7 @@ pub const ReplayState = struct {
             return;
         };
         defer ra.free(live);
+        if (std.mem.eql(u8, entry.args_json, live)) return;
         if (argsDrifted(entry.args_json, live)) self.divergences += 1;
         const list = self.mismatches orelse return;
         if (!entry.isFor(module_name, fn_name)) return;
@@ -796,8 +807,7 @@ pub const ReplayState = struct {
     /// was recorded.
     pub fn peekMatches(self: *const ReplayState, module_name: []const u8, fn_name: []const u8) bool {
         if (self.cursor >= self.io_calls.len) return false;
-        const entry = self.io_calls[self.cursor];
-        return std.mem.eql(u8, entry.module, module_name) and std.mem.eql(u8, entry.func, fn_name);
+        return self.io_calls[self.cursor].isFor(module_name, fn_name);
     }
 
     /// Consume the head entry after `peekMatches` confirmed a match. The caller
@@ -814,12 +824,9 @@ pub const ReplayState = struct {
     /// real silently) from a recorded call that drifted out of order (-> flag a
     /// divergence so replay verification still fails closed on structural drift).
     pub fn hasEntryAhead(self: *const ReplayState, module_name: []const u8, fn_name: []const u8) bool {
-        var i = self.cursor;
-        while (i < self.io_calls.len) : (i += 1) {
-            const e = self.io_calls[i];
-            if (std.mem.eql(u8, e.module, module_name) and std.mem.eql(u8, e.func, fn_name)) return true;
-        }
-        return false;
+        return for (self.io_calls[@min(self.cursor, self.io_calls.len)..]) |entry| {
+            if (entry.isFor(module_name, fn_name)) break true;
+        } else false;
     }
 
     /// Count of recorded I/O entries the replay never consumed. A faithful
@@ -1789,6 +1796,13 @@ test "ReplayState nextIO" {
     // Exhausted
     try std.testing.expect(state.nextIO("env", "env") == null);
     try std.testing.expectEqual(@as(u32, 1), state.divergences);
+}
+
+test "a stub comparison that runs out of memory is incomplete and not a mismatch" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var mismatches: StubMismatches = .{ .arena = failing.allocator() };
+    try std.testing.expect(mismatches.stubFits("[\"a\"]", "[\"a\"]"));
+    try std.testing.expect(mismatches.incomplete);
 }
 
 test "ReplayState peekMatches does not consume or count divergence" {

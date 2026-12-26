@@ -70,7 +70,7 @@ pub const Refusal = struct {
 const Distrusted = struct { reason: Reason, node: NodeIndex };
 
 fn at(view: ir.IrView, reason: Reason, node: NodeIndex) Refusal {
-    const place = (if (node == null_node) null else view.getLoc(node)) orelse return .{ .reason = reason };
+    const place = view.getLoc(node) orelse return .{ .reason = reason };
     return .{ .reason = reason, .line = place.line, .column = place.column };
 }
 
@@ -154,11 +154,8 @@ pub fn refusal(
 /// Whether one of `checks` passed on `path`.
 fn passes(path: path_gen.GeneratedTest, checks: []const NodeIndex) bool {
     for (path.constraints) |constraint| {
-        const info = switch (constraint) {
-            .result_ok, .stub_truthy => |info| info,
-            .req_method, .req_method_not, .req_url, .req_url_not, .stub_falsy, .result_not_ok, .status_is => continue,
-        };
-        if (info.call_site == null_node) continue;
+        const info = constraint.countedSite() orelse continue;
+        if (constraint.isFailure() or info.call_site == null_node) continue;
         if (std.mem.indexOfScalar(NodeIndex, checks, info.call_site) != null) return true;
     }
     return false;

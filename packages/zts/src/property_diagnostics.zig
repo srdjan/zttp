@@ -97,9 +97,10 @@ pub fn deinitViolations(allocator: std.mem.Allocator, violations: []const Proper
 
 /// Append violations derived from FaultCoverageChecker diagnostics.
 /// The warnings of a critical site are included: a 2xx failure path
-/// (`success_on_critical_failure`) and a failure path whose status the
-/// analysis cannot read (`unknown_status_on_critical_failure`). Upstream
-/// diagnostics are information and are not violations.
+/// (`success_on_critical_failure`), a failure path whose status the analysis
+/// cannot read (`unknown_status_on_critical_failure`), and a 2xx path that does
+/// not read the result (`unread_critical_result`). Upstream diagnostics are
+/// information and are not violations.
 /// Counterexample tests are looked up by name in `tests`.
 /// Caller owns the list items' lifetime (messages are borrowed from `fc_diags`).
 pub fn collectFaultViolations(
