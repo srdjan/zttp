@@ -44,15 +44,7 @@ mathematical integers and fails on the engine's value model:
 
 `excluded_laws` stays in `semantics.zig` as
 data. It is hashed into `semanticsHash` and rendered into the spec. No code
-checks it against a solver any more. An earlier SMT layer proved the value
-rules with `z3` and refuted the excluded laws over a faithful value model. That
-layer, with its `--audit` flag and the `ZTTP_Z3` variable, was removed in plan
-005. The code lives at the `pre-rebase` tag as
-`pre-rebase:packages/zts/src/semantics_smt.zig`,
-`pre-rebase:packages/zts/src/semantics_audit.zig`, and
-`pre-rebase:packages/tools/src/smt_solver.zig`.
-
-Phase 3 removed the dead diagnostic codes for that retired layer.
+checks it against a solver.
 
 ## The Release Gate
 
@@ -70,16 +62,16 @@ fails when either command fails. No external solver is required.
 gate: 0 when the committed spec matches the registry, 1 when it is stale.
 
 `module-spec-render` applies the same pattern to the virtual-module specs. The
-typed Zig bindings in `packages/zts/src/module_binding.zig` are authoritative,
-and `packages/modules/module-specs/*.json` is generated from them. That is 26
+typed Zig bindings beside the module implementations are authoritative,
+and `packages/modules/module-specs/*.json` is generated from them. That is 22
 files, with output paths taken from `builtin_governance_entries`. The command
 also owns the Module Catalog table in `docs/virtual-modules/README.md`, a
 marked region between `<!-- BEGIN GENERATED: module catalog ... -->` and
 `<!-- END GENERATED: module catalog -->`. The rest of that file is hand-written
 prose.
 
-`module-spec-render --check` gates all 27 artifacts in `scripts/verify.sh` and
-reports every stale path: the 26 JSON specs plus the catalog table. A missing
+`module-spec-render --check` gates all 23 artifacts in `scripts/verify.sh` and
+reports every stale path: the 22 JSON specs plus the catalog table. A missing
 region marker is exit 2 rather than a skip.
 
 Do not hand-edit the JSON files or that table. Edit the binding and regenerate.

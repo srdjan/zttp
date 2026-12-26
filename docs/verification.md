@@ -46,42 +46,41 @@ verify error[ZTS302]: not all code paths return a Response
    |
   2 | function handler(req: Request): Response {
    |                 ^
-   = help: ensure every branch (if/else, match(...).with(...).otherwise(...) or .exhaustive()) ends with a return statement
+   = help: ensure every branch (if/else, switch/default) ends with a return statement
 ```
 
 **Fix:** add `else` clauses, `match(...).otherwise(...)` / `.exhaustive()` arms, or trailing return statements.
 
 ### 2. Result Checking
 
-Values from Result-producing virtual module calls (`jwtVerify`, `validateJson`, `validateObject`, `coerceJson`, `decodeJson`, `decodeForm`, `decodeQuery`, `decodeFormMultipart`) must have `.ok` checked before `.value` or `.unwrap()` is accessed.
+Values from Result-producing virtual module calls (`jwtVerify`, `validateJson`, `validateObject`, `coerceJson`, `decodeJson`, `decodeForm`, `decodeQuery`, `decodeFormMultipart`) must have `.ok` checked before `.value` is accessed.
 
 The verifier tracks result bindings through the control flow tree:
 
 ```typescript
-import { jwtVerify } from "zttp:auth";
+import { validateJson } from "zttp:validate";
 
 function handler(req: Request): Response {
-    const token = req.headers.authorization;
-    const result = jwtVerify(token, secret, "HS256");
+    const result = validateJson("user", req.body ?? "");
 
     // ERROR: accessing result.value without checking result.ok
-    return Response.json(result.unwrap());
+    return Response.json(result.value);
 }
 ```
 
 ```
 verify error[ZTS303]: result.value accessed without checking result.ok first
-  --> handler.ts:7:28
+  --> handler.ts:7:32
    |
-  7 |     return Response.json(result.unwrap());
-   |                            ^
+  7 |     return Response.json(result.value);
+   |                                ^
    = help: check result.ok before accessing result.value:
            if (result.ok) { ... result.value ... }
 ```
 
 **Recognized checks.** The verifier recognizes two `if` conditions on a `const` that holds a Result call: `result.ok` and `!result.ok`. It recognizes no other form. `result.ok === true`, `result.isOk()`, and `result.isErr()` are refused.
 
-- In the arm where `result.ok` is true, `.value` and `.unwrap` can be read.
+- In the arm where `result.ok` is true, `.value` can be read.
 - In the arm where `result.ok` is false, `.error` and `.errors` can be read.
 - When the then arm always returns, the opposite polarity holds for the rest of the block. After `if (!result.ok) { return ...; }`, `.value` can be read.
 - `.error` can also be read as the left operand of `??` or as the object of `?.`, because those forms give a fallback when the Result holds no error.
@@ -118,12 +117,12 @@ Declared variables that are never referenced. Severity: warning. Suppress by pre
 The check is scope-aware: a variable used only in a nested scope that shadows an outer declaration does not count as a use of the outer binding.
 
 ```
-verify warning[ZTS305]: unused variable 'temp'
-  --> handler.ts:3:11
+verify warning[ZTS305]: declared variable is never used
+  --> handler.ts:3:5
    |
   3 |     const temp = computeValue();
-   |           ^
-   = help: remove the variable, or prefix with _ to suppress: _temp
+   |     ^^^^^
+   = help: remove the unused variable, or prefix with '_' to suppress this warning
 ```
 
 ### 5. Non-Exhaustive Match
@@ -142,12 +141,14 @@ check is absent. ZTS216 reports the first unreachable arm, including an
 
 ### 6. Exhaustive Optional Handling
 
-Four virtual module functions return optional values (`T | undefined`):
+These virtual module functions return optional values (`T | undefined`):
 
 - `env("KEY")` - returns `string | undefined`
 - `cacheGet("ns", "key")` - returns `string | undefined`
 - `parseBearer(header)` - returns `string | undefined`
 - `routerMatch(routes, req)` - returns `object | undefined`
+- `negotiate(acceptHeader, supported)` - returns `string | undefined`
+- `sqlOne(name, params)` - returns `object | undefined`
 
 The verifier tracks these optional bindings and requires them to be narrowed
 before use. Using an optional value as a function argument, object property
@@ -760,8 +761,7 @@ at 255 bytes and normalized endpoints at 512 bytes.
 ### What proof acceptance unlocks, and what it does not
 
 Only a proof-checked contract drives behavior that is unsound if a claim is
-wrong: the proof response cache, unbounded runtime reuse, and the result and
-optional safety shortcuts. An artifact
+wrong: the proof response cache and unbounded runtime reuse. An artifact
 whose certificate is missing or refused does not serve at all.
 
 A development server, a live-reload swap, and a `-Dhandler` build carry no

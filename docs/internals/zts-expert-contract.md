@@ -19,9 +19,9 @@ zts meta --json
 zttp meta --json
 ```
 
-The metadata includes compiler version, policy version/hash, rule counts, and
-feature/module summaries. Clients should compare `policy_hash` when resuming
-cached analysis.
+The metadata includes compiler version, policy version/hash, module registry
+hash, rule count, and rule categories. Clients should compare `policy_hash` when
+resuming cached analysis.
 
 `compiler_version` names the **analyzer surface**, not the `zttp` release it
 shipped in, and the two move independently. The envelope is part of the
@@ -82,10 +82,9 @@ CLI tools, but their text output is not the structured v1 contract.
 
 `check --json` includes:
 
+- `success`: whether the check passed.
 - `diagnostics`: standard diagnostics.
-- `contract`: handler contract when analysis can produce one.
 - `proof`: proof-card data, active specs, proof traces, and witness counts.
-- `features` and `modules`: optional catalogs on commands that request them.
 
 Clients should ignore unknown additive fields and must not depend on object key
 ordering.
@@ -114,7 +113,7 @@ Event kinds and their `d` payloads:
 | `model_text` | bare string (assistant prose) |
 | `system_note` | bare string (e.g. a policy-drift notice or `[expert workflow]` routing hint) |
 | `tool_use` | object: `{ "id", "name", "args_json" }` |
-| `tool_result` | object: `{ "tool_use_id", "tool_name", "ok", "llm_text", "body", "ui_payload"? }` |
+| `tool_result` | object: `{ "tool_use_id", "tool_name", "ok", "llm_text", "ui_payload"? }` |
 | `proof_card` | object: `{ "llm_text", "ui_payload"? }` |
 | `diagnostic_box` | object: `{ "llm_text", "ui_payload"? }` |
 | `verified_change_set` | object: `{ "llm_text", "ui_payload"? }` |

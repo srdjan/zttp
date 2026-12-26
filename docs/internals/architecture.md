@@ -74,7 +74,7 @@ re-exports every public name, so a caller imports the same file as before.
 
 1. The server parses HTTP input, enforces request limits, and builds a request
    object.
-2. A `HandlerPool` slot provides an isolated `ZRuntime`.
+2. A `HandlerPool` slot provides an isolated `HandlerInstance`.
 3. The runtime compiles or reuses handler bytecode, then invokes
    `function handler(req)`.
 4. The handler returns a `Response`.
@@ -256,7 +256,7 @@ visitor framework:
   warnings. It uses TypeChecker for Boolean assignability when the caller
   supplies typed authority. The local lattice still serves untyped resolve
   and graph paths.
-- `flow_checker.zig` - data-label (secret/credential/user_input) taint flow.
+- `flow_interp.zig` - data-label (secret/credential/user_input) taint flow.
 - `strict_checker.zig` - additional restriction rules plus literal and
   annotation collection.
 

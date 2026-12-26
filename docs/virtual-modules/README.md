@@ -38,18 +38,20 @@ Use `zttp modules --json` for the live export list from the built binary.
 ## Common Usage
 
 ```ts
-import { env } from "zttp:env";
 import { routerMatch } from "zttp:router";
 import { sha256 } from "zttp:crypto";
 
-function handler(req: Request): Response {
-    const routes = { "GET /users/:id": true };
-    const match = routerMatch(routes, req);
-    if (match !== undefined) {
-        return Response.json({
-            id: match.params.id,
-            tokenHash: sha256(env("API_TOKEN") ?? ""),
-        });
+function getUser(req: Request): Response {
+    return Response.json({ idHash: sha256(req.params.id ?? "") });
+}
+
+const routes = { "GET /users/:id": getUser };
+
+function handler(req: Request): Proof<Response, "no_secret_leakage"> {
+    const found = routerMatch(routes, req);
+    if (found !== undefined) {
+        req.params = found.params;
+        return found.handler(req);
     }
     return Response.text("Not Found", { status: 404 });
 }

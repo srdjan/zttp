@@ -185,8 +185,8 @@ those same bytes. `start == end` is a point rather than a range, which is what a
 producer that has an offset but no extent reports.
 
 `repair_available` is true exactly when that diagnostic instance carries a
-repair intent whose validator row is implemented. Seven of the registry's 17
-rows qualify: six declared-law rewrites under M4 and the pure chained-ternary
+repair intent whose validator row is implemented. Eleven of the registry's 21
+rows qualify: ten declared-law rewrites under M4 and the pure chained-ternary
 slice under M3. The checker may leave an instance intent null when its
 precondition is not proven. The validator re-derives the rewrite from the
 original and requires the candidate to match the exact diagnostic-bound splice.
@@ -207,9 +207,8 @@ advertises or applies it while the row stays `.planned`.
 ## Deferred sections
 
 `meta.payload.deferred_sections` names every payload section spec 4.8 requires
-that no registry can generate today, with the phase that builds it or the
-measurement that says why it cannot exist. A client reads one machine-readable
-list instead of discovering absence key by key. Nothing is stubbed with prose:
+that no registry can generate today, with the reason that it is absent. A client
+reads one machine-readable list instead of discovering absence key by key. Nothing is stubbed with prose:
 a section that cannot be generated is absent.
 
 Two entries are findings rather than schedules. `rule_severity` says severity is
@@ -218,8 +217,8 @@ ZTS305 as a warning and ZTS500 as an error from one category, so no table can
 answer what severity a rule emits, and `describe_rule` publishes none rather
 than a derived guess. `repair_budget` says the repair-iteration and tool-call
 budget is a client's loop policy: nothing in this compiler runs that loop, so a
-number published here would be enforced by nobody. Every other entry names the
-phase that builds it.
+number published here would be enforced by nobody. The third entry,
+`extension_manifests`, waits on a trust policy.
 
 `grammar` publishes spec section 8 production for production, in document
 order, and `scripts/check-grammar-drift.sh` compares the registry behind it to

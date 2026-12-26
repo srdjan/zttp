@@ -102,7 +102,7 @@ Common `dev` and `serve` flags:
 | `--outbound-max-response <size>` | Outbound response body cap (default 1m). Implies `--outbound-http`. |
 | `--security-log <file>` | Append security events as JSONL: policy denials, arena audit failures, persistent-string escapes. |
 | `--lifecycle <mode>` | Override the proof-gated runtime lifecycle: `ephemeral`, `bounded`, `ttl`, or `reuse`. |
-| `--static <dir>` | Serve static files. |
+| `--static <dir>` | Serve static files under the `/static/` URL prefix. |
 | `--no-env-check` | Skip startup env validation. |
 
 `dev` adds `--no-prove` (watch and reload without contract gating).
@@ -451,8 +451,8 @@ where the rewrite is provable, and otherwise left in place. Rows whose
 `rewrite_rule` is null are advisory-only.
 
 Parser-level syntax removals report `ZTS001`. In the model-minimal profile,
-remove `debugger;` and standalone empty statements, and spell a match catch-all
-as `default:` rather than `when _:`.
+remove `debugger;` and standalone empty statements, and end a match that
+needs a catch-all with `.otherwise(callback)`.
 
 | Code | Rule | Canonical form |
 |---|---|---|
@@ -527,7 +527,7 @@ This table is the one list of the exit codes of `zttp`, `zts`, and
 |---|---:|---|
 | Every command | 1 | A usage error: an unknown command or flag, a missing or invalid flag value, or two flags that exclude each other. Every other failure also exits 1, unless this table names another code. |
 | `zttp check`, `zts check` | 2 | The check found warnings and no errors. |
-| `zttp serve`, `zttp test` | 2 | The `--test` fixture file is invalid, holds no test, or cannot be read. A failed test exits 1. |
+| `zttp serve`, `zttp test` | 2 | The `--test` fixture file is invalid, holds no test, or cannot be read. A failed test exits 1, and so does `zttp test` when the fixture file does not exist. |
 | `zttp serve --replay` | 2 | The trace file cannot be read or is invalid, or the replay stopped on another error. A replay that does not match exits 1. |
 | `zttp proofs gate` | 2 | The gate cannot decide. Examples: no git history, a base ref that does not resolve, a changed file that cannot be read or analyzed, an import that the gate cannot follow, or a failing declared capsule. |
 | `zttp verify` | 2 | The endpoint does not return a `Zttp-Attest` header. |

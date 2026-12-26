@@ -1,6 +1,6 @@
 # Module Capabilities
 
-Virtual modules exposed through `zttp:*` imports run inside the handler's JavaScript context but often need to touch external resources (clock, RNG, filesystem, network). Capabilities record exactly which resources each module's Zig implementation is allowed to reach; an implementation that reaches outside its declaration panics at build time rather than silently misbehaving.
+Virtual modules exposed through `zttp:*` imports run inside the handler's JavaScript context but often need to touch external resources (clock, RNG, filesystem, network). Capabilities record exactly which resources each module's Zig implementation is allowed to reach; a guarded helper returns `error.MissingModuleCapability` to an implementation that reaches outside its declaration.
 
 Read this end-to-end before adding a new virtual module.
 
@@ -42,7 +42,7 @@ Two cooperating helpers in `module_binding.zig` turn the declaration into an enf
 
 1. **`wrapNativeFnWithCapabilities(user_fn, specifier, required_capabilities)`** is a comptime wrapper that the resolver ([`packages/zts/src/modules/internal/resolver.zig`](../../packages/zts/src/modules/internal/resolver.zig)) applies automatically to native exports whose module declares capabilities. The wrapper pushes an `ActiveModuleScope` onto the receiving `Context` before calling the user function and restores the previous scope on exit. Capability-free native exports skip the wrapper. SDK `ModuleFn` exports remain wrapped even with an empty capability list because module identity also governs state-slot access.
 
-2. **`requireCapability(handle, capability)`** is the call-site check. Inside a module implementation, any operation that touches the guarded resource calls `requireCapability(handle, .clock)` (or the read-only sibling `hasCapability`). The opaque handle resolves to the same `Context`, and the check reads that Context's active scope. It returns `error.MissingModuleCapability` when the capability is absent. Because the wrapper is applied by the resolver, an implementation that calls a guarded helper without the declaration in its binding will panic in the build-time `test-capability-audit` pass before reaching runtime.
+2. **`requireCapability(handle, capability)`** is the call-site check. Inside a module implementation, any operation that touches the guarded resource calls `requireCapability(handle, .clock)` (or the read-only sibling `hasCapability`). The opaque handle resolves to the same `Context`, and the check reads that Context's active scope. It returns `error.MissingModuleCapability` when the capability is absent. Because the wrapper is applied by the resolver, an implementation that calls a guarded helper without the declaration in its binding gets that error on the first call. `zig build test-module-governance` reports the missing declaration before that.
 
 Each `Context` owns its authorization scope. Nested calls save and restore the previous scope with the `ActiveModuleToken` returned from `pushActiveModuleContext`, while two contexts alternating on one worker thread remain isolated. If a panic skips wrapper cleanup, the runtime quarantines that Context and `Context.deinit` clears its scope before module-state destructors run.
 
@@ -99,7 +99,7 @@ The absence of a capability does not make these modules "trusted": they still go
 
 ## The build-time audit
 
-`zig build test-capability-audit` grep-walks `packages/modules/src/` and `packages/zts/src/modules/` looking for direct references to sensitive operations (clock reads, RNG, crypto primitives, filesystem, stderr, sqlite handles) that bypass the checked helpers. A hit fails the build with the offending file and line. The audit is the broad helper-bypass tripwire - it watches every module implementation, including internal helpers.
+`zig build test-capability-audit` grep-walks `packages/modules/src/` and `packages/zts/src/modules/` looking for direct references to sensitive operations (runtime policy, environment and clock reads, crypto primitives, filesystem, stderr, sqlite handles) that bypass the checked helpers. A hit fails the build with the offending file and line. The audit is the broad helper-bypass tripwire - it watches every module implementation, including internal helpers.
 
 `zig build test-module-governance` is the public built-in governance gate. It runs `zts verify-modules --builtins --strict --json` against the authoritative built-in set from `packages/zts/src/builtin_modules.zig` and fails on:
 
@@ -109,7 +109,7 @@ The absence of a capability does not make these modules "trusted": they still go
 - binding/spec capability drift
 - missing spec artifacts for public built-ins
 
-Run it after any change under `modules/`:
+Run both after any change to a module:
 
 ```bash
 zig build test-capability-audit
@@ -126,8 +126,8 @@ The release script runs `bash scripts/verify.sh --release`. Local `zig build tes
 
 Follow these steps, in order:
 
-1. **Declare the `ModuleBinding`** in your new `modules/foo.zig` with `specifier`, `effect` (`.read`, `.write`, or `.none`), and `required_capabilities`. Capability list must be exact - list nothing you do not call, and list everything you do call.
-2. **Wire the exports** into `modules/root.zig` so the resolver picks them up.
+1. **Declare the `ModuleBinding`** in your new `packages/modules/src/<group>/foo.zig` with `specifier`, `effect` (`.read`, `.write`, or `.none`), and `required_capabilities`. Capability list must be exact - list nothing you do not call, and list everything you do call.
+2. **Wire the exports** into `packages/modules/src/root.zig` and add the module to `packages/zts/src/builtin_modules.zig` so the resolver picks them up.
 3. **Call guarded helpers only through `module_binding` wrappers.** If you need a direct call inside a helper function, push and pop the active scope on its Context manually (see the pattern above).
 4. **Run the audits**: `zig build test-capability-audit test-module-governance` must pass.
 5. **Run the full test matrix**: `zig build test test-zts test-zruntime`.

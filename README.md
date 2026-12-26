@@ -25,7 +25,8 @@ the resulting certificate, and an independent consumer checker decides which cla
 meet the runtime's policy before the handler can serve. The binary needs no npm or
 Node.
 
-`--expert` needs a DeepSeek API key, or `--provider local` with a local MLX-LM server.
+`init --expert` needs a DeepSeek API key. For a local MLX-LM server, run `zttp init my-app`,
+then `zttp expert --provider local` in the project.
 
 ```bash
 zttp init my-app --expert

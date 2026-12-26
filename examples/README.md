@@ -10,7 +10,7 @@ Each example with a test suite has an adjacent `.test.jsonl` file containing req
 The compiler checks determinism, idempotence, secret leakage, and injection safety.
 A call to `Date.now()` prevents the determinism proof.
 
-[handler/handler.ts](handler/handler.ts) shows routes and an explicit `Proof<T, P>` declaration.
+[handler/handler.ts](handler/handler.ts) shows a helper function and an explicit `Proof<T, P>` declaration.
 [handler/secret-leak.ts](handler/secret-leak.ts) deliberately returns a secret and demonstrates the ZTS400 refusal.
 
 ## Handler groups

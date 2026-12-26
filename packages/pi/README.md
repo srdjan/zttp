@@ -99,7 +99,7 @@ time. Each surface has exactly one source:
 
 | Surface            | Single source                                       |
 |--------------------|-----------------------------------------------------|
-| Tools              | `app.zig:buildRegistry()`                           |
+| Tools              | `tool_registry.zig:buildRegistry()`                 |
 | Slash commands     | `const` table in `commands.zig`                     |
 | Skills             | `@embedFile` + comptime parse of `skills/*.md`      |
 | Prompt templates   | `@embedFile` + comptime parse of `prompts/*.md`     |
@@ -360,20 +360,12 @@ Add a tool:
    Set its mandatory `effect` to the strongest effect it can perform:
    `analyze`, `read_workspace`, `execute_process`, `persist_agent_state`,
    or `write_workspace`.
-2. `try reg.register(allocator, <name>.tool)` in `app.zig:buildRegistry`.
-3. Add a `"<name>"` line to the `expected_names` array in the
-   `buildRegistry` test, and the prompt dispatch guide at the top of
-   `expert_persona.zig`.
+2. Add `<name>.tool` to one bundle array in `packages/pi/src/tool_registry.zig`.
+3. Add a `"<name>"` line to the `expected_names` array in `app.zig`, and to
+   the prompt dispatch guide at the top of `expert_persona.zig`.
 4. Rebuild. Model calls reject `write_workspace`. Model-mediated source writes must use the
    synthetic `propose_change_set` tool so aggregate proof and the approval
    policy run before the workspace transaction commits.
-
-## Deferred
-
-**Phase 5 (structured `ToolResult` split).** Deliberately skipped. The
-current `ToolResult.body` is JSON that Claude reads natively; splitting
-into `{llm_text, ui_payload}` would lose structure the model already
-uses. Reopen if a future UI needs a typed payload for rendering.
 
 ## See also
 

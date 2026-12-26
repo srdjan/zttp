@@ -112,8 +112,8 @@ be no wider than `S`. It resolves to `T` for type checking and carries
 `S` - a union of capability names - as the ceiling:
 
 ```typescript
-export function loadRegion(): Effects<string, "env"> {
-    return env("REGION");
+export function loadRegion(): Proof<Effects<string, "env" | "policy_check">, "read_only"> {
+    return env("REGION") ?? "";
 }
 ```
 
@@ -137,13 +137,16 @@ reaches directly outside its budget fails with ZTS506; one a reachable
 helper introduces fails with ZTS607, attributed to that helper:
 
 ```typescript
-function handler(req: Request): Effects<Response, "env" | "clock"> {
-    return Response.json({ region: loadRegion() });
+function handler(req: Request): Proof<Effects<Response, "env" | "policy_check">, "read_only"> {
+    if (loadRegion() === "") {
+        return Response.text("no region", { status: 503 });
+    }
+    return Response.text("ok");
 }
 ```
 
-Because the effect marker is distinct from the proof marker, the two
-capsules compose - an exported helper can carry both:
+The effect marker is distinct from the proof marker, so the two capsules compose,
+as in both functions above. Another helper that carries both:
 
 ```typescript
 export function makeToken(u: User): Proof<Effects<string, "crypto">, "total"> {
@@ -282,7 +285,7 @@ The checker reads the body of a type guard before it uses the guard. A guard nar
 - The body is one `return` of narrowing tests over that parameter, combined with `&&`, `||`, and `!`.
 - The type that the test proves is assignable to the type after `is`.
 
-Any other guard gets ZTS211 and narrows nothing. For example, `return typeof x === "number";` does not prove `x is string`. Also, `typeof x === "object"` does not prove `x is object`, because `typeof null` is `"object"`.
+Any other guard gets ZTS211 and narrows nothing. For example, `return typeof x === "number";` does not prove `x is string`.
 
 ### Nominal Types
 
@@ -406,7 +409,7 @@ Generic type aliases (`type Result<T> = { ok: boolean; value: T }`) are instanti
 
 A call of a builtin has the type of the value that the runtime returns. The types follow the runtime, not TypeScript. `packages/zts/src/builtin_results.zig` holds one row for each builtin, and a census test fails when an installed builtin has no row and no reason.
 
-A result has a type only when each argument has the type that the runtime reads. `Math.floor(n)` with `n: number` is a `number`. `Math.floor(s)` with `s: string` has no type, because the runtime returns `undefined` there. The checker does not refuse the call itself.
+A result has a type only when each argument has the type that the runtime reads. `Math.floor(n)` with `n: number` is a `number`. `Math.floor(s)` with `s: string` has no type, because the runtime returns `undefined` there. The checker refuses that call with ZTS203.
 
 | Form | Type |
 |---|---|
@@ -507,7 +510,7 @@ A write into a record field, an array element, or a tuple element must fit the t
 
 A tuple type names its length. So `push` and a write to `length` on a tuple get ZTS200. Annotate the binding as an array, such as `string[]`, when the length must change.
 
-A `const` or `let` with no annotation widens the literal types of the slot when its initializer is an object or array literal, or a name bound to one. So `const o = { n: 0 }; o.n = 1;` is accepted. A write through any other binding keeps the declared type. `alias.kind = "c"` with `const alias = s` and `s: { kind: "a" | "b" }` gets ZTS200. A write of a value with no type passes, and a fresh array literal such as `[1, 2].pop()` is not checked.
+A `const` or `let` with no annotation widens the literal types of the slot when its initializer is an object or array literal, or a name bound to one. So `const o = { n: 0 }; o.n = 1;` is accepted. A write through any other binding keeps the declared type. `alias.kind = "c"` with `const alias = s` and `s: { kind: "a" | "b" }` gets ZTS200. A write of a value with no type passes.
 
 Mutable arrays (`T[]`), mutable record fields, and mutable tuples (`tuple -> tuple` and `tuple -> array`) are invariant so a wider alias cannot write a value that violates a narrower binding's type (ZTS200). `readonly` arrays, `readonly` record fields, `readonly` tuples, and immutable `Result` records remain covariant. Fresh container literals (`{ ... }`, `[...]`, and ternaries over them) widen contextually at `const`/`let`, `return`, assignment, and call positions without creating an unsound alias.
 
@@ -554,9 +557,9 @@ A `Dict<K, V>` is immutable, and a key that it does not hold reads `undefined`. 
 | `dictMapValues(d, f)` | `Dict<K, R>`, where `R` is the return type of `f` |
 | `dictFold(d, f, init)` | the widened type of `init` when `f` returns that type; reports ZTS200 when `f` returns another type and binds the accumulator to `seed \| returned` |
 
-`Dict<never, never>` holds no entry, so it is assignable to every Dict type. A Dict is also assignable to a Dict whose key type is `unknown` when its values fit. For every other key type, the key types must be equal. An unannotated `let d = dictEmpty();` widens to `Dict<unknown, unknown>`. Annotate it instead: `let d: Dict<string, number> = dictEmpty();`. An annotation cannot name the key type `unknown`: ZTS209 refuses a key type that is not assignable to `string | number`, as spec 6.2 requires.
+`Dict<never, never>` holds no entry, so it is assignable to every Dict type. A Dict is also assignable to a Dict whose key type is `unknown` when its values fit. For every other key type, the key types must be equal. An unannotated `let d = dictEmpty();` widens to `Dict<string | number, unknown>`. Annotate it instead: `let d: Dict<string, number> = dictEmpty();`. An annotation cannot name the key type `unknown`: ZTS209 refuses a key type that is not assignable to `string | number`, as spec 6.2 requires.
 
-`Response.json` refuses a Dict whose key type admits a value that is not a string, such as `Dict<number, string>` or the `Dict<number | string, string | number>` of `dictSet(dictSet(dictEmpty(), 2, "x"), "k", 1)`. It reports ZTS213, because the JSON encoder fails on such a key. A key type of `string`, a string literal, a template literal, `never`, or `unknown` is accepted. So the widened `Dict<unknown, unknown>` passes with a number key: annotate the key type.
+`Response.json` refuses a Dict whose key type admits a value that is not a string, such as `Dict<number, string>` or the `Dict<number | string, string | number>` of `dictSet(dictSet(dictEmpty(), 2, "x"), "k", 1)`. It reports ZTS213, because the JSON encoder fails on such a key. A key type of `string`, a string literal, a template literal, or `never` is accepted. The widened type of an unannotated `dictEmpty()` binding is refused: annotate the key type.
 
 An unannotated callback of `dictFold` takes `(accumulator, value, key)`. An unannotated callback of `dictMapValues` or `dictFilter` takes `(value, key)`. The accumulator follows the rule of a seeded `reduce`. An annotated or named callback must accept these types (ZTS203):
 
@@ -806,7 +809,7 @@ env("KEY") === undefined           // No warning: env() returns optional
 **Errors (block compilation):**
 - `boolean context requires a value of type boolean` - compare or narrow the value explicitly
 - `'<type>' operand in '<op>' operator; arithmetic requires numbers` - non-numeric value in arithmetic
-- `implicit type coercion in '+'; number and string operands` - mixed types in addition
+- `string addition is not supported` - a string operand in addition
 - `'<type>' operand in '+' operator` - non-addable type in addition
 
 **Warnings (do not block compilation):**
@@ -835,8 +838,8 @@ zts subset and shows what changes when the advice meets a compiler that
 enforces it. It assumes the type-system mechanics covered above.
 
 The lens is simple. The subset turns several tips from advice into compiler
-guarantees: `any` and `enum` are hard errors, `null` is gone (the single
-absent-value sentinel is `undefined`), and `match` does exhaustiveness checking
+guarantees: `any` and `enum` are hard errors, `undefined` is the single
+absent-value sentinel (`null` is data that the type must name), and `match` does exhaustiveness checking
 natively. It adapts a few tips because the underlying construct works
 differently here: zts rejects both `as` and `satisfies`, so a conformance
 check lives on the declaration instead. And it leaves one construct out by
@@ -955,8 +958,8 @@ if (r.kind === "err") {
 r.value.toUpperCase();
 ```
 
-This is the core idiom of the subset, not an add-on: `null` is removed entirely
-(see [Restrictions to Proofs](restrictions-to-proofs.md)), so a discriminated
+This is the core idiom of the subset, not an add-on: `null` is not an absence
+value (see [Restrictions to Proofs](restrictions-to-proofs.md)), so a discriminated
 union is the single way to carry "either this or that." Excerpted from the
 "Discriminated Union Narrowing" section of [TypeScript](typescript.md); the
 companion example is
@@ -1023,7 +1026,7 @@ type argument at the call site.
 
 A helper such as `first<T>(xs: T[]): T | undefined` is reused as
 `first<string>(items)`, and the result type flows into the handler. zts
-supports generic function declarations and generic arrow functions, with up to 8
+supports module-level generic function declarations, with up to 8
 type parameters per alias (see "Generic Type Aliases" in
 [TypeScript](typescript.md)). The companion example is
 [infer-and-generics.ts](../examples/patterns/infer-and-generics.ts).

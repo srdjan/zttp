@@ -9,7 +9,7 @@ reported.
 |---|---:|---|
 | Request body size | 1 MB | Set with `--max-body-size`. Oversized requests return `413 Payload Too Large`. |
 | Request read timeout | 30 seconds | The CLI uses a fixed 30 seconds. Embedders set `ServerConfig.timeout_ms`. Slow client reads return `408 Request Timeout`. |
-| Handler execution timeout | 30 seconds | The CLI uses a fixed 30 seconds. Embedders set `ServerConfig.timeout_ms`. The interpreter checks the deadline on loop back-edges and on function calls, including callbacks from native array and dict functions and JSX function components. Slow handlers return `504 Gateway Timeout` and invalidate the pool slot. |
+| Handler execution timeout | 30 seconds | The CLI uses a fixed 30 seconds. Embedders set `ServerConfig.timeout_ms`. The interpreter checks the deadline on loop back-edges and on function calls, including callbacks from native array and dict functions and `h` function components. Slow handlers return `504 Gateway Timeout` and invalidate the pool slot. |
 | JavaScript memory | no explicit limit | Set per runtime with `-m` / `--memory`. |
 | Runtime pool size | `cpu_count * 2`, clamped 8-128 | Set with `-n` / `--pool`. |
 | Connection workers | `cpu_count * 2`, not clamped | A fixed pool, not one thread per connection. Not configurable from the CLI. |
@@ -119,7 +119,7 @@ upgrade:
 
 | Path | Meaning |
 |---|---|
-| `/_health` | `200 OK` with body `ok`; always answers if the process is running. |
+| `/_health` | `200 OK` with body `OK`; always answers if the process is running. |
 | `/_readiness` | `200 OK` when the runtime pool has at least one free slot; `503` when all slots are in use. |
 
 Orchestrators (Kubernetes, ECS, Fly.io) should use `/_health` for liveness and

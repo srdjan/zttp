@@ -123,7 +123,7 @@ The parser supports ES6 `import`/`export` syntax for built-in virtual modules
 
 | Syntax | Description |
 |--------|-------------|
-| `export function handler(req) {}` | Named function export |
+| `export function handler(req: Request): Response { ... }` | Named function export |
 | `export const version = "1.0"` | Named const export |
 
 ### Unsupported Module Forms
@@ -271,7 +271,7 @@ Logical compound assignments require short-circuit semantics and are not support
 | Bare block statement `{ ... }` | Put its statements in the enclosing block |
 | Empty body of `if`, `else`, or `for...of`, such as `if (c) {}` | Remove the statement, or invert the condition and drop the empty branch |
 | A body that is not a block, such as `if (c) g();` (ZTS070) | Write the body as a block: `if (c) { g(); }` |
-| `when _:` catch-all | Write `default:` |
+| `when _:` catch-all | End the match with `.otherwise(callback)` |
 
 ### Global Identifiers
 
@@ -331,17 +331,13 @@ explicit `const` declarations.
 
 ## Error Message Pattern
 
-All error messages follow a consistent format:
+The message names the feature, and a separate suggestion names the alternative.
+With `--json`, they are the `message` and `suggestion` fields:
 
-```
-"'<feature>' is not supported; use <alternative> instead"
-```
-
-Examples:
-- `'class' is not supported; use plain objects and functions instead`
-- `'while' loops are not supported; use 'for-of' with a finite collection instead`
-- `'throw' is not supported; use Result types for error handling instead`
-- `'enum' is not supported; use object literals or discriminated unions instead`
+| Message | Suggestion |
+|---|---|
+| `'class' is not supported` | `use plain objects and functions instead` |
+| `'while' is not supported` | `use 'for-of' with a finite collection instead` |
 
 ## Adding New Unsupported Features
 
@@ -353,7 +349,7 @@ When adding detection for a new unsupported feature:
 
 2. **Add Detection Code**:
    - Follow existing error reporting pattern for that layer
-   - Include helpful alternative in error message
+   - Include helpful alternative in the suggestion
    - Preserve source location for accurate error reporting
 
 3. **Add Tests**:

@@ -196,24 +196,9 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 ### Queued
 
 - `W2-P9` (batch fills and skeletons) and `W2-P10` wait for evidence
-  (Decisions 2 (a) and 19 (a)). A two-hole record case waits for a recorder
-  that records a second user turn (Decision 24 (a)). Decision 4 runs after
-  the window (Decision 20 (a)); it is ring `EH`.
-- On 2026-12-18 the owner chose option (a) of the four next-steps decisions.
-  No plan file specifies these units yet. A design unit goes to the owner
-  before dispatch.
-  - Decision 1: after `FR-V2`, release v0.28.0. Then run three consolidation
-    steps, and then open the `D-W2` window. Step 2 gives Result-use
-    classification and statement totality one owner. Step 3 does the same for
-    literal capability arguments, binding resolution, route tables, and status
-    reads. Step 4 makes check and run use the same inputs.
-  - Decision 2: the `D-W2` window covers `W2-P8`, `W2-P9`, and `W2-P11`.
-    `W2-P10` waits until `zttp ledger stats` shows a recurring `model_retry`
-    code.
-  - Decision 3: delete the REPL-only tools `zts_expert_ast_rewrite` and
-    `workspace_gen_tests`.
-  - Decision 4: move the evaluation harness out of `packages/pi` into its own
-    package or build root, with no behavior change.
+  (Decisions 2 (a) and 19 (a)). `W2-P10` waits until `zttp ledger stats` shows a
+  recurring `model_retry` code. A two-hole record case waits for a recorder
+  that records a second user turn (Decision 24 (a)).
 - Wave 3 is the deferred backlog. The owner approved `W3-SCALE` as deferred backlog on
   2026-11-29. No plan schedules it.
 

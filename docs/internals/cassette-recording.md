@@ -131,12 +131,6 @@ no credential.
 
 Artifacts: `packages/pi/src/eval/simulator/testdata/empirical/deepseek/codegen/`.
 
-### Local artifacts
-
-The sixteen local recordings remain parked historical artifacts. They do not
-establish current replay compatibility or current model quality. The fifteen
-saved sessions also remain historical and must refuse stale protocol identities.
-
 ## Which corpus this repository records
 
 The recording target is one eighteen-case DeepSeek headline corpus. The local
@@ -175,10 +169,6 @@ Never edit `docs/evidence.json` by hand. The replay writes it.
 A recording that moves a case's runtime intent outcome also moves its
 `expect_committed_intent_pass` pin, and the gate that checks it requires the pin
 to move in the same commit as the cassettes.
-
-The pages `docs/convergence.md` and `docs/coverage.md`, their JSON files, and
-their publish scripts no longer exist. The tag `v0.27.2` and the earlier tags
-keep them readable.
 
 ## The evidence record
 

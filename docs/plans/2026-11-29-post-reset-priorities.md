@@ -1,8 +1,9 @@
 # Post-reset priorities schedule
 
-Status: Wave 1 (`P1` to `P7`, including `P6b`) complete on local `main` on
-2026-11-29 (not pushed); Wave 2 (`P8` to `P11`) and Wave 3 remain proposed and
-unapproved. Base: local `main` at `e2e39b2e`.
+Status: Wave 1 (`P1` to `P7`, including `P6b`) complete on 2026-11-29 and shipped
+in v0.28.0. The [Wave 2 window plan](2026-12-21-wave-2-window.md) replaces `P8`,
+`P9`, and `P11`. `P10` and Wave 3 are deferred in the [plan DAG](../plan_dag.md).
+Base: local `main` at `e2e39b2e`.
 
 Wave 1 commits landed on local `main`:
 - `P1`: `332d955e` (symbiosis telemetry, veto outcomes, `repair_plan_ids`)

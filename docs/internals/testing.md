@@ -103,20 +103,18 @@ plan publication. These matrices test named behaviors; they are not source
 coverage or a power-loss simulation.
 
 `test-cli-abuse` is an executable check, not a test root. It runs the built
-`zts` in a new temporary directory against eight hostile inputs: an empty file,
-a missing path, a directory given as the file, a file one byte over the 10 MiB
-read cap, invalid UTF-8, a NUL byte, 600 nested parentheses, and an unknown
-flag. Each input runs in text mode and with `--json`, which gives 16 cases. For
+`zts` in a new temporary directory against hostile inputs, such as an empty file,
+a missing path, a file one byte over the 10 MiB read cap, invalid UTF-8, a NUL
+byte, 600 nested parentheses, and an unknown flag. The `cases` table in
+`packages/tools/src/cli_abuse_check.zig` lists each case with its exit code. For
 each case the check asserts that the process exited and was not killed by a
-signal, that it finished within 30 seconds, and the exact exit code. Today every
-case exits 1. Under `--json` the standard output is empty or exactly one
-parseable JSON document, and the unknown-flag cases assert an empty standard
-output because they print stderr text only. The check refuses to run when a
+signal, that it finished within 30 seconds, and the exact exit code. Under
+`--json` the standard output is empty or exactly one parseable JSON document, and
+the unknown-flag cases assert an empty standard output because they print stderr text only. The check refuses to run when a
 `zttp.json` exists in any ancestor of its temporary directory, because project
 discovery walks every ancestor, and it fails when it ran a different number of
-cases than it defines. It does not assert stderr content. In text mode a
-missing path and a directory leave `main` through an error return, so a Debug
-build prints a Zig stack trace to stderr; the check pins the exit code only.
+cases than it defines. Some cases also name text that standard error must hold or
+must not hold.
 
 `test-instruction-counter` covers `packages/tools/src/instruction_counter.zig`,
 which reports retired user-space instructions for the process and names its
@@ -157,10 +155,7 @@ mutant, and identical output on a second run. `ZTTP_FUZZ_ITERATIONS` sets the
 mutants per input there, and the default is 4.
 `test-precompile` also runs the false-proof fixtures in
 `packages/tools/src/flow_false_proofs.zig`. Each fixture is a leaking handler
-that claims a security property, and that property must stay unproven. A second
-table lists the fixtures the flow checker still proves falsely. A test holds
-that table equal to the observed set, so a fix edits the table in the same
-change.
+that claims a security property, and that property must stay unproven.
 `test-precompile` also runs the precision expectations in
 `packages/tools/src/flow_precision_expectations.zig` (plan R16). The file lists
 48 representative handlers: the `examples/` handlers, a fixed copy of the 13
@@ -173,15 +168,13 @@ Two frozen constants pin the entry count and the total of expected properties.
 The owner corrected two legacy weather-egress expectations under the strict
 egress policy: `pii_contained` and `injection_safe` are omitted, while
 `input_validated` remains required. The current floor is 214 expected bits.
-A table of old-checker misses is empty today, and a test holds it equal to the
-observed misses. The new flow interpreter must meet every expectation with no
-exemption before it replaces the old checker.
+The flow interpreter meets every expectation with no exemption.
 Five precision entries return a non-secret `env` value, so each carries a
 `policy_source` that lists the name in `env.public` (D-014). The three false-proof
 clean contrasts that read `env("REGION")` carry the same kind of policy. No
 expectation is lowered, and the floor stays 214.
 
-The same file also holds a floor over the whole frozen corpus: the 48 precision handlers, the 38 false-proof fixtures, and the four clean contrasts. The test runs each case through the production check path. It requires 90 cases, no source error, and `CheckResult.flow_unresolved == 0`. An unresolved construct clears every flow property, so a non-zero count would hide a lost proof.
+The same file also holds a floor over the whole frozen corpus: the 48 precision handlers, the 36 false-proof fixtures, and the four clean contrasts. The tests run each case through the production check path. They require 88 cases, no source error, and `CheckResult.flow_unresolved == 0`. An unresolved construct clears every flow property, so a non-zero count would hide a lost proof.
 
 `test-zts` also runs the failure-severity census, in
 `packages/zts/src/severity_census.zig`. It generates one probe handler per
@@ -516,7 +509,7 @@ does not reference or that carries no test. It also refuses mutable statics,
 `extern`, `asm`, and `@embedFile` anywhere in the kernel and `std.debug.print`
 outside tests. Its floors are 13 source files and 195 tests. Its reason-code
 census requires every `ReasonCode` member to be named inside a kernel test
-block, or to carry a row in the script that states why no input produces it.
+block, or to carry a row in `unproducible_codes` that states why no input produces it.
 
 `zig build test-kernel-safety` keeps runtime safety on in the kernel inside
 ReleaseFast release binaries. A dependency module's optimize mode did not
@@ -639,10 +632,8 @@ Adding an advertised rule needs either a seed in
 `packages/pi/src/eval/standin/defect_seeds.zig` that is observed tripping it, or a
 row in `scripts/unseeded-rules.allow` giving the reason a seed cannot reach it,
 and a row for a code a seed now verifies fails the same gate. Both directions
-run inside `zig build test-standin`. This one is not about a build edge: it is
-what stops the rule accounting from counting "53 of 72" while leaving a reader to
-assume the other 19 are unwritten work when 17 of them name a diagnostic no
-code path constructs.
+run inside `zig build test-standin`. This one is not about a build edge: it
+gives each advertised rule either a seed or a stated reason.
 
 A root that pins its own test filter needs a gate that enforces the naming rule
 the filter depends on. `test-standin` is the only one today: it filters on the

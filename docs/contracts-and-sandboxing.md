@@ -34,7 +34,7 @@ Every precompilation extracts a contract from the handler's IR. Add
 
 ```json
 {
-  "version": 24,
+  "version": 26,
   "modules": ["zttp:auth", "zttp:cache"],
   "functions": {
     "zttp:auth": ["jwtVerify", "parseBearer"],
@@ -114,7 +114,7 @@ Handler Properties:
   ---    pure            handler is a deterministic function of the request
   ---    read_only       no state mutations via virtual modules
   ---    stateless       independent of mutable state
-  ---    retry_safe      disabled when scope-managed cleanup or bare writes are present
+  ---    retry_safe      safe for Lambda auto-retry on timeout
   PROVEN deterministic   no Date.now(), Math.random(), or performance.now()
 ```
 

@@ -29,9 +29,9 @@ zig build bench                        # Zig-native microbenchmarks
 ```
 
 `zig build test` leaves out the standalone runtime root, the smoke and
-panic-isolation steps, and shell-driven registry gates. It includes the
-end-to-end example handlers. `scripts/verify.sh` runs the full sequence. It is
-the authoritative test command, and no workflow replaces it. A change that
+panic-isolation steps, and the shell checks for normalization, install archives,
+and the semantics specification. It includes the end-to-end example handlers.
+`scripts/verify.sh` runs the full sequence. It is the authoritative test command, and no workflow replaces it. A change that
 passed only `zig build test` can still fail `scripts/verify.sh`.
 [Test Steps](docs/internals/testing.md) explains which steps `zig build test` leaves out, and why.
 

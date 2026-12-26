@@ -264,8 +264,8 @@ card frame that stderr already streams.
 For the `deterministic` property today:
 
 ```
-| Counterexample: -deterministic at src/handler.ts:14: Date.now()        |
-|   why: remove Date.now() / Math.random() / performance.now().          |
+|Counterexample: -deterministic at src/handler.ts:14: Date.now()                       |
+|  why: remove Date.now(), Math.random(), and performance.now() from the response path.|
 ```
 
 Two sources fold into one frame: the per-property cause that the
@@ -414,21 +414,22 @@ itself. This is the cost of the rule.
 
 The same rule covers the response status of a path. The compiler reads a status
 only where it can prove the runtime answer: `Response.json`, `text`, `html`, and
-`rawJson` with no options (200) or a literal `status`, `Response.redirect` (302,
-or its literal second argument), an integer literal outside 100 to 599 (500), and
+`rawJson` with no options or an init with no `status` (200), a `status` that is a
+literal or a `const` bound to one, `Response.redirect` (302, or its literal second
+argument), an integer literal outside 100 to 599 (500), and
 a bare `return;` (500). A call by name to a function of the same file has the status
 of its value when a `return` is the only statement of that function, such as
 `unauthorized()`. Any other returned value has an unknown status: another helper
 call, a returned name, a computed or ternary status, a spread, an options value
 held in a name, `hole()`, and a `routerMatch` dispatch. The compiler resolves a
-status through a name in one case only: a `const` bound to a `match` whose arm
+returned name in one case only: a `const` bound to a `match` whose arm
 returns a `Response`, when every reference to the name is a `return` of it. Any
 other reference, such as a closure, an alias, or a helper argument, can change the
 response before the return, so the status is then unknown.
 An unknown status equals no known status. It equals another unknown status only
 for an identical program, under the rule above. Two handlers whose status is
 unknown and whose trees differ are `breaking`. The contract writes an unknown
-status as `"status": null` (`path_analyzer_version` 6, contract `version` 25).
+status as `"status": null` (since `path_analyzer_version` 6 and contract `version` 25).
 `zts gen-tests` writes no status for such a path, and `zttp test` counts a test
 with no assertion as `unchecked`, not `passed`. An unchecked test fails the run
 only when it reaches a `hole()`. A critical failure path with an

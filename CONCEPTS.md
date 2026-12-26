@@ -129,8 +129,8 @@ does not make either reference real.
 
 ### Proof-checked contract
 A handler contract an acceptance has promoted. Only this drives behavior that is
-unsound if a compiler claim is wrong - the proof response cache, unbounded
-runtime reuse, and the result and optional safety shortcuts. Promotion copies only properties that cleared the active consumer
+unsound if a compiler claim is wrong - the proof response cache and unbounded
+runtime reuse. Promotion copies only properties that cleared the active consumer
 policy; unrelated or below-floor compiler claims remain false. Its counterpart,
 the integrity-bound contract, says only that the contract describes the artifact
 that was loaded, which makes its claims readable but checks none of them.

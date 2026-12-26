@@ -223,7 +223,7 @@ Read a request body with a schema. `decodeJson` takes a schema name and the text
 ```ts
 import { decodeJson } from "zttp:decode";
 
-function handler(req: Request): Response {
+function handler(req: Request): Proof<Response, "state_isolated" | "no_secret_leakage" | "injection_safe"> {
     const parsed = decodeJson("todo", req.body ?? "");
     if (!parsed.ok) {
         return Response.json({ error: "invalid body" }, { status: 400 });
@@ -927,7 +927,7 @@ Check `.ok` before `.value`, or narrow the optional before use:
 ```ts
 import { parseBearer } from "zttp:auth";
 
-function handler(req: Request): Response {
+function handler(req: Request): Proof<Response, "state_isolated" | "no_secret_leakage" | "injection_safe"> {
     const token = parseBearer(req.headers.authorization ?? "");
     if (token === undefined) {
         return Response.text("Unauthorized", { status: 401 });
