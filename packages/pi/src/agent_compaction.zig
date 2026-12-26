@@ -290,7 +290,6 @@ pub fn compactTranscriptDetailed(
         .summary_usage = summary_usage,
     };
     session.compaction_sequence +|= 1;
-    session.last_compaction = details;
     return .{ .compacted = details };
 }
 

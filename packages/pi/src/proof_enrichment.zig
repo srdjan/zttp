@@ -192,22 +192,14 @@ fn normalizeWorkspaceRoot(
     return std.fs.path.resolve(allocator, &.{ cwd_real, workspace_root });
 }
 
-pub const UnifiedDiff = struct {
-    text: []u8,
-    hunks: []ui_payload.DiffHunk,
-};
-
 pub fn buildUnifiedDiff(
     allocator: std.mem.Allocator,
     before: ?[]const u8,
     after: []const u8,
-) !UnifiedDiff {
+) ![]u8 {
     const before_text = before orelse "";
     if (std.mem.eql(u8, before_text, after)) {
-        return .{
-            .text = try allocator.alloc(u8, 0),
-            .hunks = try allocator.alloc(ui_payload.DiffHunk, 0),
-        };
+        return allocator.alloc(u8, 0);
     }
 
     const before_line_count = lineCount(before_text);
@@ -228,18 +220,7 @@ pub fn buildUnifiedDiff(
     try appendPrefixedLines(w, '-', before_text);
     try appendPrefixedLines(w, '+', after);
 
-    const hunks = try allocator.alloc(ui_payload.DiffHunk, 1);
-    errdefer allocator.free(hunks);
-    hunks[0] = .{
-        .old_start = if (before_line_count == 0) 0 else 1,
-        .old_count = before_line_count,
-        .new_start = if (after_line_count == 0) 0 else 1,
-        .new_count = after_line_count,
-    };
-    return .{
-        .text = try buf.toOwnedSlice(),
-        .hunks = hunks,
-    };
+    return buf.toOwnedSlice();
 }
 
 fn appendPrefixedLines(
@@ -314,11 +295,9 @@ test "resolveHandlerPath rejects absolute paths outside workspace" {
 
 test "buildUnifiedDiff emits empty diff for identical content" {
     const diff = try buildUnifiedDiff(testing.allocator, "same\n", "same\n");
-    defer testing.allocator.free(diff.text);
-    defer testing.allocator.free(diff.hunks);
+    defer testing.allocator.free(diff);
 
-    try testing.expectEqual(@as(usize, 0), diff.text.len);
-    try testing.expectEqual(@as(usize, 0), diff.hunks.len);
+    try testing.expectEqual(@as(usize, 0), diff.len);
 }
 
 test "buildProveSummaryFromDiff handles OOM without leaking or double-freeing" {

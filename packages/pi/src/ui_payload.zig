@@ -292,13 +292,6 @@ pub const PropertiesSnapshot = struct {
     }
 };
 
-pub const DiffHunk = struct {
-    old_start: u32,
-    old_count: u32,
-    new_start: u32,
-    new_count: u32,
-};
-
 pub const ProveSummary = struct {
     classification: []u8,
     proof_level: []u8,

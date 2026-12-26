@@ -720,8 +720,6 @@ pub const BuildRequest = struct {
 pub const BuildReceipt = struct {
     output_path: []const u8,
     bytecode_len: usize,
-    /// Bytes of dependency bytecode embedded alongside the handler's own.
-    dep_bytecode_count: usize,
     /// A contract was extracted and embedded.
     has_contract: bool,
     /// A proof receipt was requested. Whether one was produced also depends on
@@ -1066,7 +1064,6 @@ fn runBuild(
     var receipt = BuildReceipt{
         .output_path = output_path,
         .bytecode_len = compiled.bytecode.len,
-        .dep_bytecode_count = dep_bytecodes.len,
         .has_contract = compiled.contract != null,
         .attest_requested = attest_requested,
         .ledger_recorded = false,

@@ -175,7 +175,6 @@ fn replayLoadedHandler(
             .body_match = false,
             .expected_body_owned = &.{},
             .actual_body_owned = &.{},
-            .io_divergences = replay_state.divergences,
             .io_total = @intCast(group.io_calls.len),
             .err = err,
         };
@@ -198,7 +197,6 @@ fn replayLoadedHandler(
             .body_match = true,
             .expected_body_owned = &.{},
             .actual_body_owned = body_copy,
-            .io_divergences = replay_state.divergences,
             .io_total = @intCast(group.io_calls.len),
             .err = null,
         };
@@ -237,7 +235,6 @@ fn replayLoadedHandler(
             break :blk &.{};
         },
         .actual_body_owned = body_copy,
-        .io_divergences = replay_state.divergences,
         .io_total = @intCast(group.io_calls.len),
         .err = null,
     };
@@ -256,7 +253,6 @@ pub const ReplayResult = struct {
     expected_body_owned: []const u8,
     /// Owned copy of the actual response body (for diff display). Empty if match.
     actual_body_owned: []const u8,
-    io_divergences: u32,
     io_total: u32,
     err: ?anyerror,
 
@@ -268,7 +264,6 @@ pub const ReplayResult = struct {
             .body_match = false,
             .expected_body_owned = &.{},
             .actual_body_owned = &.{},
-            .io_divergences = 0,
             .io_total = @intCast(group.io_calls.len),
             .err = err,
         };

@@ -133,8 +133,7 @@ fn buildChange(
     change: *const change_set.PreparedChange,
 ) !ui_payload.VerifiedChange {
     const diff = try proof_enrichment.buildUnifiedDiff(allocator, change.baseline.bytes(), change.candidate);
-    defer allocator.free(diff.hunks);
-    errdefer allocator.free(diff.text);
+    errdefer allocator.free(diff);
     const file = try allocator.dupe(u8, change.authored_path);
     errdefer allocator.free(file);
     const state = try allocator.dupe(u8, if (change.baseline == .absent) "absent" else "present");
@@ -158,7 +157,7 @@ fn buildChange(
         .candidate_sha256 = candidate_hash,
         .before = before,
         .after = after,
-        .unified_diff = diff.text,
+        .unified_diff = diff,
         .rewrite_trace = rewrite_trace,
     };
 }

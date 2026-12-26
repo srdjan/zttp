@@ -48,7 +48,6 @@ const agent_fork = @import("agent_fork.zig");
 
 const Registry = registry_mod.Registry;
 const Transcript = transcript_mod.Transcript;
-const CompactedDetails = agent_compaction.CompactedDetails;
 const CompactResult = agent_compaction.CompactResult;
 const compact = agent_compaction.compact;
 const compactDetailed = agent_compaction.compactDetailed;
@@ -311,7 +310,6 @@ pub const AgentSession = struct {
     request_deadline_ms: ?i64 = null,
     compaction_observer: ?CompactionObserver = null,
     compaction_sequence: u64 = 0,
-    last_compaction: ?CompactedDetails = null,
     /// Per-session expert metrics, folded each turn and emitted as a
     /// `session_summary` event by `writeSessionSummary` at session close.
     metrics: SessionMetrics = .{},
