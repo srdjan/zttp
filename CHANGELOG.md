@@ -75,6 +75,12 @@ For releases prior to v0.16 see git tags and
   call again. The recorder wrote a `Dict` or a `Result` as `{}`, so the replay of such a
   trace failed with `HandlerTypeFault`. The `Result` of `jwtVerify` and `rateCheck` is now
   recorded in full. Record a trace again if it holds a `Dict` or a `Result`.
+- `zttp check` refuses a recursive type alias with an unguarded cycle at its declaration,
+  with ZTS212. Before, it refused only a variable of such a type, so `type T = T | string`
+  passed when nothing used `T`, or when only a parameter named it. A cycle through a
+  generic alias, such as `type T<X> = T<X> | X`, passed always. A function type does not
+  guard a cycle, so `type Step = (next: Step) => number` is refused too. Put the recursion
+  under a record, a tuple, an array, or a `Dict`.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 
@@ -146,6 +152,8 @@ For releases prior to v0.16 see git tags and
   name and answered `ConnectFailed`.
 - `zttp check` stays fast for a handler with many `if`s that compare the `status` of one
   `fetch` response. Before, the time doubled with each such `if`.
+- `zttp check` stays fast for a chain of type aliases in which each alias names the next one
+  more than once. Before, the time doubled with each alias.
 - A value narrows after an `if`/`else` whose arms both return, so a later read
   no longer gets a false ZTS309.
 - An env name that a const holds, through up to 8 const links, is public when

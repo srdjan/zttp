@@ -19,6 +19,7 @@ const contract_types = @import("zts-contracts").contract_types;
 const strict_checker_mod = @import("strict_checker.zig");
 const type_checker_mod = @import("type_checker.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
+const diagnostic_projection = @import("diagnostic_projection.zig");
 
 const AtomTable = engine.atom_table.AtomTable;
 const JsParser = engine.parser.JsParser;
@@ -2264,8 +2265,6 @@ const DeclarationCase = enum {
     tuple_guard,
     array_guard,
     final_replacement_contractivity,
-    repeated_population_additive,
-    contractivity_path_limit,
     resolution_hop_limit,
     ref_structural_compare,
     generic_app_structural_compare,
@@ -2279,8 +2278,6 @@ const DeclarationProbe = union(enum) {
     parser_refused,
     admission_refused: TypeSyntax.AdmissionKind,
     retained_declarations: usize,
-    repeated_population_additive,
-    contractivity_path_limit,
 };
 
 const DeclarationFixture = struct {
@@ -2341,8 +2338,6 @@ const declaration_fixtures = [_]DeclarationFixture{
     .{ .case = .tuple_guard, .source = "type A = [A];", .probe = .equivalent },
     .{ .case = .array_guard, .source = "type A = A[];", .probe = .equivalent },
     .{ .case = .final_replacement_contractivity, .source = "type A = A;\ntype A = number;", .probe = .equivalent },
-    .{ .case = .repeated_population_additive, .source = "type A = A;", .probe = .repeated_population_additive },
-    .{ .case = .contractivity_path_limit, .source = "type A = A;", .probe = .contractivity_path_limit },
     .{ .case = .resolution_hop_limit, .source = "type A0 = A1;\ntype A1 = A2;\ntype A2 = A3;\ntype A3 = A4;\ntype A4 = A5;\ntype A5 = A6;\ntype A6 = A7;\ntype A7 = A8;\ntype A8 = A9;\ntype A9 = number;", .probe = .equivalent },
     .{ .case = .ref_structural_compare, .source = "type A = Missing;", .probe = .equivalent },
     .{ .case = .generic_app_structural_compare, .source = "type Items = string[];\ntype View = { field: readonly Items };", .probe = .equivalent },
@@ -2648,9 +2643,6 @@ fn assertDeclarationSemanticProperty(case: DeclarationCase, source: []const u8) 
             try std.testing.expect(pool.isNominal(alias));
             try std.testing.expectEqualStrings("Id", pool.nominalName(alias));
         },
-        .repeated_population_additive, .contractivity_path_limit => {
-            try std.testing.expect(env.isNonContractiveAlias("A"));
-        },
         .generic_declaration => {
             const alias = env.generic_aliases.get("Box") orelse return error.TestUnexpectedResult;
             try std.testing.expectEqual(@as(u8, 1), alias.param_count);
@@ -2667,48 +2659,6 @@ fn assertDeclarationSemanticProperty(case: DeclarationCase, source: []const u8) 
         .invalid_nominal_base_refusal,
         => return error.TestUnexpectedResult,
     }
-}
-
-fn assertRepeatedPopulationIsAdditive() !void {
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    env.putTypeAlias("A", pool.addRef(std.testing.allocator, "A"));
-    env.finishTypeAliasPopulation();
-    try pool.ensureHealthy();
-    try env.ensureHealthy();
-    try std.testing.expect(env.isNonContractiveAlias("A"));
-    env.putTypeAlias("A", pool.idx_number);
-    env.putTypeAlias("B", pool.addRef(std.testing.allocator, "B"));
-    env.finishTypeAliasPopulation();
-    try pool.ensureHealthy();
-    try env.ensureHealthy();
-    try std.testing.expect(env.isNonContractiveAlias("A"));
-    try std.testing.expect(env.isNonContractiveAlias("B"));
-}
-
-fn assertContractivityPathBoundary(alias_count: usize, expected: bool) !void {
-    var pool = TypePool.init(std.testing.allocator);
-    defer pool.deinit(std.testing.allocator);
-    var env = TypeEnv.init(std.testing.allocator, &pool);
-    defer env.deinit();
-    var names: [32][4]u8 = undefined;
-    var lengths: [32]usize = undefined;
-    for (0..alias_count) |index| {
-        const name = try std.fmt.bufPrint(&names[index], "A{}", .{index});
-        lengths[index] = name.len;
-    }
-    for (0..alias_count) |index| {
-        const name = names[index][0..lengths[index]];
-        const next_index = (index + 1) % alias_count;
-        const next = names[next_index][0..lengths[next_index]];
-        env.putTypeAlias(name, pool.addRef(std.testing.allocator, next));
-    }
-    env.finishTypeAliasPopulation();
-    try pool.ensureHealthy();
-    try env.ensureHealthy();
-    try std.testing.expectEqual(expected, env.isNonContractiveAlias("A0"));
 }
 
 fn assertRetainedRuntimeFunction(
@@ -3844,17 +3794,6 @@ test "declaration semantic census observes every case" {
                 }
                 try std.testing.expectEqual(expected, parser.type_store.declarations.items.len);
                 try parser.type_store.validate();
-            },
-            .repeated_population_additive => {
-                try assertDeclarationSemanticProperty(fixture.case, fixture.source);
-                try expectDirectAccepted(fixture.source);
-                try assertRepeatedPopulationIsAdditive();
-            },
-            .contractivity_path_limit => {
-                try assertDeclarationSemanticProperty(fixture.case, fixture.source);
-                try expectDirectAccepted(fixture.source);
-                try assertContractivityPathBoundary(31, true);
-                try assertContractivityPathBoundary(32, false);
             },
         }
         seen.insert(fixture.case);
@@ -7232,7 +7171,7 @@ fn expectDirectDeclarationConsumer(
     try std.testing.expectEqual(expected_diagnostics.len, direct_checker.getDiagnostics().len);
     for (direct_checker.getDiagnostics(), expected_diagnostics) |direct_diagnostic, expected| {
         try std.testing.expectEqual(expected.kind, direct_diagnostic.kind);
-        const location = lowered_view.getLoc(direct_diagnostic.node) orelse return error.TestUnexpectedResult;
+        const location = diagnostic_projection.locationOf(.type, direct_diagnostic, lowered_view) orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(expected.line, location.line);
         try std.testing.expectEqual(expected.column, location.column);
     }
@@ -7264,7 +7203,7 @@ test "direct declarations preserve namespace contractivity and diagnostics" {
         "type Loop = Loop;\n" ++
             "const value: Loop = 1;",
         &.{
-            .{ .kind = .non_contractive_alias },
+            .{ .kind = .non_contractive_alias, .line = 1, .column = 6 },
             .{ .kind = .type_mismatch },
         },
         "Loop",

@@ -65,7 +65,7 @@ const FrontendFailureAdapter = struct {
             try self.sink.appendChecker(.type, diagnostic, view, module_path, source);
             self.sink.type_errors += 1;
             if (!self.sink.json_mode and !builtin.is_test) {
-                const location = view.getLoc(diagnostic.node) orelse continue;
+                const location = zts.DiagnosticProjection.locationOf(.type, diagnostic, view) orelse continue;
                 debugPrint("{s}:{d}:{d}: {s} {s}\n", .{
                     module_path,
                     location.line,

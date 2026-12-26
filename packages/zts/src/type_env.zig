@@ -21,6 +21,7 @@ const null_type_idx = type_pool_mod.null_type_idx;
 const parseTypeText = type_syntax_lowering.parseTypeText;
 const TypeSyntax = engine.parser.type_syntax;
 const IrView = engine.parser.IrView;
+const SourceLocation = engine.parser.ir.SourceLocation;
 const NodeIndex = engine.parser.NodeIndex;
 const AtomTable = engine.atom_table.AtomTable;
 const Atom = engine.object.Atom;
@@ -423,16 +424,10 @@ pub const TypeEnv = struct {
     /// Direct call and compatibility arguments keyed by final runtime owner.
     direct_call_type_args: std.AutoHashMapUnmanaged(NodeIndex, CallTypeArgs),
     direct_nominal_constructors: std.AutoHashMapUnmanaged(NodeIndex, TypeIndex),
-    /// Alias names whose definition contains a cycle that no data constructor
-    /// guards (spec 5.7). Filled once, after the type-namespace pass; read by
-    /// the type checker at every site that resolves such a name.
-    non_contractive_aliases: std.StringHashMapUnmanaged(void),
-    /// The same aliases by the index their name resolves to. An annotation is
-    /// resolved before the checker sees it, and only a name with no definition
-    /// at all survives as a `t_ref` - `type U = number | U` arrives as the
-    /// union itself, so a name-only lookup would miss every alias that has a
-    /// body, which is every one that matters.
-    non_contractive_indices: std.AutoHashMapUnmanaged(TypeIndex, void),
+    /// The declared aliases whose definition contains a cycle that no data
+    /// constructor guards (spec 5.7), each with the location of its name. The
+    /// type checker reports each one.
+    non_contractive_aliases: std.StringArrayHashMapUnmanaged(SourceLocation),
     brand_origins: std.StringHashMapUnmanaged(type_pool_mod.NominalOrigin),
     imported_type_names: std.StringHashMapUnmanaged(void),
     imported_brand_names: std.StringHashMapUnmanaged(void),
@@ -475,7 +470,6 @@ pub const TypeEnv = struct {
             .direct_call_type_args = .empty,
             .direct_nominal_constructors = .empty,
             .non_contractive_aliases = .empty,
-            .non_contractive_indices = .empty,
             .brand_origins = .empty,
             .imported_type_names = .empty,
             .imported_brand_names = .empty,
@@ -541,7 +535,6 @@ pub const TypeEnv = struct {
 
     pub fn deinit(self: *TypeEnv) void {
         self.non_contractive_aliases.deinit(self.allocator);
-        self.non_contractive_indices.deinit(self.allocator);
         self.brand_origins.deinit(self.allocator);
         self.imported_type_names.deinit(self.allocator);
         self.imported_brand_names.deinit(self.allocator);
@@ -737,7 +730,10 @@ pub const TypeEnv = struct {
                 declaration_index,
             );
         }
-        self.finishTypeAliasPopulation();
+        {
+            errdefer self.markAllocationFailure();
+            try self.findNonContractiveAliases(input.store);
+        }
         try self.pool.ensureHealthy();
         try self.ensureHealthy();
 
@@ -2076,116 +2072,109 @@ pub const TypeEnv = struct {
         }
     }
 
-    /// True when `name` is an alias whose own definition cycles back to it
-    /// without passing through a data constructor (spec 5.7).
+    /// True when a declaration of `name` has a cycle that no data constructor
+    /// guards (spec 5.7).
     pub fn isNonContractiveAlias(self: *const TypeEnv, name: []const u8) bool {
         return self.non_contractive_aliases.contains(name);
     }
 
-    /// The alias name a non-contractive type came from, so the diagnostic can
-    /// name what the author wrote rather than the shape it resolved to.
-    pub fn nameOfNonContractive(self: *const TypeEnv, idx: TypeIndex) ?[]const u8 {
-        var it = self.type_aliases.iterator();
-        while (it.next()) |entry| {
-            if (entry.value_ptr.* != idx) continue;
-            if (self.non_contractive_aliases.contains(entry.key_ptr.*)) return entry.key_ptr.*;
-        }
-        return null;
-    }
-
-    /// True when `idx` is what a non-contractive alias name resolves to, or is
-    /// still the unresolved name itself.
-    pub fn isNonContractiveType(self: *const TypeEnv, idx: TypeIndex) bool {
-        if (idx == null_type_idx) return false;
-        if (self.non_contractive_indices.contains(idx)) return true;
-        if (self.pool.getTag(idx) != .t_ref) return false;
-        const name = self.pool.getRefName(idx);
-        return name.len > 0 and self.isNonContractiveAlias(name);
-    }
-
     /// Spec 5.7: a recursive alias is contractive when every cycle passes
-    /// through a record, tuple, or array constructor - `Dict` joins that list
-    /// in phase 4. Union and intersection edges do not guard recursion, so
-    /// `type Loop = Loop`, `type U = number | U`, and a cycle through a
-    /// function parameter are all errors rather than infinite types.
-    ///
-    /// Decided per alias by walking its body and stopping at the first
-    /// guarded constructor. A name reached twice on one unguarded path is the
-    /// cycle; the visited set is the same walk's own path, so two aliases that
-    /// name a third are not mistaken for a cycle.
-    fn findNonContractiveAliases(self: *TypeEnv) void {
-        var it = self.type_aliases.iterator();
-        while (it.next()) |entry| {
-            const name = entry.key_ptr.*;
-            var path: [MAX_ALIAS_PATH][]const u8 = undefined;
-            path[0] = name;
-            if (self.reachesUnguarded(entry.value_ptr.*, path[0..], 1)) {
-                self.non_contractive_aliases.put(self.allocator, name, {}) catch self.markAllocationFailure();
-                self.non_contractive_indices.put(self.allocator, entry.value_ptr.*, {}) catch self.markAllocationFailure();
+    /// through a record, tuple, array, or `Dict`. A union, an intersection, a
+    /// function type, and a generic alias do not guard recursion, so
+    /// `type Loop = Loop`, `type U = number | U`, and `type T<X> = T<X> | X`
+    /// are errors.
+    fn findNonContractiveAliases(self: *TypeEnv, store: *const TypeSyntax.Store) !void {
+        var walk: AliasWalk = .{ .env = self };
+        defer walk.reached.deinit(self.allocator);
+        for (store.declarations.items) |declaration| {
+            _ = try walk.enter(declaration.name_span.text(store.source));
+        }
+        // The last declaration of a name is the one in effect.
+        for (store.declarations.items) |declaration| {
+            const span = declaration.name_span;
+            const location = self.non_contractive_aliases.getPtr(span.text(store.source)) orelse continue;
+            const position = source_diagnostics.positionOfOffset(store.source, span.start);
+            location.* = .{ .line = position.line, .column = position.column, .offset = span.start, .end_offset = span.end };
+        }
+    }
+
+    /// A walk over the part of each alias body that no data constructor guards.
+    /// It enters each alias once.
+    const AliasWalk = struct {
+        env: *TypeEnv,
+        /// `null` while the walk of an alias is open. After that, one bit for
+        /// each type parameter that the unguarded part of the body names.
+        reached: std.StringHashMapUnmanaged(?u8) = .empty,
+        open: usize = 0,
+
+        /// The limit protects the stack. The walk does not follow an alias
+        /// behind a chain of this length.
+        const max_open = 512;
+
+        fn enter(self: *AliasWalk, name: []const u8) error{OutOfMemory}!u8 {
+            const env = self.env;
+            // The module that declares an imported alias refuses its cycles.
+            if (env.imported_type_names.contains(name) or self.open == max_open) return 0;
+            const generic: GenericAlias = env.generic_aliases.get(name) orelse
+                .{ .body = env.type_aliases.get(name) orelse return 0 };
+            const entry = try self.reached.getOrPut(env.allocator, name);
+            if (entry.found_existing) {
+                if (entry.value_ptr.*) |parameters| return parameters;
+                try env.non_contractive_aliases.put(env.allocator, env.internName(name), .{ .line = 0, .column = 0, .offset = 0 });
+                return 0;
             }
+            entry.value_ptr.* = null;
+            self.open += 1;
+            defer self.open -= 1;
+            const parameters = try self.unguarded(generic.body, generic.param_names[0..generic.param_count]);
+            try self.reached.put(env.allocator, name, parameters);
+            return parameters;
         }
-    }
 
-    /// Add the current alias census to the retained contractivity maps.
-    /// Repeated namespace updates are additive, so this operation clears nothing.
-    pub fn finishTypeAliasPopulation(self: *TypeEnv) void {
-        self.findNonContractiveAliases();
-    }
-
-    const MAX_ALIAS_PATH = 32;
-
-    /// True when `idx` reaches one of the names in `path[0..len]` without
-    /// crossing a data constructor.
-    fn reachesUnguarded(self: *const TypeEnv, idx: TypeIndex, path: [][]const u8, len: usize) bool {
-        if (idx == null_type_idx) return false;
-        // Out of path slots. Refusing to answer keeps the walk from claiming
-        // contractivity it did not establish; the alias is left alone and the
-        // assignability walk's own assumption set still terminates.
-        if (len >= path.len) return false;
-
-        switch (self.pool.getTag(idx) orelse return false) {
-            // Guarded: a cycle that passes through one of these describes a
-            // finite value of increasing depth, which is the whole point.
-            .t_record, .t_array, .t_tuple, .t_dict => return false,
-            .t_ref => {
-                const name = self.pool.getRefName(idx);
-                if (name.len == 0) return false;
-                for (path[0..len]) |seen| {
-                    if (std.mem.eql(u8, seen, name)) return true;
-                }
-                const next = self.type_aliases.get(name) orelse return false;
-                path[len] = name;
-                return self.reachesUnguarded(next, path, len + 1);
-            },
-            .t_union => {
-                for (self.pool.getUnionMembers(idx)) |member| {
-                    if (self.reachesUnguarded(member, path, len)) return true;
-                }
-                return false;
-            },
-            .t_intersection => {
-                for (self.pool.getIntersectionMembers(idx)) |member| {
-                    if (self.reachesUnguarded(member, path, len)) return true;
-                }
-                return false;
-            },
-            .t_nullable => return self.reachesUnguarded(self.pool.getNullableInner(idx), path, len),
-            // A function type is not a data constructor. A cycle through a
-            // parameter is the negative recursion spec 5.7 names, and one
-            // through the return type is no more finite than a bare cycle.
-            .t_function => {
-                const info = self.pool.getFunctionInfo(idx);
-                for (info.params) |param| {
-                    if (self.reachesUnguarded(param.type_idx, path, len)) return true;
-                }
-                return self.reachesUnguarded(info.ret, path, len);
-            },
-            // exhaustive: every remaining tag is a scalar, a literal, or an
-            // opaque capsule. None of them names another type, so none can
-            // close a cycle.
-            else => return false,
+        fn unguarded(self: *AliasWalk, idx: TypeIndex, parameters: []const []const u8) error{OutOfMemory}!u8 {
+            const pool = self.env.pool;
+            var reached: u8 = 0;
+            switch (pool.getTag(idx) orelse return 0) {
+                .t_record, .t_array, .t_tuple, .t_dict => {},
+                // A type parameter is either tag in a body, and it hides an
+                // alias of its name, as in `TypePool.instantiate`.
+                .t_ref, .t_generic_param => |tag| {
+                    const name = pool.getRefName(idx);
+                    for (parameters, 0..) |parameter, bit| {
+                        if (std.mem.eql(u8, parameter, name)) return @as(u8, 1) << @intCast(bit);
+                    }
+                    if (tag == .t_ref) _ = try self.enter(name);
+                },
+                .t_generic_app => {
+                    const application = pool.getGenericAppInfo(idx);
+                    const used = try self.enter(pool.getRefName(application.base));
+                    for (application.args, 0..) |argument, bit| {
+                        if (bit < 8 and used & (@as(u8, 1) << @intCast(bit)) != 0) {
+                            reached |= try self.unguarded(argument, parameters);
+                        }
+                    }
+                },
+                .t_union => for (pool.getUnionMembers(idx)) |member| {
+                    reached |= try self.unguarded(member, parameters);
+                },
+                .t_intersection => for (pool.getIntersectionMembers(idx)) |member| {
+                    reached |= try self.unguarded(member, parameters);
+                },
+                .t_nullable => return self.unguarded(pool.getNullableInner(idx), parameters),
+                // A cycle through a parameter is the negative recursion that spec
+                // 5.7 names, and one through the return type is not finite.
+                .t_function => {
+                    const info = pool.getFunctionInfo(idx);
+                    for (info.params) |parameter| reached |= try self.unguarded(parameter.type_idx, parameters);
+                    reached |= try self.unguarded(info.ret, parameters);
+                },
+                // exhaustive: every remaining tag is a scalar, a literal, or an
+                // opaque capsule. None of them names another type.
+                else => {},
+            }
+            return reached;
         }
-    }
+    };
 
     /// Follow a t_ref through the alias then interface map to its underlying
     /// type, chasing chains (`type A = B; type B = {...}` stores A as t_ref(B))

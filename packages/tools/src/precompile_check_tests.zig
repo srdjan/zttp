@@ -6440,8 +6440,8 @@ test "CHECK preserves declaration admission and named type outcomes" {
         .{ .name = "eager_alias", .source = "type A = string;\ntype B = A;\ntype A = number;\nconst value: B = 1;\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .types, .diagnostic = .{ .code = "ZTS200", .message = "type '1' is not assignable to type 'string'", .line = 4, .column = 1, .suggestion = null } },
         .{ .name = "forward_alias", .source = "type B = A;\ntype A = string;\ntype A = number;\nconst value: B = \"x\";\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .types, .diagnostic = .{ .code = "ZTS200", .message = "type '\"x\"' is not assignable to type 'A'", .line = 4, .column = 1, .suggestion = null } },
         .{ .name = "nested_alias_global", .source = "function define(): number {\ntype A = string;\nreturn 1;\n}\nconst value: A = 1;\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .parse, .diagnostic = .{ .code = "ZTS002", .message = "a type declaration is not supported inside a block; declare the type at the top level", .line = 2, .column = 1, .suggestion = null } },
-        .{ .name = "unused_cycle", .source = "type A = A | number;\nfunction handler(req: Request): Response {\n  return Response.json({ now: Date.now() });\n}\n", .stage = .contract, .diagnostic = .{ .code = "ZTS500", .message = "handler returns no Proof<T, P> capsule; the default proof profile demands a property this handler does not hold", .line = 2, .column = 17, .suggestion = "this handler returns no Proof<T, P> capsule, so the compiler must prove the full default profile, but it does not hold: deterministic, idempotent, pure. Return a narrow Proof capsule with only the properties it holds, e.g. `function handler(req: Request): Proof<Response, \"read_only\" | \"retry_safe\" | \"state_isolated\" | \"fault_covered\" | \"stateless\" | \"result_safe\" | \"optional_safe\" | \"no_secret_leakage\" | \"no_credential_leakage\" | \"input_validated\" | \"pii_contained\" | \"injection_safe\" | \"canonical\" | \"cost_bounded\">`." } },
-        .{ .name = "used_cycle", .source = "type A = A | number;\nconst value: A = 1;\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .types, .diagnostic = .{ .code = "ZTS212", .message = "recursive type alias 'A' has a cycle no data constructor guards", .line = 2, .column = 1, .suggestion = "route the recursion through a record, a tuple, or an array, the way `type JsonValue = ... | readonly JsonValue[]` does; a union or intersection edge does not guard it" } },
+        .{ .name = "unused_cycle", .source = "type A = A | number;\nfunction handler(req: Request): Response {\n  return Response.json({ now: Date.now() });\n}\n", .stage = .types, .diagnostic = .{ .code = "ZTS212", .message = "recursive type alias 'A' has a cycle no data constructor guards", .line = 1, .column = 6, .suggestion = "route the recursion through a record, a tuple, or an array, the way `type JsonValue = ... | readonly JsonValue[]` does; a union or intersection edge does not guard it" } },
+        .{ .name = "used_cycle", .source = "type A = A | number;\nconst value: A = 1;\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .types, .diagnostic = .{ .code = "ZTS212", .message = "recursive type alias 'A' has a cycle no data constructor guards", .line = 1, .column = 6, .suggestion = "route the recursion through a record, a tuple, or an array, the way `type JsonValue = ... | readonly JsonValue[]` does; a union or intersection edge does not guard it" } },
         .{ .name = "forward_alias_number", .source = "type B = A;\ntype A = string;\ntype A = number;\nconst value: B = 1;\nfunction handler(req: Request): Response {\n  return Response.json({ now: Date.now() });\n}\n", .stage = .contract, .diagnostic = .{ .code = "ZTS500", .message = "handler returns no Proof<T, P> capsule; the default proof profile demands a property this handler does not hold", .line = 5, .column = 17, .suggestion = "this handler returns no Proof<T, P> capsule, so the compiler must prove the full default profile, but it does not hold: deterministic, idempotent, pure. Return a narrow Proof capsule with only the properties it holds, e.g. `function handler(req: Request): Proof<Response, \"read_only\" | \"retry_safe\" | \"state_isolated\" | \"fault_covered\" | \"stateless\" | \"result_safe\" | \"optional_safe\" | \"no_secret_leakage\" | \"no_credential_leakage\" | \"input_validated\" | \"pii_contained\" | \"injection_safe\" | \"canonical\" | \"cost_bounded\">`." } },
         .{ .name = "suffixed_alias", .source = "type A = string;\ntype B = A tolerated_suffix;\ntype A = number;\nconst value: B = \"x\";\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .parse, .diagnostic = .{ .code = "ZTS001", .message = "this type syntax is not supported", .line = 2, .column = 12, .suggestion = "write an admitted type from section 5.7 of the specification" } },
         .{ .name = "primitive_declaration", .source = "type string = number;\ntype B = string;\nconst value: B = \"x\";\nfunction handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n", .stage = .parse, .diagnostic = .{ .code = "ZTS019", .message = "type name `string` is ambient and cannot be declared again", .line = 1, .column = 6, .suggestion = "write a different name" } },
@@ -8970,12 +8970,12 @@ test "CHECK refuses termination claims when a function value recurses without en
         \\}
         },
         .{ .name = "r6", .total_refused = true, .source =
-        \\type Step = (n: number, self: Step) => number;
+        \\type Step = { run: (n: number, self: Step) => number };
         \\function down(n: number, self: Step): Proof<number, "total"> {
-        \\  return self(n, self);
+        \\  return self.run(n, self);
         \\}
         \\function handler(req: Request): Response {
-        \\  return Response.json({ v: down(3, down) });
+        \\  return Response.json({ v: down(3, { run: down }) });
         \\}
         },
         // A holder.
@@ -9101,12 +9101,12 @@ test "CHECK refuses termination claims when a function value recurses without en
         },
         // An inline arrow handed to a named helper.
         .{ .name = "p4", .total_refused = false, .source =
-        \\type Step = (g: Step) => number;
-        \\function loop(f: Step): number {
-        \\  return f(f);
+        \\type Step = { run: (g: Step) => number };
+        \\function loop(f: (g: Step) => number): number {
+        \\  return f({ run: f });
         \\}
         \\function handler(req: Request): Proof<Response, "cost_bounded"> {
-        \\  return Response.json({ v: loop((g: Step): number => loop(g)) });
+        \\  return Response.json({ v: loop((g: Step): number => loop(g.run)) });
         \\}
         },
         // Direct self-recursion by name stays refused.

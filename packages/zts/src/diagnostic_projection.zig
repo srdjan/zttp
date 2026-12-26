@@ -89,7 +89,7 @@ pub fn code(comptime source: Source, kind: anytype) []const u8 {
 }
 
 pub fn project(comptime source: Source, diagnostic: anytype, ir_view: anytype) ?Diagnostic {
-    const location = ir_view.getLoc(diagnostic.node) orelse return null;
+    const location = locationOf(source, diagnostic, ir_view) orelse return null;
     const bytes = location.span();
     return .{
         .code = code(source, diagnostic.kind),
@@ -103,6 +103,15 @@ pub fn project(comptime source: Source, diagnostic: anytype, ir_view: anytype) ?
         .repair_intent = projectRepairIntent(source, diagnostic),
         .result_shape = projectResultShape(source, diagnostic),
         .result_subject = projectResultSubject(source, diagnostic),
+    };
+}
+
+/// Where a diagnostic points: its node, or the type declaration that a type
+/// diagnostic names.
+pub fn locationOf(comptime source: Source, diagnostic: anytype, ir_view: anytype) @TypeOf(ir_view.getLoc(diagnostic.node)) {
+    return switch (source) {
+        .type => diagnostic.declared_at orelse ir_view.getLoc(diagnostic.node),
+        .boolean, .flow, .verifier, .strict => ir_view.getLoc(diagnostic.node),
     };
 }
 

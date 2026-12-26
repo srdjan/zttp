@@ -326,10 +326,11 @@ concrete type without `null` both operators keep their single meaning and stay
 the idiomatic spelling of it.
 
 A recursive type alias must be contractive: every cycle passes through a
-record, tuple, or array constructor. `type JsonValue = null | boolean |
+record, tuple, array, or `Dict`. `type JsonValue = null | boolean |
 number | string | readonly JsonValue[]` is admitted; `type Loop = Loop`
 and `type U = number | U` are refused (ZTS212), because a union edge does
-not guard recursion.
+not guard recursion. The check reports the declaration, also when nothing
+uses the alias.
 
 ### Author-Declared Proofs
 

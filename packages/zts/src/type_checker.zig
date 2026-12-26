@@ -181,6 +181,9 @@ pub const Diagnostic = struct {
     severity: Severity,
     kind: DiagnosticKind,
     node: NodeIndex,
+    /// The location of a type declaration, which has no runtime node. When it
+    /// is set, `node` is `null_node`.
+    declared_at: ?ir.SourceLocation = null,
     message: []const u8,
     help: ?[]const u8,
     /// Whether the message was dynamically allocated.
@@ -452,6 +455,7 @@ pub const TypeChecker = struct {
         // rejected here and installs nothing anywhere.
         self.admitTypePredicates(root, 0, true);
         self.scanClosureWrites(root, 0, false);
+        self.reportNonContractiveAliases();
         self.walkStmt(root);
         if (self.bound_var_annotations != self.env.varAnnotationCount()) {
             self.binding_resolution_failed = true;
@@ -1652,7 +1656,6 @@ pub const TypeChecker = struct {
                 if (vd.kind == .@"const" and vd.init != null_node and self.isBuiltinRangeCall(vd.init)) {
                     self.range_bindings.put(self.allocator, bindingKey(vd.binding), {}) catch self.markAllocationFailure();
                 }
-                self.reportIfNonContractive(declared, node);
                 self.reportTypeBreach(declared, node, &.{});
                 self.bindCallableMetadata(vd.binding, .unavailable);
                 if (vd.init != null_node) {
@@ -9985,10 +9988,6 @@ pub const TypeChecker = struct {
         }
     }
 
-    /// Report ZTS212 when a declared annotation names an alias whose cycle no
-    /// data constructor guards (spec 5.7). The alias is decided once in
-    /// `TypeEnv`; this is the site that gives the verdict a source location,
-    /// since the declaration has no runtime node after direct parsing.
     /// A named function is a module-level `function`, and an arrow is a
     /// direct call argument (spec 5.2), so no declaration holds a function
     /// value (Decision 20). A record or an array may hold one.
@@ -10003,33 +10002,25 @@ pub const TypeChecker = struct {
         });
     }
 
-    fn reportIfNonContractive(self: *TypeChecker, declared: TypeIndex, node: NodeIndex) void {
-        if (declared == null_type_idx or node == null_node) return;
-        if (!self.env.isNonContractiveType(declared)) return;
-        const name = if (self.env.pool.getTag(declared) == .t_ref)
-            self.env.pool.getRefName(declared)
-        else
-            self.env.nameOfNonContractive(declared) orelse "";
-        if (name.len == 0) return;
-
-        const msg = self.allocator.print("recursive type alias '{s}' has a cycle no data constructor guards", .{name}) catch {
+    /// Report ZTS212 at the declaration of each alias with a cycle that no data
+    /// constructor guards (spec 5.7). `TypeEnv` decides it.
+    fn reportNonContractiveAliases(self: *TypeChecker) void {
+        const aliases = &self.env.non_contractive_aliases;
+        for (aliases.keys(), aliases.values()) |name, location| {
+            const msg = self.allocator.print("recursive type alias '{s}' has a cycle no data constructor guards", .{name}) catch {
+                self.markAllocationFailure();
+                return;
+            };
             self.addDiagnostic(.{
                 .severity = .err,
                 .kind = .non_contractive_alias,
-                .node = node,
-                .message = "recursive type alias has a cycle no data constructor guards",
-                .help = null,
+                .node = null_node,
+                .declared_at = location,
+                .message = msg,
+                .help = "route the recursion through a record, a tuple, or an array, the way `type JsonValue = ... | readonly JsonValue[]` does; a union or intersection edge does not guard it",
+                .allocated = true,
             });
-            return;
-        };
-        self.addDiagnostic(.{
-            .severity = .err,
-            .kind = .non_contractive_alias,
-            .node = node,
-            .message = msg,
-            .help = "route the recursion through a record, a tuple, or an array, the way `type JsonValue = ... | readonly JsonValue[]` does; a union or intersection edge does not guard it",
-            .allocated = true,
-        });
+        }
     }
 
     /// Refuse a mutating method call on a `readonly` array.
@@ -14351,13 +14342,10 @@ test "a Bytes member does not disturb a recursive alias either way" {
         null,
     );
 
-    // A union does not, so the same member cannot rescue it. ZTS212 fires
-    // where a declared annotation names the alias, which is why the binding is
-    // here and not just the alias.
+    // A union does not, so the same member cannot rescue it.
     try checkTypedSourceSaying(
         \\type B = Bytes | B;
         \\function handler(req: Request): Response {
-        \\    const v: B = 1;
         \\    return Response.json({ ok: true });
         \\}
     ,
@@ -14378,6 +14366,27 @@ test "a cycle through two names is refused" {
         2,
         "has a cycle no data constructor guards",
     );
+}
+
+test "an unguarded cycle is refused at a declaration that nothing uses" {
+    try checkTypedSourceSaying("type T = T | string;", 1, "recursive type alias 'T' has a cycle no data constructor guards");
+    // The record guards `A`, and it does not guard the cycle of `B`.
+    try checkTypedSourceSaying("type A = { x: B };\ntype B = B | number;", 1, "recursive type alias 'B' has a cycle no data constructor guards");
+}
+
+test "an unguarded cycle through a generic alias is refused" {
+    try checkTypedSourceSaying("type T<X> = T<X> | X;", 1, "recursive type alias 'T' has a cycle no data constructor guards");
+    try checkTypedSourceSaying(
+        "type A = W<A> | number;\ntype W<X> = V<X>;\ntype V<X> = X | string;",
+        1,
+        "recursive type alias 'A' has a cycle no data constructor guards",
+    );
+}
+
+test "a generic alias that guards its argument guards the cycle" {
+    try checkTypedSource("type A = W<A> | number;\ntype W<X> = V<X>;\ntype V<X> = { v: X };", 0, null);
+    // The parameter `A` of `W` hides the alias `A`.
+    try checkTypedSource("type A = W<string> | number;\ntype W<A> = A | boolean;", 0, null);
 }
 
 test "negative recursion through a function parameter is refused" {

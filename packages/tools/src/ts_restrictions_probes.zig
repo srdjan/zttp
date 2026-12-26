@@ -1219,7 +1219,11 @@ const refusal_rows_b = [_]RefusalRow{
     },
     .{
         .key = "A recursive alias with a cycle that does not pass through a record, tuple, array, or `Dict`",
-        .refused = &.{r("Dict", top("type A = A | number;\nconst value: A = 1;"))},
+        .refused = &.{
+            r("Dict", top("type A = A | number;\nconst value: A = 1;")),
+            r("Dict", top("type A = A | number;")),
+            r("Dict", top("type A<X> = A<X> | X;")),
+        },
         .clean = c(top("type A = { next: A | undefined };\nconst value: A = { next: undefined };")),
     },
     .{

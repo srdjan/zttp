@@ -210,13 +210,11 @@ packages/zts/src/type_checker.zig addNominalConstructorCall catch-block
 packages/zts/src/type_checker.zig addReadonlyMutation catch-block
 packages/zts/src/type_checker.zig checkModuleEncodableArgs catch-value
 packages/zts/src/type_checker.zig checkModuleResultArgs catch-value
-packages/zts/src/type_checker.zig reportIfNonContractive catch-block
 packages/zts/src/type_checker.zig reportIfUnencodable catch-value
 packages/zts/src/type_checker.zig reportResultShape catch-value
 
 # TypeEnv.ensureHealthy and TypePool.ensureHealthy reject their recorded
 # allocation failure before their types can support a verdict.
-packages/zts/src/type_env.zig findNonContractiveAliases catch-poison
 packages/zts/src/type_env.zig instantiateCompositeMembers catch-block
 packages/zts/src/type_env.zig internName catch-block
 packages/zts/src/type_env.zig pushGenericScope catch-poison
@@ -261,11 +259,11 @@ packages/zts/src/type_checker.zig extractTypeofGuard catch-return@2
 # that ensureHealthy checks before the result can support a build.
 packages/zts/src/type_checker.zig inferObjectLiteralType catch-block@2
 packages/zts/src/type_checker.zig registerParamTypes catch-poison@2
+packages/zts/src/type_checker.zig reportNonContractiveAliases catch-block
 packages/zts/src/type_checker.zig schemaValueToType catch-block@2
 
 # TypeEnv and its pool reject poison before a caller can use partial semantic
 # types. The numbered rows cover separate insertions in the same function.
-packages/zts/src/type_env.zig findNonContractiveAliases catch-poison@2
 packages/zts/src/type_env.zig internName catch-block@2
 
 # --- Path generator: decides fault_covered and paths_exhaustive ---
