@@ -7,6 +7,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
+| [Path analysis rederivation, 2026-12-25](2026-12-25-path-analysis-rederivation.md) | Proposal 2026-12-25: measurements, 25 mutants of the `authenticated` reader, and units PA-1 to PA-6; no code changes | None; Decisions PA-A and PA-B wait for the owner |
 | [Agent packaging, BET-2, 2026-12-25](2026-12-25-agent-packaging-plan.md) | Approved 2026-12-25 (Decisions 13 and 14 (a)): `zttp init` writes the agent instructions and an after-edit check; units PK-1 to PK-3 | [Plan DAG](../plan_dag.md), ring PK |
 | [Authentication property, BET-1, 2026-12-25](2026-12-25-authentication-property-design.md) | Design accepted 2026-12-25 (Decisions 7 to 12 (a)): the rule, its probes, two false `fault_covered` proofs, and units AU-1 to AU-4 | [Plan DAG](../plan_dag.md), ring AU |
 | [One directory for the evaluation harness, 2026-12-22](2026-12-22-eval-harness-directory.md) | Done 2026-12-22: units E1 to E3 of plan DAG ring `EH`, last at `851cb3de` | Owner chose Decision 32 (a) on 2026-12-22 |
