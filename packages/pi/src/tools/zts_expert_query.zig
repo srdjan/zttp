@@ -335,13 +335,14 @@ test "query dispatch preserves schema-v2 envelopes" {
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
 
-    var features = try registry.invokeJson(testing.allocator, name, "{\"operation\":\"features\"}");
+    var features = try registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"operation\":\"features\"}");
     defer features.deinit(testing.allocator);
     try testing.expect(features.ok);
     try testing.expect(std.mem.find(u8, features.llm_text, "\"operation\":\"features\"") != null);
 
-    var rule = try registry.invokeJson(
+    var rule = try registry.invokeJsonOn(
         testing.allocator,
+        .trusted,
         name,
         "{\"operation\":\"describe_rule\",\"rule\":\"ZTS303\"}",
     );

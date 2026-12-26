@@ -109,7 +109,7 @@ test "normalize registry returns a non-writing version-2 fixed point" {
     try registry.register(testing.allocator, tool);
     const args_json = try testing.allocator.print("{{\"file\":{f}}}", .{std.json.fmt(file, .{})});
     defer testing.allocator.free(args_json);
-    var result = try registry.invokeJson(testing.allocator, name, args_json);
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, args_json);
     defer result.deinit(testing.allocator);
     try testing.expect(result.ok);
 
@@ -143,7 +143,7 @@ test "normalize registry cannot request writes" {
     try registry.register(testing.allocator, tool);
     try testing.expectError(
         error.InvalidToolArgsJson,
-        registry.invokeJson(testing.allocator, name, "{\"file\":\"handler.ts\",\"write\":true}"),
+        registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"file\":\"handler.ts\",\"write\":true}"),
     );
 }
 
@@ -151,7 +151,7 @@ test "normalize registry preserves out-of-root refusal envelope" {
     var registry: registry_mod.Registry = .{};
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
-    var result = try registry.invokeJson(testing.allocator, name, "{\"file\":\"../outside.ts\"}");
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"file\":\"../outside.ts\"}");
     defer result.deinit(testing.allocator);
     try testing.expect(!result.ok);
 

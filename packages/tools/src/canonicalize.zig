@@ -110,14 +110,6 @@ pub fn collect(allocator: std.mem.Allocator, file: []const u8) !Result {
 /// instead of reading the file from disk. This is the entry point the
 /// fixed-point `normalize` loop drives: each pass rewrites source in memory
 /// and re-collects without touching the filesystem.
-pub fn collectFromSource(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    virtual_path: []const u8,
-) !Result {
-    return collectFromSourceWithOptions(allocator, source, virtual_path, .{});
-}
-
 pub fn collectFromSourceWithOptions(
     allocator: std.mem.Allocator,
     source: []const u8,
@@ -141,8 +133,9 @@ pub fn collectFromSourceWithOptions(
 }
 
 /// Translate the diagnostics from one analysis pass into concrete refactors.
-/// Shared by `collectFromSource` and the fixed-point `normalizeSource` loop so
-/// both read refactors from the same diagnostic set.
+/// Shared by `collectFromSourceWithOptions` and the fixed-point
+/// `normalizeSourceWithOptions` loop so both read refactors from the same
+/// diagnostic set.
 fn buildLineRepairs(
     allocator: std.mem.Allocator,
     source: []const u8,
@@ -1876,21 +1869,6 @@ pub fn normalizeWithSchema(
     });
 }
 
-/// Reduce `source` to its Canonical Normal Form by applying every available
-/// canonical refactor to a fixed point. Confluent and terminating: at most one
-/// refactor applies per source line per pass (`applyRefactors` rejects
-/// overlaps), every emitted refactor is a closed-form local rewrite whose
-/// output carries no refactorable node of the same kind, and each pass strictly
-/// reduces the canonical-diagnostic measure. A per-pass `edit_simulate` gate
-/// rejects any pass that would introduce a new violation.
-pub fn normalizeSource(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    virtual_path: []const u8,
-) !NormalizeResult {
-    return normalizeSourceWithSchema(allocator, source, virtual_path, null);
-}
-
 /// What a caller wants out of a normalize run.
 pub const NormalizeOptions = struct {
     sql_schema_path: ?[]const u8 = null,
@@ -2720,18 +2698,7 @@ fn migrateLegacyBatch(
     return .{ .migrated = .{ .source = owned_migrated, .intents = intents, .check = candidate_check } };
 }
 
-pub fn normalizeSourceWithSchema(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    virtual_path: []const u8,
-    sql_schema_path: ?[]const u8,
-) !NormalizeResult {
-    return normalizeSourceWithOptions(allocator, source, virtual_path, .{
-        .sql_schema_path = sql_schema_path,
-    });
-}
-
-test "normalizeSource retains the SQL schema during legacy migration" {
+test "normalize retains the SQL schema during legacy migration" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -2749,7 +2716,7 @@ test "normalizeSource retains the SQL schema during legacy migration" {
         \\  return Response.json({ users: sqlMany("listUsers") });
         \\}
     ;
-    var result = try normalizeSourceWithSchema(allocator, source, "handler.ts", schema_path);
+    var result = try normalizeSourceWithOptions(allocator, source, "handler.ts", .{ .sql_schema_path = schema_path });
     defer result.deinit(allocator);
     try std.testing.expect(result.fully_canonical);
     try std.testing.expectEqual(@as(u32, 0), result.residual);
@@ -2757,6 +2724,13 @@ test "normalizeSource retains the SQL schema during legacy migration" {
     try std.testing.expectEqual(RepairIntent.replace_legacy_declaration, result.rewrite_trace.items[0]);
 }
 
+/// Reduce `source` to its Canonical Normal Form by applying every available
+/// canonical refactor to a fixed point. Confluent and terminating: at most one
+/// refactor applies per source line per pass (`applyRefactors` rejects
+/// overlaps), every emitted refactor is a closed-form local rewrite whose
+/// output carries no refactorable node of the same kind, and each pass strictly
+/// reduces the canonical-diagnostic measure. A per-pass `edit_simulate` gate
+/// rejects any pass that would introduce a new violation.
 pub fn normalizeSourceWithOptions(
     allocator: std.mem.Allocator,
     source: []const u8,
@@ -3517,7 +3491,7 @@ fn expectCanonicalizeEnvelope(json: []const u8, file: []const u8, expected_count
 
 fn collectAndWriteJson(source: []const u8) !struct { json: []u8, file: []const u8 } {
     const virtual_path = "handler.ts";
-    var preview = try collectFromSource(std.testing.allocator, source, virtual_path);
+    var preview = try collectFromSourceWithOptions(std.testing.allocator, source, virtual_path, .{});
     defer preview.deinit(std.testing.allocator);
 
     var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
@@ -3536,8 +3510,8 @@ test "repair APIs refuse an analyzer failure" {
         \\const value: `` = "x";
         \\function handler(req: Request): Response { return Response.text("ok"); }
     ;
-    try std.testing.expectError(error.UnresolvedTypeBinding, collectFromSource(std.testing.allocator, source, "handler.ts"));
-    try std.testing.expectError(error.UnresolvedTypeBinding, normalizeSource(std.testing.allocator, source, "handler.ts"));
+    try std.testing.expectError(error.UnresolvedTypeBinding, collectFromSourceWithOptions(std.testing.allocator, source, "handler.ts", .{}));
+    try std.testing.expectError(error.UnresolvedTypeBinding, normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{}));
 }
 
 test "writeJson envelope is stable with no refactors" {
@@ -3649,7 +3623,7 @@ test "every graded rewrite this rewriter emits discharges against its law" {
     for (fixtures) |fixture| {
         if (!repairPolicy.isGradable(fixture.intent)) continue;
 
-        // Both builders, not just the line-keyed one. `collectFromSource` runs
+        // Both builders, not just the line-keyed one. `collectFromSourceWithOptions` runs
         // `buildLineRepairs` alone, so driving this test off it would have left
         // every span-keyed rewrite - which is every multi-line one - collecting
         // nothing and reporting a pass over the rows it did reach.
@@ -4044,7 +4018,7 @@ test "applyRepairs applies repairs on several lines and edit simulation stays cl
     // on the multi-line rewrite yields zero refactors. (edit_simulate's
     // new_count would also count the latent ZTS500 this Spec-less handler always
     // had, which the rewrite did not introduce.)
-    var after = try collectFromSource(std.testing.allocator, proposed, "handler.ts");
+    var after = try collectFromSourceWithOptions(std.testing.allocator, proposed, "handler.ts", .{});
     defer after.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), after.repairs.items.len);
 }
@@ -4094,7 +4068,7 @@ test "collect output can clear canonical diagnostic through edit simulation" {
         \\  return Response.json({ a: a, b: b });
         \\}
     ;
-    var preview = try collectFromSource(std.testing.allocator, source, "handler.ts");
+    var preview = try collectFromSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer preview.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), preview.repairs.items.len);
     try std.testing.expectEqual(RepairIntent.replace_arrow_with_function, preview.repairs.items[0].intent);
@@ -4114,7 +4088,7 @@ test "collect output can clear canonical diagnostic through edit simulation" {
     // diagnostic total would be wrong: removing the masking strict error
     // unmasks a latent ZTS500 spec-discharge diagnostic this handler always
     // had, which the rewrite did not introduce.)
-    var after = try collectFromSource(std.testing.allocator, proposed, "handler.ts");
+    var after = try collectFromSourceWithOptions(std.testing.allocator, proposed, "handler.ts", .{});
     defer after.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), after.repairs.items.len);
 }
@@ -4128,7 +4102,7 @@ test "collect output can clear capability alias diagnostic through edit simulati
         \\  return Response.json({ value: value });
         \\}
     ;
-    var preview = try collectFromSource(std.testing.allocator, source, "handler.ts");
+    var preview = try collectFromSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer preview.deinit(std.testing.allocator);
     // The single `let key` alias yields exactly one capability-key repair.
     try std.testing.expectEqual(@as(usize, 1), preview.repairs.items.len);
@@ -4146,19 +4120,19 @@ test "collect output can clear capability alias diagnostic through edit simulati
 
     // Re-collecting on the rewritten source yields no further refactor: the
     // capability-alias canonical diagnostic is cleared by the rewrite.
-    var after = try collectFromSource(std.testing.allocator, proposed.items, "handler.ts");
+    var after = try collectFromSourceWithOptions(std.testing.allocator, proposed.items, "handler.ts", .{});
     defer after.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), after.repairs.items.len);
 }
 
-test "normalizeSource fixes avoidable let to const and is fully canonical" {
+test "normalize fixes avoidable let to const and is fully canonical" {
     const source =
         \\function handler(req: Request): Response {
         \\  let count = 1;
         \\  return Response.json({ count: count });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(nr.fully_canonical);
@@ -4168,14 +4142,14 @@ test "normalizeSource fixes avoidable let to const and is fully canonical" {
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "let count") == null);
 }
 
-test "normalizeSource records the rewrite trace" {
+test "normalize records the rewrite trace" {
     const source =
         \\function handler(req: Request): Response {
         \\  let count = 1;
         \\  return Response.json({ count: count });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.rewrite_trace.items.len >= 1);
     try std.testing.expectEqual(RepairIntent.replace_let_with_const, nr.rewrite_trace.items[0]);
@@ -4240,7 +4214,7 @@ test "M4 accepts an exact mixed batch and refuses unrelated candidate bytes" {
     try std.testing.expect(!try validateMigrationCandidateForTest(std.testing.allocator, original, wrong_original, exact, exact, &intents));
 }
 
-test "normalizeSource migrates legacy declarations assertions and match callbacks" {
+test "normalize migrates legacy declarations assertions and match callbacks" {
     const source =
         "structural Command = { kind: string; text: string };\n" ++
         "nominal UserId = string;\n" ++
@@ -4278,7 +4252,7 @@ test "normalizeSource migrates legacy declarations assertions and match callback
     try std.testing.expectEqualStrings(expected, again.canonical_source);
 }
 
-test "normalizeSource wraps one raw initializer after nominal declaration migration" {
+test "normalize wraps one raw initializer after nominal declaration migration" {
     const source =
         "nominal UserId = string;\n" ++
         "function make(): UserId {\n" ++
@@ -4304,7 +4278,7 @@ test "normalizeSource wraps one raw initializer after nominal declaration migrat
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource wraps multiline and same-line nominal initializers by parser spans" {
+test "normalize wraps multiline and same-line nominal initializers by parser spans" {
     const multiline =
         "nominal UserId = string;\n" ++
         "function make(): UserId {\n" ++
@@ -4350,7 +4324,7 @@ test "normalizeSource wraps multiline and same-line nominal initializers by pars
     try std.testing.expectEqualStrings(same_line_expected, same_line_result.canonical_source);
 }
 
-test "normalizeSource maps multiple nominal edits and later brand origins" {
+test "normalize maps multiple nominal edits and later brand origins" {
     const source =
         "nominal FirstId = string;\n" ++
         "const first: FirstId = \"a\"; const second: FirstId = \"b\";\n" ++
@@ -4369,7 +4343,7 @@ test "normalizeSource maps multiple nominal edits and later brand origins" {
     try std.testing.expect(std.mem.find(u8, normalized.canonical_source, "nominal<Port>(80)") != null);
 }
 
-test "normalizeSource composes nested legacy matches inside out" {
+test "normalize composes nested legacy matches inside out" {
     const source =
         "function choose(first: string, second: string): string {\n" ++
         "  return match (first) { when string: match (second) { when \"x\": \"yes\", default: \"no\" } };\n" ++
@@ -4389,7 +4363,7 @@ test "normalizeSource composes nested legacy matches inside out" {
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource numbers the callbacks of nested legacy matches from the outside in" {
+test "normalize numbers the callbacks of nested legacy matches from the outside in" {
     const source =
         "type Command = { readonly kind: \"echo\"; readonly text: string } | { readonly kind: \"stop\" };\n" ++
         "function run(a: Command, b: Command): string {\n" ++
@@ -4411,7 +4385,7 @@ test "normalizeSource numbers the callbacks of nested legacy matches from the ou
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource keeps a line comment outside the generated callback suffix" {
+test "normalize keeps a line comment outside the generated callback suffix" {
     const source =
         "function choose(value: string): string {\n" ++
         "  return match (value) { when \"x\": \"yes\" // keep\n, default: \"no\" };\n" ++
@@ -4427,7 +4401,7 @@ test "normalizeSource keeps a line comment outside the generated callback suffix
     try std.testing.expect(std.mem.find(u8, normalized.canonical_source, "\"yes\" // keep\n)") != null);
 }
 
-test "normalizeSource resolves single-quoted multiline core aliases" {
+test "normalize resolves single-quoted multiline core aliases" {
     const source =
         "import type {\n  Nominal as Branded, // }\n}\nfrom 'zttp:core';\n" ++
         "import {\n  nominal as brand,\n} from 'zttp:core';\n" ++
@@ -4449,7 +4423,7 @@ test "normalizeSource resolves single-quoted multiline core aliases" {
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource ignores brand names in strings and refuses real binding collisions" {
+test "normalize ignores brand names in strings and refuses real binding collisions" {
     const harmless =
         "nominal UserId = string;\n" ++
         "const note = \"userIdBrand\";\n";
@@ -4478,7 +4452,7 @@ test "normalizeSource ignores brand names in strings and refuses real binding co
     try std.testing.expect(collision_result.residual >= 1);
 }
 
-test "normalizeSource omits record bindings and maps record wildcard to present" {
+test "normalize omits record bindings and maps record wildcard to present" {
     const source =
         "structural Input = { value: string; tag?: string };\n" ++
         "function choose(input: Input): string {\n" ++
@@ -4500,7 +4474,7 @@ test "normalizeSource omits record bindings and maps record wildcard to present"
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource does not wrap an already branded value twice" {
+test "normalize does not wrap an already branded value twice" {
     const source =
         "import type { Nominal } from \"zttp:core\";\n" ++
         "import { nominal } from \"zttp:core\";\n" ++
@@ -4516,7 +4490,7 @@ test "normalizeSource does not wrap an already branded value twice" {
     try std.testing.expect(!normalized.changed);
 }
 
-test "normalizeSource reuses aliased core imports for every legacy form" {
+test "normalize reuses aliased core imports for every legacy form" {
     const source =
         "import type { Nominal as Branded } from \"zttp:core\";\n" ++
         "import { nominal as brand, match as select, assert as invariant, P as Pattern } from \"zttp:core\";\n" ++
@@ -4546,7 +4520,7 @@ test "normalizeSource reuses aliased core imports for every legacy form" {
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource preserves renamed and nested legacy binding snapshots" {
+test "normalize preserves renamed and nested legacy binding snapshots" {
     const source =
         "structural Item = { text: string };\n" ++
         "structural Box = { item: Item; payload: { text: string } };\n" ++
@@ -4574,7 +4548,7 @@ test "normalizeSource preserves renamed and nested legacy binding snapshots" {
     try std.testing.expectEqualStrings(expected, normalized.canonical_source);
 }
 
-test "normalizeSource leaves the whole source unchanged on a generated brand collision" {
+test "normalize leaves the whole source unchanged on a generated brand collision" {
     const source =
         "nominal UserId = string;\n" ++
         "const userIdBrand = \"taken\";\n";
@@ -4603,7 +4577,7 @@ const NormalizationImportReader = struct {
     }
 };
 
-test "normalizeSource requires normalized dependency snapshots before importer migration" {
+test "normalize requires normalized dependency snapshots before importer migration" {
     const source =
         "import type { UserId } from \"./types.ts\";\n" ++
         "function keep(value: UserId): UserId { assert true; return value; }\n";
@@ -4673,7 +4647,7 @@ test "normalizeSource requires normalized dependency snapshots before importer m
     );
 }
 
-test "normalizeSource rewrites `=== true` comparison and is fully canonical" {
+test "normalize rewrites `=== true` comparison and is fully canonical" {
     const source =
         \\function handler(req: Request): Response {
         \\  const ready = req.method === "GET";
@@ -4681,7 +4655,7 @@ test "normalizeSource rewrites `=== true` comparison and is fully canonical" {
         \\  return Response.text("not");
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(nr.fully_canonical);
@@ -4697,7 +4671,7 @@ test "normalizeSource rewrites `=== true` comparison and is fully canonical" {
     try std.testing.expect(found);
 }
 
-test "normalizeSource rewrites `=== false` comparison to negation" {
+test "normalize rewrites `=== false` comparison to negation" {
     const source =
         \\function handler(req: Request): Response {
         \\  const ready = req.method === "GET";
@@ -4705,7 +4679,7 @@ test "normalizeSource rewrites `=== false` comparison to negation" {
         \\  return Response.text("ready");
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "if (!ready)") != null);
@@ -4734,7 +4708,7 @@ test "redundant-bool-compare rewrite is behavior-equivalent (contract diff)" {
         \\}
     ;
 
-    var nr = try normalizeSource(std.testing.allocator, before, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, before, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
 
@@ -4755,7 +4729,7 @@ test "redundant-bool-compare rewrite is behavior-equivalent (contract diff)" {
     try std.testing.expect(diff.behavioralVerdict().isSafeNoOp());
 }
 
-test "normalizeSource leaves effectful ternary as an unavailable residual" {
+test "normalize leaves effectful ternary as an unavailable residual" {
     // ZTS612 cannot use the pure-expression M3 kernel. A planned method is not
     // an edit, even though the scanner can spell a candidate.
     const source =
@@ -4766,7 +4740,7 @@ test "normalizeSource leaves effectful ternary as an unavailable residual" {
         \\  return Response.json({ status: status });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(!nr.fully_canonical);
@@ -4788,7 +4762,7 @@ test "normalizeSource: ternary with a relational condition parenthesizes the who
         \\  return Response.json({ status: status });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "const cond = !!(req.method === \"GET\");") != null);
@@ -4828,14 +4802,14 @@ test "layout on lays the same source out" {
         \\        return Response.json({ total: total });
         \\}
     ;
-    var nr = try normalizeSource(allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(allocator, source, "handler.ts", .{});
     defer nr.deinit(allocator);
 
     try std.testing.expect(nr.printed);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "\n  return Response.json") != null);
 }
 
-test "normalizeSource is idempotent on a reused arrow helper" {
+test "normalize is idempotent on a reused arrow helper" {
     const source =
         \\const parse = (x: number): number => x;
         \\function handler(req: Request): Response {
@@ -4844,19 +4818,19 @@ test "normalizeSource is idempotent on a reused arrow helper" {
         \\  return Response.json({ a: a, b: b });
         \\}
     ;
-    var first = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var first = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer first.deinit(std.testing.allocator);
     try std.testing.expect(first.fully_canonical);
     try std.testing.expect(std.mem.find(u8, first.canonical_source, "function parse") != null);
 
-    var second = try normalizeSource(std.testing.allocator, first.canonical_source, "handler.ts");
+    var second = try normalizeSourceWithOptions(std.testing.allocator, first.canonical_source, "handler.ts", .{});
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings(first.canonical_source, second.canonical_source);
     // A normalized handler is a fixed point: re-normalizing applies nothing.
     try std.testing.expectEqual(@as(u32, 0), second.iterations);
 }
 
-test "normalizeSource leaves a chained ternary in an arrow body unrepaired" {
+test "normalize leaves a chained ternary in an arrow body unrepaired" {
     // The ternary is not the whole value of a `const` or a `return`, so a
     // binding before the statement would not be exact. The finding stays.
     const source =
@@ -4865,7 +4839,7 @@ test "normalizeSource leaves a chained ternary in an arrow body unrepaired" {
         \\  return Response.json({ signs: signs });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(!nr.fully_canonical);
@@ -4875,7 +4849,7 @@ test "normalizeSource leaves a chained ternary in an arrow body unrepaired" {
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "match") == null);
 }
 
-test "normalizeSource binds the condition inside a function that replaces an arrow" {
+test "normalize binds the condition inside a function that replaces an arrow" {
     // `replace_arrow_with_function` leaves `{ return c ? a : b; }` on one
     // line. The binding goes after the `{`, before the `return`.
     const source =
@@ -4885,7 +4859,7 @@ test "normalizeSource binds the condition inside a function that replaces an arr
         \\  return Response.json({ v: v });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "const cond = !!(x > 0);") != null);
@@ -5198,7 +5172,7 @@ test "ternaryToMatchRewrite refuses an optional chain and a nullish operator" {
     try std.testing.expectError(error.UnsupportedRefactor, ternaryToMatchRewrite(std.testing.allocator, nc, 1, 5, .replace_chained_ternary_with_match, "ZTS621", &.{}));
 }
 
-test "normalizeSource ternary rewrite is behavior-equivalent (contract diff)" {
+test "normalize ternary rewrite is behavior-equivalent (contract diff)" {
     // The non-canonical `before` carries a ZTS612 hard error, so it never
     // extracts a contract. Normalize it to the canonical `match` form, then
     // prove that output is behaviorally equivalent to an independently
@@ -5222,7 +5196,7 @@ test "normalizeSource ternary rewrite is behavior-equivalent (contract diff)" {
         \\}
     ;
 
-    var nr = try normalizeSource(std.testing.allocator, before, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, before, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
 
@@ -5243,7 +5217,7 @@ test "normalizeSource ternary rewrite is behavior-equivalent (contract diff)" {
     try std.testing.expect(diff.behavioralVerdict().isSafeNoOp());
 }
 
-test "normalizeSource unchains a right-associative nested ternary and stops" {
+test "normalize unchains a right-associative nested ternary and stops" {
     // `a ? x : b ? y : z` is two ternaries. Only the outer one is a defect: a
     // conditional expression may not be an arm of another (spec 5.4). Rewriting
     // it leaves the inner `b ? y : z` standing alone, at which point it is a
@@ -5256,7 +5230,7 @@ test "normalizeSource unchains a right-associative nested ternary and stops" {
         \\  return Response.json({ status: status });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(nr.fully_canonical);
@@ -5268,13 +5242,13 @@ test "normalizeSource unchains a right-associative nested ternary and stops" {
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, ".otherwise(() => b ? 201 : 500)") != null);
 
     // Idempotence: the normalized output is a fixed point.
-    var again = try normalizeSource(std.testing.allocator, nr.canonical_source, "handler.ts");
+    var again = try normalizeSourceWithOptions(std.testing.allocator, nr.canonical_source, "handler.ts", .{});
     defer again.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings(nr.canonical_source, again.canonical_source);
     try std.testing.expectEqual(@as(u32, 0), again.iterations);
 }
 
-test "normalizeSource ternary rewrite preserves strings containing ? and :" {
+test "normalize ternary rewrite preserves strings containing ? and :" {
     // The chained form is the vehicle, so the scanner has to find the outer
     // `:` past both the strings' punctuation and the inner ternary's own
     // `?`/`:`. The inner ternary survives as an idiomatic pure `?:`.
@@ -5286,14 +5260,14 @@ test "normalizeSource ternary rewrite preserves strings containing ? and :" {
         \\  return Response.text(msg);
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "() => \"yes? a:b\"") != null);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, ".otherwise(() => alt ? \"no:x?y\" : \"z\")") != null);
 }
 
-test "normalizeSource leaves a chained ternary in an object-literal value unrepaired" {
+test "normalize leaves a chained ternary in an object-literal value unrepaired" {
     const source =
         \\function handler(req: Request): Response {
         \\  const ok = req.method === "GET";
@@ -5301,7 +5275,7 @@ test "normalizeSource leaves a chained ternary in an object-literal value unrepa
         \\  return Response.json({ code: ok ? 200 : alt ? 201 : 500, ok: ok });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(!nr.fully_canonical);
@@ -5310,7 +5284,7 @@ test "normalizeSource leaves a chained ternary in an object-literal value unrepa
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "match") == null);
 }
 
-test "normalizeSource binds each condition once under its own name" {
+test "normalize binds each condition once under its own name" {
     const source =
         \\function handler(req: Request): Response {
         \\  const ok = req.method === "GET";
@@ -5320,14 +5294,14 @@ test "normalizeSource binds each condition once under its own name" {
         \\  return Response.json({ first: first, second: second });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "const cond = !!(ok);\n  const first = matchTernary(\n    cond,\n  ).with") != null);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "const cond2 = !!(alt);\n  const second = matchTernary(\n    cond2,\n  ).with") != null);
 }
 
-test "normalizeSource binds the condition of a chained return ternary" {
+test "normalize binds the condition of a chained return ternary" {
     const source =
         \\function pick(ok: boolean, alt: boolean): number {
         \\  return ok ? 1 : alt ? 2 : 3;
@@ -5336,27 +5310,27 @@ test "normalizeSource binds the condition of a chained return ternary" {
         \\  return Response.json({ n: pick(true, false) });
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.fully_canonical);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "const cond = !!(ok);\n  return matchTernary(cond).with") != null);
 }
 
-test "normalizeSource leaves a closed literal spread residual because key order is observable" {
+test "normalize leaves a closed literal spread residual because key order is observable" {
     const source =
         \\function handler(req: Request): Response {
         \\  const next = { status: "ok", ...{ count: 1 } };
         \\  return Response.json(next);
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(!nr.fully_canonical);
     try std.testing.expectEqual(@as(usize, 0), nr.rewrite_trace.items.len);
     try std.testing.expect(std.mem.find(u8, nr.canonical_source, "status: \"ok\",") != null);
 }
 
-test "normalizeSource refuses dynamic and colliding spread moves" {
+test "normalize refuses dynamic and colliding spread moves" {
     const dynamic =
         \\function handler(req: Request): Response {
         \\  const base = { count: 1 };
@@ -5364,7 +5338,7 @@ test "normalizeSource refuses dynamic and colliding spread moves" {
         \\  return Response.json(next);
         \\}
     ;
-    var dynamic_result = try normalizeSource(std.testing.allocator, dynamic, "handler.ts");
+    var dynamic_result = try normalizeSourceWithOptions(std.testing.allocator, dynamic, "handler.ts", .{});
     defer dynamic_result.deinit(std.testing.allocator);
     try std.testing.expect(!dynamic_result.fully_canonical);
     try std.testing.expectEqual(@as(usize, 0), dynamic_result.rewrite_trace.items.len);
@@ -5375,14 +5349,14 @@ test "normalizeSource refuses dynamic and colliding spread moves" {
         \\  return Response.json(next);
         \\}
     ;
-    var collision_result = try normalizeSource(std.testing.allocator, collision, "handler.ts");
+    var collision_result = try normalizeSourceWithOptions(std.testing.allocator, collision, "handler.ts", .{});
     defer collision_result.deinit(std.testing.allocator);
     try std.testing.expect(!collision_result.fully_canonical);
     try std.testing.expectEqual(@as(usize, 0), collision_result.rewrite_trace.items.len);
 }
 
 // ---------------------------------------------------------------------------
-test "normalizeSource reports dynamic computed access as residual diagnostic" {
+test "normalize reports dynamic computed access as residual diagnostic" {
     const source =
         \\function handler(req: Request): Response {
         \\  const key = req.headers["x-key"];
@@ -5390,7 +5364,7 @@ test "normalizeSource reports dynamic computed access as residual diagnostic" {
         \\  return Response.text(value);
         \\}
     ;
-    var nr = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var nr = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer nr.deinit(std.testing.allocator);
     try std.testing.expect(nr.converged);
     try std.testing.expect(!nr.fully_canonical);
@@ -5513,7 +5487,7 @@ test "normalize keeps exact typed source bytes at its public boundary" {
         \\}
         \\
     ;
-    var result = try normalizeSource(std.testing.allocator, source, "handler.ts");
+    var result = try normalizeSourceWithOptions(std.testing.allocator, source, "handler.ts", .{});
     defer result.deinit(std.testing.allocator);
 
     try std.testing.expect(result.printed);
@@ -5522,7 +5496,7 @@ test "normalize keeps exact typed source bytes at its public boundary" {
 
 test "normalize is byte-idempotent over every rewrite" {
     for (normalize_cases) |case| {
-        var once = try normalizeSource(std.testing.allocator, case.source, "handler.ts");
+        var once = try normalizeSourceWithOptions(std.testing.allocator, case.source, "handler.ts", .{});
         defer once.deinit(std.testing.allocator);
 
         if (once.iterations == 0) {
@@ -5530,7 +5504,7 @@ test "normalize is byte-idempotent over every rewrite" {
             return error.CaseNoLongerTriggersRewrite;
         }
 
-        var twice = try normalizeSource(std.testing.allocator, once.canonical_source, "handler.ts");
+        var twice = try normalizeSourceWithOptions(std.testing.allocator, once.canonical_source, "handler.ts", .{});
         defer twice.deinit(std.testing.allocator);
 
         if (!std.mem.eql(u8, once.canonical_source, twice.canonical_source)) {
@@ -5904,11 +5878,11 @@ fn emittedMemberName(allocator: std.mem.Allocator, intent: RepairIntent, stage: 
 test "census: the source that the normalizer emits passes the real check" {
     const allocator = std.testing.allocator;
 
-    // One fixture for each intent that `normalizeSource` applies: six of the
+    // One fixture for each intent that `normalizeSourceWithOptions` applies: six of the
     // `rewrite_row_intents` and the ZTS621 chained ternary. The capability
     // alias row is planned, so `selectValidated` drops it: its census follows.
     // The ZTS612 rewrite is not a member. Its row is planned too, and no output
-    // reaches its text: `collectFromSource` builds line repairs only, the
+    // reaches its text: `collectFromSourceWithOptions` builds line repairs only, the
     // normalizer drops the repair, and `applyStatementIntent` refuses it.
     const fixtures = [_]struct { intent: RepairIntent, source: []const u8 }{
         .{ .intent = .replace_let_with_const, .source =
@@ -6007,9 +5981,9 @@ test "census: the source that the normalizer emits passes the real check" {
     }
 
     // The capability alias: the expert tools show the candidate from
-    // `collectFromSource` and apply it through `applyRepairs`.
+    // `collectFromSourceWithOptions` and apply it through `applyRepairs`.
     {
-        var preview = try collectFromSource(allocator, alias_source, "handler.ts");
+        var preview = try collectFromSourceWithOptions(allocator, alias_source, "handler.ts", .{});
         defer preview.deinit(allocator);
         try std.testing.expectEqual(@as(usize, 1), preview.repairs.items.len);
         try std.testing.expectEqual(RepairIntent.canonicalize_capability_key_alias, preview.repairs.items[0].intent);

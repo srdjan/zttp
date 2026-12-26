@@ -108,10 +108,10 @@ test "verify-paths registry requires one file" {
     var registry: registry_mod.Registry = .{};
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
-    try testing.expectError(error.InvalidToolArgsJson, registry.invokeJson(testing.allocator, name, "{}"));
+    try testing.expectError(error.InvalidToolArgsJson, registry.invokeJsonOn(testing.allocator, .trusted, name, "{}"));
     try testing.expectError(
         error.InvalidToolArgsJson,
-        registry.invokeJson(testing.allocator, name, "{\"paths\":[\"handler.ts\"]}"),
+        registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"paths\":[\"handler.ts\"]}"),
     );
 }
 
@@ -130,7 +130,7 @@ test "verify-paths registry performs one file-bound version-2 check" {
     try registry.register(testing.allocator, tool);
     const args_json = try fileInput(testing.allocator, file);
     defer testing.allocator.free(args_json);
-    var result = try registry.invokeJson(testing.allocator, name, args_json);
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, args_json);
     defer result.deinit(testing.allocator);
 
     var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, result.llm_text, .{});
@@ -173,7 +173,7 @@ test "verify-paths registry preserves out-of-root refusal" {
     var registry: registry_mod.Registry = .{};
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
-    var result = try registry.invokeJson(testing.allocator, name, "{\"file\":\"../outside.ts\"}");
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"file\":\"../outside.ts\"}");
     defer result.deinit(testing.allocator);
     try testing.expect(!result.ok);
     try testing.expect(result.ui_payload == null);

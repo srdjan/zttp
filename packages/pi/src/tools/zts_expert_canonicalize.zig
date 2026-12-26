@@ -116,7 +116,7 @@ test "canonicalize registry returns bound version-2 candidates and optional simu
 
     const plain_args = try testing.allocator.print("{{\"file\":{f}}}", .{std.json.fmt(file, .{})});
     defer testing.allocator.free(plain_args);
-    var plain = try registry.invokeJson(testing.allocator, name, plain_args);
+    var plain = try registry.invokeJsonOn(testing.allocator, .trusted, name, plain_args);
     defer plain.deinit(testing.allocator);
     try testing.expect(plain.ok);
 
@@ -144,7 +144,7 @@ test "canonicalize registry returns bound version-2 candidates and optional simu
 
     const simulated_args = try testing.allocator.print("{{\"file\":{f},\"simulate\":true}}", .{std.json.fmt(file, .{})});
     defer testing.allocator.free(simulated_args);
-    var simulated = try registry.invokeJson(testing.allocator, name, simulated_args);
+    var simulated = try registry.invokeJsonOn(testing.allocator, .trusted, name, simulated_args);
     defer simulated.deinit(testing.allocator);
     var simulated_parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, simulated.llm_text, .{});
     defer simulated_parsed.deinit();
@@ -158,7 +158,7 @@ test "canonicalize registry preserves out-of-root refusal envelope" {
     var registry: registry_mod.Registry = .{};
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
-    var result = try registry.invokeJson(testing.allocator, name, "{\"file\":\"../outside.ts\"}");
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"file\":\"../outside.ts\"}");
     defer result.deinit(testing.allocator);
     try testing.expect(!result.ok);
 

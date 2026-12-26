@@ -253,7 +253,7 @@ test "a JSON paths argument names each audited path in the envelope" {
     var registry: registry_mod.Registry = .{};
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
-    var result = try registry.invokeJson(testing.allocator, name, "{\"paths\":[\"zts-pi-not-a-module.zig\"]}");
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"paths\":[\"zts-pi-not-a-module.zig\"]}");
     defer result.deinit(testing.allocator);
     try testing.expect(std.mem.find(u8, result.llm_text, "\"checked_files\":[\"zts-pi-not-a-module.zig\"]") != null);
 }
@@ -268,7 +268,7 @@ test "out-of-workspace paths are rejected" {
     try registry.register(testing.allocator, tool);
     try testing.expectError(
         error.PathOutsideWorkspace,
-        registry.invokeJson(testing.allocator, name, "{\"paths\":[\"../../../../../../etc/passwd\"]}"),
+        registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"paths\":[\"../../../../../../etc/passwd\"]}"),
     );
 }
 
@@ -276,7 +276,7 @@ test "a JSON paths argument with a path that is not a string is refused" {
     var registry: registry_mod.Registry = .{};
     defer registry.deinit(testing.allocator);
     try registry.register(testing.allocator, tool);
-    var result = try registry.invokeJson(testing.allocator, name, "{\"paths\":[5]}");
+    var result = try registry.invokeJsonOn(testing.allocator, .trusted, name, "{\"paths\":[5]}");
     defer result.deinit(testing.allocator);
     try testing.expect(!result.ok);
     try testing.expectEqualStrings("zts_expert_verify_modules: paths must be strings\n", result.llm_text);

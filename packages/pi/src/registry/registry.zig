@@ -62,19 +62,6 @@ pub const Registry = struct {
         return try tool.execute(allocator, args);
     }
 
-    pub fn invokeJson(
-        self: *const Registry,
-        allocator: std.mem.Allocator,
-        name: []const u8,
-        args_json: []const u8,
-    ) !ToolResult {
-        const tool = self.findByName(name) orelse return RegistryError.ToolNotFound;
-        var arena = std.heap.ArenaAllocator.init(allocator);
-        defer arena.deinit();
-        const args = try tool.decode_json(arena.allocator(), args_json);
-        return try tool.execute(allocator, args);
-    }
-
     pub fn invokeJsonOn(
         self: *const Registry,
         allocator: std.mem.Allocator,
@@ -162,7 +149,7 @@ test "invokeJson decodes structured args before calling execute" {
 
     try reg.register(testing.allocator, echo_tool);
 
-    var result = try reg.invokeJson(testing.allocator, "echo", "{\"parts\":[\"hello\",\"json\"]}");
+    var result = try reg.invokeJsonOn(testing.allocator, .trusted, "echo", "{\"parts\":[\"hello\",\"json\"]}");
     defer result.deinit(testing.allocator);
     try testing.expect(result.ok);
     try testing.expectEqualStrings("hello json", result.llm_text);
