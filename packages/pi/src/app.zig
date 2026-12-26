@@ -7,7 +7,6 @@ const repl = @import("repl.zig");
 const loop = @import("loop.zig");
 const print_mode = @import("print_mode.zig");
 const ledger = @import("ledger.zig");
-const agent = @import("agent.zig");
 const models_registry = @import("providers/models.zig");
 const local_client = @import("providers/local/client.zig");
 const tool_registry = @import("tool_registry.zig");
@@ -28,7 +27,6 @@ pub fn checkDefaultProviderReadiness(allocator: std.mem.Allocator) !void {
     }
 }
 
-const Registry = registry_mod.Registry;
 pub const Bundle = tool_registry.Bundle;
 pub const bundleTools = tool_registry.bundleTools;
 pub const buildMinimalRegistry = tool_registry.buildMinimalRegistry;

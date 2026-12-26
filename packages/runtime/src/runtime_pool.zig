@@ -17,7 +17,6 @@ const RuntimeConfig = runtime_config_mod.RuntimeConfig;
 const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").RuntimePolicyGeneration;
 const openTraceFile = runtime_config_mod.openTraceFile;
 
-const bytecode_cache = zq.bytecode_cache;
 const HttpRequestView = http_types.HttpRequestView;
 const HttpResponse = http_types.HttpResponse;
 const HttpRequestOwned = http_types.HttpRequestOwned;

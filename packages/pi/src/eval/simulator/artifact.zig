@@ -24,7 +24,6 @@ pub const EventExpectation = contract.EventExpectation;
 pub const WorkspaceFixture = contract.WorkspaceFixture;
 pub const TurnWorkspaceCheckpoint = contract.TurnWorkspaceCheckpoint;
 pub const WorkspaceChange = contract.WorkspaceChange;
-pub const ArtifactReference = contract.ArtifactReference;
 pub const FlowManifest = contract.FlowManifest;
 pub const ModelCheckpoint = contract.ModelCheckpoint;
 pub const ApprovalCheckpoint = contract.ApprovalCheckpoint;

@@ -10,14 +10,6 @@ const ascii = std.ascii;
 const zq = @import("zts");
 const http_parser = @import("http_parser.zig");
 
-const http_types = @import("http_types.zig");
-const HttpResponse = http_types.HttpResponse;
-const HttpRequestView = http_types.HttpRequestView;
-const HttpRequestOwned = http_types.HttpRequestOwned;
-const QueryParam = http_types.QueryParam;
-const HttpHeader = http_types.HttpHeader;
-const ResponseHeader = http_types.ResponseHeader;
-
 /// Context owns the installed prototypes. This state borrows them and owns
 /// the allocation that tracks body consumption for the current request.
 pub const HttpState = struct {
@@ -88,7 +80,6 @@ const getDynamicProperty = natives.getDynamicProperty;
 const getObjectProperty = natives.getObjectProperty;
 const getHeaderAtom = natives.getHeaderAtom;
 const HeaderAssignMode = natives.HeaderAssignMode;
-const statusTextFor = natives.statusTextFor;
 const getNamedGlobalPrototype = natives.getNamedGlobalPrototype;
 const throwTypeError = natives.throwTypeError;
 

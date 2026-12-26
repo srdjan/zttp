@@ -15,7 +15,6 @@ const RuntimeConfig = @import("runtime_config.zig").RuntimeConfig;
 const HandlerInstance = @import("handler_instance.zig").HandlerInstance;
 const HttpRequestView = @import("http_types.zig").HttpRequestView;
 const HttpHeader = @import("http_types.zig").HttpHeader;
-const HttpResponse = @import("http_types.zig").HttpResponse;
 const ExecutionSpec = @import("execution_spec.zig").ExecutionSpec;
 const CheckedSource = @import("checked_source.zig").CheckedSource;
 const ImportSet = @import("checked_source.zig").ImportSet;

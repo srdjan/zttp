@@ -2,7 +2,6 @@ const std = @import("std");
 const zts = @import("zts");
 const zts_cli = @import("zts_cli");
 const registry_mod = @import("../registry/registry.zig");
-const ui_payload = @import("../ui_payload.zig");
 const json_writer = @import("../providers/json_writer.zig");
 
 pub const default_output_limit: usize = 256 * 1024;

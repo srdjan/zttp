@@ -2664,13 +2664,6 @@ pub const seeds = [_]DefectSeed{
     },
 };
 
-pub fn findById(id: []const u8) ?*const DefectSeed {
-    for (&seeds) |*seed| {
-        if (std.mem.eql(u8, seed.id, id)) return seed;
-    }
-    return null;
-}
-
 /// The seed an ask selects, by the diagnostic code named in it.
 ///
 /// Exact-token match on `code`, so an ask naming ZTS60 does not select the

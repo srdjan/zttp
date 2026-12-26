@@ -11,7 +11,6 @@ const zts_cli = @import("zts_cli");
 const evidence_identity = @import("expert_evidence_identity.zig");
 
 pub const Probe = evidence_identity.SecurityProbe;
-pub const Claim = evidence_identity.SecurityProbeClaim;
 const ExpectedDiagnostic = evidence_identity.SecurityProbeExpectedDiagnostic;
 
 const crypto_budget = [_][]const u8{"crypto"};
@@ -420,10 +419,6 @@ fn validateCorpus(probes: []const Probe) !void {
         }
         if (positive == 0 or adversarial == 0) return error.UnpairedCriticalDiagnosticFamily;
     }
-}
-
-pub fn identity() evidence_identity.SecurityProbeCorpusIdentity {
-    return evidence_identity.securityProbeCorpus(&corpus);
 }
 
 test "security probe corpus is nonempty unique and pairs every critical family" {

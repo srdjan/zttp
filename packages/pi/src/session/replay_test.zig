@@ -11,7 +11,6 @@ const zts = @import("zts");
 const agent = @import("../agent.zig");
 const agent_bootstrap = @import("../agent_bootstrap.zig");
 const registry_mod = @import("../registry/registry.zig");
-const turn = @import("../turn.zig");
 const loop = @import("../loop.zig");
 const transcript_mod = @import("../transcript.zig");
 

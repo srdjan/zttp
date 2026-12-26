@@ -14,8 +14,6 @@ const session_events = @import("session/events.zig");
 const agent = @import("agent.zig");
 const agent_compaction = @import("agent_compaction.zig");
 
-const Transcript = transcript_mod.Transcript;
-const Provider = models_registry.Provider;
 const AgentSession = agent.AgentSession;
 const CompactionPhase = agent.CompactionPhase;
 const CompactResult = agent_compaction.CompactResult;

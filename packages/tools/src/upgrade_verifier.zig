@@ -14,11 +14,9 @@ const std = @import("std");
 const zts = @import("zts");
 const handler_contract = zts.handler_contract;
 const contract_diff = zts.contract_diff;
-const HandlerContract = zts.HandlerContract;
 const ContractDiff = contract_diff.ContractDiff;
 const BehaviorDiff = contract_diff.BehaviorDiff;
 const Classification = contract_diff.Classification;
-const PropertiesChange = contract_diff.PropertiesChange;
 
 // -------------------------------------------------------------------------
 // Verdict

@@ -9,7 +9,6 @@ const session_events = @import("session/events.zig");
 const agent = @import("agent.zig");
 const agent_admission = @import("agent_admission.zig");
 
-const Transcript = transcript_mod.Transcript;
 const AgentSession = agent.AgentSession;
 const admitSummaryRequest = agent_admission.admitSummaryRequest;
 const normalRequestBudget = agent_admission.normalRequestBudget;

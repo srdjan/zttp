@@ -19,16 +19,6 @@ const VerificationInfo = handler_contract.VerificationInfo;
 const handler_policy = zts.handler_policy;
 const HandlerPolicy = zts.HandlerPolicy;
 pub const json_diag = @import("json_diagnostics.zig");
-const sqlite = zts.sqlite;
-const util = @import("precompile_util.zig");
-const retired_authority = @import("project_config").retired_authority;
-
-const args_mod = @import("precompile_args.zig");
-const PrecompileOptions = args_mod.PrecompileOptions;
-const parsePrecompileArgSlice = args_mod.parsePrecompileArgSlice;
-const collectModuleManifestPaths = args_mod.collectModuleManifestPaths;
-const buildManifestRegistryFromPaths = args_mod.buildManifestRegistryFromPaths;
-const collectArgs = args_mod.collectArgs;
 
 const check_mod = @import("precompile_check.zig");
 pub const CheckResult = check_mod.CheckResult;
@@ -38,10 +28,7 @@ pub const formatProofCard = check_mod.formatProofCard;
 pub const formatFailureSections = check_mod.formatFailureSections;
 pub const formatDriverDiagnostics = check_mod.formatDriverDiagnostics;
 pub const generateTypeDefs = check_mod.generateTypeDefs;
-const syncCheckResultProperties = check_mod.syncCheckResultProperties;
-const appendSpecDiagnosticsJson = check_mod.appendSpecDiagnosticsJson;
 pub const appendExportCapsuleDiagnostics = check_mod.appendExportCapsuleDiagnostics;
-const appendCanonicalPublicHelperDiagnostics = check_mod.appendCanonicalPublicHelperDiagnostics;
 const refreshContractSpecDiagnostics = check_mod.refreshContractSpecDiagnostics;
 
 pub const CompiledHandler = struct {
@@ -94,17 +81,11 @@ pub const CompiledHandler = struct {
     }
 };
 
-const readFilePosix = zts.file_io.readFile;
-
 const imports_mod = @import("precompile_imports.zig");
 pub const ImportReader = imports_mod.ImportReader;
 pub const FlowModuleGraph = imports_mod.FlowModuleGraph;
-pub const SourceScan = imports_mod.SourceScan;
 pub const scanSource = imports_mod.scanSource;
-const max_import_depth = imports_mod.max_import_depth;
-const ImportedFile = imports_mod.ImportedFile;
 const collectImportedCalls = imports_mod.collectImportedCalls;
-const resolveCheckImportPath = imports_mod.resolveCheckImportPath;
 
 const precompile_virtual_imports_mod = @import("precompile_virtual_imports.zig");
 const precompile_check_run_mod = @import("precompile_check_run.zig");
@@ -139,12 +120,6 @@ const extractContractFromAnalysis = precompile_contract_mod.extractContractFromA
 const reportCompletedFlow = precompile_contract_mod.reportCompletedFlow;
 const validateContractPolicyInputs = precompile_contract_mod.validateContractPolicyInputs;
 const buildMultiModuleContract = precompile_contract_mod.buildMultiModuleContract;
-pub const MultiModuleBuild = precompile_contract_mod.MultiModuleBuild;
-pub const DependencyContracts = precompile_contract_mod.DependencyContracts;
-pub const DependencyFacts = precompile_contract_mod.DependencyFacts;
-pub const collectDependencyContracts = precompile_contract_mod.collectDependencyContracts;
-pub const mergeDependencyContracts = precompile_contract_mod.mergeDependencyContracts;
-pub const foldDependencyProperties = precompile_contract_mod.foldDependencyProperties;
 
 /// Resolves a call site to a row of the acceptance kernel's guard catalog.
 ///
@@ -1664,9 +1639,6 @@ pub fn moduleProofEvidence(
 const readFilePosixForGraph = zts.file_io.readFileForModuleGraph;
 
 const findHandlerFunction = zts.findHandlerFunction;
-
-/// Derive contract.json path from the output .zig path.
-const deriveSiblingPath = util.deriveSiblingPath;
 
 const CompileGraphFixture = struct {
     tmp: std.testing.TmpDir,

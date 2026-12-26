@@ -11,23 +11,10 @@
 //! the verdict.
 
 const std = @import("std");
-const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
-const agent_identity = @import("agent_identity.zig");
-const module_graph_record = @import("module_graph_record.zig");
-const expert_meta = @import("expert_meta.zig");
-const edit_simulate = @import("edit_simulate.zig");
 const json_diagnostics = @import("json_diagnostics.zig");
 const precompile = @import("precompile.zig");
-const canonicalize = @import("canonicalize.zig");
 const example_registry = @import("example_registry.zig");
-const decision_registry = @import("decision_registry.zig");
-
-const policy_catalog = zts.PolicyCatalog;
-const idiomCatalog = zts.IdiomCatalog;
-const restrictionCatalog = zts.RestrictionCatalog;
-const repairPolicy = zts.RepairPolicy;
-const moduleMetadata = zts.ModuleMetadata;
 
 const agent_protocol_envelope_mod = @import("agent_protocol_envelope.zig");
 const agent_protocol_request_mod = @import("agent_protocol_request.zig");
@@ -35,15 +22,8 @@ const agent_protocol_dispatch_mod = @import("agent_protocol_dispatch.zig");
 const agent_protocol_check_mod = @import("agent_protocol_check.zig");
 const agent_protocol_cli_mod = @import("agent_protocol_cli.zig");
 const agent_protocol_support_mod = @import("agent_protocol_support.zig");
-pub const Operation = agent_protocol_envelope_mod.Operation;
-pub const ErrorCode = agent_protocol_envelope_mod.ErrorCode;
-pub const Status = agent_protocol_envelope_mod.Status;
-pub const OperationSpec = agent_protocol_envelope_mod.OperationSpec;
 pub const operations = agent_protocol_envelope_mod.operations;
-pub const DeferredSection = agent_protocol_envelope_mod.DeferredSection;
-pub const deferred_sections = agent_protocol_envelope_mod.deferred_sections;
 const takesFile = agent_protocol_envelope_mod.takesFile;
-pub const specFor = agent_protocol_envelope_mod.specFor;
 pub const schemaHash = agent_protocol_envelope_mod.schemaHash;
 pub const exampleRegistryHash = agent_protocol_envelope_mod.exampleRegistryHash;
 pub const RootSourceReader = agent_protocol_request_mod.RootSourceReader;

@@ -3,13 +3,11 @@
 //! CheckResult values live in precompile.zig.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const zts = @import("zts");
 const diagnostic_catalog = zts.DiagnosticCatalog;
 
 const handler_contract = zts.handler_contract;
 const HandlerContract = zts.HandlerContract;
-const SpecDiagnostic = zts.SpecDiagnostic;
 const json_diag = @import("json_diagnostics.zig");
 
 /// The analysis stages `runCheckOnlyFromSourceWithOptions` can run, in pipeline order.

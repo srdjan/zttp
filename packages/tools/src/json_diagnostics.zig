@@ -17,7 +17,6 @@ const handler_contract = zts.handler_contract;
 const writeJsonString = handler_contract.writeJsonString;
 
 pub const IrView = zts.IrView;
-pub const SourceLocation = parser.SourceLocation;
 pub const ParseError = parser.ParseError;
 pub const ErrorKind = parser.ErrorKind;
 

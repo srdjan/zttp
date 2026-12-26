@@ -161,7 +161,6 @@ pub const ServerConfig = struct {
 // them below the server edge. Re-exported here because the whole CLI surface
 // spells them `server.HandlerSource`.
 pub const HandlerSource = execution_spec.HandlerSource;
-pub const AppendedPayload = execution_spec.AppendedPayload;
 
 // ============================================================================
 // Server Implementation

@@ -10,7 +10,6 @@ const precompile = @import("precompile.zig");
 const project_config_mod = @import("project_config");
 const CheckContext = @import("check_context.zig").CheckContext;
 const json_diag = precompile.json_diag;
-const file_io = zts.file_io;
 const writeJsonString = zts.writeJsonString;
 const HandlerProperties = zts.HandlerProperties;
 

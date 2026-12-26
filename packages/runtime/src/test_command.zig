@@ -4,7 +4,6 @@
 
 const std = @import("std");
 const writeAllFd = @import("posix_util.zig").writeAllFd;
-const builtin = @import("builtin");
 
 const project_config_mod = @import("project_config");
 const runtime_cli = @import("runtime_cli.zig");

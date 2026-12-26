@@ -1,6 +1,5 @@
 //! zttp:env - Environment variable access
 
-const std = @import("std");
 const sdk = @import("zttp-sdk");
 const util = @import("../internal/util.zig");
 

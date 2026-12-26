@@ -8,16 +8,13 @@
 const std = @import("std");
 const zq = @import("zts");
 const pcc = @import("zttp_proof_checker");
-const runtime_config = @import("runtime_config.zig");
 const HandlerContract = zq.HandlerContract;
 const HandlerProperties = zq.HandlerProperties;
 const CostEnvelope = zq.handler_contract.CostEnvelope;
 const ModuleCapability = zq.module_binding.ModuleCapability;
 const capability_count = zq.module_binding.capability_count;
-const cost_meter = zq.CostMeter;
 
 pub const CapabilityMatrix = zq.handler_contract.CapabilityMatrix;
-pub const CostCeilings = runtime_config.CostCeilings;
 
 /// Proven handler properties extracted from the contract.
 /// Each field is a mathematical proof, not an annotation.

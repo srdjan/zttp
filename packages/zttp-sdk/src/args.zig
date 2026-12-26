@@ -12,7 +12,6 @@
 //! (`undefined_val`, `false_val`, `resultErr`, a thrown TypeError) and is not
 //! declared in the binding.
 
-const std = @import("std");
 const binding = @import("binding.zig");
 const string = @import("string.zig");
 const value = @import("value.zig");

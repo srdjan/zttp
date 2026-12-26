@@ -4,7 +4,6 @@ const std = @import("std");
 const zts = @import("zts");
 const agent_identity = @import("agent_identity.zig");
 const module_graph_record = @import("module_graph_record.zig");
-const canonicalize = @import("canonicalize.zig");
 const request_mod = @import("agent_protocol_request.zig");
 const readRootSource = request_mod.readRootSource;
 const RootSourceReader = request_mod.RootSourceReader;

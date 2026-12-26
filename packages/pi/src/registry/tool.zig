@@ -12,7 +12,6 @@ const ui_payload = @import("../ui_payload.zig");
 const text_buffer = @import("../text_buffer.zig");
 
 pub const SessionTreeNode = ui_payload.SessionTreeNode;
-pub const SessionTreePayload = ui_payload.SessionTreePayload;
 pub const UiPayload = ui_payload.UiPayload;
 
 /// Execution outcome. `llm_text` is the compact provider-facing payload that

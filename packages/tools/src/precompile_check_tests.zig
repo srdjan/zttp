@@ -3,7 +3,6 @@
 const std = @import("std");
 const pcc = @import("zttp_proof_checker");
 const zts = @import("zts");
-const ir = zts.parser;
 const handler_contract = zts.handler_contract;
 const json_diag = @import("json_diagnostics.zig");
 const check_mod = @import("precompile_check.zig");

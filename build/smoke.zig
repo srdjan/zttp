@@ -1,7 +1,6 @@
 //! End-to-end smoke tests and the panic-isolation checks. None is a
 //! dependency of `zig build test`.
 
-const std = @import("std");
 const Context = @import("Context.zig");
 
 pub fn add(ctx: Context) void {
