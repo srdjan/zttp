@@ -97,6 +97,9 @@ For releases prior to v0.16 see git tags and
   the type that the check names.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
+- `zttp check` reads each branch of a conditional expression with the type that its condition
+  leaves. `item === undefined ? "" : item.weight` as a `string` gets ZTS204 when `weight` is a
+  number. Before, the check accepted it. Return a value of the declared type in each branch.
 
 ### Added
 
@@ -157,6 +160,8 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` accepts a conditional expression whose condition makes a branch correct, such as
+  `value === undefined ? 0 : value` as a `number`. Before, it gave a false ZTS204.
 - `zttp check` proves `authenticated`, `cost_bounded`, `read_only`, and `total` for a function that
   calls a method on the result of a callback, such as `const tags = names.map((n) => n);` and
   then `tags.join(",")`. The result of `match` counts too. Before, the check reported "a function

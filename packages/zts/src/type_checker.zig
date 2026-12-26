@@ -2513,8 +2513,8 @@ pub const TypeChecker = struct {
             .ternary => {
                 const t = self.ir_view.getTernary(node) orelse return null_type_idx;
                 return self.joinTypes(
-                    self.inferType(t.then_branch),
-                    self.inferType(t.else_branch),
+                    self.inferTernaryBranch(t.condition, t.then_branch, true),
+                    self.inferTernaryBranch(t.condition, t.else_branch, false),
                 );
             },
 
@@ -2694,6 +2694,39 @@ pub const TypeChecker = struct {
             (if (guard.negated) guard.narrowed_type else guard.else_type);
         if (narrowed == null_type_idx) return;
         self.putNarrowed(key, narrowed);
+    }
+
+    fn inferTernaryBranch(self: *const TypeChecker, condition: NodeIndex, branch: NodeIndex, sense: bool) TypeIndex {
+        const mark = self.enterTernaryBranch(condition, sense);
+        defer self.leaveTernaryBranch(mark);
+        return self.inferType(branch);
+    }
+
+    /// Hold what `condition` proves where it evaluated to `sense`, until
+    /// `leaveTernaryBranch`. An inference can ask for a branch before or after
+    /// the walk of the expression, so it installs the narrowing itself. It does
+    /// not know which bindings the condition writes, so a condition that may
+    /// write one proves nothing here.
+    fn enterTernaryBranch(self: *const TypeChecker, condition: NodeIndex, sense: bool) usize {
+        const mutable = @constCast(self);
+        const mark = mutable.beginNarrowScope();
+        if (!self.mayWriteBinding(condition)) mutable.installBranchNarrowing(condition, sense, .{});
+        return mark;
+    }
+
+    fn leaveTernaryBranch(self: *const TypeChecker, mark: usize) void {
+        _ = @constCast(self).endNarrowScope(mark);
+    }
+
+    fn mayWriteBinding(self: *const TypeChecker, node: NodeIndex) bool {
+        const tag = self.ir_view.getTag(node) orelse return false;
+        if (tag == .assignment) return true;
+        if (tag == .call and self.closure_writes_outer) return true;
+        var children = self.ir_view.expressionChildren(node);
+        while (children.next()) |child| {
+            if (self.mayWriteBinding(child)) return true;
+        }
+        return false;
     }
 
     /// `typeof x === "string"` and its `!==` form, over a binding whose type is
@@ -3716,8 +3749,12 @@ pub const TypeChecker = struct {
         }
         if (expr_tag == .ternary) {
             const t = self.ir_view.getTernary(expr) orelse return false;
-            return self.isFreshExprAssignableTo(t.then_branch, target, depth + 1) and
-                self.isFreshExprAssignableTo(t.else_branch, target, depth + 1);
+            const then_mark = self.enterTernaryBranch(t.condition, true);
+            const then_fits = self.isFreshExprAssignableTo(t.then_branch, target, depth + 1);
+            self.leaveTernaryBranch(then_mark);
+            const else_mark = self.enterTernaryBranch(t.condition, false);
+            defer self.leaveTernaryBranch(else_mark);
+            return then_fits and self.isFreshExprAssignableTo(t.else_branch, target, depth + 1);
         }
 
         const resolved_target = self.env.resolveRef(target);
