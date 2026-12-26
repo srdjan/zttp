@@ -2174,6 +2174,51 @@ fn isArrayMutator(name: []const u8) bool {
     return false;
 }
 
+/// The type `T` of a `Proof<T, P>` or `Effects<T, S>` annotation. A capsule adds
+/// facts to `T`, so an exported signature exposes what `T` exposes.
+fn capsuleValueType(annotation: []const u8) ?[]const u8 {
+    for ([_][]const u8{ "Proof", "Effects" }) |capsule| {
+        if (!std.mem.startsWith(u8, annotation, capsule)) continue;
+        const rest = std.mem.trim(u8, annotation[capsule.len..], " \t\r\n");
+        if (rest.len < 2 or rest[0] != '<' or rest[rest.len - 1] != '>') return null;
+        const arguments = rest[1 .. rest.len - 1];
+        return arguments[0 .. topLevelIndex(arguments, ',') orelse arguments.len];
+    }
+    return null;
+}
+
+/// The first `needle` outside each quote, bracket pair, and type argument list.
+fn topLevelIndex(text: []const u8, needle: u8) ?usize {
+    var depth: u32 = 0;
+    var quote: ?u8 = null;
+    var escaped = false;
+    for (text, 0..) |c, i| {
+        if (quote) |q| {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == q) {
+                quote = null;
+            }
+            continue;
+        }
+        if (c == needle and depth == 0) return i;
+        switch (c) {
+            '\'', '"', '`' => quote = c,
+            '<', '{', '[', '(' => depth += 1,
+            '}', ']', ')' => depth -|= 1,
+            // The `>` of `=>` closes nothing.
+            '>' => if (i == 0 or text[i - 1] != '=') {
+                depth -|= 1;
+            },
+            // exhaustive: every other character leaves the quote and nesting state unchanged.
+            else => {},
+        }
+    }
+    return null;
+}
+
 /// Return the raw open type at the base of `annotation`, or null when the
 /// annotation names a declared/ABI/closed type. Arrays inherit the decision
 /// from their element, including nested and readonly arrays.
@@ -2196,43 +2241,10 @@ fn rawBoundaryBase(env: ?*const TypeEnv, annotation: []const u8) ?[]const u8 {
         }
     }
 
-    var member_start: usize = 0;
-    var found_union = false;
-    var angle_depth: u32 = 0;
-    var bracket_depth: u32 = 0;
-    var quote: ?u8 = null;
-    var escaped = false;
-    for (text, 0..) |c, i| {
-        if (quote) |q| {
-            if (escaped) {
-                escaped = false;
-            } else if (c == '\\') {
-                escaped = true;
-            } else if (c == q) {
-                quote = null;
-            }
-            continue;
-        }
-        switch (c) {
-            '\'', '"', '`' => quote = c,
-            '<' => angle_depth += 1,
-            '>' => if (angle_depth > 0) {
-                angle_depth -= 1;
-            },
-            '{', '[', '(' => bracket_depth += 1,
-            '}', ']', ')' => if (bracket_depth > 0) {
-                bracket_depth -= 1;
-            },
-            '|' => if (angle_depth == 0 and bracket_depth == 0) {
-                found_union = true;
-                if (rawBoundaryBase(env, text[member_start..i])) |raw| return raw;
-                member_start = i + 1;
-            },
-            // exhaustive: every other character leaves the quote and nesting state unchanged.
-            else => {},
-        }
+    if (topLevelIndex(text, '|')) |bar| {
+        return rawBoundaryBase(env, text[0..bar]) orelse rawBoundaryBase(env, text[bar + 1 ..]);
     }
-    if (found_union) return rawBoundaryBase(env, text[member_start..]);
+    if (capsuleValueType(text)) |value| return rawBoundaryBase(env, value);
 
     if (abi_types.isBoundaryTypeAnnotation(text)) return null;
     for ([_][]const u8{ "string", "number", "boolean", "object", "unknown" }) |raw| {
@@ -2842,6 +2854,34 @@ test "raw union members cannot hide behind a closed or ABI member" {
         var h = try checkDirect(source);
         defer h.deinit();
         try testing.expectEqual(@as(usize, 2), countKind(&h.checker, .raw_exported_boundary_type));
+    }
+}
+
+test "a raw type inside a Proof or Effects capsule is refused" {
+    const sources = [_][]const u8{
+        "export function expose(): Proof<string, \"pure\"> { return \"a\"; }",
+        "export function expose(): Effects<number[], \"clock\"> { return []; }",
+        "export function expose(): Proof<Effects<Request | string, \"clock\">, \"read_only\"> { return \"a\"; }",
+        "type Text = string; export function expose(): Proof<Text, \"pure\"> { return \"a\"; }",
+    };
+    for (sources) |source| {
+        var h = try checkDirect(source);
+        defer h.deinit();
+        try testing.expectEqual(@as(usize, 1), countKind(&h.checker, .raw_exported_boundary_type));
+    }
+}
+
+test "a closed type inside a capsule satisfies the boundary" {
+    const sources = [_][]const u8{
+        "export function expose(): Proof<Response, \"pure\"> { return Response.text(\"a\"); }",
+        "type Cfg = { host: string }; export function expose(): Proof<Effects<Cfg, \"clock\">, \"read_only\"> { return { host: \"a\" }; }",
+        "export function expose(): Proof<\"a\" | \"b\", \"pure\"> { return \"a\"; }",
+        "export function expose(): Proof<{ parse: (text: string) => Response; host: string | undefined }, \"pure\"> { return { parse: parse, host: \"a\" }; }",
+    };
+    for (sources) |source| {
+        var h = try checkDirect(source);
+        defer h.deinit();
+        try expectNoKind(&h.checker, .raw_exported_boundary_type);
     }
 }
 

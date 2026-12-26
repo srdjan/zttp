@@ -471,7 +471,7 @@ const t_route_helper =
 // reach `env`, and an exported parameter of a raw built-in type is ZTS061.
 const t_export_fn =
     \\@PRE@
-    \\export function helper(req: Request): Effects<number, @EFFECTS@> {
+    \\export function helper(req: Request): Effects<1, @EFFECTS@> {
     \\  const x = @SRC@;
     \\  @BODY@
     \\}

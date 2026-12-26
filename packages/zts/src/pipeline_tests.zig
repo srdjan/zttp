@@ -9850,12 +9850,13 @@ test "typed exported helper facts preserve discarded fetch egress" {
 test "typed declared callback capsules preserve exact effect ceilings" {
     const allocator = testing.allocator;
     const source =
-        \\type NetworkValue = Effects<string, "network">;
-        \\type CryptoValue = Effects<string, "crypto">;
-        \\export function runNetwork(callback: () => NetworkValue): Effects<string, "network"> {
+        \\type Text = { text: string };
+        \\type NetworkValue = Effects<Text, "network">;
+        \\type CryptoValue = Effects<Text, "crypto">;
+        \\export function runNetwork(callback: () => NetworkValue): Effects<Text, "network"> {
         \\  return callback();
         \\}
-        \\export function runCrypto(callback: () => CryptoValue): Effects<string, "crypto"> {
+        \\export function runCrypto(callback: () => CryptoValue): Effects<Text, "crypto"> {
         \\  return callback();
         \\}
     ;

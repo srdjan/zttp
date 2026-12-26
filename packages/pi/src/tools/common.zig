@@ -1281,12 +1281,12 @@ test "R7c census: tool diagnostics equal production over tests/corpus" {
     // Every case reaches the comparison. The diagnostic floor prevents an empty comparison.
     // A corpus change moves these counts.
     try testing.expectEqual(cases.items.len, compared);
-    try testing.expectEqual(@as(usize, 232), with_diagnostics);
+    try testing.expectEqual(@as(usize, 233), with_diagnostics);
     // Every error carries a plan, and the tiers show where plans come from.
     try testing.expectEqual(@as(usize, 110), error_codes.count());
     try testing.expectEqual(@as(usize, 1), tier_result);
     try testing.expectEqual(@as(usize, 16), tier_intent);
-    try testing.expectEqual(@as(usize, 231), tier_help);
+    try testing.expectEqual(@as(usize, 233), tier_help);
     try testing.expectEqual(@as(usize, 18), tier_other);
 }
 

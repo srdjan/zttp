@@ -6744,9 +6744,13 @@ test "direct source pilot preserves runtime types owners checks and capsules" {
         &direct_checker,
     );
     defer direct_strict.deinit();
-    try std.testing.expectEqual(@as(u32, 1), try direct_strict.check(direct_root));
+    try std.testing.expectEqual(@as(u32, 2), try direct_strict.check(direct_root));
     const direct_strict_diagnostics = direct_strict.getDiagnostics();
-    try std.testing.expectEqual(@as(usize, 1), direct_strict_diagnostics.len);
+    try std.testing.expectEqual(@as(usize, 2), direct_strict_diagnostics.len);
+    try std.testing.expectEqualStrings(
+        "exported function return type `Proof<string, \"deterministic\">` exposes raw `string`",
+        direct_strict_diagnostics[1].message,
+    );
     try std.testing.expectEqual(
         strict_checker_mod.DiagnosticKind.raw_exported_boundary_type,
         direct_strict_diagnostics[0].kind,
@@ -6841,7 +6845,7 @@ fn expectPilotCheckerContrast(
     defer direct_strict.deinit();
     try std.testing.expectEqual(expected_strict_errors, try direct_strict.check(direct_root));
     try std.testing.expectEqual(@as(usize, expected_strict_errors), direct_strict.getDiagnostics().len);
-    if (expected_strict_errors == 1) {
+    if (expected_strict_errors > 0) {
         const diagnostic = direct_strict.getDiagnostics()[0];
         try std.testing.expectEqual(
             strict_checker_mod.DiagnosticKind.raw_exported_boundary_type,
@@ -6863,14 +6867,14 @@ test "direct source pilot retains independent type and strict failures" {
         "export function helper(value: string): Proof<string, \"deterministic\"> {\n" ++
         "  return value;\n" ++
         "}";
-    try expectPilotCheckerContrast(source, 1, 1);
+    try expectPilotCheckerContrast(source, 1, 2);
 }
 
 test "direct source pilot keeps inline record boundaries accepted" {
     const source =
         "const seed: number = 1;\n" ++
-        "export function helper(value: { id: string }): Proof<string, \"deterministic\"> {\n" ++
-        "  return value.id;\n" ++
+        "export function helper(value: { id: string }): Proof<{ id: string }, \"deterministic\"> {\n" ++
+        "  return value;\n" ++
         "}";
     try expectPilotCheckerContrast(source, 0, 0);
 }

@@ -112,8 +112,10 @@ be no wider than `S`. It resolves to `T` for type checking and carries
 `S` - a union of capability names - as the ceiling:
 
 ```typescript
-export function loadRegion(): Proof<Effects<string, "env" | "policy_check">, "read_only"> {
-    return env("REGION") ?? "";
+type Region = { name: string };
+
+export function loadRegion(): Proof<Effects<Region, "env" | "policy_check">, "read_only"> {
+    return { name: env("REGION") ?? "" };
 }
 ```
 
@@ -138,7 +140,7 @@ helper introduces fails with ZTS607, attributed to that helper:
 
 ```typescript
 function handler(req: Request): Proof<Effects<Response, "env" | "policy_check">, "read_only"> {
-    if (loadRegion() === "") {
+    if (loadRegion().name === "") {
         return Response.text("no region", { status: 503 });
     }
     return Response.text("ok");
@@ -149,8 +151,10 @@ The effect marker is distinct from the proof marker, so the two capsules compose
 as in both functions above. Another helper that carries both:
 
 ```typescript
-export function makeToken(u: User): Proof<Effects<string, "crypto">, "total"> {
-    return sign(u.id);
+type Token = { value: string };
+
+export function makeToken(u: User): Proof<Effects<Token, "crypto">, "total"> {
+    return { value: sign(u.id) };
 }
 ```
 

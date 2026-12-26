@@ -1378,7 +1378,7 @@ test "a pure-typed callback parameter contributes the empty row" {
         \\declare const countBrand: unique symbol;
         \\type Count = Nominal<number, typeof countBrand>;
         \\
-        \\export function apply(f: (n: number) => number, x: Count): Effects<number, "clock"> {
+        \\export function apply(f: (n: number) => Count, x: Count): Effects<Count, "clock"> {
         \\  return f(x);
         \\}
         \\

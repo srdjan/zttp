@@ -65,16 +65,18 @@ function label(kind: string, prefix: string | undefined): string {
   return [resolvedPrefix, ":", kind].join("");
 }
 
+type OctetLabel = { text: string };
+
 // Exported, never called from this handler, and still owing a ceiling.
 export function describeOctets(
   raw: Bytes,
-): Proof<Effects<string, "env" | "policy_check">, "total" | "read_only" | "deterministic"> {
+): Proof<Effects<OctetLabel, "env" | "policy_check">, "total" | "read_only" | "deterministic"> {
   const scope = env("BYTES_SCOPE");
   const kind = kindOf(raw);
   if (scope === undefined) {
-    return label(kind, undefined);
+    return { text: label(kind, undefined) };
   }
-  return label(kind, scope);
+  return { text: label(kind, scope) };
 }
 
 function handler(

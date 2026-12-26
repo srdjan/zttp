@@ -81,6 +81,10 @@ For releases prior to v0.16 see git tags and
   generic alias, such as `type T<X> = T<X> | X`, passed always. A function type does not
   guard a cycle, so `type Step = (next: Step) => number` is refused too. Put the recursion
   under a record, a tuple, an array, or a `Dict`.
+- `zttp check` refuses a raw built-in type inside a capsule of an exported return, such as
+  `Proof<string, "total">` or `Effects<number, "clock">`, with ZTS061. Before, it refused
+  the raw type only outside a capsule. Declare a named type and return it, such as
+  `type Label = { text: string };`.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 

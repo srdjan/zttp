@@ -1214,7 +1214,10 @@ const refusal_rows_b = [_]RefusalRow{
     },
     .{
         .key = "A raw built-in open type in an exported parameter or return",
-        .refused = &.{r("", top("export function g(a: string): string {\n  return a;\n}"))},
+        .refused = &.{
+            r("", top("export function g(a: string): string {\n  return a;\n}")),
+            r("", top("export function g(): Proof<string, \"deterministic\"> {\n  return \"a\";\n}")),
+        },
         .clean = c(top(nominal_alias ++ "type B<T> = Proof<T, \"deterministic\">;\nexport function g(a: Id): B<Id> {\n  return a;\n}")),
     },
     .{
