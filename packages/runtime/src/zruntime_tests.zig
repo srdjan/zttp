@@ -2367,6 +2367,35 @@ test "jwtSign, jwtVerify, and verifyWebhookSignature accept a non-empty secret" 
     try std.testing.expectEqualStrings("{\"signed\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1In0.TI4AolyVR9MO-UaZ2NrpNzy6a0x8_ezFO_lLVawUY7Q\",\"verifyOk\":true,\"hook\":true}", response.body);
 }
 
+test "jwtVerify refuses a wrong key, a closed time window, and a time claim that is not a number" {
+    const allocator = std.testing.allocator;
+    const rt = try HandlerInstance.init(allocator, .{});
+    defer rt.deinit();
+
+    const handler_code =
+        \\import { jwtSign, jwtVerify } from "zttp:auth";
+        \\function handler(req: Request): Response {
+        \\  return Response.json({
+        \\    open: jwtVerify(jwtSign("{\"nbf\":1,\"exp\":9999999999}", "k"), "k").ok,
+        \\    wrongKey: jwtVerify(jwtSign("{}", "other"), "k").error,
+        \\    expired: jwtVerify(jwtSign("{\"exp\":1}", "k"), "k").error,
+        \\    early: jwtVerify(jwtSign("{\"nbf\":9999999999}", "k"), "k").error,
+        \\    expText: jwtVerify(jwtSign("{\"exp\":\"9999999999\"}", "k"), "k").error,
+        \\    nbfBool: jwtVerify(jwtSign("{\"nbf\":true}", "k"), "k").error,
+        \\  });
+        \\}
+    ;
+    try rt.loadCode(handler_code, "<jwt-refusals>");
+
+    var request = try makeTestRequest(allocator, "GET", "/", null);
+    defer request.deinit(allocator);
+    var response = try rt.executeHandler(request.asView());
+    defer response.deinit();
+
+    try std.testing.expectEqual(@as(u16, 200), response.status);
+    try std.testing.expectEqualStrings("{\"open\":true,\"wrongKey\":\"invalid signature\",\"expired\":\"token expired\",\"early\":\"token not yet valid\",\"expText\":\"invalid exp claim\",\"nbfBool\":\"invalid nbf claim\"}", response.body);
+}
+
 test "rateCheck answers bad arguments with an error Result, not undefined" {
     const allocator = std.testing.allocator;
     const rt = try HandlerInstance.init(allocator, .{});
