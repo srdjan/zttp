@@ -477,17 +477,20 @@ packages/tools/src/precompile_contract.zig enforcePolicyForContract catch-block
 # returns `error.ApiSchemaConflict` on both paths, so the refusal stands.
 packages/tools/src/precompile_contract.zig mergeDependencyContracts catch-value
 
-# Each of these is a failed allocation inside the type copier, and each returns
-# null_type_idx, which is the unknown type. A copy that comes back unknown leaves
-# the import or the export without a type. materializeFileImport then lists the
-# import as untyped, and checkGraphModule refuses the build with
-# error.FileImportUntyped. A failed copy never yields a narrower or a wider type.
+# Each of these is a failed allocation inside the type copier, or a name that does
+# not fit its buffer. Each returns null_type_idx, which is the unknown type. A copy
+# that comes back unknown leaves the import or the export without a type.
+# materializeFileImport then lists the import as untyped, and checkGraphModule
+# refuses the build with error.FileImportUntyped. A failed copy never yields a
+# narrower or a wider type.
 packages/zts/src/import_signatures.zig copyAt catch-return
 packages/zts/src/import_signatures.zig copyAt catch-return@2
 packages/zts/src/import_signatures.zig copyBase catch-return
 packages/zts/src/import_signatures.zig copyList catch-return
 packages/zts/src/import_signatures.zig copyRecord catch-return
 packages/zts/src/import_signatures.zig copyFunction catch-return
+packages/zts/src/import_signatures.zig nameCycle catch-return
+packages/zts/src/import_signatures.zig addCycle catch-return
 
 # Array inference allocates scratch storage for wide heterogeneous literals and
 # spread shapes. Allocation and capacity failures stay sticky. The pipeline

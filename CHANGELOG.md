@@ -160,6 +160,15 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- The check of a recursive type with many paths now ends in bounded time. Before, `zttp check` gave
+  no answer in 20 seconds for a function that converts one recursive type of three kinds to an
+  equal one, or for a recursive record type of 16 fields.
+- `zttp check` refuses a wrong `Dict` key type (ZTS209) at each depth. Before, it accepted a key
+  such as `boolean` below nine nested named types.
+- A module can export a type or a function whose type holds a recursive type, such as
+  `type List = { value: number; next: List[] }` in `export type Shelf = { list: List };`, and an
+  alias such as `export type Numbers = Tree<number>;`. Before, an import of such a type stopped
+  the check with `UntypedTypeExport`, and an import of such a function gave ZTS064.
 - `zttp check` accepts a value of a type parameter inside a record, array, or union of the same
   parameter, such as `function wrap<T>(value: T): { value: T } { return { value: value }; }`.
   Before, it gave a false ZTS204.

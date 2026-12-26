@@ -188,6 +188,9 @@ pub const TypePool = struct {
     /// Their declared fields stay precise. Any other field reads as `unknown`.
     /// Source record declarations never enter this set.
     unknown_field_records: std.AutoHashMapUnmanaged(TypeIndex, void) = .empty,
+    /// The recursive types that came from another module and that no import
+    /// names. See `addRecursiveType`.
+    recursive_types: std.ArrayListUnmanaged(RecursiveType) = .empty,
     /// Operational failure is separate from `null_type_idx`, which remains a
     /// semantic absence sentinel. Once poisoned, the pool must be discarded.
     failure: ?TypePoolError = null,
@@ -253,6 +256,7 @@ pub const TypePool = struct {
         self.literal_memo.deinit(allocator);
         self.result_records.deinit(allocator);
         self.unknown_field_records.deinit(allocator);
+        self.recursive_types.deinit(allocator);
     }
 
     /// Mark `idx` as a Result record that the checker built. The returned
@@ -987,6 +991,47 @@ pub const TypePool = struct {
         });
     }
 
+    pub const RecursiveType = struct { ref: TypeIndex, body: TypeIndex = null_type_idx };
+
+    /// Name a recursive type of another module. The number after `#` keeps the
+    /// name apart from each other type, and a message does not print it.
+    /// `setRecursiveBody` follows when the body is complete.
+    pub fn addRecursiveType(self: *TypePool, allocator: std.mem.Allocator, name: []const u8) TypeIndex {
+        const ref = self.addRef(allocator, name);
+        self.recursive_types.append(allocator, .{ .ref = ref }) catch self.recordFailure(error.OutOfMemory);
+        return ref;
+    }
+
+    pub fn setRecursiveBody(self: *TypePool, ref: TypeIndex, body: TypeIndex) void {
+        for (self.recursive_types.items) |*entry| {
+            if (entry.ref == ref) entry.body = body;
+        }
+    }
+
+    pub fn dropRecursiveType(self: *TypePool, ref: TypeIndex) void {
+        for (self.recursive_types.items, 0..) |entry, i| {
+            if (entry.ref == ref) {
+                _ = self.recursive_types.swapRemove(i);
+                return;
+            }
+        }
+    }
+
+    /// The recursive type that the reference `idx` names, or null when it names none.
+    pub fn recursiveType(self: *const TypePool, idx: TypeIndex) ?RecursiveType {
+        for (self.recursive_types.items) |entry| {
+            if (entry.ref == idx) return entry;
+        }
+        return null;
+    }
+
+    pub fn recursiveTypeNamed(self: *const TypePool, name: []const u8) ?RecursiveType {
+        for (self.recursive_types.items) |entry| {
+            if (std.mem.eql(u8, self.getRefName(entry.ref), name)) return entry;
+        }
+        return null;
+    }
+
     /// Create a literal string type. Equal literals share one node: the checker
     /// re-infers a prefix once per enclosing expression, so a fresh node per
     /// call grew the pool quadratically with chain length.
@@ -1646,20 +1691,40 @@ pub const TypePool = struct {
         }
     };
 
-    /// Pairs currently under comparison, so a recursive type terminates.
+    /// The state of one comparison. It makes a recursive type terminate.
     ///
-    /// D1 amendment A2: re-entering a pair already being compared returns true,
+    /// D1 amendment A2: a pair that is under comparison counts as assignable,
     /// the standard equirecursive coinductive rule. Without it a contractive
     /// recursive alias recurses until the stack ends.
     const AssignCtx = struct {
         const Pair = struct { source: TypeIndex, target: TypeIndex };
-        /// Bounded by the type-graph size in principle. In practice a program
-        /// that needs more than this is past the point where a yes/no answer is
-        /// worth computing, and running out fails closed.
-        const max_pairs = 64;
 
-        pairs: [max_pairs]Pair = undefined,
-        len: usize = 0,
+        const Pairs = struct {
+            const capacity = 2048;
+
+            items: [capacity]Pair = undefined,
+            len: usize = 0,
+
+            fn holds(self: *const Pairs, pair: Pair) bool {
+                for (self.items[0..self.len]) |item| {
+                    if (item.source == pair.source and item.target == pair.target) return true;
+                }
+                return false;
+            }
+
+            fn add(self: *Pairs, pair: Pair) bool {
+                if (self.len == capacity) return false;
+                self.items[self.len] = pair;
+                self.len += 1;
+                return true;
+            }
+        };
+
+        /// A comparison past one of these limits answers "no". The first limit
+        /// protects the stack, and the second limits the time.
+        const max_depth = 256;
+        const max_comparisons = 1 << 16;
+
         /// How a `t_ref` reaches the type its name names. The pool holds no
         /// alias table - that lives in `TypeEnv` - so without this the only
         /// resolution a comparison gets is whatever the caller did to the two
@@ -1668,31 +1733,15 @@ pub const TypePool = struct {
         /// did not, and only the amendment-A1 fail-open below made the two
         /// spellings look alike.
         resolver: ?RefResolver = null,
-        /// Set when the walk ran out of assumption slots. The answer is then a
-        /// conservative "no", and the caller can tell that apart from a real
-        /// mismatch.
+        /// The pairs under comparison, and each pair that fits when they do.
+        assumed: Pairs = .{},
+        /// The pairs that do not fit.
+        refuted: Pairs = .{},
+        depth: usize = 0,
+        comparisons: usize = 0,
+        /// Set when a limit gave an answer. A "no" can then be wrong, so no
+        /// later refusal enters `refuted`.
         exhausted: bool = false,
-
-        fn seen(self: *const AssignCtx, source: TypeIndex, target: TypeIndex) bool {
-            for (self.pairs[0..self.len]) |pair| {
-                if (pair.source == source and pair.target == target) return true;
-            }
-            return false;
-        }
-
-        fn push(self: *AssignCtx, source: TypeIndex, target: TypeIndex) bool {
-            if (self.len >= max_pairs) {
-                self.exhausted = true;
-                return false;
-            }
-            self.pairs[self.len] = .{ .source = source, .target = target };
-            self.len += 1;
-            return true;
-        }
-
-        fn pop(self: *AssignCtx) void {
-            if (self.len > 0) self.len -= 1;
-        }
     };
 
     /// Check if `source` type is assignable to `target` type.
@@ -1723,32 +1772,46 @@ pub const TypePool = struct {
         return self.assignableIn(&ctx, source, target);
     }
 
-    fn assignableIn(self: *const TypePool, ctx: *AssignCtx, source: TypeIndex, target: TypeIndex) bool {
+    fn assignableIn(self: *const TypePool, ctx: *AssignCtx, source_name: TypeIndex, target_name: TypeIndex) bool {
+        const source = self.resolveMember(ctx, source_name);
+        const target = self.resolveMember(ctx, target_name);
         if (source == target) return true;
-        if (ctx.seen(source, target)) return true;
-        if (!ctx.push(source, target)) return false;
-        defer ctx.pop();
-        if (self.resolveBoth(ctx, source, target)) |resolved| {
-            return self.assignableStep(ctx, resolved.source, resolved.target);
+        if (!self.holdsTypes(source) and !self.holdsTypes(target)) return self.assignableStep(ctx, source, target);
+
+        const pair: AssignCtx.Pair = .{ .source = source, .target = target };
+        if (ctx.assumed.holds(pair)) return true;
+        if (ctx.refuted.holds(pair)) return false;
+
+        const assumed_before = ctx.assumed.len;
+        if (ctx.depth == AssignCtx.max_depth or ctx.comparisons == AssignCtx.max_comparisons or !ctx.assumed.add(pair)) {
+            ctx.exhausted = true;
+            return false;
         }
-        return self.assignableStep(ctx, source, target);
+        ctx.comparisons += 1;
+        const comparisons_before = ctx.comparisons;
+        ctx.depth += 1;
+        defer ctx.depth -= 1;
+        if (self.assignableStep(ctx, source, target)) return true;
+
+        // Each pair added since then can rest on the assumption that this one
+        // fits. A refusal rests on no assumption, because an assumption only
+        // lets more pairs fit. A refusal that compared no parts takes one
+        // step, so it stays out of `refuted`.
+        ctx.assumed.len = assumed_before;
+        if (ctx.comparisons != comparisons_before and !ctx.exhausted) ctx.exhausted = !ctx.refuted.add(pair);
+        return false;
     }
 
-    /// Both sides with every name the resolver knows replaced by what it names,
-    /// or null when neither side moved. Resolution is idempotent - a resolver
-    /// answers an unknown name with the name - so the resolved pair is compared
-    /// once and never re-resolved.
-    fn resolveBoth(
-        self: *const TypePool,
-        ctx: *const AssignCtx,
-        source: TypeIndex,
-        target: TypeIndex,
-    ) ?AssignCtx.Pair {
-        const resolver = ctx.resolver orelse return null;
-        const resolved_source = if (self.namesType(source)) resolver.apply(source) else source;
-        const resolved_target = if (self.namesType(target)) resolver.apply(target) else target;
-        if (resolved_source == source and resolved_target == target) return null;
-        return .{ .source = resolved_source, .target = resolved_target };
+    /// Whether `idx` is a type with parts, or a name of a type.
+    fn holdsTypes(self: *const TypePool, idx: TypeIndex) bool {
+        return switch (self.getTag(idx) orelse return false) {
+            .t_record, .t_array, .t_tuple, .t_dict, .t_function => true,
+            .t_union, .t_intersection, .t_nullable => true,
+            .t_ref, .t_generic_app => true,
+            // exhaustive: every other tag is a scalar, a literal, or a name
+            // with no body. Its comparison takes one step.
+            else => false,
+        };
     }
 
     /// Whether `idx` is a name that a resolver can look up: `Todo` or `Box<Todo>`.
@@ -2118,38 +2181,35 @@ pub const TypePool = struct {
     }
 
     fn isRecordAssignable(self: *const TypePool, ctx: *AssignCtx, source: TypeIndex, target: TypeIndex) bool {
-        const tgt_fields = self.getRecordFields(target);
-        const src_fields = self.getRecordFields(source);
+        const immutable = self.isResultRecord(target);
 
-        // Every required field in target must exist in source with compatible type
-        for (tgt_fields) |tgt_f| {
-            const tgt_name = self.getName(tgt_f.name_start, tgt_f.name_len);
-            var found = false;
-            for (src_fields) |src_f| {
-                const src_name = self.getName(src_f.name_start, src_f.name_len);
-                if (std.mem.eql(u8, src_name, tgt_name)) {
-                    // An optional source field cannot satisfy a required target
-                    // field: the source value may legally omit it, so `{ x?: T }`
-                    // is not assignable to `{ x: T }`. Only the target's
-                    // optionality was checked before, which silently accepted
-                    // this unsound case (e.g. Partial<T> assigned to T).
-                    if (src_f.optional and !tgt_f.optional) return false;
-                    if (src_f.readonly and !tgt_f.readonly) return false;
-                    if (!self.assignableIn(ctx, src_f.type_idx, tgt_f.type_idx)) return false;
-                    // Mutable target fields are invariant so a wider record
-                    // alias cannot write a value that violates the narrower
-                    // record's field type. Readonly fields and immutable marked
-                    // `Result` records stay covariant.
-                    if (!tgt_f.readonly and !self.isResultRecord(target)) {
-                        if (!self.assignableIn(ctx, tgt_f.type_idx, src_f.type_idx)) return false;
-                    }
-                    found = true;
-                    break;
-                }
+        // Every required field in target must exist in source with compatible
+        // type. The fields with no parts go first: a member of a union that has
+        // another `kind` then fails before the walk enters its other fields.
+        for ([_]bool{ false, true }) |with_parts| {
+            for (self.getRecordFields(target)) |tgt_f| {
+                const src_f = self.lookupRecordField(source, self.getName(tgt_f.name_start, tgt_f.name_len)) orelse {
+                    if (!tgt_f.optional) return false;
+                    if (self.hasUnknownFields(source) and
+                        !self.assignableIn(ctx, self.idx_unknown, tgt_f.type_idx)) return false;
+                    continue;
+                };
+                // An optional source field cannot satisfy a required target
+                // field: the source value may legally omit it, so `{ x?: T }`
+                // is not assignable to `{ x: T }`. Only the target's
+                // optionality was checked before, which silently accepted
+                // this unsound case (e.g. Partial<T> assigned to T).
+                if (src_f.optional and !tgt_f.optional) return false;
+                if (src_f.readonly and !tgt_f.readonly) return false;
+                if (self.holdsTypes(tgt_f.type_idx) != with_parts) continue;
+                if (!self.assignableIn(ctx, src_f.type_idx, tgt_f.type_idx)) return false;
+                // Mutable target fields are invariant so a wider record
+                // alias cannot write a value that violates the narrower
+                // record's field type. Readonly fields and immutable marked
+                // `Result` records stay covariant.
+                if (tgt_f.readonly or immutable) continue;
+                if (!self.assignableIn(ctx, tgt_f.type_idx, src_f.type_idx)) return false;
             }
-            if (!found and self.hasUnknownFields(source) and
-                !self.assignableIn(ctx, self.idx_unknown, tgt_f.type_idx)) return false;
-            if (!found and !tgt_f.optional) return false;
         }
         return true;
     }
@@ -2443,7 +2503,8 @@ pub const TypePool = struct {
                 try writer.writeAll(" | undefined");
             },
             .t_ref, .t_generic_param => {
-                try writer.writeAll(self.getRefName(idx));
+                const name = self.getRefName(idx);
+                try writer.writeAll(name[0 .. std.mem.findScalar(u8, name, '#') orelse name.len]);
             },
             .t_literal_string => {
                 const data = self.getData(idx) orelse return;

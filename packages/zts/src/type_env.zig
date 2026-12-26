@@ -2245,7 +2245,10 @@ pub const TypeEnv = struct {
         var depth: u8 = 0;
         while (depth < 8) : (depth += 1) {
             const next = switch (self.pool.getTag(cur) orelse return cur) {
-                .t_ref => self.type_aliases.get(self.pool.getRefName(cur)) orelse return cur,
+                .t_ref => if (self.pool.recursiveType(cur)) |recursive|
+                    (if (recursive.body == null_type_idx) return cur else recursive.body)
+                else
+                    self.type_aliases.get(self.pool.getRefName(cur)) orelse return cur,
                 .t_generic_app => self.application_instances.get(cur) orelse return cur,
                 // exhaustive: every other tag is a type and not a name of one.
                 else => return cur,

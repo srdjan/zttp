@@ -9903,6 +9903,14 @@ pub const TypeChecker = struct {
         alias_arg: type_env_mod.AliasBreach,
     };
 
+    const BreachWalk = struct {
+        /// The type parameters of the function that owns the annotation.
+        own: []const type_env_mod.GenericParam,
+        /// The named types that the walk entered. One visit is enough, and a
+        /// type with two paths to each part would double the time at each step.
+        names: std.StaticBitSet(1 << @bitSizeOf(TypeIndex)) = .empty,
+    };
+
     /// The first argument of the generic alias application `idx` that is outside
     /// the bound of its parameter. `TypeEnv` leaves such an application
     /// uninstantiated, so a written annotation reaches this walk as an
@@ -9934,42 +9942,43 @@ pub const TypeChecker = struct {
     fn firstTypeBreach(
         self: *const TypeChecker,
         idx: TypeIndex,
-        own: []const type_env_mod.GenericParam,
+        walk: *BreachWalk,
         depth: u8,
     ) ?TypeBreach {
         if (idx == null_type_idx or depth >= 16) return null;
         const pool = self.env.pool;
         const tag = pool.getTag(idx) orelse return null;
         return switch (tag) {
-            .t_dict => if (self.dictKeyViolatesBound(pool.getDictKey(idx), own, 0))
+            .t_dict => if (self.dictKeyViolatesBound(pool.getDictKey(idx), walk.own, 0))
                 .{ .dict_key = pool.getDictKey(idx) }
             else
-                self.firstTypeBreach(pool.getDictKey(idx), own, depth + 1) orelse
-                    self.firstTypeBreach(pool.getDictValue(idx), own, depth + 1),
-            .t_array => self.firstTypeBreach(pool.getArrayElement(idx), own, depth + 1),
-            .t_nullable => self.firstTypeBreach(pool.getNullableInner(idx), own, depth + 1),
+                self.firstTypeBreach(pool.getDictKey(idx), walk, depth + 1) orelse
+                    self.firstTypeBreach(pool.getDictValue(idx), walk, depth + 1),
+            .t_array => self.firstTypeBreach(pool.getArrayElement(idx), walk, depth + 1),
+            .t_nullable => self.firstTypeBreach(pool.getNullableInner(idx), walk, depth + 1),
             .t_ref => blk: {
                 const resolved = self.env.resolveRef(idx);
-                if (resolved == idx) break :blk null;
-                break :blk self.firstTypeBreach(resolved, own, depth + 1);
+                if (resolved == idx or walk.names.isSet(resolved)) break :blk null;
+                walk.names.set(resolved);
+                break :blk self.firstTypeBreach(resolved, walk, 0);
             },
-            .t_union => self.firstTypeBreachIn(pool.getUnionMembers(idx), own, depth),
-            .t_intersection => self.firstTypeBreachIn(pool.getIntersectionMembers(idx), own, depth),
-            .t_tuple => self.firstTypeBreachIn(pool.getTupleElements(idx), own, depth),
+            .t_union => self.firstTypeBreachIn(pool.getUnionMembers(idx), walk, depth),
+            .t_intersection => self.firstTypeBreachIn(pool.getIntersectionMembers(idx), walk, depth),
+            .t_tuple => self.firstTypeBreachIn(pool.getTupleElements(idx), walk, depth),
             .t_generic_app => self.firstBadAliasArg(idx) orelse
-                self.firstTypeBreachIn(pool.getGenericAppInfo(idx).args, own, depth),
+                self.firstTypeBreachIn(pool.getGenericAppInfo(idx).args, walk, depth),
             .t_record => blk: {
                 for (pool.getRecordFields(idx)) |field| {
-                    if (self.firstTypeBreach(field.type_idx, own, depth + 1)) |bad| break :blk bad;
+                    if (self.firstTypeBreach(field.type_idx, walk, depth + 1)) |bad| break :blk bad;
                 }
                 break :blk null;
             },
             .t_function => blk: {
                 const info = pool.getFunctionInfo(idx);
                 for (info.params) |param| {
-                    if (self.firstTypeBreach(param.type_idx, own, depth + 1)) |bad| break :blk bad;
+                    if (self.firstTypeBreach(param.type_idx, walk, depth + 1)) |bad| break :blk bad;
                 }
-                break :blk self.firstTypeBreach(info.ret, own, depth + 1);
+                break :blk self.firstTypeBreach(info.ret, walk, depth + 1);
             },
             // exhaustive: every other tag is a leaf that holds no Dict, so it
             // owes no key check. This walk reports a diagnostic; it decides no
@@ -9981,11 +9990,11 @@ pub const TypeChecker = struct {
     fn firstTypeBreachIn(
         self: *const TypeChecker,
         members: []const TypeIndex,
-        own: []const type_env_mod.GenericParam,
+        walk: *BreachWalk,
         depth: u8,
     ) ?TypeBreach {
         for (members) |member| {
-            if (self.firstTypeBreach(member, own, depth + 1)) |bad| return bad;
+            if (self.firstTypeBreach(member, walk, depth + 1)) |bad| return bad;
         }
         return null;
     }
@@ -9994,7 +10003,8 @@ pub const TypeChecker = struct {
     /// The annotation is already refused with ZTS209, and the application stays
     /// uninstantiated, so a value compared with it would add a second report.
     fn holdsAliasBreach(self: *const TypeChecker, declared: TypeIndex) bool {
-        const breach = self.firstTypeBreach(declared, &.{}, 0) orelse return false;
+        var walk: BreachWalk = .{ .own = &.{} };
+        const breach = self.firstTypeBreach(declared, &walk, 0) orelse return false;
         return switch (breach) {
             .alias_arg => true,
             .dict_key => false,
@@ -10011,7 +10021,8 @@ pub const TypeChecker = struct {
         own: []const type_env_mod.GenericParam,
     ) void {
         if (declared == null_type_idx or node == null_node) return;
-        const breach = self.firstTypeBreach(declared, own, 0) orelse return;
+        var walk: BreachWalk = .{ .own = own };
+        const breach = self.firstTypeBreach(declared, &walk, 0) orelse return;
         var buf: [128]u8 = undefined;
         switch (breach) {
             .dict_key => |bad| self.addGenericDiagnostic(

@@ -2874,6 +2874,207 @@ test "CHECK reads an imported generic type inside another type" {
     try std.testing.expectEqual(@as(u32, 7), result.json_diagnostics.items[1].line);
 }
 
+test "CHECK reads an imported type that holds a recursive type" {
+    var fixture = try SiblingFixture.init(
+        \\import type { Shelf, Numbers } from "./types.ts";
+        \\import { total } from "./types.ts";
+        \\type List = { value: string; next: List[] };
+        \\function deep(shelf: Shelf): number {
+        \\  for (const a of shelf.list.next) { for (const b of a.next) { return b.value; } }
+        \\  return total(shelf.list);
+        \\}
+        \\function wrongRead(shelf: Shelf): string {
+        \\  for (const a of shelf.list.next) { for (const b of a.next) { return b.value; } }
+        \\  return "";
+        \\}
+        \\function wrongList(shelf: Shelf): List {
+        \\  return shelf.list;
+        \\}
+        \\function wrongTree(tree: Numbers): string {
+        \\  for (const child of tree.children) { return child.value; }
+        \\  return "";
+        \\}
+        \\function wrongArgument(): number {
+        \\  return total({ value: 1, next: [{ value: "a", next: [] }] });
+        \\}
+        \\function handler(req: Request): Response {
+        \\  const shelf: Shelf = { list: { value: 1, next: [] } };
+        \\  return Response.json([deep(shelf), wrongRead(shelf), wrongList(shelf), wrongArgument(),
+        \\    wrongTree({ value: 1, children: [] })]);
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("types.ts",
+        \\type List = { value: number; next: List[] };
+        \\type Tree<T> = { value: T; children: Tree<T>[] };
+        \\export type Shelf = { list: List };
+        \\export type Numbers = Tree<number>;
+        \\export function total(list: List): number { return list.value; }
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    const found = result.json_diagnostics.items;
+    try std.testing.expectEqual(@as(usize, 4), found.len);
+    try std.testing.expectEqualStrings("ZTS204", found[0].code);
+    try std.testing.expectEqual(@as(u32, 9), found[0].line);
+    try std.testing.expectEqualStrings("ZTS204", found[1].code);
+    try std.testing.expectEqual(@as(u32, 13), found[1].line);
+    try std.testing.expectEqualStrings("ZTS204", found[2].code);
+    try std.testing.expectEqual(@as(u32, 16), found[2].line);
+    try std.testing.expectEqualStrings("ZTS203", found[3].code);
+    try std.testing.expectEqual(@as(u32, 20), found[3].line);
+}
+
+test "CHECK accepts equal recursive types of two modules" {
+    var fixture = try SiblingFixture.init(
+        \\import type { Left } from "./left.ts";
+        \\import type { Right } from "./right.ts";
+        \\import { make } from "./left.ts";
+        \\function same(left: Left): Right { return left; }
+        \\function handler(req: Request): Proof<Response, "read_only"> { return Response.json(same(make()).list.value); }
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("left.ts",
+        \\type List = { value: number; next: List[] };
+        \\export type Left = { list: List };
+        \\export function make(): Left { return { list: { value: 1, next: [] } }; }
+        \\
+    );
+    try fixture.add("right.ts",
+        \\type Chain = { value: number; next: Chain[] };
+        \\export type Right = { list: Chain };
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
+    try std.testing.expect(result.contract != null);
+}
+
+test "CHECK compares recursive types with many paths in bounded time" {
+    // Each type names the next one twice, so the number of paths doubles with
+    // each step. The check takes minutes when it repeats a comparison per path.
+    var fixture = try SiblingFixture.init(
+        \\import type { Tree } from "./tree.ts";
+        \\import type { Plant } from "./plant.ts";
+        \\function convert(tree: Tree): Plant { return tree; }
+        \\function handler(req: Request): Proof<Response, "read_only"> {
+        \\  return Response.json(convert({ root: { tag: "a", left: undefined, right: undefined } }).root.tag);
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("tree.ts",
+        \\type A = { tag: string; left: B | undefined; right: B | undefined };
+        \\type B = { tag: string; left: C | undefined; right: C | undefined };
+        \\type C = { tag: string; left: D | undefined; right: D | undefined };
+        \\type D = { tag: string; left: E | undefined; right: E | undefined };
+        \\type E = { tag: string; left: F | undefined; right: F | undefined };
+        \\type F = { tag: string; left: G | undefined; right: G | undefined };
+        \\type G = { tag: string; left: H | undefined; right: H | undefined };
+        \\type H = { tag: number; left: A | undefined; right: A | undefined };
+        \\export type Tree = { root: A };
+        \\
+    );
+    try fixture.add("plant.ts",
+        \\type A = { tag: string; left: B | undefined; right: B | undefined };
+        \\type B = { tag: string; left: C | undefined; right: C | undefined };
+        \\type C = { tag: string; left: D | undefined; right: D | undefined };
+        \\type D = { tag: string; left: E | undefined; right: E | undefined };
+        \\type E = { tag: string; left: F | undefined; right: F | undefined };
+        \\type F = { tag: string; left: G | undefined; right: G | undefined };
+        \\type G = { tag: string; left: H | undefined; right: H | undefined };
+        \\type H = { tag: number; left: A | undefined; right: A | undefined };
+        \\export type Plant = { root: A };
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
+}
+
+test "CHECK reads a recursive type with many fields in bounded time" {
+    // The number of paths grows by 16 with each step into the type. The check
+    // takes minutes when it visits the type once per path.
+    var fixture = try SiblingFixture.init(
+        \\import type { Node } from "./node.ts";
+        \\function same(node: Node): Node { return node; }
+        \\function handler(req: Request): Response { return Response.text("ok"); }
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("node.ts",
+        \\export type Node = {
+        \\  a: Node; b: Node; c: Node; d: Node; e: Node; f: Node; g: Node; h: Node;
+        \\  i: Node; j: Node; k: Node; l: Node; m: Node; n: Node; o: Node; p: Node;
+        \\};
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
+}
+
+test "CHECK refuses a Dict key below a long chain of named types" {
+    var fixture = try SiblingFixture.init(
+        \\type T9 = { v: Dict<boolean, string> };
+        \\type T8 = { v: T9 };
+        \\type T7 = { v: T8 };
+        \\type T6 = { v: T7 };
+        \\type T5 = { v: T6 };
+        \\type T4 = { v: T5 };
+        \\type T3 = { v: T4 };
+        \\type T2 = { v: T3 };
+        \\type T1 = { v: T2 };
+        \\function read(value: T1): number { return 1; }
+        \\function handler(req: Request): Response { return Response.text("ok"); }
+        \\
+    );
+    defer fixture.deinit();
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS209", result.json_diagnostics.items[0].code);
+    try std.testing.expectEqual(@as(u32, 10), result.json_diagnostics.items[0].line);
+}
+
+test "CHECK gives no type to an import when a part of its recursive type cannot cross" {
+    var fixture = try SiblingFixture.init(
+        \\import { make } from "./types.ts";
+        \\function read(): string {
+        \\  for (const node of make().nodes) { return node.missing; }
+        \\  return "";
+        \\}
+        \\function handler(req: Request): Response { return Response.text(read()); }
+        \\
+    );
+    defer fixture.deinit();
+    // `Box` applies itself to a new type at each step, so `Node` has no copy.
+    try fixture.add("types.ts",
+        \\type Node = { edges: Edge[]; box: Box<Edge> };
+        \\type Edge = { nodes: Node[] };
+        \\type Box<T> = { value: T; next: Box<T[]>[] };
+        \\export function size(node: Node): number { return node.edges.length; }
+        \\export function make(): Edge { return { nodes: [] }; }
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    const found = result.json_diagnostics.items;
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expectEqualStrings("ZTS218", found[0].code);
+    try std.testing.expectEqual(@as(u32, 3), found[0].line);
+}
+
 test "CHECK validates ordinary member calls in a type-import graph" {
     var fixture = try SiblingFixture.init(
         \\import type { Message } from "./types.ts";

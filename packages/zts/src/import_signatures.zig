@@ -22,12 +22,14 @@ const FuncParam = type_pool_mod.FuncParam;
 const null_type_idx = type_pool_mod.null_type_idx;
 
 const in_progress: TypeIndex = null_type_idx - 1;
+/// The memo value of a copy that `Copier.dropCycle` discarded.
+const forgotten: TypeIndex = null_type_idx - 2;
 const max_copy_depth: u8 = 64;
 
 /// Moves types from one pool into another. One copier serves one source and
 /// one destination, and its memo keeps a shared node shared. A node that is
 /// still being copied when it is met again closes a cycle through a recursive
-/// alias, and that type stays unknown.
+/// type. The destination then names that type (`TypePool.addRecursiveType`).
 pub const Copier = struct {
     allocator: std.mem.Allocator,
     src: *const TypePool,
@@ -42,9 +44,12 @@ pub const Copier = struct {
     recursive_source_name: ?[]const u8 = null,
     recursive_destination_name: ?[]const u8 = null,
     generic_param_names: []const []const u8 = &.{},
+    /// The destination name of each source type that closed a cycle.
+    cycles: std.AutoHashMapUnmanaged(TypeIndex, TypeIndex) = .empty,
 
     pub fn deinit(self: *Copier) void {
         self.memo.deinit(self.allocator);
+        self.cycles.deinit(self.allocator);
     }
 
     /// The copy of `idx` in the destination, or `null_type_idx` when the type
@@ -67,14 +72,66 @@ pub const Copier = struct {
                     return self.dst.addRef(self.allocator, self.recursive_destination_name orelse source_name);
                 }
             }
+            if (self.src.recursiveType(original)) |recursive| return self.copyRecursiveType(recursive, depth);
         }
         const env = self.src_env;
         const idx = if (env == null or self.appliesRecursiveAlias(original)) original else env.?.resolveRef(original);
-        if (self.memo.get(idx)) |found| return if (found == in_progress) null_type_idx else found;
+        if (self.memo.get(idx)) |found| {
+            if (found == in_progress) return self.nameCycle(original, idx);
+            if (found != forgotten) return found;
+        }
         self.memo.put(self.allocator, idx, in_progress) catch return null_type_idx;
         const result = self.copyNode(idx, depth);
         self.memo.put(self.allocator, idx, result) catch return null_type_idx;
+        if (self.cycles.get(idx)) |ref| {
+            if (result == null_type_idx) self.dropCycle(idx, ref) else self.dst.setRecursiveBody(ref, result);
+        }
         return result;
+    }
+
+    /// The destination name of `idx`, which is still being copied. `original`
+    /// is the name or the application that led back to it. The body of a
+    /// generic alias has none: a substitution of its parameters does not
+    /// follow a name.
+    fn nameCycle(self: *Copier, original: TypeIndex, idx: TypeIndex) TypeIndex {
+        if (self.cycles.get(idx)) |ref| return ref;
+        if (self.generic_param_names.len > 0) return null_type_idx;
+        var buffer: [128]u8 = undefined;
+        const shown = self.src.formatType(original, buffer[0..96]);
+        const id = self.dst.nodes.items.len;
+        const number = std.fmt.bufPrint(buffer[shown.len..], "#{d}", .{id}) catch return null_type_idx;
+        return self.addCycle(idx, buffer[0 .. shown.len + number.len]);
+    }
+
+    /// Copy a recursive type that the source already names, once, under the
+    /// same name.
+    fn copyRecursiveType(self: *Copier, recursive: type_pool_mod.TypePool.RecursiveType, depth: u8) TypeIndex {
+        const name = self.src.getRefName(recursive.ref);
+        if (self.dst.recursiveTypeNamed(name)) |copied| return copied.ref;
+        const ref = self.addCycle(recursive.body, name);
+        const body = self.copyAt(recursive.body, depth + 1);
+        if (ref == null_type_idx or body == null_type_idx) return null_type_idx;
+        // The body is `ref` itself while an outer call still copies it.
+        if (body != ref) self.dst.setRecursiveBody(ref, body);
+        return ref;
+    }
+
+    fn addCycle(self: *Copier, idx: TypeIndex, name: []const u8) TypeIndex {
+        self.cycles.ensureUnusedCapacity(self.allocator, 1) catch return null_type_idx;
+        const ref = self.dst.addRecursiveType(self.allocator, name);
+        self.cycles.putAssumeCapacity(idx, ref);
+        return ref;
+    }
+
+    /// Forget the name of a cycle that did not copy, and each finished copy,
+    /// because a part of the cycle can hold that name.
+    fn dropCycle(self: *Copier, idx: TypeIndex, ref: TypeIndex) void {
+        _ = self.cycles.remove(idx);
+        self.dst.dropRecursiveType(ref);
+        var copies = self.memo.valueIterator();
+        while (copies.next()) |copied| {
+            if (copied.* != in_progress) copied.* = forgotten;
+        }
     }
 
     /// Whether `idx` applies the alias that is being copied, such as the
