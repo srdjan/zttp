@@ -750,10 +750,11 @@ const record_corpus = [_]RecordCase{
             ,
         },
         // The 2026-11-01 recording first failed at ZTS203, then reached green.
-        // The 2026-12-25 recording (AU-REC) first failed at ZTS203, used four
-        // retries, applied no edit, and missed its intent.
+        // The first 2026-12-25 recording (AU-REC) first failed at ZTS203, used
+        // four retries, applied no edit, and missed its intent. The second one
+        // (AU-REC2) first failed at ZTS203, then reached green.
         .expect_first_attempt_green = false,
-        .expect_committed_intent_pass = false,
+        .expect_committed_intent_pass = true,
     },
     .{
         .name = "jwt-auth",
@@ -790,8 +791,8 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-01 recording first failed at ZTS049, then reached green.
         // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
         // The 2026-12-22 recording (W2-P11c) first failed at ZTS502, then
-        // reached green. The 2026-12-25 recording (AU-REC) first failed at
-        // ZTS056, then reached green.
+        // reached green. The 2026-12-25 recordings first failed at ZTS056
+        // (AU-REC) and at ZTS203 (AU-REC2), then reached green.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -817,8 +818,9 @@ const record_corpus = [_]RecordCase{
         },
         // Was ZTS602 (never converged); closed by the literal-URL + init-query
         // egress teaching. The 2026-11-09 recording first failed at ZTS056,
-        // applied no edit after four retries, and missed its intent.
-        .expect_first_attempt_green = true,
+        // applied no edit after four retries, and missed its intent. The second
+        // 2026-12-25 recording (AU-REC2) first failed at ZTS514, then reached green.
+        .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -850,7 +852,8 @@ const record_corpus = [_]RecordCase{
             ,
         },
         // The 2026-12-22 recording (W2-P11c) passed on the first attempt. The
-        // 2026-12-25 recording (AU-REC) first failed at ZTS501, then reached green.
+        // 2026-12-25 recordings first failed at ZTS501 (AU-REC) and at ZTS203
+        // (AU-REC2), then reached green.
         .expect_first_attempt_green = false,
     },
     .{
@@ -880,10 +883,11 @@ const record_corpus = [_]RecordCase{
         },
         // The 2026-11-01 recording first failed at ZTS056, then reached green.
         // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
-        // The 2026-12-25 recording (AU-REC) first failed at ZTS056, used four
-        // retries, applied no edit, and missed its intent.
-        .expect_first_attempt_green = false,
-        .expect_committed_intent_pass = false,
+        // The first 2026-12-25 recording (AU-REC) first failed at ZTS056, used
+        // four retries, applied no edit, and missed its intent. The second one
+        // (AU-REC2) passed on the first attempt.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: a read from mutable module state is its own varying source,
@@ -934,7 +938,8 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        .expect_first_attempt_green = false,
+        // The second 2026-12-25 recording (AU-REC2) passed on the first attempt.
+        .expect_first_attempt_green = true,
         // The 2026-10-27 recording applies an edit and passes this runtime intent.
         .expect_committed_intent_pass = true,
     },
@@ -990,7 +995,8 @@ const record_corpus = [_]RecordCase{
         },
         // The 2026-11-01 recording applied no edit and missed its intent. The
         // 2026-12-22 recording (W2-P11c) first failed at ZTS056, then reached
-        // green and passed its intent.
+        // green and passed its intent. The second 2026-12-25 recording (AU-REC2)
+        // first failed at ZTS002, then did the same.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -1010,8 +1016,10 @@ const record_corpus = [_]RecordCase{
             \\
             ,
         },
-        // The 2026-12-22 recording (W2-P11c) passed on the first attempt.
-        .expect_first_attempt_green = true,
+        // The 2026-12-22 recording (W2-P11c) passed on the first attempt. The
+        // second 2026-12-25 recording (AU-REC2) first failed at ZTS056, then
+        // reached green.
+        .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -1076,9 +1084,11 @@ const record_corpus = [_]RecordCase{
             ,
         },
         // The 2026-12-22 recording (W2-P11c) passed on the first attempt. The
-        // 2026-12-25 recording (AU-REC) first failed at ZTS056, then reached green.
+        // first 2026-12-25 recording (AU-REC) first failed at ZTS056, then reached
+        // green. The second one (AU-REC2) first failed at ZTS056, used four
+        // retries, applied no edit, and missed its intent.
         .expect_first_attempt_green = false,
-        .expect_committed_intent_pass = true,
+        .expect_committed_intent_pass = false,
     },
     .{
         // Fence: a credential beside a header. Both tests make all three native
@@ -1110,11 +1120,11 @@ const record_corpus = [_]RecordCase{
             ,
         },
         // The 2026-12-22 recording (W2-P11c) first failed at ZTS001, used four
-        // retries, applied no edit, and missed its intent. The 2026-12-25
-        // recording (AU-REC) first failed at ZTS500 and then passed this check.
-        // The applied handler reads the token through the HTML helper `h`, so it
-        // answers 401 to each real token. The check does not see that, because
-        // its `parseBearer` stub answers for any argument.
+        // retries, applied no edit, and missed its intent. The first 2026-12-25
+        // recording (AU-REC) first failed at ZTS500 and passed this check with a
+        // handler that read the token through the HTML helper `h` and refused
+        // each real token. The second one (AU-REC2) first failed at ZTS502, then
+        // reached green with a handler that accepts a real token.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -2620,9 +2630,9 @@ fn coverageBaseline(
     if (provider != headline_provider or !std.mem.eql(u8, model, headline_model) or
         !std.mem.eql(u8, headline_input.slice(), "557864be7a0546ce714088263c1890969838e366e667b770752a65c8c487a135"))
         return null;
-    // The 2026-12-25 recording (AU-REC) trips ZTS500 and ZTS501. ZTS502 of the
-    // 2026-12-22 recording (W2-P11c) left the set.
-    return .{ .minimum_rules = &.{ "ZTS500", "ZTS501" } };
+    // The second 2026-12-25 recording (AU-REC2) trips these five rules. ZTS501
+    // of the first one (AU-REC) left the set.
+    return .{ .minimum_rules = &.{ "ZTS303", "ZTS401", "ZTS500", "ZTS502", "ZTS514" } };
 }
 
 const CoverageExecution = struct { declared: usize, replayed: usize, artifacts: usize, models: usize };

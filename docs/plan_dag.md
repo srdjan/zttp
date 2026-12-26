@@ -7,7 +7,7 @@ Authority: approved by the owner on 2026-11-29. This file owns the status, depen
 next action of each active plan unit. The plan files own the unit specifications and the result
 records. Each row cites its plan unit by name.
 
-Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property, with AU-6 to AU-9 of bet Decisions 21 to 24) is done in one re-record window (bet Decision 18 (a)): the owner recorded the corpus on 2026-12-25 (AU-REC). Bet Decisions 25 to 30 (a) added AU-10 to AU-15, which are done. AU-10, AU-11, and AU-13 change what the model sees, so the offline replay is red until the owner records again (AU-REC2). No unit is active
+Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2-P8a, W2-P8b, W2-P9a2, W2-P11b, W2-P11c, and W2-DOC done; the window is closed. Ring EH (one directory for the evaluation harness, Decision 32 (a)) is done: EH-E1 8094498f, EH-E2 f0591938, EH-E3 851cb3de. Ring PK (the agent files of `zttp init`) is done. Ring AU (the authentication property, with AU-6 to AU-9 of bet Decisions 21 to 24) is done in one re-record window (bet Decision 18 (a)): the owner recorded the corpus on 2026-12-25 (AU-REC). Bet Decisions 25 to 30 (a) added AU-10 to AU-15, which are done. AU-10, AU-11, and AU-13 change what the model sees, so the owner recorded again on the same day (AU-REC2), and the offline replay is green. No unit is active
 
 ## Status
 
@@ -189,7 +189,9 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   component function as the first argument of `h` too, because the runtime renders one.
   Option (a) of bet Decisions 28 to 30 on the same day added `AU-13` to `AU-15`, and they
   are done. For `AU-14`, the recorder skips each `replay_pure` call, and the replay runs it.
-  `AU-REC2` is the next action: the owner records all 18 cases again.
+  `AU-REC2` is done: the owner recorded all 18 cases again on 2026-12-25. The record has 10
+  first drafts that pass, 17 cases that reach green, and 17 that pass their intent (16 and 16
+  in `AU-REC`). `credential-near-header` now accepts a valid token in a real run.
 
 ### Queued
 
@@ -318,7 +320,7 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 9 | AU-13 | Done: AU-13 refuse attributes of h that the runtime drops | S | no | AU-10 | `packages/zts/src/builtin_results.zig`, `packages/zts/src/type_checker.zig`, `docs/ts-restrictions.md`, `tests/corpus/` |
 | 9 | AU-14 | Done: AU-14 a trace that replays Dict and Result values | S | no | AU-12 | `packages/zts/src/modules/internal/resolver.zig`, `packages/zts/src/trace.zig`, `scripts/smoke-v1.sh` |
 | 9 | AU-15 | Done: AU-15 strict replay compares the arguments of fetch | S | no | AU-12 | `packages/zts/src/trace.zig`, `packages/runtime/src/runtime_http.zig`, `packages/runtime/src/replay_runner.zig` |
-| 10 | AU-REC2 | AU-REC2 owner re-record and evidence publish | measure | no | AU-11, AU-13 | `docs/evidence.json` |
+| 10 | AU-REC2 | Done: AU-REC2 owner re-record and evidence publish | measure | no | AU-11, AU-13 | `docs/evidence.json` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
