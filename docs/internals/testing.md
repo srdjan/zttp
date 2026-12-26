@@ -624,9 +624,8 @@ exact proven Property set.
 
 Discarding an error inside the analysis files that decide whether a program is
 proven needs a row in `scripts/proof-swallow.allow` giving the reason it cannot
-weaken a verdict, and a row nothing matches fails the same gate. A swallow
-there does not surface as a failure, it surfaces as a pass. Run `zig build
-test-proof-swallow`.
+weaken a verdict, and a row nothing matches fails the same gate. A swallowed
+error there looks like a pass. Run `zig build test-proof-swallow`.
 
 Adding an advertised rule needs either a seed in
 `packages/pi/src/eval/standin/defect_seeds.zig` that is observed tripping it, or a

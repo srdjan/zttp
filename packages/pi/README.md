@@ -35,7 +35,7 @@ packages/pi/
     agent_admission.zig   # request controller, token budgets, overflow recovery
     agent_fork.zig        # fork and in-place rebuild of a session
     loop.zig              # runTurnWith: drives turn.zig state machine, owns I/O + retries
-    turn.zig              # pure state machine (idle → awaiting_model → verifying_edit → ...)
+    turn.zig              # pure state machine (idle -> awaiting_model -> verifying_edit -> ...)
     expert_workflow.zig   # deterministic task routing hints before first model round-trip
     change_set.zig        # canonical targets, normalized candidates, exact baselines
     workspace_snapshot.zig # captures and rechecks the complete proof read set
@@ -48,7 +48,7 @@ packages/pi/
     commands.zig          # slash command table
     frontmatter.zig       # tiny YAML parser for skill / prompt .md files
     context/
-      project_context.zig # AGENTS.md / CLAUDE.md walk from cwd → project root
+      project_context.zig # AGENTS.md / CLAUDE.md walk from cwd -> project root
     providers/
       models.zig          # compile-time model registry
       selection.zig       # pure launch, persisted identity, and default resolver
@@ -65,8 +65,8 @@ packages/pi/
       session_id.zig      # 26-char ULID
       paths.zig           # $HOME/.zttp/sessions/<cwd_hash>/<sid>
       events.zig          # Meta + NDJSON event append
-      persister.zig       # OwnedEntry → events.jsonl
-      reconstructor.zig   # events.jsonl → Transcript
+      persister.zig       # OwnedEntry -> events.jsonl
+      reconstructor.zig   # events.jsonl -> Transcript
     skills/
       catalog.zig         # @embedFile + comptime parse
       *.md                # six baked-in skills

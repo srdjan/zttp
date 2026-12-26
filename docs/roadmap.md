@@ -129,12 +129,12 @@ and the Runtime And Product Work table below.
   against `signedAt`, while a claim still has no host binding.
   Deferred to receipt slice 2: a well-known key endpoint, a transparency log,
   and opt-in origin binding.
-- The production certificate honestly reaches a `trusted` weakest edge today.
-  The consumer re-derives `response_total`, but bytecode opcode meaning remains
-  declared trusted, while `results_checked` and `no_secret_leakage` enter at
+- The production certificate reaches a `trusted` weakest edge today. The
+  consumer re-derives `response_total` and `results_checked`, but bytecode
+  opcode meaning remains declared trusted, and `no_secret_leakage` enters at
   `tested`. The production floor no longer requires `capability_bounded`: a
   handler gets it, at `tested`, only when it declares `Effects<...>`. See
-  [Verification](verification.md#what-is-not-checked-said-out-loud).
+  [Verification](verification.md#what-is-not-checked).
 - `zttp proofs gate` compares a handler that imports a changed helper, but it
   grades only what the contract records. The gate finds each handler that
   reaches a changed file through relative imports, and it compares that handler
@@ -238,8 +238,7 @@ bindings exposed through `packages/zts/src/builtin_modules.zig`.
 can write should converge on the set of programs the compiler can prove. This
 agenda is the work that closes the gap, ranked by how much it strengthens that
 claim per unit of cost rather than by difficulty. Every count in it names the
-file that owns it, so a reader recounts instead of trusting a number that rots
-here.
+file that owns it, so a reader can recount it.
 
 The ranking follows three legs. The provable set must be true, or convergence to
 it has no value. The gap must be measured, or the claim is only prose. The

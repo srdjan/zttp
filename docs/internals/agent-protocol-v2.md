@@ -208,8 +208,7 @@ advertises or applies it while the row stays `.planned`.
 
 `meta.payload.deferred_sections` names every payload section spec 4.8 requires
 that no registry can generate today, with the reason that it is absent. A client
-reads one machine-readable list instead of discovering absence key by key. Nothing is stubbed with prose:
-a section that cannot be generated is absent.
+reads one machine-readable list instead of discovering absence key by key.
 
 Two entries are findings rather than schedules. `rule_severity` says severity is
 chosen at each emission site, not stored per rule: `handler_verifier` emits

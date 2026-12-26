@@ -543,7 +543,7 @@ its effect row is a lower bound, for example when it calls a closure declared
 in its own body.
 
 Results appear in:
-- `contract.json` under `costEnvelope`, plus the honest `properties.maxIoDepth`
+- `contract.json` under `costEnvelope`, plus `properties.maxIoDepth`
 - The `cost_bounded` proof chip and `Proof<Response, "cost_bounded">` discharge
 - The `contract_diff` cost lane: widening a bound to `unbounded` is breaking, a
   bounded widening (`constant` to `linear`) is additive; this reaches
@@ -619,13 +619,11 @@ and algebraic laws all move the executable root when they change.
 
 The producer builds this inventory from the section bytes it is about to embed.
 The consumer rebuilds it from the section bytes it just loaded. Neither reads
-the other's list; the comparison is only worth anything because the two
-derivations are independent.
+the other's list, so the two derivations are independent.
 
 ### Assurance grades
 
-A certificate is a chain, and a chain is as strong as its weakest link. Every
-obligation is graded by the weakest edge that was actually used, and the
+Every obligation is graded by the weakest edge that establishes it, and the
 artifact's grade is the weakest across the properties the policy required:
 
 | Grade | Meaning |
@@ -641,15 +639,15 @@ rests on, so every result also reports how many edges the certificate disclosed
 rather than the consumer checked. The runtime's acceptance line and
 `zttp proofs verify` both print the count next to the grade.
 
-### What is not checked, said out loud
+### What is not checked
 
 - **The bytes at the witness offsets.** The consumer checks that the translation
   witnesses hold together - ranges nest, jumps land on member starts, rewrite
   spans add up - not that the bytes at those offsets decode to the instructions
   the witnesses describe. That edge is disclosed as `trusted` in every
   certificate's own inventory and is counted in every result. Closing it means
-  giving the kernel the opcode encoding, which is a data coupling to the engine
-  that can drift silently; disclosing it is the honest interim.
+  giving the kernel the opcode encoding, which couples the kernel to engine data
+  that can drift without a failure.
 - **One of the three production-floor properties.** The floor requires
   `response_total`, `results_checked`, and `no_secret_leakage`. The consumer
   re-derives `response_total` and `results_checked`. `no_secret_leakage` is
@@ -758,16 +756,15 @@ an immutable sorted index and takes at most nine comparisons at that maximum.
 The serialized policy is capped at 256 KiB. Non-endpoint identifiers are capped
 at 255 bytes and normalized endpoints at 512 bytes.
 
-### What proof acceptance unlocks, and what it does not
+### What proof acceptance enables
 
 Only a proof-checked contract drives behavior that is unsound if a claim is
 wrong: the proof response cache and unbounded runtime reuse. An artifact
 whose certificate is missing or refused does not serve at all.
 
 A development server, a live-reload swap, and a `-Dhandler` build carry no
-artifact and no certificate, so they get none of those. That is the same rule
-seen from the other side, not an exemption: there is no consumer, so there is
-nothing checked, so nothing is promoted.
+artifact and no certificate, so they get neither. No consumer checked them,
+so nothing is promoted.
 
 A guarded installed generation is not eligible for the certificate-free live
 swap path. A candidate that would add or strand a residual guard is refused and

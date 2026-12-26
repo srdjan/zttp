@@ -603,20 +603,18 @@ zttp proofs verify bundle --require-proof
 `zttp verify` reads a signed claim from a live endpoint. The endpoint returns
 the claim, not the artifact, so that command reports provenance only. The
 endpoint also supplies the public key that checks its own signature. Without
-`--trust-key <fingerprint>`, the signer is not authenticated: the command exits 0,
-prints `key not pinned`, and writes `"keyPinned": false` in JSON. Pass the
+`--trust-key <fingerprint>`, the signer is not authenticated: the command exits
+0, prints `key not pinned`, and writes `"keyPinned": false` in JSON. Pass the
 64-character SHA-256 key fingerprint to authenticate the signer. A claim carries
-no host binding and no checked time. Proof and
-policy acceptance are established against the artifact itself, which is what
-`zttp proofs verify` does. Integrity and proof are printed as separate lines
-because they are separate answers: matching hashes say the bundle holds the
-bytes the manifest names, and nothing more.
+no host binding and no checked time. `zttp proofs verify` establishes proof and
+policy acceptance against the artifact itself. It prints integrity and proof as
+separate lines: matching hashes show only that the bundle holds the bytes the
+manifest names.
 
-Proof acceptance is also what unlocks the proof response cache and unbounded
-runtime reuse. A dev server has no
-artifact and no certificate, so it runs without them; that is deliberate, not a
-gap. See [docs/verification.md](verification.md) for what each assurance grade
-means and for the list of edges the consumer discloses rather than checks.
+Proof acceptance also enables the proof response cache and unbounded runtime
+reuse. A dev server has no artifact and no certificate, so it runs without them.
+See [docs/verification.md](verification.md) for what each assurance grade means
+and for the list of edges the consumer discloses rather than checks.
 
 ## Expert Mode
 
@@ -631,12 +629,11 @@ Expert mode is a coding agent, so it reads your code to work on it. Nothing is
 sent when the session starts: the first request carries your prompt, the agent
 persona, and the tool schemas.
 
-Source crosses the wire when the model calls a tool that returns it. Three do:
-`workspace_read_file` returns a file's contents, `workspace_search_text` returns
-matching lines, and `propose_change_set` carries the complete source candidates
-the model just wrote. The compiler's
-veto verdict comes back as a tool result and can quote diagnostics with source
-spans.
+Source goes to the provider when the model calls a tool that carries it. Three
+do: `workspace_read_file` returns a file's contents, `workspace_search_text`
+returns matching lines, and `propose_change_set` carries the complete source
+candidates the model wrote. The compiler's veto verdict comes back as a tool
+result and can quote diagnostics with source spans.
 
 `workspace_search_text` treats its query as literal text. It searches one named
 file when ripgrep is unavailable or its output limit is reached. It refuses a

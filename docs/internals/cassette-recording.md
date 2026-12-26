@@ -113,8 +113,8 @@ recording against; do not lower it to make a run finish.
 ### DeepSeek (the default and the headline)
 
 DeepSeek is `models.default_provider`, so a bare `zttp expert` uses
-`deepseek-v4-flash` and the published convergence row describes the model a
-user actually gets. Re-recording this corpus moves the headline number.
+`deepseek-v4-flash`, and `docs/evidence.json` describes the model a user gets.
+Re-recording this corpus moves the headline number.
 
 Handler source leaves the machine on a DeepSeek turn.
 

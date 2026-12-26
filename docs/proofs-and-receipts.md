@@ -223,7 +223,7 @@ block in detail.
 
 ### The Proof Trace
 
-Each property carries a proof trace: not just whether it holds, but how the
+Each property carries a proof trace, which says whether it holds and how the
 compiler decided. Read the auto-rendered block in the terminal HUD to see:
 
 - A `summary` in one plain sentence: what was checked and what was found.
@@ -231,14 +231,14 @@ compiler decided. Read the auto-rendered block in the terminal HUD to see:
   `path-enumeration` is exhaustive symbolic enumeration of execution paths.
   `flow-trace` is a source-to-sink data-flow taint trace.
 - The `counterexample`, when the property does not hold.
-- The `resisted` evidence, when a data-flow property *does* hold. This is the
-  green-proof mirror of the counterexample: a representative attack the prover
+- The `resisted` evidence, when a data-flow property holds. This is the
+  counterpart of the counterexample: a representative attack the prover
   considered (`attackInput`), the source -> guard -> sink `chain` that defeats
   it, and a one-line `conclusion`. For example, a held `injection_safe` shows
   the SQL/HTML payload it tried, the validator that cleared it (e.g.
   `escapeHtml()`), and the sink it safely reached. A contained secret shows
   that it was read but never reached a response, log, or egress sink. The
-  evidence is derived from what the prover observed, never invented: a named
+  evidence comes from what the prover observed: a named
   guard appears only when the validator binding is recovered from the source.
   A chain step gives a place in the checked file as `L<line>`. It gives a
   guard or a sink in an imported file as `<file>:<line>`, and that line is a
@@ -252,9 +252,8 @@ exact reasoning the HUD shows.
 
 When `zttp dev --watch --prove` recompiles your handler and a proven
 property regresses between the previous build and the new one, the proof
-card surfaces a Counterexample block. The block is the compiler's way of
-saying not just "you broke it" but "here is the construct that broke it,
-here is what to do, and here is what fails."
+card shows a Counterexample block. The block names the construct that broke
+the property, what to do, and what fails.
 
 Counterexamples land in the terminal HUD, which writes them into the proof
 card frame that stderr already streams.
@@ -268,10 +267,10 @@ For the `deterministic` property today:
 |  why: remove Date.now(), Math.random(), and performance.now() from the response path.|
 ```
 
-Two sources fold into one frame: the per-property cause that the
-verifier records on `HandlerContract.property_provenance`, and the
-actionable hint from the spec discharge catalog. Cause and hint are always
-present when a Counterexample renders.
+The frame combines two sources: the per-property cause that the verifier records
+on `HandlerContract.property_provenance`, and the actionable hint from the spec
+discharge catalog. Cause and hint are always present when a Counterexample
+renders.
 
 ### When the block does not render
 

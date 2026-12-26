@@ -1304,7 +1304,7 @@ pass proves it.
 - **`no_secret_leakage` tracks explicit flow only.** A response chosen by a
   comparison with a secret, such as `if (secret === guess)`, proves the property
   and reveals the comparison result. See
-  [Verification](docs/verification.md#what-is-not-checked-said-out-loud).
+  [Verification](docs/verification.md#what-is-not-checked).
 
 ## [0.25.0] - 2026-10-27
 

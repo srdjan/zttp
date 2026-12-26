@@ -135,9 +135,8 @@ exposing a binary publicly. Two boundaries are easy to miss:
 - A contract that matches the loaded bytes is still a set of compiler claims.
   Deployed artifacts must also pass certificate acceptance before startup. Only
   properties that clear the production policy can enable proof-authoritative
-  caching, pooling, or check elision. `-Dhandler`
-  builds enforce their capability policy but carry no certificate and receive no
-  proof promotion.
+  caching and pooling. `-Dhandler` builds enforce their capability policy but
+  carry no certificate and receive no proof promotion.
 - No TLS. The runtime serves plain HTTP and binds `127.0.0.1` by default.
   Terminate TLS at a reverse proxy and set the host explicitly before exposing a
   deployed binary to public traffic.

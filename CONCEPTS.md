@@ -161,7 +161,7 @@ A mark on a value recording where it came from: an environment secret, a caller'
 
 The empty set of labels is a positive claim that a value carries nothing, not an absence of information. Code that cannot determine a value's provenance must say so with the label that means "could not follow", because returning the empty set instead asserts cleanliness the analysis never established. This bites hardest at a module call, where propagation is not automatic: an export is a propagator only when it declares that its result can hold what it was handed, and one that declares nothing is read as claiming its result holds nothing.
 
-The "could not follow" label belongs only to a value the analysis genuinely cannot trace, such as the result of calling a function value with no resolved body. A call whose behavior the analysis knows, such as a built-in method on a string, keeps its ordinary labels. Applying the label more widely does not make a false pass; it makes a false refusal of a correct program.
+The "could not follow" label belongs only to a value the analysis cannot trace, such as the result of calling a function value with no resolved body. A call whose behavior the analysis knows, such as a built-in method on a string, keeps its ordinary labels. Applying the label more widely does not make a false pass; it makes a false refusal of a correct program.
 
 ### Declassifier
 An operation entitled to clear one named Data label, because performing it is what that label's discharge means. Validation clears the "came from the request" mark, and a Replay boundary clears the "differs per run" mark.
@@ -328,7 +328,7 @@ A Probe must turn on a check that exists only when the property it tests holds. 
 ### Frozen signature corpus
 The generated type surface of every virtual-module export, used as a Gate's input so that adding an export adds a case by construction and the corpus cannot drift from what it describes.
 
-The corpus is generated rather than written, which is what makes its coverage a fact rather than a promise: a Gate over a hand-listed corpus can pass while an export nobody listed goes unchecked. Its assertions are that every member resolves, that none reaches the unknown type by fallback rather than by declaration, and that the whole surface hashes to a pinned value, so a change to any signature is visible in a diff instead of being absorbed silently.
+The corpus is generated, so it covers every export: a Gate over a hand-listed corpus can pass while an export nobody listed goes unchecked. Its assertions are that every member resolves, that none reaches the unknown type by fallback rather than by declaration, and that the whole surface hashes to a pinned value, so a change to any signature is visible in a diff instead of being absorbed silently.
 
 ## Flagged ambiguities
 

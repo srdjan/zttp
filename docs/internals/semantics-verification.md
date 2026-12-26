@@ -2,9 +2,9 @@
 
 The semantics registry records the meaning of each IR node and each bytecode
 opcode. `zttp spec-check` (equally `zts spec-check`) checks that registry
-against the IR and bytecode tables. This document describes the four
-mechanisms, the declared soundness boundary, and the generated artifacts that
-ride on the same registry.
+against the IR and bytecode tables. This document describes the four mechanisms,
+the declared soundness boundary, and the artifacts generated from the same
+registry.
 
 Source: `packages/zts/src/semantics.zig` holds the registry,
 `packages/zts/src/semantics_check.zig` interprets it, and
@@ -28,7 +28,7 @@ from weakest but total to strongest but scoped.
    closes the gap mechanism 3 cannot see, that the declared lowering matches
    what codegen actually emits.
 
-The registry currently asserts no algebraic laws. Every tempting equivalence,
+The registry currently asserts no algebraic laws. Every candidate equivalence,
 `neg` involution included, sits in `excluded_laws` instead, so the registry
 never over-claims a law the engine's value model refutes.
 
@@ -42,9 +42,8 @@ mathematical integers and fails on the engine's value model:
 - involution of `!`, which fails on truthiness coercion,
 - involution of unary `-`, which fails on number coercion.
 
-`excluded_laws` stays in `semantics.zig` as
-data. It is hashed into `semanticsHash` and rendered into the spec. No code
-checks it against a solver.
+`excluded_laws` stays in `semantics.zig` as data. It is hashed into
+`semanticsHash` and rendered into the spec. No code checks it against a solver.
 
 ## The Release Gate
 

@@ -829,6 +829,7 @@ compiler.
 ---
 
 A declared function named `comptime` behaves like any other function. An unbound `comptime` call reports the normal unresolved-name diagnostic.
+
 ## TypeScript Patterns In The zts Subset
 
 The community list ["TypeScript Tips Everyone Should
@@ -837,14 +838,14 @@ is good advice for plain TypeScript. This section maps that canon onto the
 zts subset and shows what changes when the advice meets a compiler that
 enforces it. It assumes the type-system mechanics covered above.
 
-The lens is simple. The subset turns several tips from advice into compiler
-guarantees: `any` and `enum` are hard errors, `undefined` is the single
-absent-value sentinel (`null` is data that the type must name), and `match` does exhaustiveness checking
-natively. It adapts a few tips because the underlying construct works
-differently here: zts rejects both `as` and `satisfies`, so a conformance
-check lives on the declaration instead. And it leaves one construct out by
-design: `typeof`-type extraction would derive a type from a value, the inverse
-of the contract-first direction the rest of this runtime depends on.
+The subset turns several tips from advice into compiler guarantees: `any` and
+`enum` are hard errors, `undefined` is the single absent-value sentinel (`null`
+is data that the type must name), and `match` checks exhaustiveness. It adapts a
+few tips because the underlying construct works differently here: zts rejects
+both `as` and `satisfies`, so a conformance check lives on the declaration
+instead. And it leaves one construct out by design: `typeof`-type extraction
+would derive a type from a value, the inverse of the contract-first direction
+the rest of this runtime depends on.
 
 For the full allow and reject list see
 [Feature Detection](feature-detection.md). For why each cut exists and what
@@ -888,11 +889,10 @@ These tips are not advice in zts. The compiler rejects the alternative.
 Idiom: `any` is a hard error, so a value of unknown shape is typed `unknown` and
 narrowed with a reusable `x is T` predicate before use.
 
-The parser rejects the `any` type outright (see the unsupported-features
-table in [TypeScript](typescript.md)). That removes the escape hatch the canon
-warns about: there is no `any` to drift into. The only way to use a value of
-unknown shape is to narrow it. A type-guard function plus an `assert` statement
-installs that narrowing:
+The parser rejects the `any` type outright (see the unsupported-features table
+in [TypeScript](typescript.md)). That removes the escape hatch the canon warns
+about. The only way to use a value of unknown shape is to narrow it. A
+type-guard function plus an `assert` statement installs that narrowing:
 
 ```typescript
 import { assert } from "zttp:core";
@@ -958,9 +958,9 @@ if (r.kind === "err") {
 r.value.toUpperCase();
 ```
 
-This is the core idiom of the subset, not an add-on: `null` is not an absence
-value (see [Restrictions to Proofs](restrictions-to-proofs.md)), so a discriminated
-union is the single way to carry "either this or that." Excerpted from the
+`null` is not an absence value (see
+[Restrictions to Proofs](restrictions-to-proofs.md)), so a discriminated union
+is the single way to carry "either this or that." Excerpted from the
 "Discriminated Union Narrowing" section of [TypeScript](typescript.md); the
 companion example is
 [discriminated-union-match.ts](../examples/patterns/discriminated-union-match.ts).
@@ -1025,11 +1025,10 @@ Idiom: write one generic helper and reuse it across element types by naming the
 type argument at the call site.
 
 A helper such as `first<T>(xs: T[]): T | undefined` is reused as
-`first<string>(items)`, and the result type flows into the handler. zts
-supports module-level generic function declarations, with up to 8
-type parameters per alias (see "Generic Type Aliases" in
-[TypeScript](typescript.md)). The companion example is
-[infer-and-generics.ts](../examples/patterns/infer-and-generics.ts).
+`first<string>(items)`, and the result type flows into the handler. zts supports
+module-level generic function declarations, with up to 8 type parameters per
+alias (see "Generic Type Aliases" in [TypeScript](typescript.md)). The companion
+example is [infer-and-generics.ts](../examples/patterns/infer-and-generics.ts).
 
 #### 14. Template literal types
 
@@ -1059,10 +1058,9 @@ onto the declaration. An explicit annotation on a `const` binding is the
 assertion-free `satisfies`.
 
 The canon recommends `satisfies` because it checks conformance without widening
-the type. zts removes the question by rejecting both assertion forms. The
-replacement is to annotate the binding directly: `const config: Config = {...}`
-checks the literal against `Config` and keeps its narrow type, which is what
-`satisfies` was for.
+the type. zts rejects both assertion forms. The replacement is to annotate the
+binding directly: `const config: Config = {...}` checks the literal against
+`Config` and keeps its narrow type, which is what `satisfies` was for.
 
 ```typescript
 type Config = { port: number; host: string; readonly version: string };
@@ -1080,13 +1078,12 @@ declared contract the value is checked against; a `const` binding keeps its
 literal type from the annotation without `as const`.
 
 In plain TypeScript you can write `type Config = typeof config` to derive a type
-from a value. That direction is not available here, and its absence is the
-point: the alias is declared first and the value is checked against it, so the
-type stays an independent contract. A type derived from the value it describes
-would have nothing left to check. The same
-[annotate-not-assert.ts](../examples/patterns/annotate-not-assert.ts) example
-shows the declared-alias form, and the rationale is under Deliberately Absent
-below.
+from a value. That direction is not available here. The alias is declared first
+and the value is checked against it, so the type stays an independent contract.
+A type derived from the value it describes would have nothing left to check. The
+same [annotate-not-assert.ts](../examples/patterns/annotate-not-assert.ts)
+example shows the declared-alias form, and the rationale is under Deliberately
+Absent below.
 
 #### 6. Exhaustive checks with `never`
 
@@ -1145,51 +1142,43 @@ composes a narrower type: `type WithMeta = Base & { createdAt: string }`.
 
 #### 13. Strict compiler options
 
-This is a philosophy tip, so there is no snippet. zts has no `tsconfig.json`
-and no opt-in strictness dial. Strict ZigTS is the default profile: `any` is
-rejected, named functions must carry parameter and return annotations,
-capability access must use literal keys, and an avoidable `let` is an error.
-Layered on top are sound mode (boolean-only control flow, arithmetic, and
-comparison diagnostics) and the canonical profile, both strict by construction
-rather than by flag. See [Sound Mode](#sound-mode) and
-[Canonicalize And Normalize](cli.md#canonicalize-and-normalize). The canon's "turn on every strict
-option" reduces to "the strict options are the only options."
+This tip has no snippet. zts has no `tsconfig.json` and no opt-in strictness
+setting. Strict ZigTS is the default profile: `any` is rejected, named functions
+must carry parameter and return annotations, capability access must use literal
+keys, and an avoidable `let` is an error. Layered on top are sound mode
+(boolean-only control flow, arithmetic, and comparison diagnostics) and the
+canonical profile, both strict by construction rather than by flag. See
+[Sound Mode](#sound-mode) and
+[Canonicalize And Normalize](cli.md#canonicalize-and-normalize).
 
 ### Type-Safe Is Not Runtime-Safe (Tip 15)
 
-The closing tip of the canon is the thesis of this whole runtime, so it gets
-prose rather than a snippet. A passing type check proves shape, not behavior at
-the boundary. zts answers that on two fronts. At the boundary, runtime
-validation through `zttp:validate` and `zttp:decode` (tip 10) checks the
-data that types alone cannot. Above the type system, the
-restrictions-to-proofs story turns each language cut into a compiler claim
-(exhaustive returns, state isolation, no secret leakage, and the rest). A
-signed receipt lets a third party verify the claim's provenance. It does not
-establish the claim. Deployed artifact certificates cross the separate
-semantic boundary through the independent proof checker. See
-[Restrictions to Proofs](restrictions-to-proofs.md) for the cut-to-proof table
-and [Verification](verification.md) for the certificate boundary.
+A passing type check proves shape, not behavior at the boundary. At the
+boundary, runtime validation through `zttp:validate` and `zttp:decode` (tip 10)
+checks the data that types alone cannot. Above the type system, the language
+restrictions support compiler claims (exhaustive returns, state isolation, no
+secret leakage, and the rest). A signed receipt lets a third party verify the
+claim's provenance. It does not establish the claim. Deployed artifact
+certificates cross the separate semantic boundary through the independent proof
+checker. See [Restrictions to Proofs](restrictions-to-proofs.md) for the
+cut-to-proof table and [Verification](verification.md) for the certificate
+boundary.
 
 ### Deliberately Absent
 
-Two constructs a TypeScript author might reach for are missing, and both
-absences are choices rather than unfinished work. They are listed here so the
-omission reads as deliberate.
+Two constructs that a TypeScript author might expect are absent on purpose.
 
 `typeof`-type extraction (`type Config = typeof config`) derives a type from a
 value. That inverts the relationship the rest of this runtime depends on: a type
 is the independent contract a value is checked against, and a contract derived
 from the value it describes cannot be violated by that value. The declared-alias
-direction (tip 4) keeps the type as the spec and the value as the thing measured
-against it, which is the whole point of a checker.
+direction (tip 4) keeps the type as the spec and checks the value against it.
 
-An assertion-form `satisfies` is the operator the subset removed on purpose. `as`
-and `satisfies` are both assertions, and rejecting them is what lets an
-annotated `const` stand as the single source of truth (tip 3). A `satisfies`
-that checks without widening would hand back the narrower-than-declared shape:
-the second, drifting type the rejection was meant to eliminate. The ergonomic
-saving is real and small; the assertion-free guarantee is the larger thing, and
-not worth trading for it.
+The subset also refuses `satisfies`. `as` and `satisfies` are both assertions, and
+without them an annotated `const` is the single source of truth (tip 3). A
+`satisfies` that checks without widening would return a shape narrower than the
+declared one: a second type that can drift. The ergonomic saving is too small to
+justify that.
 
 ---
 
