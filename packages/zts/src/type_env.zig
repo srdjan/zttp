@@ -399,6 +399,16 @@ pub const TypeEnv = struct {
     type_aliases: std.StringHashMapUnmanaged(TypeIndex),
     /// Generic type aliases: name -> uninstantiated body + param names
     generic_aliases: std.StringHashMapUnmanaged(GenericAlias),
+    /// What each application of a generic alias names, such as the `Box<Text>`
+    /// in `Box<Text>[]`. `resolveRef` reads it. `instantiateApplications`
+    /// fills it.
+    application_instances: std.AutoHashMapUnmanaged(TypeIndex, TypeIndex) = .empty,
+    /// The same instances by alias name and arguments. The body of a recursive
+    /// alias holds its own application, and this entry ends the recursion.
+    instances_by_arguments: std.StringHashMapUnmanaged(TypeIndex) = .empty,
+    /// The first pool node that `instantiateApplications` did not read.
+    unread_node: usize = 0,
+    derived_instances: usize = 0,
     /// Variable name -> declared type (for name-based lookup)
     var_types_by_name: std.StringHashMapUnmanaged(TypeIndex),
     /// Scoped binding identity: packed(scope_id, name_atom) -> declared type.
@@ -540,6 +550,8 @@ pub const TypeEnv = struct {
         self.imported_brand_names.deinit(self.allocator);
         self.type_aliases.deinit(self.allocator);
         self.generic_aliases.deinit(self.allocator);
+        self.application_instances.deinit(self.allocator);
+        self.instances_by_arguments.deinit(self.allocator);
         self.var_types_by_name.deinit(self.allocator);
         self.var_types_by_binding.deinit(self.allocator);
         self.direct_var_types.deinit(self.allocator);
@@ -850,6 +862,7 @@ pub const TypeEnv = struct {
             try self.ensureHealthy();
             try self.source_fn_sigs_by_name.put(self.allocator, owned_name, accumulator.signature);
         }
+        self.instantiateApplications();
     }
 
     fn populateDirectGenericPhase(
@@ -2072,6 +2085,52 @@ pub const TypeEnv = struct {
         }
     }
 
+    /// The most instances for applications that only another instance holds.
+    /// An alias that applies itself to a larger argument each time, such as
+    /// `type N<T> = { v: T; next: N<T[]>[] }`, has no last one. An application
+    /// past the limit stays a name that `resolveRef` does not know. An
+    /// application that the source writes has no limit.
+    const max_derived_instances = 1024;
+
+    /// Give each application of a generic alias in the pool its instance.
+    /// `finishParsedTypeRoot` replaces only an application at the root of an
+    /// annotation. One inside a record, an array, a tuple, or a function type
+    /// keeps its node, so that a message can print `Box<Text>`.
+    ///
+    /// The loop also reads the nodes that it adds, so an application inside an
+    /// instance gets its own instance.
+    pub fn instantiateApplications(self: *TypeEnv) void {
+        const first_derived_node = self.pool.nodes.items.len;
+        while (self.unread_node < self.pool.nodes.items.len) : (self.unread_node += 1) {
+            const idx: TypeIndex = @intCast(self.unread_node);
+            if (self.pool.getTag(idx) != .t_generic_app) continue;
+            self.instantiateApplication(idx, idx >= first_derived_node) catch return self.markAllocationFailure();
+        }
+    }
+
+    fn instantiateApplication(self: *TypeEnv, idx: TypeIndex, derived: bool) error{OutOfMemory}!void {
+        const application = self.pool.getGenericAppInfo(idx);
+        if (application.base == null_type_idx) return;
+        var key: std.ArrayListUnmanaged(u8) = .empty;
+        defer key.deinit(self.allocator);
+        try key.appendSlice(self.allocator, self.pool.getRefName(application.base));
+        for (application.args) |argument| {
+            // `,` and four digits: no alias name holds a comma.
+            try key.print(self.allocator, ",{x:0>4}", .{self.resolveRef(argument)});
+        }
+        if (self.instances_by_arguments.get(key.items)) |instance| {
+            return self.application_instances.put(self.allocator, idx, instance);
+        }
+        if (derived) {
+            if (self.derived_instances == max_derived_instances) return;
+            self.derived_instances += 1;
+        }
+        const instance = self.tryInstantiateGenericApp(idx);
+        if (instance == idx or instance == null_type_idx) return;
+        try self.instances_by_arguments.put(self.allocator, self.internName(key.items), instance);
+        try self.application_instances.put(self.allocator, idx, instance);
+    }
+
     /// True when a declaration of `name` has a cycle that no data constructor
     /// guards (spec 5.7).
     pub fn isNonContractiveAlias(self: *const TypeEnv, name: []const u8) bool {
@@ -2176,19 +2235,21 @@ pub const TypeEnv = struct {
         }
     };
 
-    /// Follow a t_ref through the alias then interface map to its underlying
-    /// type, chasing chains (`type A = B; type B = {...}` stores A as t_ref(B))
-    /// up to a small depth with a self-reference guard. Non-ref types and
-    /// unresolved refs pass through unchanged.
+    /// Follow a t_ref through the alias map, and an application of a generic
+    /// alias through its instance, to the underlying type. Chains
+    /// (`type A = B; type B = {...}` stores A as t_ref(B)) are followed up to a
+    /// small depth with a self-reference guard. Every other type, and a name
+    /// that the environment does not know, passes through unchanged.
     pub fn resolveRef(self: *const TypeEnv, idx: TypeIndex) TypeIndex {
         var cur = idx;
         var depth: u8 = 0;
         while (depth < 8) : (depth += 1) {
-            const tag = self.pool.getTag(cur) orelse return cur;
-            if (tag != .t_ref) return cur;
-            const name = self.pool.getRefName(cur);
-            if (name.len == 0) return cur;
-            const next = self.type_aliases.get(name) orelse return cur;
+            const next = switch (self.pool.getTag(cur) orelse return cur) {
+                .t_ref => self.type_aliases.get(self.pool.getRefName(cur)) orelse return cur,
+                .t_generic_app => self.application_instances.get(cur) orelse return cur,
+                // exhaustive: every other tag is a type and not a name of one.
+                else => return cur,
+            };
             if (next == cur) return cur;
             cur = next;
         }

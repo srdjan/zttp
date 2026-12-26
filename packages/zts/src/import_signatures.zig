@@ -68,12 +68,23 @@ pub const Copier = struct {
                 }
             }
         }
-        const idx = if (self.src_env) |env| env.resolveRef(original) else original;
+        const env = self.src_env;
+        const idx = if (env == null or self.appliesRecursiveAlias(original)) original else env.?.resolveRef(original);
         if (self.memo.get(idx)) |found| return if (found == in_progress) null_type_idx else found;
         self.memo.put(self.allocator, idx, in_progress) catch return null_type_idx;
         const result = self.copyNode(idx, depth);
         self.memo.put(self.allocator, idx, result) catch return null_type_idx;
         return result;
+    }
+
+    /// Whether `idx` applies the alias that is being copied, such as the
+    /// `Tree<T>` in the body of `Tree`. The copy keeps the application, because
+    /// its instance is the body again.
+    fn appliesRecursiveAlias(self: *const Copier, idx: TypeIndex) bool {
+        const source_name = self.recursive_source_name orelse return false;
+        if (self.src.getTag(idx) != .t_generic_app) return false;
+        const base = self.src.getGenericAppInfo(idx).base;
+        return std.mem.eql(u8, self.src.getRefName(base), source_name);
     }
 
     fn copyNode(self: *Copier, idx: TypeIndex, depth: u8) TypeIndex {

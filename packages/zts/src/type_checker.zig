@@ -7167,13 +7167,15 @@ pub const TypeChecker = struct {
             else => return idx,
         };
         if (bindings.count == 0 or idx == null_type_idx) return idx;
-        return self.env.pool.instantiate(
+        const substituted = self.env.pool.instantiate(
             self.env.allocator,
             idx,
             bindings.names[0..bindings.count],
             bindings.types[0..bindings.count],
             0,
         );
+        self.env.instantiateApplications();
+        return substituted;
     }
 
     /// Report whatever `instantiateSignature` refused, and return the bindings

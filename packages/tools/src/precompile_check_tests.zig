@@ -2840,6 +2840,40 @@ test "CHECK resolves a file imported only for exported types" {
     try std.testing.expect(result.contract != null);
 }
 
+test "CHECK reads an imported generic type inside another type" {
+    var fixture = try SiblingFixture.init(
+        \\import type { Shelf, Tree } from "./types.ts";
+        \\function first(shelf: Shelf<number>): string {
+        \\  for (const box of shelf.boxes) { return box.value; }
+        \\  return "";
+        \\}
+        \\function child(tree: Tree<number>): string {
+        \\  for (const next of tree.children) { return next.value; }
+        \\  return "";
+        \\}
+        \\function handler(req: Request): Response {
+        \\  const text = first({ boxes: [{ value: 1 }] });
+        \\  return Response.json({ first: text, child: child({ value: 1, children: [] }) });
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("types.ts",
+        \\type Box<T> = { value: T };
+        \\export type Shelf<T> = { boxes: Box<T>[] };
+        \\export type Tree<T> = { value: T; children: Tree<T>[] };
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS204", result.json_diagnostics.items[0].code);
+    try std.testing.expectEqual(@as(u32, 3), result.json_diagnostics.items[0].line);
+    try std.testing.expectEqualStrings("ZTS204", result.json_diagnostics.items[1].code);
+    try std.testing.expectEqual(@as(u32, 7), result.json_diagnostics.items[1].line);
+}
+
 test "CHECK validates ordinary member calls in a type-import graph" {
     var fixture = try SiblingFixture.init(
         \\import type { Message } from "./types.ts";

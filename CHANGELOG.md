@@ -88,6 +88,9 @@ For releases prior to v0.16 see git tags and
 - `zttp check` refuses an intersection that holds a field of the wrong type, also when the field
   is optional in the target type. Before, `{ a: string } & { b: number }` fit `{ a?: number }`.
   The check gives ZTS200, ZTS203, or ZTS204. Correct the type of the field.
+- `zttp check` reads a generic type inside a record, array, tuple, or function type. Before,
+  `make: () => Box<number>` had no known result, so `make().v` passed as a `string`. Correct
+  the type that the check names.
 - `zttp test` and `zttp serve --test` exit 2 for a file that holds no test.
   They exited 0 before. Add a test to the file, or do not run it.
 
@@ -154,6 +157,10 @@ For releases prior to v0.16 see git tags and
   calls a method on the result of a callback, such as `const tags = names.map((n) => n);` and
   then `tags.join(",")`. The result of `match` counts too. Before, the check reported "a function
   value hides a call from the analysis".
+- `zttp check` accepts a generic type inside another type where the types agree, such as the
+  result of `make: () => Box<Text>` returned as `Box<Text>`. Before, it gave a false ZTS203 or
+  ZTS204. A module can export a type that holds another generic type, such as
+  `type Shelf<T> = { boxes: Box<T>[] }`. Before, an import of such a type stopped the check.
 - `zttp check` accepts a value of type `Proof<Status, "pure">` where the type is `Status`, when
   `Status` is an alias of a record. The same applies to `Effects` and to an intersection of
   named records. Before, the check gave ZTS204 for a helper that returned the result of

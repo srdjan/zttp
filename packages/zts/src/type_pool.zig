@@ -1745,10 +1745,16 @@ pub const TypePool = struct {
         target: TypeIndex,
     ) ?AssignCtx.Pair {
         const resolver = ctx.resolver orelse return null;
-        const resolved_source = if (self.getTag(source) == .t_ref) resolver.apply(source) else source;
-        const resolved_target = if (self.getTag(target) == .t_ref) resolver.apply(target) else target;
+        const resolved_source = if (self.namesType(source)) resolver.apply(source) else source;
+        const resolved_target = if (self.namesType(target)) resolver.apply(target) else target;
         if (resolved_source == source and resolved_target == target) return null;
         return .{ .source = resolved_source, .target = resolved_target };
+    }
+
+    /// Whether `idx` is a name that a resolver can look up: `Todo` or `Box<Todo>`.
+    fn namesType(self: *const TypePool, idx: TypeIndex) bool {
+        const tag = self.getTag(idx) orelse return false;
+        return tag == .t_ref or tag == .t_generic_app;
     }
 
     fn assignableStep(self: *const TypePool, ctx: *AssignCtx, source: TypeIndex, target: TypeIndex) bool {
@@ -2008,11 +2014,11 @@ pub const TypePool = struct {
         return switch (source_tag) {
             .t_never => true,
             .t_record, .t_array, .t_tuple, .t_function, .t_dict => true,
-            .t_ref => blk: {
-                const resolver = ctx.resolver orelse break :blk true;
+            .t_ref, .t_generic_app => blk: {
+                const resolver = ctx.resolver orelse break :blk source_tag == .t_ref;
                 const resolved = resolver.apply(source);
                 if (resolved != source) break :blk self.isObjectLikeIn(ctx, resolved, depth + 1);
-                break :blk true;
+                break :blk source_tag == .t_ref;
             },
             .t_union => blk: {
                 const members = self.getUnionMembers(source);
@@ -2175,7 +2181,7 @@ pub const TypePool = struct {
         fits,
 
         fn join(a: FieldMatch, b: FieldMatch) FieldMatch {
-            return @enumFromInt(@max(@intFromEnum(a), @intFromEnum(b)));
+            return if (@backingInt(a) < @backingInt(b)) b else a;
         }
     };
 
@@ -2183,7 +2189,7 @@ pub const TypePool = struct {
     /// does not know stays a name, and a name holds no field.
     fn resolveMember(self: *const TypePool, ctx: *const AssignCtx, member: TypeIndex) TypeIndex {
         const resolver = ctx.resolver orelse return member;
-        return if (self.getTag(member) == .t_ref) resolver.apply(member) else member;
+        return if (self.namesType(member)) resolver.apply(member) else member;
     }
 
     fn typeHasUnknownFields(self: *const TypePool, ctx: *const AssignCtx, source: TypeIndex, depth: u8) bool {

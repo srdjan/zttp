@@ -215,6 +215,7 @@ packages/zts/src/type_checker.zig reportResultShape catch-value
 
 # TypeEnv.ensureHealthy and TypePool.ensureHealthy reject their recorded
 # allocation failure before their types can support a verdict.
+packages/zts/src/type_env.zig instantiateApplications catch-return
 packages/zts/src/type_env.zig instantiateCompositeMembers catch-block
 packages/zts/src/type_env.zig internName catch-block
 packages/zts/src/type_env.zig pushGenericScope catch-poison
