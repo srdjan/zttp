@@ -125,7 +125,7 @@ pub const ExpertArgValidation = union(enum) {
     unexpected_arg: []const u8,
 };
 
-/// Validate `zttp expert` argv against `pi_app.expert_flags` before the agent
+/// Validate `zttp expert` argv against the expert flag table before the agent
 /// loop starts, so a typo'd flag or stray subcommand fails fast with a clear
 /// message instead of being silently ignored. A value flag at the end of argv
 /// is accepted here and refused later by `pi_app.parseExpertFlags`.

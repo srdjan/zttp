@@ -19,7 +19,6 @@ const contract_pin = @import("contract_pin.zig");
 const suite_run = @import("suite_run.zig");
 const project_config = @import("project_config");
 const gate_record = @import("gate_record.zig");
-const app = @import("app.zig");
 const ledger = @import("ledger.zig");
 const session_events = @import("session/events.zig");
 const skills_catalog = @import("skills/catalog.zig");
@@ -31,7 +30,7 @@ const fd_io = @import("fd_io.zig");
 pub const Registry = registry_mod.Registry;
 const ToolResult = registry_mod.ToolResult;
 const SessionTreeNode = @import("registry/tool.zig").SessionTreeNode;
-const ExpertFlags = app.ExpertFlags;
+const ExpertFlags = @import("expert_flags.zig").ExpertFlags;
 
 pub const DispatchOutcome = union(enum) {
     noop,

@@ -17,12 +17,11 @@ const gate_record = @import("gate_record.zig");
 const registry_mod = @import("registry/registry.zig");
 const transcript_mod = @import("transcript.zig");
 const session_events = @import("session/events.zig");
-const app = @import("app.zig");
 const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const fd_io = @import("fd_io.zig");
 
 const Registry = registry_mod.Registry;
-const ExpertFlags = app.ExpertFlags;
+const ExpertFlags = @import("expert_flags.zig").ExpertFlags;
 const EventRecord = session_events.EventRecord;
 
 /// Streams transcript entries to the NDJSON sink as they are appended, so a

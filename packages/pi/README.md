@@ -28,7 +28,8 @@ proved change set. Model tool calls cannot bypass that write path.
 ```
 packages/pi/
   src/
-    app.zig               # entrypoint; parses ExpertFlags, dispatches to REPL / print
+    app.zig               # entrypoint; dispatches to REPL / print
+    expert_flags.zig      # launch flag table and parser
     agent.zig             # AgentSession: transcript, backend union, resolved provider identity, persistence
     agent_bootstrap.zig   # session startup: crash recovery, receipts, launch identity, resume
     agent_compaction.zig  # manual and automatic transcript compaction

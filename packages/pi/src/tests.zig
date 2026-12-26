@@ -63,6 +63,7 @@ comptime {
     _ = @import("providers/chat_completions.zig");
     _ = @import("providers/deepseek/client.zig");
     _ = @import("app.zig");
+    _ = @import("expert_flags.zig");
     _ = @import("print_mode.zig");
     _ = @import("session/paths.zig");
     _ = @import("session/events.zig");
