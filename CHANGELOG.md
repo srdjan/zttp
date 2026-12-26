@@ -160,6 +160,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` proves `authenticated` for a handler that reads an imported constant which a call
+  built, when the type of the constant is a scalar or an array, a tuple, a `Dict`, or a union of
+  scalars, such as `export const labels: string[] = make("a");`. Before, the check reported "a
+  function value hides a call from the analysis". A record or a function still refuses the property.
 - The check of a recursive type with many paths now ends in bounded time. Before, `zttp check` gave
   no answer in 20 seconds for a function that converts one recursive type of three kinds to an
   equal one, or for a recursive record type of 16 fields.

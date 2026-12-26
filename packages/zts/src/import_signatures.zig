@@ -558,6 +558,22 @@ pub const ExportedSignatures = struct {
         return null;
     }
 
+    /// The names of the constant exports of `module_path` whose type can hold
+    /// no function. The caller frees the slice. The names belong to the table.
+    pub fn dataExports(
+        self: *const ExportedSignatures,
+        allocator: std.mem.Allocator,
+        module_path: []const u8,
+    ) ![]const []const u8 {
+        var names: std.ArrayListUnmanaged([]const u8) = .empty;
+        errdefer names.deinit(allocator);
+        for (self.rows.items) |row| {
+            if (row.value_type == null_type_idx or !std.mem.eql(u8, row.module_path, module_path)) continue;
+            if (self.pool.holdsNoFunction(row.value_type)) try names.append(allocator, row.name);
+        }
+        return names.toOwnedSlice(allocator);
+    }
+
     pub fn findType(self: *const ExportedSignatures, module_path: []const u8, name: []const u8) ?*const Row {
         for (self.rows.items) |*row| {
             if (row.type_alias == null and row.brand_origin == null) continue;

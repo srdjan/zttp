@@ -264,6 +264,11 @@ pub const EffectFactsOptions = struct {
     /// so does a holder export whose initializer holds one. Empty when no
     /// verifier ran. Borrowed only while `buildEffectFacts` runs.
     state_write_nodes: []const NodeIndex = &.{},
+    /// The exports of this module whose checked type can hold no function
+    /// (`ExportedSignatures.dataExports`). Such an export is data for each
+    /// initializer. Without this list, only the shape of an initializer proves
+    /// that. Borrowed only while `buildEffectFacts` runs.
+    data_exports: []const []const u8 = &.{},
     contract_projection: ContractProjection = .unrequested,
 };
 
@@ -495,6 +500,8 @@ pub const Analyzer = struct {
     /// Completed sibling results keyed by this module's local import slot.
     /// Borrowed; the caller must keep the slice alive through `analyze`.
     imported_effects: []const ImportedEffect = &.{},
+    /// See `EffectFactsOptions.data_exports`.
+    data_exports: []const []const u8 = &.{},
     /// Shared import index, injected by the orchestrator when one exists for
     /// this compile. Borrowed; it must outlive the analyzer. When null the
     /// analyzer builds `owned_facts` for itself, which is what the in-file
@@ -779,8 +786,16 @@ pub const Analyzer = struct {
             if (self.function_value_escape != null) row.function_value_escape = true;
             return .{ .callable = row };
         }
-        if (mb.safe_data) return .{ .data = mb.row };
+        if (mb.safe_data or self.isDataExport(mb.name)) return .{ .data = mb.row };
         return .blocked;
+    }
+
+    fn isDataExport(self: *const Analyzer, name: ?[]const u8) bool {
+        const wanted = name orelse return false;
+        for (self.data_exports) |data_export| {
+            if (std.mem.eql(u8, data_export, wanted)) return true;
+        }
+        return false;
     }
 
     /// Compute recursion reachability for every function together.
@@ -3110,6 +3125,7 @@ pub fn buildEffectFacts(
     analyzer.facts = options.module_facts;
     analyzer.type_source = source;
     analyzer.imported_effects = options.imported_effects;
+    analyzer.data_exports = options.data_exports;
     try analyzer.analyze(root);
     var result = try projectEffectFacts(allocator, ir_view, atoms, &analyzer, options);
     errdefer result.deinit(allocator);

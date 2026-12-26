@@ -517,6 +517,7 @@ pub const GraphCheck = struct {
             &self.graph,
             &self.compile_result.?,
             &self.atoms,
+            &self.exports,
             inputs,
         );
     }

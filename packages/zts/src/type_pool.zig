@@ -1032,6 +1032,29 @@ pub const TypePool = struct {
         return null;
     }
 
+    /// Whether a value of type `idx` can hold no function. That is true for a
+    /// scalar, and for an array, a tuple, a Dict, or a union of scalars. A
+    /// record can hold one, because its value can have a field that the record
+    /// type does not name.
+    pub fn holdsNoFunction(self: *const TypePool, idx: TypeIndex) bool {
+        return switch (self.getTag(idx) orelse return false) {
+            .t_boolean, .t_number, .t_string, .t_null, .t_bytes, .t_undefined, .t_never => true,
+            .t_literal_string, .t_literal_number, .t_literal_bool, .t_template_literal => true,
+            .t_array => self.holdsNoFunction(self.getArrayElement(idx)),
+            .t_dict => self.holdsNoFunction(self.getDictKey(idx)) and self.holdsNoFunction(self.getDictValue(idx)),
+            .t_nullable => self.holdsNoFunction(self.getNullableInner(idx)),
+            .t_tuple => for (self.getTupleElements(idx)) |element| {
+                if (!self.holdsNoFunction(element)) break false;
+            } else true,
+            .t_union => for (self.getUnionMembers(idx)) |member| {
+                if (!self.holdsNoFunction(member)) break false;
+            } else true,
+            .t_function, .t_record, .t_intersection => false,
+            .t_unknown_type, .t_error, .t_void => false,
+            .t_ref, .t_generic_param, .t_generic_app => false,
+        };
+    }
+
     /// Create a literal string type. Equal literals share one node: the checker
     /// re-infers a prefix once per enclosing expression, so a fresh node per
     /// call grew the pool quadratically with chain length.

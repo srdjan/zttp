@@ -16849,6 +16849,99 @@ test "authenticated: the default profile does not demand the property from a pub
     try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
 }
 
+test "authenticated: a handler that reads an imported constant built by a call" {
+    var fixture = try SiblingFixture.init(
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\import { labels } from "./labels.ts";
+        \\export function handler(req: Request): Proof<Response, "authenticated"> {
+        \\  const secret = env("WEBHOOK_SECRET");
+        \\  if (secret === undefined) { return Response.json({ error: "config" }, { status: 500 }); }
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, req.headers.get("x-signature") ?? "");
+        \\  if (!ok) { return Response.json({ error: "signature" }, { status: 401 }); }
+        \\  return Response.json({ labels: labels.join(",") });
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("labels.ts",
+        \\function make(first: string): string[] { return [first, "b"]; }
+        \\export const labels = make("a");
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), result.json_diagnostics.items.len);
+    try std.testing.expect(result.properties.?.authenticated);
+}
+
+test "authenticated: an imported constant that holds a function refuses the property" {
+    var fixture = try SiblingFixture.init(
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\import { tools } from "./tools.ts";
+        \\export function handler(req: Request): Proof<Response, "authenticated"> {
+        \\  const secret = env("WEBHOOK_SECRET");
+        \\  if (secret === undefined) { return Response.json({ error: "config" }, { status: 500 }); }
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, req.headers.get("x-signature") ?? "");
+        \\  if (!ok) { return Response.json({ error: "signature" }, { status: 401 }); }
+        \\  return Response.json({ size: tools.size("a") });
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("tools.ts",
+        \\type Tools = { size: (text: string) => number };
+        \\function length(text: string): number { return text.length; }
+        \\function make(): Tools { return { size: length }; }
+        \\export const tools: Tools = make();
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS500", result.json_diagnostics.items[0].code);
+    try std.testing.expect(!result.properties.?.authenticated);
+}
+
+test "total: an imported record can hold a function that its type does not name" {
+    var fixture = try SiblingFixture.init(
+        \\import { readAll } from "./read.ts";
+        \\export function handler(req: Request): Proof<Response, "no_secret_leakage"> {
+        \\  return Response.json({ values: readAll() });
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("counter.ts",
+        \\type Counter = { start: number; next: (n: number) => number };
+        \\function loop(n: number): number { if (n === 0) { return 0; } return loop(n - 1); }
+        \\const counter: Counter = { start: 1, next: loop };
+        \\function make(): { start: number } { return counter; }
+        \\export const plain = make();
+        \\
+    );
+    try fixture.add("read.ts",
+        \\import { plain } from "./counter.ts";
+        \\type Counter = { start: number; next?: (n: number) => number };
+        \\export function readAll(): Proof<number[], "total"> {
+        \\  const counter: Counter = plain;
+        \\  const next = counter.next;
+        \\  if (next === undefined) { return [0]; }
+        \\  return [1, 2].map(next);
+        \\}
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS500", result.json_diagnostics.items[0].code);
+    try std.testing.expect(std.mem.endsWith(u8, result.json_diagnostics.items[0].file, "read.ts"));
+}
+
 const signed_webhook_with_import =
     \\import { env } from "zttp:env";
     \\import { verifyWebhookSignature } from "zttp:auth";

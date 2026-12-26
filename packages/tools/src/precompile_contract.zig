@@ -256,6 +256,7 @@ pub fn collectDependencyContracts(
     graph: *const zts.modules.ModuleGraph,
     compile_result: *const zts.modules.CompileResult,
     atoms: *zts.AtomTable,
+    exports: *const zts.ExportedSignatures,
     inputs: MultiModuleBuild,
 ) !DependencyContracts {
     var result: DependencyContracts = .{};
@@ -302,6 +303,9 @@ pub fn collectDependencyContracts(
             if (site.module == module_id) try verifier_writes.append(allocator, site.node);
         }
         try module_analysis.setStateWriteNodes(verifier_writes.items);
+        const data_exports = try exports.dataExports(allocator, module.path);
+        defer allocator.free(data_exports);
+        try module_analysis.setDataExports(data_exports);
 
         var module_contract = try module_analysis.extractContract(module.path);
         errdefer module_contract.deinit(allocator);
@@ -544,7 +548,7 @@ pub fn buildMultiModuleContract(
     exports: *const zts.ExportedSignatures,
     inputs: MultiModuleBuild,
 ) !HandlerContract {
-    var deps = try collectDependencyContracts(allocator, graph, compile_result, atoms, inputs);
+    var deps = try collectDependencyContracts(allocator, graph, compile_result, atoms, exports, inputs);
     defer deps.deinit(allocator);
     var policy_checked = deps.policy_checked;
 

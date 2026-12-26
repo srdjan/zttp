@@ -1254,6 +1254,7 @@ pub const ModuleAnalysisSession = struct {
     /// Verifier writes of this module for the export rows. Borrowed from the
     /// caller until extraction ends; see `setStateWriteNodes`.
     state_write_nodes: []const NodeIndex = &.{},
+    data_exports: []const []const u8 = &.{},
     exported_effects: ?ExportEffects = null,
     path_effect_state: PathEffectState = .unattempted,
     resolution_state: PassState = .skipped,
@@ -1646,6 +1647,15 @@ pub const ModuleAnalysisSession = struct {
         self.state_write_nodes = nodes;
     }
 
+    /// Give the session the exports of this module whose checked type can hold
+    /// no function. A module that reads such a constant then reads data. Call it
+    /// before contract extraction. The slice is borrowed until extraction ends.
+    pub fn setDataExports(self: *ModuleAnalysisSession, names: []const []const u8) !void {
+        if (self.state != .completed) return error.AnalysisNotCompleted;
+        if (self.extraction_state != .ready) return error.ContractExtractionAlreadyAttempted;
+        self.data_exports = names;
+    }
+
     fn requireUnchangedPublishedEffects(
         self: *const ModuleAnalysisSession,
         imported_effects: []const ImportedEffect,
@@ -2025,6 +2035,7 @@ pub const ModuleAnalysisSession = struct {
                 .type_source = consumerTypeSource(self.source_types, type_env),
                 .imported_effects = opts.imported_effects,
                 .state_write_nodes = self.state_write_nodes,
+                .data_exports = self.data_exports,
                 .contract_projection = .{ .complete = .{ .selected_handler = handler_fn } },
             },
         );
