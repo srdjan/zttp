@@ -29,33 +29,6 @@ pub fn extractString(val: value.JSValue) ?[]const u8 {
     return null;
 }
 
-/// Extract an i32 integer from a JSValue.
-pub fn extractInt(val: value.JSValue) ?i32 {
-    if (val.isInt()) {
-        return val.getInt();
-    }
-    if (val.isNumber()) {
-        const f = val.getFloat64();
-        // Range/finiteness check BEFORE @intFromFloat: a NaN or out-of-i32
-        // float would be illegal behavior (panic / UB) otherwise.
-        if (std.math.isFinite(f) and @floor(f) == f and f >= -2147483648.0 and f <= 2147483647.0) {
-            return @intFromFloat(f);
-        }
-    }
-    return null;
-}
-
-/// Extract an f64 number from a JSValue.
-pub fn extractFloat(val: value.JSValue) ?f64 {
-    if (val.isInt()) {
-        return @floatFromInt(val.getInt());
-    }
-    if (val.isNumber()) {
-        return val.getFloat64();
-    }
-    return null;
-}
-
 /// Create a plain result object: { ok: true, value: payload }
 pub fn createPlainResultOk(ctx: *context.Context, payload: value.JSValue) !value.JSValue {
     return builtins_helpers.createResultOk(ctx, payload);
@@ -110,29 +83,4 @@ pub fn throwError(ctx: *context.Context, name: []const u8, message: []const u8) 
 pub fn atomToString(atom: object.Atom, atoms: *context.AtomTable) ?[]const u8 {
     if (atom.isPredefined()) return atom.toPredefinedName();
     return atoms.getName(atom);
-}
-
-pub fn throwCapabilityPolicyError(
-    ctx: *context.Context,
-    category: []const u8,
-    subject: []const u8,
-) value.JSValue {
-    const ra = ctx.requestAllocator();
-    var message = std.ArrayList(u8).empty;
-    defer message.deinit(ra);
-
-    message.appendSlice(ra, category) catch {
-        return throwError(ctx, "CapabilityPolicyError", "capability denied by policy");
-    };
-    message.appendSlice(ra, " '") catch {
-        return throwError(ctx, "CapabilityPolicyError", "capability denied by policy");
-    };
-    message.appendSlice(ra, subject) catch {
-        return throwError(ctx, "CapabilityPolicyError", "capability denied by policy");
-    };
-    message.appendSlice(ra, "' is not allowed by capability policy") catch {
-        return throwError(ctx, "CapabilityPolicyError", "capability denied by policy");
-    };
-
-    return throwError(ctx, "CapabilityPolicyError", message.items);
 }

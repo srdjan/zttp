@@ -200,10 +200,4 @@ pub fn mathRandom(ctx: *context.Context, this: value.JSValue, args: []const valu
 pub const math_constants = struct {
     pub const PI: f64 = 3.141592653589793;
     pub const E: f64 = 2.718281828459045;
-    pub const LN2: f64 = 0.6931471805599453;
-    pub const LN10: f64 = 2.302585092994046;
-    pub const LOG2E: f64 = 1.4426950408889634;
-    pub const LOG10E: f64 = 0.4342944819032518;
-    pub const SQRT2: f64 = 1.4142135623730951;
-    pub const SQRT1_2: f64 = 0.7071067811865476;
 };

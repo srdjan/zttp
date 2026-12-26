@@ -2,13 +2,6 @@ const std = @import("std");
 
 pub const c = @import("sqlite-c");
 
-pub const Error = error{
-    SqliteOpenFailed,
-    SqliteExecFailed,
-    SqlitePrepareFailed,
-    SqliteBindFailed,
-};
-
 pub const busy_timeout_ms: c_int = 5000;
 
 pub const Db = struct {
@@ -62,10 +55,6 @@ pub const Db = struct {
 
     pub fn changes(self: Db) i32 {
         return c.sqlite3_changes(self.handle);
-    }
-
-    pub fn lastInsertRowId(self: Db) i64 {
-        return c.sqlite3_last_insert_rowid(self.handle);
     }
 
     pub fn errmsg(self: Db) []const u8 {

@@ -51,20 +51,11 @@ pub const JSValue = packed struct(u64) {
     pub const true_val: JSValue = .{ .raw = SPECIAL_PREFIX | 2 };
     pub const false_val: JSValue = .{ .raw = SPECIAL_PREFIX | 3 };
     pub const exception_val: JSValue = .{ .raw = SPECIAL_PREFIX | 4 };
-    /// Sentinel used by RootSet to tombstone removed slots. Never produced by
-    /// JS execution and distinct from undefined_val so a root holding
-    /// `undefined` is never confused with a tombstoned slot.
-    pub const gc_tombstone_val: JSValue = .{ .raw = SPECIAL_PREFIX | 5 };
     pub const nan_val: JSValue = .{ .raw = CANONICAL_NAN_BITS };
 
     // ========================================================================
     // Core type checking
     // ========================================================================
-
-    /// Check if value is a tagged value (not a raw double)
-    pub inline fn isTagged(self: JSValue) bool {
-        return (self.raw >> 48) >= MIN_TAG_PREFIX;
-    }
 
     /// Check if value is a raw f64 (not a tagged value)
     /// This includes regular numbers, infinities, and NaN

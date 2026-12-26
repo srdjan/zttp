@@ -1942,11 +1942,6 @@ pub const JSObject = extern struct {
         return self.getSlot(slot);
     }
 
-    /// Ultra-fast property store for inline caching
-    pub inline fn setPropertyFast(self: *JSObject, slot: u16, val: value.JSValue) void {
-        self.setSlot(slot, val);
-    }
-
     /// Get property by name (with prototype chain lookup)
     pub fn getProperty(self: *const JSObject, pool: *const HiddenClassPool, name: Atom) ?value.JSValue {
         if (self.class_id == .array and name == .length) {

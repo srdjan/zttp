@@ -412,18 +412,6 @@ pub fn arraySlice(ctx: *context.Context, this: value.JSValue, args: []const valu
     return result.toValue();
 }
 
-/// Array.prototype.concat(...items) - Merge arrays
-/// Append every element of `src` (an array object) onto `dst`.
-fn appendArrayElements(ctx: *context.Context, dst: *object.JSObject, src: *object.JSObject) !void {
-    const len = getArrayLength(src, ctx.hidden_class_pool);
-    const ulen: u32 = if (len > 0) @intCast(len) else 0;
-    var i: u32 = 0;
-    while (i < ulen) : (i += 1) {
-        const elem = src.getIndex(i) orelse value.JSValue.undefined_val;
-        try dst.arrayPush(ctx.allocator, elem);
-    }
-}
-
 /// Array.prototype.map(callback, thisArg?) - Map to new array
 pub fn arrayMap(ctx: *context.Context, this: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
     const obj = getObject(this) orelse return value.JSValue.undefined_val;

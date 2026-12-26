@@ -68,11 +68,6 @@ pub fn registerVirtualModuleTraced(comptime binding: mb.ModuleBinding, ctx: *con
     }
 }
 
-/// Register module exports with replay stubs.
-pub fn registerVirtualModuleReplay(comptime binding: mb.ModuleBinding, ctx: *context.Context, allocator: std.mem.Allocator) !void {
-    return registerVirtualModuleReplayWithOuter(binding, ctx, allocator, identityOuter);
-}
-
 pub fn registerVirtualModuleReplayWithOuter(
     comptime binding: mb.ModuleBinding,
     ctx: *context.Context,
@@ -97,14 +92,6 @@ pub fn registerVirtualModuleReplayWithOuter(
             base_func;
         try registerNativeExportForBinding(binding, exp, ctx, allocator, pool, comptime outer(binding, exp, func));
     }
-}
-
-fn identityOuter(
-    comptime _: mb.ModuleBinding,
-    comptime _: mb.FunctionBinding,
-    comptime inner: object.NativeFn,
-) object.NativeFn {
-    return inner;
 }
 
 fn registerNativeExportForBinding(

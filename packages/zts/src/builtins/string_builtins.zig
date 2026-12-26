@@ -9,8 +9,6 @@ const err_builtin = @import("error.zig");
 
 const getStringData = h.getStringData;
 const getStringDataCtx = h.getStringDataCtx;
-const getJSString = h.getJSString;
-const getStringParent = h.getStringParent;
 const allocFloat = h.allocFloat;
 
 fn utf16CodeUnitAt(data: []const u8, target_idx: u32) ?u16 {

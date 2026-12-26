@@ -85,7 +85,6 @@ const PatternDispatchTable = bytecode_mod.PatternDispatchTable;
 /// package need to name it. Reaching `zts.module_facts` directly for the same
 /// type would widen the internal surface the boundary gate pins.
 pub const ModuleFacts = module_facts_mod.ModuleFacts;
-pub const EffectRow = effect_inference.EffectRow;
 pub const EffectFacts = effect_inference.EffectFacts;
 pub const EffectFactsRef = effect_inference.EffectFactsRef;
 pub const ExportEffect = effect_inference.ExportEffect;
@@ -598,7 +597,6 @@ pub fn flowExportedBindingNode(view: IrView, atoms: *AtomTable, name: []const u8
 // tools retain these owners; the compiler never loads a file itself.
 pub const FlowModuleView = @import("flow_interp.zig").ModuleView;
 pub const FlowModuleId = @import("flow_interp.zig").ModuleId;
-pub const FlowFunctionRef = @import("flow_interp.zig").FunctionRef;
 pub const FlowImportTarget = @import("flow_interp.zig").ImportTarget;
 pub const FlowCaptureTable = @import("flow_interp.zig").CaptureTable;
 

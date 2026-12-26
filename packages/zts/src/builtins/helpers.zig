@@ -8,30 +8,6 @@ pub const heap = @import("../heap.zig");
 pub const http = @import("../http.zig");
 pub const trace_mod = @import("../trace.zig");
 
-/// Built-in class IDs
-pub const ClassId = enum(u8) {
-    object = 0,
-    array = 1,
-    function = 2,
-    string_obj = 3,
-    number = 4,
-    boolean = 5,
-    symbol = 6,
-    @"error" = 7,
-    array_buffer = 8,
-    typed_array = 9,
-    data_view = 10,
-    promise = 11,
-    map = 12,
-    set = 13,
-    weak_map = 14,
-    weak_set = 15,
-    regexp = 16,
-    date = 17,
-    proxy = 18,
-    // Add more as needed
-};
-
 pub const ImplFn = *const fn (*context.Context, value.JSValue, []const value.JSValue) value.JSValue;
 pub const ImplFnTry = *const fn (*context.Context, value.JSValue, []const value.JSValue) anyerror!value.JSValue;
 
@@ -160,15 +136,6 @@ pub fn getCallbackArg(args: []const value.JSValue) ?*object.JSObject {
     return args[0].toPtr(object.JSObject);
 }
 
-pub fn getJSString(val: value.JSValue) ?*string.JSString {
-    if (val.isString()) {
-        return val.toPtr(string.JSString);
-    }
-    // Slices are not JSStrings - they have different layout
-    // Callers need to use getStringData() instead
-    return null;
-}
-
 /// Get string data from any string type (flat string or slice).
 pub fn getStringData(val: value.JSValue) ?[]const u8 {
     if (val.isString()) {
@@ -191,18 +158,6 @@ pub fn getStringDataCtx(val: value.JSValue, ctx: *context.Context) ?[]const u8 {
 pub fn getStringDataAnyCtx(val: value.JSValue, ctx: ?*anyopaque) ?[]const u8 {
     _ = ctx;
     return getStringData(val);
-}
-
-/// Get the parent JSString, handling both flat strings and slices.
-/// For slices, returns the parent so substring operations work correctly.
-pub fn getStringParent(val: value.JSValue) ?*string.JSString {
-    if (val.isString()) {
-        return val.toPtr(string.JSString);
-    }
-    if (val.isStringSlice()) {
-        return val.toPtr(string.SliceString).parent;
-    }
-    return null;
 }
 
 pub fn toNumber(val: value.JSValue) ?f64 {

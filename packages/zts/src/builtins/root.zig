@@ -32,7 +32,6 @@ const addMethodDynamic = helpers.addMethodDynamic;
 const addMethodDynamicWithId = helpers.addMethodDynamicWithId;
 
 // Public re-exports consumed by other codebase modules
-pub const ClassId = helpers.ClassId;
 pub const JsonError = json.JsonError;
 
 // Functions referenced by external code

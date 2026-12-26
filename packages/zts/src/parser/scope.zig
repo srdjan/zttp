@@ -478,12 +478,6 @@ pub const ScopeAnalyzer = struct {
     }
 };
 
-/// Upvalue info for bytecode generation
-pub const UpvalueInfo = struct {
-    is_local: bool, // true: from parent's locals, false: from parent's upvalues
-    index: u8,
-};
-
 // --- Tests ---
 
 test "basic scope and binding" {

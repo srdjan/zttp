@@ -239,8 +239,7 @@ const Lowerer = struct {
 
     /// Every node one node can hold, expressions included.
     ///
-    /// `IrView.forEachChild` walks statements only, which is right for the
-    /// totality fold and not enough to find a call inside a return. This covers
+    /// A statement walk is not enough to find a call inside a return. This covers
     /// the expression forms the subset admits; anything it misses is a guarded
     /// call the lowering cannot see, which is why the classifier in U5 refuses
     /// a form this walk does not reach.

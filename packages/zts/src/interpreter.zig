@@ -809,7 +809,7 @@ pub const Interpreter = struct {
                 const cond_bool = a.toConditionBool() orelse {
                     self.ctx.exception = try alloc.createBoolError(self, a);
                     // Propagate as a Zig error (like if_false_goto) so the fault
-                    // is not clobbered by a caller's popState in a nested frame.
+                    // is not clobbered by a caller's popStateEx in a nested frame.
                     return error.TypeError;
                 };
                 try self.ctx.push(value.JSValue.fromBool(!cond_bool));
@@ -915,7 +915,7 @@ pub const Interpreter = struct {
                 const cond_bool = cond.toConditionBool() orelse {
                     self.ctx.exception = try alloc.createBoolError(self, cond);
                     // Propagate as a Zig error (like if_false_goto) so the fault
-                    // is not clobbered by a caller's popState in a nested frame.
+                    // is not clobbered by a caller's popStateEx in a nested frame.
                     return error.TypeError;
                 };
                 const offset = util.readI16(self.pc);
@@ -934,7 +934,7 @@ pub const Interpreter = struct {
                 const cond_bool = cond.toConditionBool() orelse {
                     self.ctx.exception = try alloc.createBoolError(self, cond);
                     // Propagate as a Zig error (like if_false_goto) so the fault
-                    // is not clobbered by a caller's popState in a nested frame.
+                    // is not clobbered by a caller's popStateEx in a nested frame.
                     return error.TypeError;
                 };
                 const offset = util.readI16(self.pc);

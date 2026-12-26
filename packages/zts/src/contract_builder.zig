@@ -1582,8 +1582,7 @@ pub const ContractBuilder = struct {
     };
 
     /// Record a `zttp:validate` or `zttp:decode` call that names its schema
-    /// with a literal. `toolInput` reads the gate's schema, not `zttp:validate`'s,
-    /// so it is not recorded.
+    /// with a literal.
     fn recordSchemaRead(self: *ContractBuilder, module: []const u8, func: []const u8, call: Node.CallExpr, arg_position: u8) !void {
         if (!std.mem.eql(u8, module, "zttp:validate") and !std.mem.eql(u8, module, "zttp:decode")) return;
         if (call.args_count <= arg_position) return;
@@ -1731,21 +1730,6 @@ pub const ContractBuilder = struct {
         if (binding.name_atom != @backingInt(object.Atom.JSON)) return null;
 
         return self.ir_view.getListIndex(call.args_start, 0);
-    }
-
-    fn getObjectPropertyKey(self: *const ContractBuilder, key_idx: NodeIndex) ?[]const u8 {
-        const tag = self.ir_view.getTag(key_idx) orelse return null;
-        return switch (tag) {
-            .lit_string => self.ir_view.getStringLiteral(key_idx),
-            .identifier => blk: {
-                const binding = self.ir_view.getBinding(key_idx) orelse break :blk null;
-                break :blk self.resolveAtomName(binding.name_atom);
-            },
-            // exhaustive: an object key is a string literal or a bare identifier. A
-            // computed key is not statically known, and null stops the read
-            // rather than inventing a name.
-            else => null,
-        };
     }
 
     fn jsonLiteralAtomResolver(atom_idx: u16, ctx: *const anyopaque) ?[]const u8 {
@@ -2280,8 +2264,7 @@ pub const ContractBuilder = struct {
         const name = fn_name orelse return;
         if (std.mem.eql(u8, name, "validateJson") or
             std.mem.eql(u8, name, "coerceJson") or
-            std.mem.eql(u8, name, "decodeJson") or
-            std.mem.eql(u8, name, "toolInput"))
+            std.mem.eql(u8, name, "decodeJson"))
         {
             try self.appendRequestBodySchemaRef(route, "application/json", schema_ref);
         } else if (std.mem.eql(u8, name, "decodeForm")) {

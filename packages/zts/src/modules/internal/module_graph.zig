@@ -783,21 +783,6 @@ fn collectExports(
 }
 
 // ============================================================================
-// Errors
-// ============================================================================
-
-pub const Error = error{
-    CircularImport,
-    AmbiguousBinding,
-    ReservedBinding,
-    DependencyBindsHandler,
-    MissingExport,
-    ImportFileNotFound,
-    ImportNestingTooDeep,
-    OutOfMemory,
-};
-
-// ============================================================================
 // Tests
 // ============================================================================
 

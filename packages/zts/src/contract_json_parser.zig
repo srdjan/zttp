@@ -150,43 +150,6 @@ const ToolScopeWire = struct {
     subject: ?WireString = null,
 };
 
-const AgentProviderWire = struct {
-    endpoint: WireString = .{ .bytes = "" },
-    credential: WireString = .{ .bytes = "" },
-};
-
-const AgentLimitsWire = struct {
-    rounds: WireU32 = .{ .value = null },
-    toolCalls: WireU32 = .{ .value = null },
-    toolCallsPerRound: WireU32 = .{ .value = null },
-    argumentBytes: WireU32 = .{ .value = null },
-    resultBytes: WireU32 = .{ .value = null },
-    turnDeadlineMs: WireU32 = .{ .value = null },
-    providerRequestBytes: WireU32 = .{ .value = null },
-};
-
-const AgentLimitsWireV2 = struct {
-    rounds: WireU32 = .{ .value = null },
-    tool_calls: WireU32 = .{ .value = null },
-    tool_calls_per_round: WireU32 = .{ .value = null },
-    argument_bytes: WireU32 = .{ .value = null },
-    result_bytes: WireU32 = .{ .value = null },
-    turn_deadline_ms: WireU32 = .{ .value = null },
-    provider_request_bytes: WireU32 = .{ .value = null },
-};
-
-const AgentWire = struct {
-    tools: []const WireString = &.{},
-    provider: AgentProviderWire = .{},
-    limits: AgentLimitsWire = .{},
-};
-
-const AgentWireV2 = struct {
-    tools: []const WireString = &.{},
-    provider: AgentProviderWire = .{},
-    limits: AgentLimitsWireV2 = .{},
-};
-
 const ToolAuthWire = struct {
     keyEnv: ?WireString = null,
     tenantClaim: ?WireString = null,
@@ -1010,22 +973,6 @@ fn projectFunctions(
     }
 }
 
-/// Decode one wire string. `WireString` keeps the raw bytes between the quotes,
-/// escapes included, which is harmless for the plain names elsewhere in the
-/// contract but not for schema text and descriptions. The scanner already
-/// validated the string, so decoding it again with `std.json` is exact.
-fn decodeWireString(allocator: std.mem.Allocator, wire: WireString) ![]const u8 {
-    if (std.mem.findScalar(u8, wire.bytes, '\\') == null) return allocator.dupe(u8, wire.bytes);
-    const quoted = try std.mem.concat(allocator, u8, &.{ "\"", wire.bytes, "\"" });
-    defer allocator.free(quoted);
-    const decoded = std.json.parseFromSlice([]const u8, allocator, quoted, .{}) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return error.InvalidToolCatalog,
-    };
-    defer decoded.deinit();
-    return allocator.dupe(u8, decoded.value);
-}
-
 fn projectSql(
     allocator: std.mem.Allocator,
     wire: *const SqlWire,
@@ -1706,37 +1653,6 @@ test "parseFromJson compatibility matrix preserves unknown fields and enum fallb
     try std.testing.expectEqualStrings("path", contract.api.routes.items[0].query_params.items[0].location);
     try std.testing.expectEqualStrings("{\"type\": \"integer\"}", contract.api.routes.items[0].query_params.items[0].schema_json);
 }
-
-fn agentContractJson(
-    comptime tools: []const u8,
-    comptime provider: []const u8,
-    comptime limits: []const u8,
-    comptime agent_extra: []const u8,
-    comptime entry_extra: []const u8,
-    comptime credentials: []const u8,
-) []const u8 {
-    return
-    \\{"version":23,"handler":{"path":"agent.ts"},"tools":[
-    \\{"name":"lookup","route":"POST /tools/lookup","description":"Lookup.",
-    \\ "inputSchema":{"name":"In","json":"{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{}}"},
-    \\ "outputSchema":{"name":"Out","json":"{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{}}"},
-    \\ "maxInputBytes":64,"reachableExports":[]},
-    \\{"name":"assistant","route":"POST /agent","description":"Answer.","maxInputBytes":8192,
-    \\ "agent":{"tools":
-    ++ tools ++
-        \\,"provider":
-    ++ provider ++
-        \\,"limits":
-    ++ limits ++ agent_extra ++
-        \\},"reachableExports":[{"module":"zttp:fetch","name":"fetch"}],"credentials":
-    ++ credentials ++ entry_extra ++
-        \\}]}
-    ;
-}
-
-const valid_agent_provider = "{\"endpoint\":\"https://api.example:443\",\"credential\":\"provider\"}";
-const valid_agent_limits = "{\"rounds\":4,\"toolCalls\":8,\"toolCallsPerRound\":4,\"argumentBytes\":4096,\"resultBytes\":16384,\"turnDeadlineMs\":20000,\"providerRequestBytes\":32768}";
-const valid_agent_credentials = "[{\"name\":\"provider\",\"endpoint\":\"https://api.example:443\"}]";
 
 test "parseFromJson leaves API route collections empty when the arrays are absent" {
     const json =

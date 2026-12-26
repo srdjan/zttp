@@ -22,58 +22,6 @@ pub inline fn modValues(a: value.JSValue, b: value.JSValue) !value.JSValue {
     return value.JSValue.fromFloat(@rem(an, bn));
 }
 
-// Arithmetic cores. These are the numeric semantics only (no string concat, no
-// per-operand trace), returning a NaN-boxed result or error.TypeError on a
-// non-numeric operand. The interpreter keeps its own trace-emitting slow paths
-// (arith.zig) because those distinguish which operand failed.
-//
-// Every core below has a caller.
-
-pub inline fn subValues(a: value.JSValue, b: value.JSValue) !value.JSValue {
-    if (a.isInt() and b.isInt()) {
-        const diff, const overflow = @subWithOverflow(a.getInt(), b.getInt());
-        if (overflow == 0) return value.JSValue.fromInt(diff);
-        return value.JSValue.fromFloat(@as(f64, @floatFromInt(a.getInt())) - @as(f64, @floatFromInt(b.getInt())));
-    }
-    const an = a.toNumber() orelse return error.TypeError;
-    const bn = b.toNumber() orelse return error.TypeError;
-    return value.JSValue.fromFloat(an - bn);
-}
-
-pub inline fn mulValues(a: value.JSValue, b: value.JSValue) !value.JSValue {
-    if (a.isInt() and b.isInt()) {
-        const product, const overflow = @mulWithOverflow(a.getInt(), b.getInt());
-        if (overflow == 0) return value.JSValue.fromInt(product);
-        return value.JSValue.fromFloat(@as(f64, @floatFromInt(a.getInt())) * @as(f64, @floatFromInt(b.getInt())));
-    }
-    const an = a.toNumber() orelse return error.TypeError;
-    const bn = b.toNumber() orelse return error.TypeError;
-    return value.JSValue.fromFloat(an * bn);
-}
-
-pub inline fn negValue(a: value.JSValue) !value.JSValue {
-    if (a.isInt()) {
-        const v = a.getInt();
-        if (v == std.math.minInt(i32)) return value.JSValue.fromFloat(-@as(f64, @floatFromInt(v)));
-        return value.JSValue.fromInt(-v);
-    }
-    if (a.isFloat64()) return value.JSValue.fromFloat(-a.getFloat64());
-    return error.TypeError;
-}
-
-/// Division always produces a float in this engine.
-pub inline fn divValues(a: value.JSValue, b: value.JSValue) !value.JSValue {
-    const an = a.toNumber() orelse return error.TypeError;
-    const bn = b.toNumber() orelse return error.TypeError;
-    return value.JSValue.fromFloat(an / bn);
-}
-
-pub inline fn powValues(a: value.JSValue, b: value.JSValue) !value.JSValue {
-    const an = a.toNumber() orelse return error.TypeError;
-    const bn = b.toNumber() orelse return error.TypeError;
-    return value.JSValue.fromFloat(std.math.pow(f64, an, bn));
-}
-
 /// ECMAScript ToInt32 on a raw f64. Reduces modulo 2^32 *before* the integer
 /// cast, so it is total over every finite input - the naive
 /// `@intFromFloat(@trunc(f))` is illegal behavior (panic in safe builds, UB in

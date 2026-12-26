@@ -1925,7 +1925,7 @@ pub const StrictChecker = struct {
         const tag = self.ir_view.getTag(node) orelse return;
         // Leaf action: record bindings whose initializer is an annotated
         // function. Structural descent (including into function bodies) is
-        // handled by forEachChild below: for a .function_decl it descends into
+        // handled by the walk below: for a .function_decl it descends into
         // decl.init (the function node), whose .function_expr arm then reaches
         // func.body - the same node the open-coded walk reached directly.
         switch (tag) {

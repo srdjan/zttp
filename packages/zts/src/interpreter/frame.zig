@@ -27,10 +27,6 @@ pub fn pushState(self: *Interpreter) InterpreterError!void {
     self.state_depth += 1;
 }
 
-pub fn popState(self: *Interpreter) void {
-    popStateEx(self, false);
-}
-
 fn popStateEx(self: *Interpreter, preserve_exception: bool) void {
     std.debug.assert(self.state_depth > 0);
     self.state_depth -= 1;
@@ -195,7 +191,7 @@ pub fn callBytecodeFunction(
 }
 
 /// Top-level execution entry. Unlike `callBytecodeFunction`, this is the
-/// outermost frame: no pushState/popState, no errdefer-popFrame, locals
+/// outermost frame: no pushState/popStateEx, no errdefer-popFrame, locals
 /// seeded with `undefined` rather than caller-supplied args, JIT-compiled
 /// path returns directly without re-entering upvalue cleanup.
 pub fn run(self: *Interpreter, func: *const bytecode.FunctionBytecode) InterpreterError!value.JSValue {

@@ -2345,21 +2345,6 @@ pub const TypeChecker = struct {
         };
     }
 
-    fn getObjectPropertyKey(self: *const TypeChecker, node_idx: NodeIndex) ?[]const u8 {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        return switch (tag) {
-            .lit_string => self.ir_view.getStringLiteral(node_idx),
-            .identifier => blk: {
-                const binding = self.ir_view.getBinding(node_idx) orelse break :blk null;
-                break :blk self.resolveAtomName(binding.name_atom);
-            },
-            // exhaustive: an object key is a string literal or a bare
-            // identifier; a computed key is not statically known, and null
-            // stops the literal read rather than inventing a name.
-            else => null,
-        };
-    }
-
     fn schemaTypeByName(self: *const TypeChecker, name: []const u8) ?TypeIndex {
         for (self.compiled_schemas.items) |entry| {
             if (std.mem.eql(u8, entry.name, name)) return entry.type_idx;

@@ -1008,10 +1008,6 @@ pub const Store = struct {
         });
     }
 
-    pub fn legacyMatchArms(self: *const Store, value: LegacyMatchRepair) []const LegacyMatchArmRepair {
-        return rangeSlice(LegacyMatchArmRepair, self.legacy_match_arm_repairs.items, value.arms) orelse &.{};
-    }
-
     pub fn appendLegacyNominalInitializer(self: *Store, value: LegacyNominalInitializer) !void {
         try self.legacy_nominal_initializers.append(self.allocator, value);
     }
@@ -1083,10 +1079,6 @@ pub const Store = struct {
 
     pub fn semanticFragmentSlice(self: *const Store, range: Range) ?[]const SemanticFragment {
         return rangeSlice(SemanticFragment, self.semantic_fragments.items, range);
-    }
-
-    pub fn authoredCallArgumentSlice(self: *const Store, range: Range) ?[]const AuthoredCallArgument {
-        return rangeSlice(AuthoredCallArgument, self.authored_call_arguments.items, range);
     }
 
     pub fn parameterAnnotationSlice(self: *const Store, range: Range) ?[]const ParameterAnnotation {
