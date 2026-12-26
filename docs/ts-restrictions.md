@@ -44,7 +44,7 @@ hides a `ZTS624` strict error inside that expression.
 | `import * as X from "mod"` (namespace import) | ZTS002 | Named imports |
 | `import "mod"` (side-effect import) | ZTS002 | Named imports |
 | `import("mod")` (dynamic import) | ZTS002 | A static named import |
-| `export { x } from "mod"` and `export { x }` of an imported name | ZTS002 | Import the original declaration, or export a named wrapper function |
+| `export { x } from "mod"` and `export { x }`, also of a local name | ZTS002 | Write `export` at the declaration. For a name of another module, import the original declaration, or export a named wrapper function |
 | `export * from "mod"` | ZTS002 | Named exports |
 | `export default ...` | ZTS056 | `export function handler(...) { ... }` |
 | `export let x = ...` (mutable top-level export) | ZTS057 | `export const`. Keep reassignment inside a function |
@@ -150,7 +150,7 @@ brand declaration creates type identity and no runtime value.
 | A module-internal function that declares an `Effects<...>` ceiling | ZTS623 | Remove the ceiling |
 | An `await` outside an async function | ZTS026 | A direct call. Use `fetch` from `zttp:fetch` for outbound I/O |
 | A generic call in which no argument fixes a type parameter | ZTS208 | Name the type argument at the call site, such as `f<number>()` |
-| An exported helper with no `Proof<...>` capsule, when the handler declares a proof spec | ZTS611 | Declare `Proof<T, "...">` as the return type of the helper |
+| An exported helper with no `Proof<...>` capsule, when the handler has no `Proof<...>` capsule, or its capsule names `pure`, `read_only`, or `deterministic` | ZTS611 | Declare `Proof<T, "...">` as the return type of the helper |
 
 A direct arrow callback can infer its types from a typed callback position. It
 can also declare a leading prefix of the callback parameters. This prefix rule

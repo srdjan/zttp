@@ -141,10 +141,11 @@ const refusal_rows_a = [_]RefusalRow{
         .clean = cf(top("import { x } from \"./mod.ts\";\nfunction y(): number {\n  return x();\n}"), mod_file),
     },
     .{
-        .key = "`export { x } from \"mod\"` and `export { x }` of an imported name",
+        .key = "`export { x } from \"mod\"` and `export { x }`, also of a local name",
         .refused = &.{
             rf("export { x } from \"mod\"", top("export { x } from \"./mod.ts\";"), mod_file),
             rf("export { x }", top("import { x } from \"./mod.ts\";\nexport { x };"), mod_file),
+            r("export { x }", top("const x: number = 1;\nexport { x };")),
         },
         .clean = cf(top("import { x } from \"./mod.ts\";\nfunction n(): number {\n  return x();\n}"), mod_file),
     },
@@ -544,8 +545,13 @@ const refusal_rows_a = [_]RefusalRow{
         .clean = c(top("function f<T>(): number {\n  return 1;\n}\nfunction g(): number {\n  return f<number>();\n}")),
     },
     .{
-        .key = "An exported helper with no `Proof<...>` capsule, when the handler declares a proof spec",
-        .refused = &.{r("Proof<...>", nominal_alias ++ "export function helper(a: Id): Id {\n  return a;\n}\nexport function handler(req: Request): Proof<Response, \"deterministic\"> {\n  return Response.text(\"ok\");\n}\n")},
+        .key = "An exported helper with no `Proof<...>` capsule, when the handler has no `Proof<...>` capsule, or its capsule names `pure`, `read_only`, or `deterministic`",
+        .refused = &.{
+            r("Proof<...>", nominal_alias ++ "export function helper(a: Id): Id {\n  return a;\n}\nexport function handler(req: Request): Response {\n  return Response.text(\"ok\");\n}\n"),
+            r("pure", nominal_alias ++ "export function helper(a: Id): Id {\n  return a;\n}\nexport function handler(req: Request): Proof<Response, \"pure\"> {\n  return Response.text(\"ok\");\n}\n"),
+            r("read_only", nominal_alias ++ "export function helper(a: Id): Id {\n  return a;\n}\nexport function handler(req: Request): Proof<Response, \"read_only\"> {\n  return Response.text(\"ok\");\n}\n"),
+            r("deterministic", nominal_alias ++ "export function helper(a: Id): Id {\n  return a;\n}\nexport function handler(req: Request): Proof<Response, \"deterministic\"> {\n  return Response.text(\"ok\");\n}\n"),
+        },
         .clean = c(nominal_alias ++ "export function helper(a: Id): Proof<Id, \"deterministic\"> {\n  return a;\n}\nexport function handler(req: Request): Proof<Response, \"deterministic\"> {\n  return Response.text(\"ok\");\n}\n"),
     },
 
