@@ -5,6 +5,10 @@
 //! that does not compile cannot be mistaken for a killed mutant.
 
 const std = @import("std");
+const mutant_process = @import("mutant_process.zig");
+const createPrivateTemp = mutant_process.createPrivateTemp;
+const loadZon = mutant_process.loadZon;
+const runBounded = mutant_process.runBounded;
 const builtin = @import("builtin");
 
 const Mutant = struct {
@@ -23,7 +27,7 @@ var mutants: []const Mutant = &.{};
 const minimum_test_count: usize = 231;
 const minimum_mutant_count: usize = 202;
 const test_timeout_seconds: u64 = 10;
-const process_output_limit: std.Io.Limit = .limited(8 * 1024 * 1024);
+const process_output_limit = 8 * 1024 * 1024;
 const baseline_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } };
 const compile_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } };
 const test_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(test_timeout_seconds), .clock = .awake } };
@@ -55,12 +59,7 @@ const Work = struct {
 };
 
 pub fn main(init: std.process.Init) void {
-    run(init) catch |err| {
-        if (err != error.GateFailed and err != error.InvalidArguments) {
-            std.debug.print("proof-checker mutants: {s}\n", .{@errorName(err)});
-        }
-        std.process.exit(1);
-    };
+    mutant_process.runMain("proof-checker mutants", init, run);
 }
 
 fn run(init: std.process.Init) !void {
@@ -77,14 +76,14 @@ fn run(init: std.process.Init) !void {
 
     var list_arena = std.heap.ArenaAllocator.init(allocator);
     defer list_arena.deinit();
-    mutants = loadList(list_arena.allocator(), io, list_arg) catch return error.GateFailed;
+    mutants = loadZon([]const Mutant, list_arena.allocator(), io, list_arg, "proof-checker mutants", "mutant list") catch return error.GateFailed;
 
     const zig_exe = try std.Io.Dir.cwd().realPathFileAlloc(io, zig_arg, allocator);
     defer allocator.free(zig_exe);
     const kernel_path = try std.Io.Dir.cwd().realPathFileAlloc(io, kernel_arg, allocator);
     defer allocator.free(kernel_path);
 
-    const temp_path = try createPrivateTemp(allocator, io, init.environ_map);
+    const temp_path = try createPrivateTemp(allocator, io, init.environ_map, "zttp-proof-checker-mutants");
     defer allocator.free(temp_path);
     defer std.Io.Dir.cwd().deleteTree(io, temp_path) catch |err| {
         std.debug.print("proof-checker mutants: could not remove {s}: {s}\n", .{ temp_path, @errorName(err) });
@@ -152,33 +151,6 @@ fn usage() error{InvalidArguments} {
     return error.InvalidArguments;
 }
 
-fn createPrivateTemp(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    environ: *const std.process.Environ.Map,
-) ![]u8 {
-    const temp_root = environ.get("TMPDIR") orelse "/tmp";
-    const stamp: u64 = @intCast(std.Io.Clock.real.now(io).toNanoseconds());
-    var attempt: usize = 0;
-    while (attempt < 100) : (attempt += 1) {
-        const name = try allocator.print("zttp-proof-checker-mutants-{x}-{d}", .{ stamp, attempt });
-        defer allocator.free(name);
-        const path = try std.fs.path.join(allocator, &.{ temp_root, name });
-        std.Io.Dir.cwd().createDir(io, path, std.Io.File.Permissions.fromMode(0o700)) catch |err| switch (err) {
-            error.PathAlreadyExists => {
-                allocator.free(path);
-                continue;
-            },
-            else => {
-                allocator.free(path);
-                return err;
-            },
-        };
-        return path;
-    }
-    return error.CouldNotCreateTemporaryDirectory;
-}
-
 fn runFloor(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -194,20 +166,21 @@ fn runFloor(
     defer allocator.free(cache_path);
     defer std.Io.Dir.cwd().deleteTree(io, cache_path) catch {};
 
-    const baseline = std.process.run(allocator, io, .{
-        .argv = &.{ zig_exe, "test", "src/test_root.zig", "--cache-dir", cache_path },
-        .cwd = .{ .path = copy_path },
-        .stdout_limit = process_output_limit,
-        .stderr_limit = process_output_limit,
-        .timeout = baseline_timeout,
-    }) catch |err| {
+    const baseline = runBounded(
+        allocator,
+        io,
+        &.{ zig_exe, "test", "src/test_root.zig", "--cache-dir", cache_path },
+        .{ .path = copy_path },
+        baseline_timeout,
+        process_output_limit,
+    ) catch |err| {
         std.debug.print("proof-checker mutants: unmutated suite failed to run: {s}\n", .{@errorName(err)});
         return false;
     };
     defer allocator.free(baseline.stdout);
     defer allocator.free(baseline.stderr);
 
-    if (!termSucceeded(baseline.term)) {
+    if (!baseline.term.success()) {
         std.debug.print("proof-checker mutants: unmutated suite failed\n{s}{s}\n", .{ baseline.stdout, baseline.stderr });
         return false;
     }
@@ -395,13 +368,14 @@ fn runMutant(work: *const Work, index: usize) !Result {
     const emit_arg = try work.allocator.print("-femit-bin={s}", .{test_binary});
     defer work.allocator.free(emit_arg);
 
-    const compile = std.process.run(work.allocator, work.io, .{
-        .argv = &.{ work.zig_exe, "test", "src/test_root.zig", "--test-no-exec", emit_arg, "--cache-dir", cache_path },
-        .cwd = .{ .path = copy_path },
-        .stdout_limit = process_output_limit,
-        .stderr_limit = process_output_limit,
-        .timeout = compile_timeout,
-    }) catch |err| switch (err) {
+    const compile = runBounded(
+        work.allocator,
+        work.io,
+        &.{ work.zig_exe, "test", "src/test_root.zig", "--test-no-exec", emit_arg, "--cache-dir", cache_path },
+        .{ .path = copy_path },
+        compile_timeout,
+        process_output_limit,
+    ) catch |err| switch (err) {
         error.Timeout => return .{
             .outcome = .harness_error,
             .output = try work.allocator.dupe(u8, "compiler timed out"),
@@ -413,20 +387,21 @@ fn runMutant(work: *const Work, index: usize) !Result {
     };
     defer work.allocator.free(compile.stdout);
     defer work.allocator.free(compile.stderr);
-    if (!termSucceeded(compile.term)) {
+    if (!compile.term.success()) {
         return .{
             .outcome = .no_compile,
             .output = try combineOutput(work.allocator, compile.stdout, compile.stderr),
         };
     }
 
-    const execution = std.process.run(work.allocator, work.io, .{
-        .argv = &.{test_binary},
-        .cwd = .{ .path = copy_path },
-        .stdout_limit = process_output_limit,
-        .stderr_limit = process_output_limit,
-        .timeout = test_timeout,
-    }) catch |err| switch (err) {
+    const execution = runBounded(
+        work.allocator,
+        work.io,
+        &.{test_binary},
+        .{ .path = copy_path },
+        test_timeout,
+        process_output_limit,
+    ) catch |err| switch (err) {
         error.Timeout => return .{ .outcome = .timeout },
         else => return .{
             .outcome = .harness_error,
@@ -435,14 +410,7 @@ fn runMutant(work: *const Work, index: usize) !Result {
     };
     defer work.allocator.free(execution.stdout);
     defer work.allocator.free(execution.stderr);
-    return .{ .outcome = if (termSucceeded(execution.term)) .survived else .killed };
-}
-
-fn termSucceeded(term: std.process.Child.Term) bool {
-    return switch (term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
+    return .{ .outcome = if (execution.term.success()) .survived else .killed };
 }
 
 fn combineOutput(allocator: std.mem.Allocator, stdout: []const u8, stderr: []const u8) ![]u8 {
@@ -592,18 +560,6 @@ fn printReport(production_files: []const []u8, results: []const Result) bool {
         .{ mutants.len, total_equivalent, total_killed, total_survived, total_timeout, total_no_compile, total_no_apply, total_harness_error },
     );
     return gate_failed;
-}
-
-fn loadList(arena: std.mem.Allocator, io: std.Io, path: []const u8) ![]const Mutant {
-    const source = std.Io.Dir.cwd().readFileAllocOptions(io, path, arena, .limited(16 * 1024 * 1024), .of(u8), 0) catch |err| {
-        std.debug.print("proof-checker mutants: cannot read {s}: {s}\n", .{ path, @errorName(err) });
-        return err;
-    };
-    var diag: std.zon.parse.Diagnostics = undefined;
-    return std.zon.parse.fromSlice([]const Mutant, .{ .gpa = arena, .arena = arena, .source = source, .diagnostics = &diag }) catch |err| {
-        if (err == error.ParseZon) std.debug.print("proof-checker mutants: {s} is not a valid mutant list:\n{f}", .{ path, diag.fmt(path) });
-        return err;
-    };
 }
 
 test "parsePassingTestCount accepts clean summaries and rejects skipped or failed tests" {

@@ -22,6 +22,10 @@
 //! that names `test-cli` fails the floor when that line is absent.
 
 const std = @import("std");
+const mutant_process = @import("mutant_process.zig");
+const createPrivateTemp = mutant_process.createPrivateTemp;
+const loadZon = mutant_process.loadZon;
+const runBounded = mutant_process.runBounded;
 
 const Mutant = struct {
     id: []const u8,
@@ -42,73 +46,9 @@ const Table = struct {
 // Read at run time, not @import-ed, for the reason recorded in proof_checker_mutants.zig.
 const open_prefix = "OPEN:";
 const max_workers = 4;
-const output_limit: std.Io.Limit = .limited(64 * 1024 * 1024);
+const output_limit = 64 * 1024 * 1024;
 const run_timeout_seconds: i64 = 900;
 const run_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(run_timeout_seconds), .clock = .awake } };
-
-/// Runs `argv` in `cwd` under one wall-time limit that holds through process
-/// exit. A child that is still running at the limit is killed, and the result
-/// is `error.Timeout`. `std.process.run` applies its timeout to each read and
-/// waits for exit with no limit.
-fn runBounded(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    argv: []const []const u8,
-    cwd: std.process.Child.Cwd,
-    limit: std.Io.Timeout,
-) !std.process.RunResult {
-    const deadline = limit.toDeadline(io);
-    var child = try std.process.spawn(io, .{
-        .argv = argv,
-        .cwd = cwd,
-        .stdin = .ignore,
-        .stdout = .pipe,
-        .stderr = .pipe,
-    });
-    defer child.kill(io);
-
-    var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
-    var multi_reader: std.Io.File.MultiReader = undefined;
-    multi_reader.init(allocator, io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
-    defer multi_reader.deinit();
-
-    while (multi_reader.fill(64, deadline)) |_| {
-        for (0..2) |stream| {
-            if (multi_reader.reader(stream).buffered().len > output_limit.toInt().?) return error.StreamTooLong;
-        }
-    } else |err| switch (err) {
-        error.EndOfStream => {},
-        else => |e| return e,
-    }
-    try multi_reader.checkAnyError();
-
-    // The streams can close before the child exits, so the wait races the
-    // limit. A canceled wait would release the child without killing it.
-    const Race = union(enum) {
-        exit: std.process.Child.WaitError!std.process.Child.Term,
-        limit: std.Io.Cancelable!void,
-    };
-    var race_buffer: [2]Race = undefined;
-    var race: std.Io.Select(Race) = .init(io, &race_buffer);
-    defer race.cancelDiscard();
-    const pid = child.id.?;
-    try race.concurrent(.limit, std.Io.Timeout.sleep, .{ deadline, io });
-    try race.concurrent(.exit, std.process.Child.wait, .{ &child, io });
-    const term = switch (try race.await()) {
-        .exit => |exit| try exit,
-        .limit => {
-            // Killing the child ends the wait, which reaps it.
-            std.posix.kill(pid, .KILL) catch {};
-            _ = try race.await();
-            return error.Timeout;
-        },
-    };
-
-    const stdout = try multi_reader.toOwnedSlice(0);
-    errdefer allocator.free(stdout);
-    const stderr = try multi_reader.toOwnedSlice(1);
-    return .{ .stdout = stdout, .stderr = stderr, .term = term };
-}
 
 const Outcome = enum {
     pending,
@@ -146,12 +86,7 @@ const Work = struct {
 };
 
 pub fn main(init: std.process.Init) void {
-    run(init) catch |err| {
-        if (err != error.GateFailed and err != error.InvalidArguments) {
-            std.debug.print("analyzer mutants: {s}\n", .{@errorName(err)});
-        }
-        std.process.exit(1);
-    };
+    mutant_process.runMain("analyzer mutants", init, run);
 }
 
 fn run(init: std.process.Init) !void {
@@ -173,7 +108,7 @@ fn run(init: std.process.Init) !void {
 
     var table_arena = std.heap.ArenaAllocator.init(allocator);
     defer table_arena.deinit();
-    const table = loadTable(table_arena.allocator(), io, list_arg) catch return error.GateFailed;
+    const table = loadZon(Table, table_arena.allocator(), io, list_arg, "analyzer mutants", "mutant table") catch return error.GateFailed;
     if (!validateTable(table)) return error.GateFailed;
 
     const zig_exe = try std.Io.Dir.cwd().realPathFileAlloc(io, zig_arg, allocator);
@@ -181,7 +116,7 @@ fn run(init: std.process.Init) !void {
     const repo_path = try std.Io.Dir.cwd().realPathFileAlloc(io, repo_arg, allocator);
     defer allocator.free(repo_path);
 
-    const temp_path = try createPrivateTemp(allocator, io, init.environ_map);
+    const temp_path = try createPrivateTemp(allocator, io, init.environ_map, "zttp-analyzer-mutants");
     defer allocator.free(temp_path);
     defer std.Io.Dir.cwd().deleteTree(io, temp_path) catch |err| {
         std.debug.print("analyzer mutants: could not remove {s}: {s}\n", .{ temp_path, @errorName(err) });
@@ -190,12 +125,12 @@ fn run(init: std.process.Init) !void {
     const listing = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "ls-files", "-z" },
         .cwd = .{ .path = repo_path },
-        .stdout_limit = output_limit,
-        .stderr_limit = output_limit,
+        .stdout_limit = .limited(output_limit),
+        .stderr_limit = .limited(output_limit),
     });
     defer allocator.free(listing.stdout);
     defer allocator.free(listing.stderr);
-    if (!termSucceeded(listing.term)) return error.GitListFailed;
+    if (!listing.term.success()) return error.GitListFailed;
 
     const snapshot_path = try std.fs.path.join(allocator, &.{ temp_path, "snapshot" });
     defer allocator.free(snapshot_path);
@@ -269,33 +204,6 @@ fn usage() error{InvalidArguments} {
     return error.InvalidArguments;
 }
 
-fn createPrivateTemp(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    environ: *const std.process.Environ.Map,
-) ![]u8 {
-    const temp_root = environ.get("TMPDIR") orelse "/tmp";
-    const stamp: u64 = @intCast(std.Io.Clock.real.now(io).toNanoseconds());
-    var attempt: usize = 0;
-    while (attempt < 100) : (attempt += 1) {
-        const name = try allocator.print("zttp-analyzer-mutants-{x}-{d}", .{ stamp, attempt });
-        defer allocator.free(name);
-        const path = try std.fs.path.join(allocator, &.{ temp_root, name });
-        std.Io.Dir.cwd().createDir(io, path, std.Io.File.Permissions.fromMode(0o700)) catch |err| switch (err) {
-            error.PathAlreadyExists => {
-                allocator.free(path);
-                continue;
-            },
-            else => {
-                allocator.free(path);
-                return err;
-            },
-        };
-        return path;
-    }
-    return error.CouldNotCreateTemporaryDirectory;
-}
-
 /// Creates an empty cache directory for one build and returns its real path.
 fn freshCache(allocator: std.mem.Allocator, io: std.Io, temp_path: []const u8, name: []const u8) ![:0]u8 {
     const path = try std.fs.path.join(allocator, &.{ temp_path, name });
@@ -340,14 +248,14 @@ fn runFloor(
     try argv.appendSlice(allocator, base_argv);
     try argv.appendSlice(allocator, &.{ cache_path, "--summary", "all" });
 
-    const baseline = runBounded(allocator, io, argv.items, .{ .path = copy_path }, run_timeout) catch |err| {
+    const baseline = runBounded(allocator, io, argv.items, .{ .path = copy_path }, run_timeout, output_limit) catch |err| {
         std.debug.print("analyzer mutants: unmutated build failed to run: {s}\n", .{@errorName(err)});
         return false;
     };
     defer allocator.free(baseline.stdout);
     defer allocator.free(baseline.stderr);
 
-    if (!termSucceeded(baseline.term)) {
+    if (!baseline.term.success()) {
         std.debug.print("analyzer mutants: unmutated build failed\n{s}{s}\n", .{ tail(baseline.stdout), tail(baseline.stderr) });
         return false;
     }
@@ -558,7 +466,7 @@ fn runMutant(
 
     const applied = std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = changed });
     const build: anyerror!std.process.RunResult = if (applied) |_|
-        runBounded(allocator, io, argv.items, .{ .path = copy_path }, run_timeout)
+        runBounded(allocator, io, argv.items, .{ .path = copy_path }, run_timeout, output_limit)
     else |err|
         err;
     defer if (build) |child| {
@@ -576,7 +484,7 @@ fn runMutant(
         error.Timeout => return .{ .outcome = .timeout },
         else => return err,
     };
-    if (termSucceeded(run_result.term)) return .{ .outcome = .survived };
+    if (run_result.term.success()) return .{ .outcome = .survived };
 
     const failed = try parseFailedTests(allocator, run_result.stderr);
     defer allocator.free(failed);
@@ -607,13 +515,6 @@ fn runMutant(
 
 fn nameLessThan(_: void, left: []const u8, right: []const u8) bool {
     return std.mem.lessThan(u8, left, right);
-}
-
-fn termSucceeded(term: std.process.Child.Term) bool {
-    return switch (term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
 }
 
 fn tail(text: []const u8) []const u8 {
@@ -778,18 +679,6 @@ fn printReport(rows: []const Mutant, results: []const Result) bool {
     return gate_failed;
 }
 
-fn loadTable(arena: std.mem.Allocator, io: std.Io, path: []const u8) !Table {
-    const source = std.Io.Dir.cwd().readFileAllocOptions(io, path, arena, .limited(16 * 1024 * 1024), .of(u8), 0) catch |err| {
-        std.debug.print("analyzer mutants: cannot read {s}: {s}\n", .{ path, @errorName(err) });
-        return err;
-    };
-    var diag: std.zon.parse.Diagnostics = undefined;
-    return std.zon.parse.fromSlice(Table, .{ .gpa = arena, .arena = arena, .source = source, .diagnostics = &diag }) catch |err| {
-        if (err == error.ParseZon) std.debug.print("analyzer mutants: {s} is not a valid mutant table:\n{f}", .{ path, diag.fmt(path) });
-        return err;
-    };
-}
-
 test "parseFailedTests reads each failed test name and nothing else" {
     const output =
         "error: 'pipeline_tests.test.a guard does not reach an operand' failed:\n" ++
@@ -887,45 +776,6 @@ test "freshCache returns a sentinel-terminated path that frees cleanly" {
     try std.testing.expect(std.mem.endsWith(u8, cache_path, "row-cache"));
 }
 
-const test_limit: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(300), .clock = .awake } };
-
-/// The child writes its pid to `pid` in its working directory. After the run,
-/// that process must be gone: killed and reaped, not left running or a zombie.
-fn expectChildGone(dir: std.Io.Dir) !void {
-    var buf: [32]u8 = undefined;
-    const text = try dir.readFile(std.testing.io, "pid", &buf);
-    const pid = try std.fmt.parseInt(std.posix.pid_t, std.mem.trim(u8, text, "\n"), 10);
-    try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, @fromBackingInt(@intCast(0))));
-}
-
-test "runBounded ends a child with periodic output at the limit" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const io = std.testing.io;
-    const started = std.Io.Clock.awake.now(io);
-    const argv: []const []const u8 = &.{ "/bin/sh", "-c", "echo $$ > pid; while :; do echo x; sleep 0.05; done" };
-    try std.testing.expectError(error.Timeout, runBounded(std.testing.allocator, io, argv, .{ .dir = tmp.dir }, test_limit));
-    try std.testing.expect(started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() < 2000);
-    try expectChildGone(tmp.dir);
-}
-
-test "runBounded ends a child that closes its streams before it exits" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const io = std.testing.io;
-    const started = std.Io.Clock.awake.now(io);
-    const argv: []const []const u8 = &.{ "/bin/sh", "-c", "echo $$ > pid; exec >&- 2>&-; exec sleep 30" };
-    try std.testing.expectError(error.Timeout, runBounded(std.testing.allocator, io, argv, .{ .dir = tmp.dir }, test_limit));
-    try std.testing.expect(started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() < 2000);
-    try expectChildGone(tmp.dir);
-}
-
-test "runBounded returns the output and status of a child that ends in time" {
-    const argv: []const []const u8 = &.{ "/bin/sh", "-c", "echo out; echo err >&2; exit 3" };
-    const result = try runBounded(std.testing.allocator, std.testing.io, argv, .inherit, test_limit);
-    defer std.testing.allocator.free(result.stdout);
-    defer std.testing.allocator.free(result.stderr);
-    try std.testing.expectEqualStrings("out\n", result.stdout);
-    try std.testing.expectEqualStrings("err\n", result.stderr);
-    try std.testing.expectEqual(std.process.Child.Term{ .exited = 3 }, result.term);
+test {
+    _ = mutant_process;
 }

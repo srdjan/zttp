@@ -338,19 +338,12 @@ fn runBenchmark(_: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, bench:
         .stderr_limit = .limited(256 * 1024),
     });
     defer allocator.free(result.stderr);
-    if (!termSucceeded(result.term)) {
+    if (!result.term.success()) {
         std.debug.print("{s}", .{result.stderr});
         allocator.free(result.stdout);
         return error.BenchmarkRunFailed;
     }
     return result.stdout;
-}
-
-fn termSucceeded(term: std.process.Child.Term) bool {
-    return switch (term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
 }
 
 fn sampleBenchmarks(
@@ -532,7 +525,7 @@ fn commandOutput(allocator: std.mem.Allocator, io: std.Io, argv: []const []const
     });
     defer allocator.free(result.stderr);
     defer allocator.free(result.stdout);
-    if (!termSucceeded(result.term)) return error.CommandFailed;
+    if (!result.term.success()) return error.CommandFailed;
     const trimmed = std.mem.trim(u8, result.stdout, " \t\r\n");
     return allocator.dupe(u8, trimmed);
 }
