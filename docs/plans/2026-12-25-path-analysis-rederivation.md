@@ -255,9 +255,10 @@ PA-1 gave each unknown survivor of section 4 a cause.
 | Other labels | The guard for a write that the walk does not see covers it |
 | Handler lower bound | No test. The only inputs found that need the guard are valid handlers, which it refuses |
 
-The handler lower bound gives a false refusal. A handler that calls `["a", "b"].map((t) => t)`
-after a correct check does not hold `authenticated`, with the reason "a function value hides a
-call from the analysis". No unit covers this.
+The handler lower bound gave a false refusal. A handler that called `["a", "b"].map((t) => t)`
+after a correct check did not hold `authenticated`, with the reason "a function value hides a
+call from the analysis". Commit `62b3dddf` fixed this, and the corpus case
+`authenticated_callback_result` covers it.
 
 PA-6 found a second cause of the same delay. A `const` declaration whose `match` arms call a
 module forks the walk, and `MAX_PATHS` did not stop it. The check of 18 such declarations took
