@@ -2149,7 +2149,7 @@ pub const TypePool = struct {
             const tgt_name = self.getName(tgt_f.name_start, tgt_f.name_len);
             var found = false;
             for (src_members) |member| {
-                if (self.findAssignableFieldInType(ctx, member, tgt_name, tgt_f.type_idx, tgt_f.optional, tgt_f.readonly or target_is_result)) {
+                if (self.findAssignableFieldInType(ctx, member, tgt_name, tgt_f.type_idx, tgt_f.optional, tgt_f.readonly or target_is_result, 0)) {
                     found = true;
                     break;
                 }
@@ -2161,12 +2161,16 @@ pub const TypePool = struct {
         return true;
     }
 
+    /// What a named member of an intersection names. A name that the resolver
+    /// does not know stays a name, and a name holds no field.
+    fn resolveMember(self: *const TypePool, ctx: *const AssignCtx, member: TypeIndex) TypeIndex {
+        const resolver = ctx.resolver orelse return member;
+        return if (self.getTag(member) == .t_ref) resolver.apply(member) else member;
+    }
+
     fn typeHasUnknownFields(self: *const TypePool, ctx: *const AssignCtx, source: TypeIndex, depth: u8) bool {
         if (source == null_type_idx or depth > 16) return false;
-        const resolved = if (self.getTag(source) == .t_ref and ctx.resolver != null)
-            ctx.resolver.?.apply(source)
-        else
-            source;
+        const resolved = self.resolveMember(ctx, source);
         if (self.hasUnknownFields(resolved)) return true;
         if (self.getTag(resolved) != .t_intersection) return false;
         for (self.getIntersectionMembers(resolved)) |member| {
@@ -2183,16 +2187,19 @@ pub const TypePool = struct {
         target_type: TypeIndex,
         target_optional: bool,
         target_covariant: bool,
+        depth: u8,
     ) bool {
-        const tag = self.getTag(source) orelse return false;
+        if (depth > 16) return false;
+        const resolved = self.resolveMember(ctx, source);
+        const tag = self.getTag(resolved) orelse return false;
         if (tag == .t_intersection) {
-            for (self.getIntersectionMembers(source)) |member| {
-                if (self.findAssignableFieldInType(ctx, member, target_name, target_type, target_optional, target_covariant)) return true;
+            for (self.getIntersectionMembers(resolved)) |member| {
+                if (self.findAssignableFieldInType(ctx, member, target_name, target_type, target_optional, target_covariant, depth + 1)) return true;
             }
             return false;
         }
         if (tag != .t_record) return false;
-        for (self.getRecordFields(source)) |src_f| {
+        for (self.getRecordFields(resolved)) |src_f| {
             const src_name = self.getName(src_f.name_start, src_f.name_len);
             if (std.mem.eql(u8, src_name, target_name)) {
                 // An optional source field does not satisfy a required target field.

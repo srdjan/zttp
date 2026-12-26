@@ -143,6 +143,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` accepts a value of type `Proof<Status, "pure">` where the type is `Status`, when
+  `Status` is an alias of a record. The same applies to `Effects` and to an intersection of
+  named records. Before, the check gave ZTS204 for a helper that returned the result of
+  another helper.
 - `zttp serve`, `zttp dev`, and `zttp test` read the capability policy of the project when
   they compile a handler. Before, they refused a computed capability, such as a `fetch`
   URL, with ZTS602, although `zttp check` and `zttp build` accepted it. A `--watch` reload
