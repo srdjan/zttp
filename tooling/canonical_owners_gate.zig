@@ -20,6 +20,7 @@
 //! Subcommand `canonical-owners` of `zts-graph-gate`.
 
 const std = @import("std");
+const git_files = @import("git_files.zig");
 
 const manifest_path = "scripts/canonical-owners.allow";
 /// The first round of rules has three. Fewer means the manifest is empty or damaged.
@@ -201,26 +202,12 @@ const RealSource = struct {
 
     fn list(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const []const u8 {
         const self: *RealSource = @ptrCast(@alignCast(ctx));
-        const result = try std.process.run(arena, self.io, .{
-            .argv = &.{ "git", "ls-files", "-z", "--", "*.zig" },
-            .stdout_limit = .limited(4 * 1024 * 1024),
-            .stderr_limit = .limited(256 * 1024),
-        });
-        switch (result.term) {
-            .exited => |code| if (code != 0) return error.GitLsFilesFailed,
-            else => return error.GitLsFilesFailed,
-        }
-        var paths: std.ArrayList([]const u8) = .empty;
-        var pieces = std.mem.splitScalar(u8, result.stdout, 0);
-        while (pieces.next()) |path| {
-            if (path.len > 0) try paths.append(arena, path);
-        }
-        return paths.items;
+        return git_files.list(self.io, arena, &.{ "--", "*.zig" }, 4 * 1024 * 1024);
     }
 
     fn read(ctx: *anyopaque, arena: std.mem.Allocator, path: []const u8) anyerror![]const u8 {
         const self: *RealSource = @ptrCast(@alignCast(ctx));
-        return std.Io.Dir.cwd().readFileAlloc(self.io, path, arena, .limited(16 * 1024 * 1024));
+        return git_files.read(self.io, arena, path);
     }
 };
 

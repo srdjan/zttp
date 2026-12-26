@@ -4,6 +4,7 @@
 //! build module names and roots from `build/packages.zig` during each run.
 
 const std = @import("std");
+const git_files = @import("git_files.zig");
 const module_boundary = @import("module_boundary_gate.zig");
 const canonical_owners = @import("canonical_owners_gate.zig");
 const kernel_leaf = @import("kernel_leaf_gate.zig");
@@ -105,24 +106,7 @@ fn gitSourceZig(
     allocator: std.mem.Allocator,
     cwd: std.process.Child.Cwd,
 ) ![]u8 {
-    const result = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "packages/zts" },
-        .cwd = cwd,
-        .stdout_limit = .limited(4 * 1024 * 1024),
-        .stderr_limit = .limited(256 * 1024),
-    });
-    defer allocator.free(result.stderr);
-    switch (result.term) {
-        .exited => |code| if (code != 0) {
-            allocator.free(result.stdout);
-            return error.GitLsFilesFailed;
-        },
-        else => {
-            allocator.free(result.stdout);
-            return error.GitLsFilesFailed;
-        },
-    }
-    return result.stdout;
+    return git_files.listing(io, allocator, cwd, &.{ "--cached", "--others", "--exclude-standard", "--", "packages/zts" }, 4 * 1024 * 1024);
 }
 
 fn lessPath(_: void, lhs: []const u8, rhs: []const u8) bool {

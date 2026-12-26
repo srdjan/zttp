@@ -4,6 +4,7 @@
 //! This command owns structured JSON and release-script validation.
 
 const std = @import("std");
+const git_files = @import("git_files.zig");
 const script_routes = @import("script_routes.zig");
 const release_script = @import("release_script");
 
@@ -253,14 +254,12 @@ pub fn main(init: std.process.Init) !void {
         var inventory_git: ?[]u8 = null;
         defer if (inventory_git) |buf| allocator.free(buf);
         const inventory: []const u8 = if (std.mem.eql(u8, args[2], "--git-scripts")) blk: {
-            const listed = try std.process.run(allocator, io, .{
-                .argv = &.{ "git", "ls-files", "-z", "scripts/*.sh" },
-                .stdout_limit = .limited(max_input_bytes),
-            });
-            defer allocator.free(listed.stderr);
-            inventory_git = listed.stdout;
-            if (listed.term != .exited or listed.term.exited != 0) return error.GitListFailed;
-            break :blk listed.stdout;
+            const listed = git_files.listing(io, allocator, .inherit, &.{"scripts/*.sh"}, max_input_bytes) catch |failure| switch (failure) {
+                error.GitLsFilesFailed => return error.GitListFailed,
+                else => |other| return other,
+            };
+            inventory_git = listed;
+            break :blk listed;
         } else blk: {
             const file_bytes = try readFile(io, allocator, args[2]);
             inventory_file = file_bytes;

@@ -12,6 +12,7 @@
 //!     zig build production-branch-metric-json
 
 const std = @import("std");
+const git_files = @import("git_files.zig");
 
 const Package = enum {
     modules,
@@ -377,14 +378,12 @@ pub fn main(init: std.process.Init) !void {
     var tracked_paths: ?[]u8 = null;
     defer if (tracked_paths) |buffer| allocator.free(buffer);
     if (tracked) {
-        const listed = try std.process.run(allocator, io, .{
-            .argv = &.{ "git", "ls-files", "-z", "--", "*.zig", ":!tooling/production_branch_metric.zig" },
-            .stdout_limit = .limited(64 * 1024 * 1024),
-        });
-        defer allocator.free(listed.stderr);
-        tracked_paths = listed.stdout;
-        if (listed.term != .exited or listed.term.exited != 0) return error.GitListFailed;
-        var path_iterator = std.mem.splitScalar(u8, listed.stdout, 0);
+        const listed = git_files.listing(io, allocator, .inherit, &.{ "--", "*.zig", ":!tooling/production_branch_metric.zig" }, 64 * 1024 * 1024) catch |failure| switch (failure) {
+            error.GitLsFilesFailed => return error.GitListFailed,
+            else => |other| return other,
+        };
+        tracked_paths = listed;
+        var path_iterator = std.mem.splitScalar(u8, listed, 0);
         while (path_iterator.next()) |path| {
             if (path.len == 0) continue;
             std.Io.Dir.cwd().access(io, path, .{}) catch continue;
