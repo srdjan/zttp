@@ -451,9 +451,10 @@ as the equal `if` does. These cases stay blind, and a change there can read
   value that a pure computation produces;
 - a handler with no `return`, which has no behavior path.
 
-When the walk reaches 1024 paths it stops, and the coverage reads `limit
-reached`. The behavior set is then not exhaustive, and no property that needs
-every path is proven.
+The walk stops at 1024 paths. It also stops after 131072 branch cases, because a
+handler with no final `return` has no complete path to count. The coverage then
+reads `limit reached`. The behavior set is not exhaustive, and no property that
+needs every path is proven.
 
 ### A lost proof
 

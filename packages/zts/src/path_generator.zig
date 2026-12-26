@@ -396,6 +396,8 @@ pub const PathGenerator = struct {
     /// Prefix of `tests` produced by the exported handler root.
     handler_tests_end: usize,
     path_count: u32,
+    /// The number of condition cases that the walk entered. See `MAX_WALK_STEPS`.
+    walk_steps: u32,
     /// First path-cost snapshot produced by a route root. Null when the source
     /// has no resolved route roots.
     route_costs_start: ?usize,
@@ -448,6 +450,9 @@ pub const PathGenerator = struct {
     imported_scan: ?[]const ImportScanEntry = null,
 
     pub const MAX_PATHS = 1024;
+    /// The most condition cases that the walk enters. MAX_PATHS counts emitted
+    /// paths, and a handler with no final `return` emits none.
+    const MAX_WALK_STEPS = 1 << 17;
     /// The most cases that one condition contributes. A larger condition makes
     /// the path set not exhaustive.
     const MAX_CONDITION_CASES = 256;
@@ -659,6 +664,7 @@ pub const PathGenerator = struct {
             .tests = .empty,
             .handler_tests_end = 0,
             .path_count = 0,
+            .walk_steps = 0,
             .route_costs_start = null,
             .walking_route_root = false,
             .walking_root_function = null_node,
@@ -1150,8 +1156,8 @@ pub const PathGenerator = struct {
     /// as whichever one the display happened to name.
     pub const Coverage = enum {
         exhaustive,
-        /// Hit `MAX_PATHS` or `MAX_CONDITION_CASES`; the paths beyond the
-        /// limit were never built.
+        /// Hit `MAX_PATHS`, `MAX_CONDITION_CASES`, or `MAX_WALK_STEPS`; the
+        /// paths beyond the limit were never built.
         truncated,
         /// A loop body was walked once as a representative iteration.
         summarized_loop,
@@ -1177,7 +1183,15 @@ pub const PathGenerator = struct {
     };
 
     fn truncated(self: *const PathGenerator) bool {
-        return self.cases_truncated or self.tests.items.len >= MAX_PATHS;
+        return self.cases_truncated or self.walk_steps >= MAX_WALK_STEPS or self.tests.items.len >= MAX_PATHS;
+    }
+
+    /// Whether the walk is at a limit. No further path is emitted then, and
+    /// `coverage` reports `truncated`, which every consumer reads as not
+    /// exhaustive. Another continuation would cost time exponential in the
+    /// number of forks and change no verdict.
+    fn walkEnded(self: *const PathGenerator) bool {
+        return self.path_count >= MAX_PATHS or self.walk_steps >= MAX_WALK_STEPS;
     }
 
     pub fn coverage(self: *const PathGenerator) Coverage {
@@ -1241,8 +1255,10 @@ pub const PathGenerator = struct {
                 u8,
                 if (self.cases_truncated)
                     std.fmt.comptimePrint("path enumeration truncated at {d} cases of one condition", .{MAX_CONDITION_CASES})
-                else if (is_truncated)
+                else if (self.tests.items.len >= MAX_PATHS)
                     std.fmt.comptimePrint("path enumeration truncated at {d}", .{MAX_PATHS})
+                else if (is_truncated)
+                    std.fmt.comptimePrint("path enumeration truncated at {d} branch cases", .{MAX_WALK_STEPS})
                 else if (self.route_composition_unmodeled)
                     "routerMatch dispatch composition is not modeled"
                 else
@@ -1948,7 +1964,7 @@ pub const PathGenerator = struct {
                 // A declaration is reached once on a path, so the key is free.
                 if (bound.resolvable) try self.bound_arms.put(self.allocator, bound.key, value);
                 defer _ = self.bound_arms.remove(bound.key);
-                try self.walkBlockFrom(bound.block, bound.next, bound.after);
+                try self.resumeAfter(&.{ .block = .{ .data = bound.block, .next = bound.next, .after = bound.after } });
             },
         }
     }
@@ -1962,7 +1978,7 @@ pub const PathGenerator = struct {
             .bound => |bound| {
                 if (bound.resolvable) try self.bound_arms.put(self.allocator, bound.key, null_node);
                 defer _ = self.bound_arms.remove(bound.key);
-                try self.walkBlockFrom(bound.block, bound.next, bound.after);
+                try self.resumeAfter(&.{ .block = .{ .data = bound.block, .next = bound.next, .after = bound.after } });
             },
         }
     }
@@ -2148,11 +2164,7 @@ pub const PathGenerator = struct {
 
     fn resumeAfter(self: *PathGenerator, after: ?*const Cont) error{OutOfMemory}!void {
         const cont = after orelse return;
-        // At MAX_PATHS no further path is emitted, and `coverage` already
-        // reports `truncated`, which every consumer reads as not exhaustive.
-        // Walking more continuations would cost time exponential in the
-        // number of forking `if`s and change no verdict.
-        if (self.path_count >= MAX_PATHS) return;
+        if (self.walkEnded()) return;
         switch (cont.*) {
             .block => |block| try self.walkBlockFrom(block.data, block.next, block.after),
             .callback_fallthrough => |target| {
@@ -2329,8 +2341,7 @@ pub const PathGenerator = struct {
     /// each way the condition is true, and the else-branch, or nothing, under
     /// each way it is false. Each then continues with `after`.
     fn forkIf(self: *PathGenerator, if_s: Node.IfStmt, after: ?*const Cont) error{OutOfMemory}!void {
-        // At MAX_PATHS the walk stops: see `resumeAfter`.
-        if (self.path_count >= MAX_PATHS) return;
+        if (self.walkEnded()) return;
         try self.trackModuleCall(if_s.condition, null);
         var sides = try self.conditionSides(if_s.condition);
         defer sides.deinit(self.allocator);
@@ -2575,11 +2586,12 @@ pub const PathGenerator = struct {
     }
 
     /// Put the constraints of case `k` on the path. False when the case adds no
-    /// path: the walk is at MAX_PATHS, or a constraint of the case conflicts
+    /// path: the walk is at a limit, or a constraint of the case conflicts
     /// with one on the path. `emitTestCase` drops such a path, and walking it to
     /// each of its ends costs time exponential in the number of forks.
     fn enterCase(self: *PathGenerator, cases: *const ConditionCases, k: usize) error{OutOfMemory}!bool {
-        if (k > 0 and self.path_count >= MAX_PATHS) return false;
+        if (self.walk_steps >= MAX_WALK_STEPS or (k > 0 and self.path_count >= MAX_PATHS)) return false;
+        self.walk_steps += 1;
         const base = self.constraints.items.len;
         try self.constraints.appendSlice(self.allocator, cases.slice(k));
         for (base..self.constraints.items.len) |i| {
@@ -6021,6 +6033,49 @@ test "forty ifs that each fork on a module call stop at MAX_PATHS" {
     }
     try source_buf.appendSlice(allocator, "  return Response.text(\"ok\");\n}\n");
     var fixture = try generateFixture(allocator, source_buf.items);
+    defer fixture.deinit();
+
+    try std.testing.expectEqual(@as(usize, PathGenerator.MAX_PATHS), fixture.generator.getTests().len);
+    try std.testing.expectEqual(PathGenerator.Coverage.truncated, fixture.generator.coverage());
+}
+
+test "forty ifs before a missing return stop at the step limit" {
+    const allocator = std.testing.allocator;
+    // The handler has no final `return`, so the walk emits no path and never
+    // reaches MAX_PATHS. Without a step limit it visits 2^40 continuations.
+    var source_buf: std.ArrayList(u8) = .empty;
+    defer source_buf.deinit(allocator);
+    try source_buf.appendSlice(allocator, "import { cacheSet } from \"zttp:cache\";\nfunction handler(req) {\n");
+    for (0..40) |i| {
+        const branch = try allocator.print("  if (req.url === \"/p{d}\") {{ cacheSet(\"ns\", \"k{d}\", \"v\"); }}\n", .{ i, i });
+        defer allocator.free(branch);
+        try source_buf.appendSlice(allocator, branch);
+    }
+    try source_buf.appendSlice(allocator, "}\n");
+    var fixture = try generateFixture(allocator, source_buf.items);
+    defer fixture.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), fixture.generator.getTests().len);
+    try std.testing.expectEqual(PathGenerator.Coverage.truncated, fixture.generator.coverage());
+    var envelope = try fixture.generator.buildCostEnvelope(allocator);
+    defer envelope.deinit(allocator);
+    try std.testing.expectEqualStrings("path enumeration truncated at 131072 branch cases", envelope.total.unbounded.desc);
+}
+
+test "forty matches bound to names stop at MAX_PATHS" {
+    const allocator = std.testing.allocator;
+    // Each arm holds a module call, so each declaration forks the rest of the
+    // block.
+    var source_buf: std.ArrayList(u8) = .empty;
+    defer source_buf.deinit(allocator);
+    try source_buf.appendSlice(allocator, "import { match } from \"zttp:core\";\nimport { cacheSet } from \"zttp:cache\";\nfunction handler(req: Request): Response {\n");
+    for (0..40) |i| {
+        const declaration = try allocator.print("  const m{d} = match(req.url).with(\"/p{d}\", () => cacheSet(\"ns\", \"k{d}\", \"v\")).otherwise(() => true);\n", .{ i, i, i });
+        defer allocator.free(declaration);
+        try source_buf.appendSlice(allocator, declaration);
+    }
+    try source_buf.appendSlice(allocator, "  return Response.text(\"ok\");\n}\n");
+    var fixture = try generateLoweredFixture(allocator, source_buf.items);
     defer fixture.deinit();
 
     try std.testing.expectEqual(@as(usize, PathGenerator.MAX_PATHS), fixture.generator.getTests().len);

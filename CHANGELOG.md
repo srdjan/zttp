@@ -160,6 +160,9 @@ For releases prior to v0.16 see git tags and
   name and answered `ConnectFailed`.
 - `zttp check` stays fast for a handler with many `if`s that compare the `status` of one
   `fetch` response. Before, the time doubled with each such `if`.
+- `zttp check` stays fast for a handler with many `if`s and no final `return`, and for one
+  with many `const` declarations whose `match` arms call a module. Before, the time doubled
+  with each `if` or declaration.
 - `zttp check` stays fast for a chain of type aliases in which each alias names the next one
   more than once. Before, the time doubled with each alias.
 - A value narrows after an `if`/`else` whose arms both return, so a later read
