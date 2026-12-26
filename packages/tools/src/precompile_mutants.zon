@@ -7,10 +7,11 @@
 // `error: '` and `' failed:`. A row with `equivalent` survives. An `equivalent` text that
 // starts with `OPEN:` records a survivor that a later unit must kill: the row passes only
 // while the mutant survives. Write an early return as `if (true) return;`.
-// Each row here targets a test that T1b changed from `> 0` to an exact value.
+// The first three rows target tests that T1b changed from `> 0` to an exact value.
+// The `auth-` rows remove one guard of `auth_coverage.zig` each. PA-1 added them.
 .{
     .steps = .{"test-precompile"},
-    .minimum_tests = 680,
+    .minimum_tests = 687,
     .optimize_safe = true,
     .rows = .{
         .{
@@ -40,6 +41,86 @@
             .new = "                    if (part.len == 0) continue;\n                    try summary.undischarged.append(\n                        self.allocator,\n                        try self.allocator.dupe(u8, part),\n                    );\n                    try summary.undischarged.append(\n                        self.allocator,\n                        try self.allocator.dupe(u8, part),\n                    );\n",
             .killed_by = .{
                 "precompile_check_tests.test.holes: each site reports the properties its own function has not discharged",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-imported-call-read-as-handler-call",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "        if (call.module != 0) continue;\n",
+            .new = "        if (call.module != 0) if (false) continue;\n",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: a check in an imported file does not make a public key of the handler secret",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-status-399-is-a-refusal",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "if (status < 400) return",
+            .new = "if (status < 399) return",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: a status of 399 is not a refusal",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-failed-check-counts-as-passed",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "if (constraint.isFailure() or info.call_site == null_node) continue;",
+            .new = "if (info.call_site == null_node) continue;",
+            .killed_by = .{
+                "precompile.test.compileHandler and the check path agree on authenticated",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-any-parameter-is-the-request",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "return read.kind == .argument and",
+            .new = "return true or read.kind == .argument and",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: the parameter of a callback is not the request",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-signed-array-admits-a-spread",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "if (view.getTag(element) == .spread) return false;",
+            .new = "if (view.getTag(element) == .spread) if (false) return false;",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: a spread in the signed array refuses the payload",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-signed-array-needs-no-body",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "return has_body;",
+            .new = "return has_body or true;",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: a signed array without the body refuses the payload",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-join-separator-need-not-be-literal",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "if (self.string(argument(view, call, 0) orelse return false) == null) return false;\n        // An array",
+            .new = "if (self.string(argument(view, call, 0) orelse return false) == null) if (false) return false;\n        // An array",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: a join separator that is not a literal refuses the payload",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "auth-header-name-need-not-be-literal",
+            .file = "packages/zts/src/auth_coverage.zig",
+            .old = "if (self.string(argument(view, call, 0) orelse return false) == null) return false;\n                break :blk self",
+            .new = "if (self.string(argument(view, call, 0) orelse return false) == null) if (false) return false;\n                break :blk self",
+            .killed_by = .{
+                "precompile_check_tests.test.authenticated: a header name that is not a literal refuses the credential",
             },
             .equivalent = null,
         },

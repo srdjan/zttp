@@ -29,7 +29,7 @@ binds:
 | Table | Steps | Floor (`minimum_tests`) |
 |---|---|---|
 | `packages/tools/src/analyzer_mutants.zon` | `test-zts` | 3800 |
-| `packages/tools/src/precompile_mutants.zon` | `test-precompile` | 680 |
+| `packages/tools/src/precompile_mutants.zon` | `test-precompile` | 687 |
 | `packages/tools/src/runtime_mutants.zon` | `test-cli`, `test-zruntime`, `test-expert-app` | 2250 (2300 before 2026-12-02) |
 
 Each table first runs a floor build with no mutant. The floor fails when a test fails or when

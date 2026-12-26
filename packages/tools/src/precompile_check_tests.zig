@@ -16664,6 +16664,167 @@ test "authenticated: an imported function that writes refuses the property" {
     try std.testing.expect(hasDiagnosticCode(&refused, "ZTS500"));
 }
 
+const signed_check_head =
+    \\import { env } from "zttp:env";
+    \\import { verifyWebhookSignature } from "zttp:auth";
+    \\
+    \\function handler(req: Request): Proof<Response, "authenticated"> {
+    \\  const secret = env("WEBHOOK_SECRET");
+    \\  if (secret === undefined) {
+    \\    return Response.json({ error: "not configured" }, { status: 500 });
+    \\  }
+    \\
+;
+
+const signed_check_tail =
+    \\  if (!ok) {
+    \\    return Response.json({ error: "bad signature" }, { status: 401 });
+    \\  }
+    \\  return Response.json({ ok: true });
+    \\}
+    \\
+;
+
+/// Check `source` and expect `authenticated` to be refused with `suggestion`.
+fn expectAuthenticationRefusal(source: []const u8, suggestion: []const u8) !void {
+    const allocator = std.testing.allocator;
+    var result = try runCheckOnlyFromSourceWithOptions(allocator, source, "auth.ts", .{ .json_mode = true });
+    defer result.deinit(allocator);
+    try std.testing.expect(!result.properties.?.authenticated);
+    try std.testing.expectEqualStrings(suggestion, diagnosticWithCode(&result, "ZTS500").?.suggestion.?);
+}
+
+const untrusted_payload_suggestion = ": the payload of this check is not trusted: use `req.body ?? \"\"`, or an array `join` that contains it.";
+
+test "authenticated: a status of 399 is not a refusal" {
+    try expectAuthenticationRefusal(signed_check_head ++
+        \\  const signature = req.headers.get("x-signature") ?? "";
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+        \\  if (!ok) {
+        \\    return Response.json({ error: "bad signature" }, { status: 399 });
+        \\  }
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    , "line 12: this path returns a status below 400 without a passed check.");
+}
+
+test "authenticated: a spread in the signed array refuses the payload" {
+    try expectAuthenticationRefusal(signed_check_head ++
+        \\  const signature = req.headers.get("x-signature") ?? "";
+        \\  const parts = ["a", "b"];
+        \\  const ok = verifyWebhookSignature([...parts, req.body ?? ""].join(""), secret, signature);
+        \\
+    ++ signed_check_tail, "line 11" ++ untrusted_payload_suggestion);
+}
+
+test "authenticated: a signed array without the body refuses the payload" {
+    try expectAuthenticationRefusal(signed_check_head ++
+        \\  const signature = req.headers.get("x-signature") ?? "";
+        \\  const ok = verifyWebhookSignature(["fixed", "text"].join(""), secret, signature);
+        \\
+    ++ signed_check_tail, "line 10" ++ untrusted_payload_suggestion);
+}
+
+test "authenticated: a join separator that is not a literal refuses the payload" {
+    try expectAuthenticationRefusal(signed_check_head ++
+        \\  const signature = req.headers.get("x-signature") ?? "";
+        \\  const separator = req.headers.get("x-separator") ?? "";
+        \\  const ok = verifyWebhookSignature(["a", req.body ?? ""].join(separator), secret, signature);
+        \\
+    ++ signed_check_tail, "line 11" ++ untrusted_payload_suggestion);
+}
+
+test "authenticated: a header name that is not a literal refuses the credential" {
+    try expectAuthenticationRefusal(signed_check_head ++
+        \\  const name = req.path;
+        \\  const signature = req.headers.get(name) ?? "";
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+        \\
+    ++ signed_check_tail, "line 11: the credential of this check is not trusted: read it from a header of the request, with no fallback other than `\"\"`, and pass a bearer header through `parseBearer`.");
+}
+
+test "authenticated: the parameter of a callback is not the request" {
+    try expectAuthenticationRefusal(
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\import { match } from "zttp:core";
+        \\
+        \\function handler(req: Request): Proof<Response, "authenticated"> {
+        \\  const forged = { headers: { signature: req.path }, body: "fixed" };
+        \\  return match(forged).otherwise((r) => {
+        \\    const ok = verifyWebhookSignature(r.body, env("WEBHOOK_SECRET") ?? "", r.headers.signature);
+        \\    if (!ok) {
+        \\      return Response.json({ error: "bad signature" }, { status: 401 });
+        \\    }
+        \\    return Response.json({ ok: true });
+        \\  });
+        \\}
+        \\
+    , "line 8" ++ untrusted_payload_suggestion);
+}
+
+test "authenticated: a check in an imported file does not make a public key of the handler secret" {
+    const allocator = std.testing.allocator;
+    // The two files have the same layout up to the check, so the two verifier
+    // calls have the same node index in their files.
+    var fixture = try SiblingFixture.init(
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\import { signed } from "./check.ts";
+        \\
+        \\function handler(req: Request): Proof<Response, "authenticated"> {
+        \\  const secret = env("PUBLIC_KEY");
+        \\  if (secret === undefined) {
+        \\    return Response.json({ error: "not configured" }, { status: 500 });
+        \\  }
+        \\  const signature = req.headers.get("x-signature") ?? "";
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+        \\  if (!ok) {
+        \\    return Response.json({ error: "bad signature" }, { status: 401 });
+        \\  }
+        \\  const inner = signed(req);
+        \\  return Response.json({ inner: inner.status });
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("pad.ts",
+        \\export const pad = 1;
+        \\
+    );
+    try fixture.add("check.ts",
+        \\import { env } from "zttp:env";
+        \\import { verifyWebhookSignature } from "zttp:auth";
+        \\import { pad } from "./pad.ts";
+        \\
+        \\export function signed(req: Request): Response {
+        \\  const secret = env("WEBHOOK_SECRET");
+        \\  if (secret === undefined) {
+        \\    return Response.json({ error: "not configured" }, { status: 500 });
+        \\  }
+        \\  const signature = req.headers.get("x-signature") ?? "";
+        \\  const ok = verifyWebhookSignature(req.body ?? "", secret, signature);
+        \\  if (!ok) {
+        \\    return Response.json({ error: "bad signature" }, { status: 401 });
+        \\  }
+        \\  return Response.json({ pad: pad });
+        \\}
+        \\
+    );
+
+    var result = try runCheckOnlyWithOptions(allocator, fixture.handler_path, .{
+        .policy_source = "{\"env\":{\"allow\":[\"PUBLIC_KEY\",\"WEBHOOK_SECRET\"],\"public\":[\"PUBLIC_KEY\"]}}",
+        .json_mode = true,
+    });
+    defer result.deinit(allocator);
+    try std.testing.expect(!result.properties.?.authenticated);
+    try std.testing.expectEqualStrings(
+        "line 11: the key of this check is not trusted: use `env(\"NAME\")` with a literal name that `env.public` does not list, and no fallback other than `\"\"`.",
+        diagnosticWithCode(&result, "ZTS500").?.suggestion.?,
+    );
+}
+
 test "ZTS502 names the place of a handler property that a helper function declares" {
     const allocator = std.testing.allocator;
     const source =

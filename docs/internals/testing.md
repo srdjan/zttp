@@ -559,6 +559,8 @@ and every mutation build. On the same source tree, the three precompile
 rows took 1,059 s in Debug and 241 s in the safe-mode trial. The configured
 runner took 271 s on those rows. All three runs had 687 baseline tests,
 the same verdict and named failures for each row, and exit status 0.
+The eight `auth-` rows, which remove guards of `auth_coverage.zig`, took 64 to
+70 s each, about 9 minutes in total (measured 2026-12-25).
 The analyzer and runtime mutation tables use Debug. The safe-mode analyzer
 baseline failed its parser allocation replay test and crashed in its
 major-GC threshold test on the clean parent.
