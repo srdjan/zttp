@@ -1,12 +1,9 @@
 const std = @import("std");
+const isHelpToken = @import("help_token.zig").isHelpToken;
 const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 
 const zts_file_io = zts.file_io;
-
-fn isHelpToken(arg: []const u8) bool {
-    return std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "help");
-}
 
 pub fn runSpecHashCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void {
     var json_mode = false;

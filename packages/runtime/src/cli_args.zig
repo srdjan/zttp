@@ -18,13 +18,6 @@ pub const cloud_only_deploy_flags = [_][]const u8{ "--region", "--confirm", "--w
 /// message so the two stay in sync.
 pub const template_choices = "basic, api";
 
-pub fn hasHelpFlag(argv: []const []const u8) bool {
-    for (argv) |arg| {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "help")) return true;
-    }
-    return false;
-}
-
 pub fn hasLongHelpFlag(argv: []const []const u8) bool {
     for (argv) |arg| {
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "help")) return true;

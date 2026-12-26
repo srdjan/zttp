@@ -5,6 +5,7 @@
 //! missing args or unknown flags propagate an error (1).
 
 const std = @import("std");
+const hasHelpFlag = @import("help_token.zig").hasHelpFlag;
 const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 const module_audit = @import("module_audit.zig");
@@ -14,13 +15,6 @@ const verify_paths_core = @import("verify_paths_core.zig");
 const compiler_version = expert_meta.compiler_version;
 const policy_version = expert_meta.policy_version;
 const category_counts = expert_meta.category_counts;
-
-fn hasHelpFlag(argv: []const []const u8) bool {
-    for (argv) |a| {
-        if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "help")) return true;
-    }
-    return false;
-}
 
 fn writeOwnedToStdout(bytes: []const u8) !void {
     try writeAllFd(std.c.STDOUT_FILENO, bytes);

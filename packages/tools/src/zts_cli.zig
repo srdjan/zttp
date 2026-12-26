@@ -1,5 +1,6 @@
 const std = @import("std");
 
+pub const help_token = @import("help_token.zig");
 pub const precompile = @import("precompile.zig");
 pub const deploy_manifest = @import("deploy_manifest.zig");
 pub const upgrade_verifier = @import("upgrade_verifier.zig");
@@ -24,6 +25,7 @@ const search_rules = @import("search_rules.zig");
 const expert = @import("expert.zig");
 const semantics_cli = @import("semantics_cli.zig");
 const module_spec_cli = @import("module_spec_cli.zig");
+const isHelpToken = help_token.isHelpToken;
 const project_config_mod = @import("project_config");
 const zts = @import("zts");
 const zts_file_io = zts.file_io;
@@ -530,14 +532,6 @@ fn writeMissingSqlSchemaJsonToWriter(writer: anytype, target: []const u8) !void 
         .suggestion = "pass --sql-schema <schema.sql|schema.sqlite> or configure sqlite in zttp.json",
     }};
     try json_diag.writeErrorJson(writer, null, diagnostics[0..], null);
-}
-
-/// A standard help token (`--help`, `-h`, or bare `help`), accepted by the
-/// machine commands whose arg loops otherwise reject unknown flags.
-fn isHelpToken(arg: []const u8) bool {
-    return std.mem.eql(u8, arg, "--help") or
-        std.mem.eql(u8, arg, "-h") or
-        std.mem.eql(u8, arg, "help");
 }
 
 fn runFeaturesCommand(_: std.mem.Allocator, argv: []const []const u8) !void {

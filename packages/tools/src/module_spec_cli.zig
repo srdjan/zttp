@@ -8,16 +8,13 @@
 //! per file.
 
 const std = @import("std");
+const isHelpToken = @import("help_token.zig").isHelpToken;
 const writeAllFd = @import("zts").file_io.writeAllFd;
 const zts = @import("zts");
 
 const file_io = zts.file_io;
 const builtin_modules = zts.builtin_modules;
 const render = zts.module_spec_render;
-
-fn isHelpToken(arg: []const u8) bool {
-    return std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "help");
-}
 
 fn writeOut(s: []const u8) !void {
     try writeAllFd(std.c.STDOUT_FILENO, s);
