@@ -216,7 +216,7 @@ fn parseAssertion(deps: Deps, obj_idx: NodeIndex) ParseError!IntentAssertion {
             // A duplicate key would overwrite (and leak) the prior allocation;
             // the strict-literal surface rejects it instead.
             if (name_str != null) return error.NotLiteral;
-            const s = literalString(deps, prop.value) orelse return error.NotLiteral;
+            const s = deps.ir_view.getStringLiteral(prop.value) orelse return error.NotLiteral;
             name_str = try deps.allocator.dupe(u8, s);
         } else if (std.mem.eql(u8, key, "request")) {
             try parseRequest(deps, prop.value, &method_str, &path_str, &request_body);
@@ -266,13 +266,13 @@ fn parseRequest(
         // strict-literal surface rejects them instead.
         if (std.mem.eql(u8, key, "method")) {
             if (method_out.* != null) return error.NotLiteral;
-            const s = literalString(deps, prop.value) orelse return error.NotLiteral;
+            const s = deps.ir_view.getStringLiteral(prop.value) orelse return error.NotLiteral;
             const upper = try deps.allocator.alloc(u8, s.len);
             _ = std.ascii.upperString(upper, s);
             method_out.* = upper;
         } else if (std.mem.eql(u8, key, "path")) {
             if (path_out.* != null) return error.NotLiteral;
-            const s = literalString(deps, prop.value) orelse return error.NotLiteral;
+            const s = deps.ir_view.getStringLiteral(prop.value) orelse return error.NotLiteral;
             path_out.* = try deps.allocator.dupe(u8, s);
         } else if (std.mem.eql(u8, key, "body")) {
             if (body_out.* != null) return error.NotLiteral;
@@ -337,7 +337,7 @@ fn parseHeaders(
         if (deps.ir_view.getTag(prop_idx) != .object_property) return error.NotLiteral;
         const prop = deps.ir_view.getProperty(prop_idx) orelse return error.NotLiteral;
         const key = propKeyName(deps, prop.key) orelse return error.NotLiteral;
-        const val = literalString(deps, prop.value) orelse return error.NotLiteral;
+        const val = deps.ir_view.getStringLiteral(prop.value) orelse return error.NotLiteral;
 
         const name_dup = try deps.allocator.dupe(u8, key);
         errdefer deps.allocator.free(name_dup);
@@ -363,13 +363,6 @@ fn jsonSerializeLiteral(deps: Deps, idx: NodeIndex) ParseError![]u8 {
     return json orelse error.NotLiteral;
 }
 
-fn literalString(deps: Deps, idx: NodeIndex) ?[]const u8 {
-    const tag = deps.ir_view.getTag(idx) orelse return null;
-    if (tag != .lit_string) return null;
-    const str_idx = deps.ir_view.getStringIdx(idx) orelse return null;
-    return deps.ir_view.getString(str_idx);
-}
-
 fn literalInt(deps: Deps, idx: NodeIndex) ?i32 {
     const tag = deps.ir_view.getTag(idx) orelse return null;
     if (tag != .lit_int) return null;
@@ -379,7 +372,7 @@ fn literalInt(deps: Deps, idx: NodeIndex) ?i32 {
 fn propKeyName(deps: Deps, key_idx: NodeIndex) ?[]const u8 {
     const tag = deps.ir_view.getTag(key_idx) orelse return null;
     switch (tag) {
-        .lit_string => return literalString(deps, key_idx),
+        .lit_string => return deps.ir_view.getStringLiteral(key_idx),
         .identifier => {
             const binding = deps.ir_view.getBinding(key_idx) orelse return null;
             return resolverCall(deps, binding.name_atom);

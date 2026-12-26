@@ -418,7 +418,7 @@ pub const MatchAnalysis = struct {
         for (0..record.props_count) |i| {
             const property_node = self.ir_view.getListIndex(record.props_start, @intCast(i));
             const property = self.ir_view.getProperty(property_node) orelse return null_type_idx;
-            const name = self.patternPropertyName(property.key) orelse return null_type_idx;
+            const name = self.ir_view.getStringLiteral(property.key) orelse return null_type_idx;
             const field_index = self.recordFieldIndex(fields.items, name) orelse blk: {
                 const added = try self.fieldForUnknownPattern(name, property.value, depth + 1);
                 try fields.append(self.allocator, added);
@@ -442,7 +442,7 @@ pub const MatchAnalysis = struct {
         for (0..record.props_count) |i| {
             const property_node = self.ir_view.getListIndex(record.props_start, @intCast(i));
             const property = self.ir_view.getProperty(property_node) orelse return null_type_idx;
-            const name = self.patternPropertyName(property.key) orelse return null_type_idx;
+            const name = self.ir_view.getStringLiteral(property.key) orelse return null_type_idx;
             try fields.append(self.allocator, try self.fieldForUnknownPattern(name, property.value, depth + 1));
         }
         return self.pool.markUnknownFieldRecord(
@@ -513,7 +513,7 @@ pub const MatchAnalysis = struct {
         for (0..record.props_count) |i| {
             const property_node = self.ir_view.getListIndex(record.props_start, @intCast(i));
             const property = self.ir_view.getProperty(property_node) orelse return self.appendUnique(out, source_type);
-            const name = self.patternPropertyName(property.key) orelse return self.appendUnique(out, source_type);
+            const name = self.ir_view.getStringLiteral(property.key) orelse return self.appendUnique(out, source_type);
             const field_index = self.recordFieldIndex(prefix, name) orelse return self.appendUnique(out, source_type);
             const original = prefix[field_index];
             var field_remainders = std.ArrayList(TypeIndex).empty;
@@ -577,7 +577,7 @@ pub const MatchAnalysis = struct {
     }
 
     fn literalStringType(self: *const MatchAnalysis, pattern: NodeIndex) TypeIndex {
-        const value = self.patternString(pattern) orelse return null_type_idx;
+        const value = self.ir_view.getStringLiteral(pattern) orelse return null_type_idx;
         return self.pool.addLiteralString(self.allocator, value);
     }
 
@@ -725,7 +725,7 @@ pub const MatchAnalysis = struct {
         for (0..match_pattern.props_count) |i| {
             const prop_idx = self.ir_view.getListIndex(match_pattern.props_start, @intCast(i));
             const prop = self.ir_view.getProperty(prop_idx) orelse return false;
-            const prop_name = self.patternPropertyName(prop.key) orelse return false;
+            const prop_name = self.ir_view.getStringLiteral(prop.key) orelse return false;
             const field = self.findRecordField(type_idx, prop_name) orelse return false;
             if (field.optional) return false;
             if (prop.value == null_node) {
@@ -789,7 +789,7 @@ pub const MatchAnalysis = struct {
             // against its parts here. Keeping it widens the arm type.
             .t_template_literal => true,
             .t_literal_string => blk: {
-                const pattern_str = self.patternString(pattern) orelse break :blk false;
+                const pattern_str = self.ir_view.getStringLiteral(pattern) orelse break :blk false;
                 const data = self.pool.getData(type_idx) orelse break :blk false;
                 break :blk std.mem.eql(u8, pattern_str, self.pool.getName(data.a, @truncate(data.b)));
             },
@@ -850,7 +850,7 @@ pub const MatchAnalysis = struct {
         for (0..match_pattern.props_count) |i| {
             const prop_idx = self.ir_view.getListIndex(match_pattern.props_start, @intCast(i));
             const prop = self.ir_view.getProperty(prop_idx) orelse return false;
-            const prop_name = self.patternPropertyName(prop.key) orelse return false;
+            const prop_name = self.ir_view.getStringLiteral(prop.key) orelse return false;
             const field = self.findRecordField(type_idx, prop_name) orelse return false;
             if (!self.patternCanMatchType(prop.value, field.type_idx)) return false;
         }
@@ -881,21 +881,6 @@ pub const MatchAnalysis = struct {
             },
             // exhaustive: only a tuple or an array can match an array pattern.
             else => false,
-        };
-    }
-
-    fn patternString(self: *const MatchAnalysis, pattern: NodeIndex) ?[]const u8 {
-        const str_idx = self.ir_view.getStringIdx(pattern) orelse return null;
-        return self.ir_view.getString(str_idx);
-    }
-
-    fn patternPropertyName(self: *const MatchAnalysis, node: NodeIndex) ?[]const u8 {
-        const tag = self.ir_view.getTag(node) orelse return null;
-        return switch (tag) {
-            .lit_string => self.patternString(node),
-            // exhaustive: only a string literal names a record field. Any other key form names none, and the
-            //     caller answers false.
-            else => null,
         };
     }
 
@@ -995,8 +980,7 @@ const Simplifier = struct {
         switch (tag) {
             .identifier => return .any,
             .lit_string => {
-                const idx = self.ir_view.getStringIdx(pattern) orelse return self.refuse();
-                const s = self.ir_view.getString(idx) orelse return self.refuse();
+                const s = self.ir_view.getStringLiteral(pattern) orelse return self.refuse();
                 return .{ .lit = .{ .str = s } };
             },
             .lit_int => {
@@ -1025,10 +1009,7 @@ const Simplifier = struct {
                 for (0..mp.props_count) |i| {
                     const prop_idx = self.ir_view.getListIndex(mp.props_start, @intCast(i));
                     const prop = self.ir_view.getProperty(prop_idx) orelse return self.refuse();
-                    const key_tag = self.ir_view.getTag(prop.key) orelse return self.refuse();
-                    if (key_tag != .lit_string) return self.refuse();
-                    const key_idx = self.ir_view.getStringIdx(prop.key) orelse return self.refuse();
-                    const name = self.ir_view.getString(key_idx) orelse return self.refuse();
+                    const name = self.ir_view.getStringLiteral(prop.key) orelse return self.refuse();
                     for (fields[0..n]) |seen| {
                         // The same field named twice is a conjunction the
                         // matrix does not express.

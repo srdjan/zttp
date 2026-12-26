@@ -2058,10 +2058,8 @@ pub const PathGenerator = struct {
     fn recordFieldConstraint(self: *const PathGenerator, prop: Node.PropertyExpr) ?Constraint {
         if (prop.value == null_node) return null;
         if (self.ir_view.getTag(prop.value) != .lit_string) return null;
-        const key_idx = self.ir_view.getStringIdx(prop.key) orelse return null;
-        const key = self.ir_view.getString(key_idx) orelse return null;
-        const value_idx = self.ir_view.getStringIdx(prop.value) orelse return null;
-        const value = self.ir_view.getString(value_idx) orelse return null;
+        const key = self.ir_view.getStringLiteral(prop.key) orelse return null;
+        const value = self.ir_view.getStringLiteral(prop.value) orelse return null;
         if (std.mem.eql(u8, key, "method")) return .{ .req_method = value };
         if (std.mem.eql(u8, key, "url") or std.mem.eql(u8, key, "path")) return .{ .req_url = value };
         return null;
@@ -2666,11 +2664,7 @@ pub const PathGenerator = struct {
     }
 
     fn extractLiteralComparison(self: *PathGenerator, id_node: NodeIndex, lit_node: NodeIndex) ?Constraint {
-        const lit_tag = self.ir_view.getTag(lit_node) orelse return null;
-        if (lit_tag != .lit_string) return null;
-
-        const str_idx = self.ir_view.getStringIdx(lit_node) orelse return null;
-        const value = self.ir_view.getString(str_idx) orelse return null;
+        const value = self.ir_view.getStringLiteral(lit_node) orelse return null;
 
         // A direct `req.method === "POST"` or `req.url === "/x"`.
         if (self.isReqMemberAccess(id_node, "method")) return .{ .req_method = value };
@@ -3821,7 +3815,7 @@ pub const PathGenerator = struct {
         if (call.args_count == 0) return null;
 
         const statement_node = self.ir_view.getListIndex(call.args_start, 0);
-        const statement = self.stringLiteralValue(statement_node) orelse return null;
+        const statement = self.ir_view.getStringLiteral(statement_node) orelse return null;
         return trailingLimitValue(statement);
     }
 
@@ -3845,7 +3839,7 @@ pub const PathGenerator = struct {
         if (call.args_count == 0) return null;
 
         const schema_name_node = self.ir_view.getListIndex(call.args_start, 0);
-        const schema_name = self.stringLiteralValue(schema_name_node) orelse return null;
+        const schema_name = self.ir_view.getStringLiteral(schema_name_node) orelse return null;
         const schema_json = self.schemaJsonLiteral(schema_name) orelse return null;
         return self.schemaFieldMaxItems(schema_json, access.field);
     }
@@ -3882,11 +3876,11 @@ pub const PathGenerator = struct {
             if (call.args_count < 2) continue;
 
             const name_node = self.ir_view.getListIndex(call.args_start, 0);
-            const found_name = self.stringLiteralValue(name_node) orelse continue;
+            const found_name = self.ir_view.getStringLiteral(name_node) orelse continue;
             if (!std.mem.eql(u8, found_name, schema_name)) continue;
 
             const schema_node = self.ir_view.getListIndex(call.args_start, 1);
-            return self.stringLiteralValue(schema_node);
+            return self.ir_view.getStringLiteral(schema_node);
         }
         return null;
     }
@@ -3962,13 +3956,6 @@ pub const PathGenerator = struct {
         const tag = self.ir_view.getTag(node) orelse return null;
         if (tag != .lit_int) return null;
         return self.ir_view.getIntValue(node) orelse return null;
-    }
-
-    fn stringLiteralValue(self: *const PathGenerator, node: NodeIndex) ?[]const u8 {
-        const tag = self.ir_view.getTag(node) orelse return null;
-        if (tag != .lit_string) return null;
-        const str_idx = self.ir_view.getStringIdx(node) orelse return null;
-        return self.ir_view.getString(str_idx);
     }
 
     fn nonNegativeI128ToU32(value: i128) u32 {

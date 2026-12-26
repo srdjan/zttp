@@ -100,8 +100,7 @@ pub const Index = struct {
     /// The text of the string literal that `argument` stands for.
     pub fn string(self: *const Index, view: IrView, argument: NodeIndex) ?[]const u8 {
         const literal = self.node(view, argument) orelse return null;
-        if (view.getTag(literal) != .lit_string) return null;
-        return view.getString(view.getStringIdx(literal) orelse return null);
+        return view.getStringLiteral(literal);
     }
 
     /// What `value` is as a response status.
@@ -174,7 +173,7 @@ fn isStatusKey(view: IrView, key: NodeIndex) ?bool {
             return binding.name_atom == @backingInt(object.Atom.status);
         },
         .lit_string => {
-            const text = view.getString(view.getStringIdx(key) orelse return null) orelse return null;
+            const text = view.getStringLiteral(key) orelse return null;
             return std.mem.eql(u8, text, "status");
         },
         else => return null,

@@ -2170,7 +2170,7 @@ pub const TypeChecker = struct {
             !std.mem.eql(u8, registrar.function.name, "schemaCompile")) return;
 
         const schema_name_node = self.ir_view.getListIndex(call.args_start, 0);
-        const schema_name = self.getLiteralString(schema_name_node) orelse return;
+        const schema_name = self.ir_view.getStringLiteral(schema_name_node) orelse return;
         const schema_json_node = self.ir_view.getListIndex(call.args_start, 1);
         const schema_json = (try self.extractSchemaJson(schema_json_node)) orelse return;
         defer self.allocator.free(schema_json);
@@ -2301,11 +2301,6 @@ pub const TypeChecker = struct {
         return pool.idx_unknown;
     }
 
-    fn getLiteralString(self: *const TypeChecker, node_idx: NodeIndex) ?[]const u8 {
-        const str_idx = self.ir_view.getStringIdx(node_idx) orelse return null;
-        return self.ir_view.getString(str_idx);
-    }
-
     fn getJsonStringifyArg(self: *const TypeChecker, node_idx: NodeIndex) ?NodeIndex {
         const call = self.ir_view.getCall(node_idx) orelse return null;
         if (call.args_count != 1) return null;
@@ -2330,7 +2325,7 @@ pub const TypeChecker = struct {
         const tag = self.ir_view.getTag(node_idx) orelse return null;
         return switch (tag) {
             .lit_string => blk: {
-                const raw = self.getLiteralString(node_idx) orelse break :blk null;
+                const raw = self.ir_view.getStringLiteral(node_idx) orelse break :blk null;
                 break :blk try self.allocator.dupe(u8, raw);
             },
             .call => blk: {
@@ -2353,7 +2348,7 @@ pub const TypeChecker = struct {
     fn getObjectPropertyKey(self: *const TypeChecker, node_idx: NodeIndex) ?[]const u8 {
         const tag = self.ir_view.getTag(node_idx) orelse return null;
         return switch (tag) {
-            .lit_string => self.getLiteralString(node_idx),
+            .lit_string => self.ir_view.getStringLiteral(node_idx),
             .identifier => blk: {
                 const binding = self.ir_view.getBinding(node_idx) orelse break :blk null;
                 break :blk self.resolveAtomName(binding.name_atom);
@@ -2490,8 +2485,7 @@ pub const TypeChecker = struct {
             },
             .lit_float => pool.idx_number,
             .lit_string => blk: {
-                const str_idx = self.ir_view.getStringIdx(node) orelse break :blk pool.idx_string;
-                const str = self.ir_view.getString(str_idx) orelse break :blk pool.idx_string;
+                const str = self.ir_view.getStringLiteral(node) orelse break :blk pool.idx_string;
                 // A value literal too long for the name arena widens to `string`
                 // (sound for a value). The pool refuses a longer literal type.
                 if (str.len > std.math.maxInt(u8)) break :blk pool.idx_string;
@@ -2739,7 +2733,7 @@ pub const TypeChecker = struct {
         const key = bindingKey(binding);
         const current = self.currentBindingType(binding) orelse return null;
 
-        const wanted = self.getLiteralString(comparison.literal) orelse return null;
+        const wanted = self.ir_view.getStringLiteral(comparison.literal) orelse return null;
         const pool = self.env.pool;
 
         // An unknown value has no members to partition, so the test refines it
@@ -4616,7 +4610,7 @@ pub const TypeChecker = struct {
         var obj = pool.unwrapNominal(self.env.resolveRef(raw));
         const tag = pool.getTag(obj) orelse return null_type_idx;
         if (tag == .t_record and member.computed != null_node) {
-            const key = self.getLiteralString(member.computed) orelse return null_type_idx;
+            const key = self.ir_view.getStringLiteral(member.computed) orelse return null_type_idx;
             const field = pool.lookupRecordField(obj, key) orelse
                 return if (pool.hasUnknownFields(obj)) self.nullableUnknownType() else null_type_idx;
             return self.recordFieldReadType(obj, field);
@@ -5412,18 +5406,12 @@ pub const TypeChecker = struct {
         if (!std.mem.eql(u8, object_name, abi_types.RESPONSE_TYPE_NAME)) return null;
         if (self.binding_types.get(bindingKey(object_binding)) != null) return null;
         const spelled = if (callee_tag == .computed_access)
-            self.literalKeyName(callee.computed)
+            self.ir_view.getStringLiteral(callee.computed)
         else
             self.resolveAtomName(callee.property);
         const method = spelled orelse return null;
         if (!abi_types.isResponseConstructor(method)) return null;
         return method;
-    }
-
-    /// The text of the string literal at `key`, or null when `key` is not one.
-    fn literalKeyName(self: *const TypeChecker, key: NodeIndex) ?[]const u8 {
-        if (self.ir_view.getTag(key) != .lit_string) return null;
-        return self.getLiteralString(key);
     }
 
     /// The `Response` type when `call` is one of the constructors on the
@@ -5475,7 +5463,7 @@ pub const TypeChecker = struct {
         {
             if (call.args_count > 0) {
                 const schema_node = self.ir_view.getListIndex(call.args_start, 0);
-                if (self.getLiteralString(schema_node)) |schema_name| {
+                if (self.ir_view.getStringLiteral(schema_node)) |schema_name| {
                     if (self.schemaTypeByName(schema_name)) |schema_type| {
                         return self.typedResultType(schema_type, self.moduleResultErrorType(name), self.moduleResultErrorsType(name));
                     }
@@ -6445,8 +6433,7 @@ pub const TypeChecker = struct {
             if (self.ir_view.getTag(prop.value) != .identifier) continue;
             const binding = self.ir_view.getBinding(prop.value) orelse continue;
 
-            const key_str_idx = self.ir_view.getStringIdx(prop.key) orelse continue;
-            const key_str = self.ir_view.getString(key_str_idx) orelse continue;
+            const key_str = self.ir_view.getStringLiteral(prop.key) orelse continue;
 
             for (pool.getRecordFields(resolved)) |field| {
                 if (!std.mem.eql(u8, pool.getName(field.name_start, field.name_len), key_str)) continue;
@@ -7682,8 +7669,7 @@ pub const TypeChecker = struct {
     }
 
     fn checkHeaderLiteral(self: *TypeChecker, value: NodeIndex, name: []const u8, method: []const u8) void {
-        if (self.ir_view.getTag(value) != .lit_string) return;
-        const text = self.getLiteralString(value) orelse return;
+        const text = self.ir_view.getStringLiteral(value) orelse return;
         if (!header_names.isValidValue(text)) self.reportHeadersFault(value, method, .{ .bad_value = name });
     }
 
@@ -8095,7 +8081,7 @@ pub const TypeChecker = struct {
             const binding = self.ir_view.getBinding(key) orelse return null;
             return self.resolveAtomName(binding.name_atom);
         }
-        return self.literalKeyName(key);
+        return self.ir_view.getStringLiteral(key);
     }
 
     /// Report ZTS213 when the value at `arg_idx` has a type JSON cannot carry.
@@ -10165,7 +10151,7 @@ pub const TypeChecker = struct {
                 self.addReadonlyElementWrite(node);
                 return;
             }
-            if (self.getLiteralString(member.computed)) |key| break :blk key;
+            if (self.ir_view.getStringLiteral(member.computed)) |key| break :blk key;
             const key_type = self.env.resolveRef(self.inferType(member.computed));
             break :blk pool.getLiteralStringValue(key_type) orelse return;
         };
@@ -10591,7 +10577,7 @@ pub const TypeChecker = struct {
         }
         if (tag != .computed_access or member.computed == null_node) return null;
         if (self.ir_view.getTag(member.computed) == .lit_string) {
-            const key = self.getLiteralString(member.computed) orelse return .index_any;
+            const key = self.ir_view.getStringLiteral(member.computed) orelse return .index_any;
             return .{ .field = key };
         }
         if (self.ir_view.getTag(member.computed) == .lit_int) {

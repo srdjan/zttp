@@ -1889,6 +1889,14 @@ pub const IrView = struct {
         return if (idx < ir.data.items.len) @truncate(ir.data.items[idx].a) else null;
     }
 
+    /// The text of the string literal at `idx`, or null when the node is not
+    /// one. `getStringIdx` reads the payload of any node: use it only after a
+    /// tag test.
+    pub fn getStringLiteral(self: IrView, idx: NodeIndex) ?[]const u8 {
+        if (self.getTag(idx) != .lit_string) return null;
+        return self.getString(self.getStringIdx(idx) orelse return null);
+    }
+
     /// Get boolean literal value
     pub fn getBoolValue(self: IrView, idx: NodeIndex) ?bool {
         const ir = self.store;

@@ -1031,8 +1031,7 @@ pub const StrictChecker = struct {
     fn literalPropertyKey(self: *const StrictChecker, node: NodeIndex) ?[]const u8 {
         if (self.ir_view.getTag(node) != .object_property) return null;
         const property = self.ir_view.getProperty(node) orelse return null;
-        const string_index = self.ir_view.getStringIdx(property.key) orelse return null;
-        return self.ir_view.getString(string_index);
+        return self.ir_view.getStringLiteral(property.key);
     }
 
     fn flattenedLiteralKey(
@@ -2066,9 +2065,7 @@ pub const StrictChecker = struct {
     /// Whether an index is a string literal that could be written as a member
     /// name, such as `"a"` in `r["a"]`.
     fn isNameStringKey(self: *const StrictChecker, node: NodeIndex) bool {
-        if (self.ir_view.getTag(node) != .lit_string) return false;
-        const index = self.ir_view.getStringIdx(node) orelse return false;
-        const text = self.ir_view.getString(index) orelse return false;
+        const text = self.ir_view.getStringLiteral(node) orelse return false;
         return engine_parser.isNameText(text);
     }
 

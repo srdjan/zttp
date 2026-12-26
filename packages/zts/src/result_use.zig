@@ -21,9 +21,7 @@ pub const MemberKind = enum { ok, value, unwrap, @"error", errors, other };
 /// literal. Any other computed key is `other`.
 pub fn memberKind(view: IrView, member: ir.Node.MemberExpr) MemberKind {
     if (member.computed != null_node) {
-        if (view.getTag(member.computed) != .lit_string) return .other;
-        const string_index = view.getStringIdx(member.computed) orelse return .other;
-        const name = view.getString(string_index) orelse return .other;
+        const name = view.getStringLiteral(member.computed) orelse return .other;
         return std.meta.stringToEnum(MemberKind, name) orelse .other;
     }
     if (member.property == @backingInt(object.Atom.ok)) return .ok;

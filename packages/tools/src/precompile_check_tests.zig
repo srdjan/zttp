@@ -1558,6 +1558,47 @@ test "an unrelated import named schemaCompile cannot replace a registered schema
     try std.testing.expectEqual(0, result.totalErrors());
 }
 
+test "a schema name that is not a literal gives the decoded value no schema type" {
+    // The three locals before `which` give it the slot number that the string
+    // constant "beta" has in the pool.
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\import { schemaCompile } from "zttp:validate";
+        \\import { decodeJson } from "zttp:decode";
+        \\schemaCompile("alpha", "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"number\"}},\"required\":[\"n\"]}");
+        \\schemaCompile("beta", "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"string\"}},\"required\":[\"n\"]}");
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  const p0 = 0;
+        \\  const p1 = 1;
+        \\  const p2 = 2;
+        \\  const which = req.method;
+        \\  const parsed = decodeJson(which, req.body ?? "{}");
+        \\  if (parsed.ok) {
+        \\    const n: number = parsed.value.n;
+        \\    return Response.json({ n: n });
+        \\  }
+        \\  return Response.json({ error: "bad" }, { status: 400 });
+        \\}
+    , "computed-schema-name.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(0, result.totalErrors());
+}
+
+test "a write to a readonly field through a constant key is refused" {
+    var result = try runCheckOnlyFromSourceWithOptions(std.testing.allocator,
+        \\type Settings = { readonly name: string; count: number };
+        \\function handler(req: Request): Response {
+        \\  const settings: Settings = { name: "a", count: 1 };
+        \\  const key: "name" = "name";
+        \\  settings[key] = "b";
+        \\  return Response.json(settings);
+        \\}
+    , "readonly-key.ts", .{ .json_mode = true });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(1, result.json_diagnostics.items.len);
+    try std.testing.expectEqualStrings("ZTS215", result.json_diagnostics.items[0].code);
+    try std.testing.expectEqual(5, result.json_diagnostics.items[0].line);
+}
+
 test "check reports one message for a condition that is a refused operator" {
     // `n + "y"` is the type error and also the condition. The boolean checker
     // would add ZTS100 for the same expression.

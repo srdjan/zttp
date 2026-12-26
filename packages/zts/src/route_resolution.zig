@@ -130,10 +130,10 @@ pub const Resolver = struct {
     /// `later_index`, or null when no earlier key does.
     fn coveringKey(self: *const Resolver, route_object: Node.ObjectExpr, later_index: usize) ?NodeIndex {
         const later = self.propertyKey(route_object, later_index) orelse return null;
-        const later_text = self.keyText(later) orelse return null;
+        const later_text = self.ir_view.getStringLiteral(later) orelse return null;
         for (0..later_index) |earlier_index| {
             const earlier = self.propertyKey(route_object, earlier_index) orelse continue;
-            const earlier_text = self.keyText(earlier) orelse continue;
+            const earlier_text = self.ir_view.getStringLiteral(earlier) orelse continue;
             if (keyCovers(earlier_text, later_text)) return earlier;
         }
         return null;
@@ -157,12 +157,6 @@ pub const Resolver = struct {
         if (self.ir_view.getTag(property_node) != .object_property) return null;
         const property = self.ir_view.getProperty(property_node) orelse return null;
         return property.key;
-    }
-
-    fn keyText(self: *const Resolver, key: NodeIndex) ?[]const u8 {
-        if (self.ir_view.getTag(key) != .lit_string) return null;
-        const string_idx = self.ir_view.getStringIdx(key) orelse return null;
-        return self.ir_view.getString(string_idx);
     }
 
     /// Resolve `found.handler(...)` when `found` is produced by
@@ -224,7 +218,7 @@ pub const Resolver = struct {
             return null;
         }
         if (is_computed) {
-            const property = self.computedPropertyName(member.computed);
+            const property = self.ir_view.getStringLiteral(member.computed);
             if (property == null or !std.mem.eql(u8, property.?, "handler")) result.unresolved = true;
             // The original flow resolver modeled only dot access. Keep a
             // computed selector conservative even when its literal is known.
@@ -262,7 +256,7 @@ pub const Resolver = struct {
             if (tag == .computed_access) {
                 const member = self.ir_view.getMember(idx) orelse return true;
                 if (!self.nodeIsBinding(member.object, binding)) continue;
-                const property = self.computedPropertyName(member.computed) orelse return true;
+                const property = self.ir_view.getStringLiteral(member.computed) orelse return true;
                 if (std.mem.eql(u8, property, "handler")) return true;
             }
             if (tag != .var_decl) continue;
@@ -272,7 +266,7 @@ pub const Resolver = struct {
             const member = self.ir_view.getMember(declaration.init) orelse return true;
             if (!self.nodeIsBinding(member.object, binding)) continue;
             if (init_tag == .computed_access) {
-                const property = self.computedPropertyName(member.computed) orelse return true;
+                const property = self.ir_view.getStringLiteral(member.computed) orelse return true;
                 if (std.mem.eql(u8, property, "handler")) return true;
                 continue;
             }
@@ -817,12 +811,6 @@ pub const Resolver = struct {
     fn resolveAtomName(self: *const Resolver, atom_idx: u16) ?[]const u8 {
         return module_facts_mod.resolveAtomName(self.ir_view, self.atoms, atom_idx);
     }
-
-    fn computedPropertyName(self: *const Resolver, node: NodeIndex) ?[]const u8 {
-        if (node == null_node or self.ir_view.getTag(node) != .lit_string) return null;
-        const string_idx = self.ir_view.getStringIdx(node) orelse return null;
-        return self.ir_view.getString(string_idx);
-    }
 };
 
 /// One member of a route table. `key` is null for a key that is not a string
@@ -846,7 +834,7 @@ pub const RouteEntries = struct {
         self.index += 1;
         if (self.resolver.ir_view.getTag(member) != .object_property) return .{ .key = null, .value = member };
         const property = self.resolver.ir_view.getProperty(member) orelse return .{ .key = null, .value = member };
-        return .{ .key = self.resolver.keyText(property.key), .value = property.value };
+        return .{ .key = self.resolver.ir_view.getStringLiteral(property.key), .value = property.value };
     }
 };
 

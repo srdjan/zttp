@@ -65,8 +65,7 @@ fn writeNode(
             return true;
         },
         .lit_string => {
-            const string_idx = ir_view.getStringIdx(node_idx) orelse return false;
-            const value = ir_view.getString(string_idx) orelse return false;
+            const value = ir_view.getStringLiteral(node_idx) orelse return false;
             try json_utils.writeJsonString(writer, value);
             return true;
         },
@@ -153,10 +152,7 @@ fn objectKey(
 ) ?[]const u8 {
     const tag = ir_view.getTag(node_idx) orelse return null;
     return switch (tag) {
-        .lit_string => blk: {
-            const string_idx = ir_view.getStringIdx(node_idx) orelse break :blk null;
-            break :blk ir_view.getString(string_idx);
-        },
+        .lit_string => ir_view.getStringLiteral(node_idx),
         .identifier => blk: {
             const binding = ir_view.getBinding(node_idx) orelse break :blk null;
             break :blk resolve_atom(binding.name_atom, resolver_ctx);

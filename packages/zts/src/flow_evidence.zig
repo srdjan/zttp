@@ -161,8 +161,7 @@ fn single(ctx: Context, node: ir.NodeIndex) ?counterexample.WitnessConstraint {
 
 fn requestComparison(ctx: Context, field_node: ir.NodeIndex, literal: ir.NodeIndex) ?counterexample.WitnessConstraint {
     const view = ctx.ir_view;
-    if (view.getTag(literal) != .lit_string) return null;
-    const value = view.getString(view.getStringIdx(literal) orelse return null) orelse return null;
+    const value = view.getStringLiteral(literal) orelse return null;
     return switch (ctx.requestField(ctx.userdata, field_node) orelse return null) {
         .method => .{ .req_method = value },
         .url => .{ .req_url = value },

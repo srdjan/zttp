@@ -264,8 +264,7 @@ pub const HandlerAnalyzer = struct {
         while (j < pattern.props_count) : (j += 1) {
             const prop_idx = self.ir.getListIndex(pattern.props_start, j);
             const prop = self.ir.getProperty(prop_idx) orelse continue;
-            const key_str_idx = self.ir.getStringIdx(prop.key) orelse continue;
-            const key_str = self.ir.getString(key_str_idx) orelse continue;
+            const key_str = self.ir.getStringLiteral(prop.key) orelse continue;
 
             if (std.mem.eql(u8, key_str, "method")) {
                 // The native fast path matches on URL only. When an arm pins the
@@ -302,10 +301,7 @@ pub const HandlerAnalyzer = struct {
     }
 
     fn analyzeSwitchCaseExact(self: *HandlerAnalyzer, test_expr: NodeIndex) ?UrlPatternInfo {
-        const test_tag = self.ir.getTag(test_expr) orelse return null;
-        if (test_tag != .lit_string) return null;
-        const str_idx = self.ir.getStringIdx(test_expr) orelse return null;
-        const route_str = self.ir.getString(str_idx) orelse return null;
+        const route_str = self.ir.getStringLiteral(test_expr) orelse return null;
         const url_bytes = self.allocator.dupe(u8, route_str) catch return null;
         return .{
             .pattern_type = .exact,
@@ -395,8 +391,7 @@ pub const HandlerAnalyzer = struct {
         if (binding.slot != self.route_binding_slot.?) return null;
 
         // Get URL string
-        const str_idx = self.ir.getStringIdx(str_side) orelse return null;
-        const url_str = self.ir.getString(str_idx) orelse return null;
+        const url_str = self.ir.getStringLiteral(str_side) orelse return null;
 
         // Duplicate the URL string for storage
         const url_bytes = self.allocator.dupe(u8, url_str) catch return null;
@@ -434,11 +429,7 @@ pub const HandlerAnalyzer = struct {
 
         // Get the prefix string from the argument
         const arg_idx = self.ir.getListIndex(call.args_start, 0);
-        const arg_tag = self.ir.getTag(arg_idx) orelse return null;
-        if (arg_tag != .lit_string) return null;
-
-        const str_idx = self.ir.getStringIdx(arg_idx) orelse return null;
-        const prefix_str = self.ir.getString(str_idx) orelse return null;
+        const prefix_str = self.ir.getStringLiteral(arg_idx) orelse return null;
 
         const url_bytes = self.allocator.dupe(u8, prefix_str) catch return null;
 
@@ -544,11 +535,7 @@ pub const HandlerAnalyzer = struct {
             },
             .raw_json, .text, .html => {
                 // Raw JSON/text/html - first arg must be a static string literal
-                const arg_tag = self.ir.getTag(arg_idx) orelse return null;
-                if (arg_tag != .lit_string) return null;
-
-                const str_idx = self.ir.getStringIdx(arg_idx) orelse return null;
-                const str = self.ir.getString(str_idx) orelse return null;
+                const str = self.ir.getStringLiteral(arg_idx) orelse return null;
                 const status = self.responseStatus(call) orelse return null;
                 const body = try self.allocator.dupe(u8, str);
 
@@ -600,10 +587,7 @@ pub const HandlerAnalyzer = struct {
             const prop = self.ir.getProperty(prop_idx) orelse return null;
 
             // Get key
-            const key_tag = self.ir.getTag(prop.key) orelse return null;
-            if (key_tag != .lit_string) return null;
-            const key_str_idx = self.ir.getStringIdx(prop.key) orelse return null;
-            const key_str = self.ir.getString(key_str_idx) orelse return null;
+            const key_str = self.ir.getStringLiteral(prop.key) orelse return null;
 
             if (!first) {
                 try buf.append(self.allocator, ',');
@@ -642,8 +626,7 @@ pub const HandlerAnalyzer = struct {
 
         switch (tag) {
             .lit_string => {
-                const str_idx = self.ir.getStringIdx(node) orelse return null;
-                const str = self.ir.getString(str_idx) orelse return null;
+                const str = self.ir.getStringLiteral(node) orelse return null;
 
                 var buf: std.ArrayList(u8) = .empty;
                 errdefer buf.deinit(self.allocator);

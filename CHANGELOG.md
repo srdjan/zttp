@@ -212,6 +212,13 @@ For releases prior to v0.16 see git tags and
 - An env name that a const holds, through up to 8 const links, is public when
   the policy lists it, so its read no longer gets a false ZTS400. The contract
   reads such an env name and egress URL too.
+- `zttp check` refuses a write to a `readonly` field through a constant key, such as
+  `settings[key] = "b"` with `const key: "name" = "name"`, with ZTS215. The checker
+  took an unrelated string as the key and accepted the write.
+- `decodeJson` and the other schema decoders give the result no schema type when the
+  schema name is not a string literal. The checker could use the type of another schema.
+- `zts normalize` rewrites a legacy `match` that is nested in a pattern arm when either
+  one binds a field. It refused the file before.
 
 ### Removed
 

@@ -1391,8 +1391,7 @@ pub const BoolChecker = struct {
         if (operand_type == .unknown) return null;
 
         // Get the string literal value
-        const str_idx = self.ir_view.getStringIdx(comparison.literal) orelse return null;
-        const lit_str = self.ir_view.getString(str_idx) orelse return null;
+        const lit_str = self.ir_view.getStringLiteral(comparison.literal) orelse return null;
 
         // Map ExprType to typeof result string. Optional types can be
         // `undefined` at runtime, so a `typeof` check on them is never a
@@ -1468,8 +1467,7 @@ pub const BoolChecker = struct {
             if (self.ir_view.getTag(comparison.operand) != .identifier) return null;
             const binding = self.ir_view.getBinding(comparison.operand) orelse return null;
             const key = packBindingKey(binding.scope_id, binding.slot);
-            const str_idx = self.ir_view.getStringIdx(comparison.literal) orelse return null;
-            const type_str = self.ir_view.getString(str_idx) orelse return null;
+            const type_str = self.ir_view.getStringLiteral(comparison.literal) orelse return null;
             const narrowed = typeStringToExprType(type_str) orelse return null;
 
             return .{

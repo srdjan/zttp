@@ -1588,7 +1588,7 @@ pub const ContractBuilder = struct {
         if (!std.mem.eql(u8, module, "zttp:validate") and !std.mem.eql(u8, module, "zttp:decode")) return;
         if (call.args_count <= arg_position) return;
         const node = self.ir_view.getListIndex(call.args_start, arg_position);
-        const name = self.getLiteralString(node) orelse return;
+        const name = self.ir_view.getStringLiteral(node) orelse return;
         try self.schema_reads.append(self.allocator, .{ .func = func, .name = name, .node = node });
     }
 
@@ -1636,7 +1636,7 @@ pub const ContractBuilder = struct {
         }
 
         const name_idx = self.ir_view.getListIndex(call.args_start, 0);
-        const name = self.getLiteralString(name_idx) orelse {
+        const name = self.ir_view.getStringLiteral(name_idx) orelse {
             self.api_schemas_dynamic = true;
             return;
         };
@@ -1658,13 +1658,13 @@ pub const ContractBuilder = struct {
         }
 
         const name_idx = self.ir_view.getListIndex(call.args_start, 0);
-        const query_name = self.getLiteralString(name_idx) orelse {
+        const query_name = self.ir_view.getStringLiteral(name_idx) orelse {
             self.sql_dynamic = true;
             return;
         };
 
         const stmt_idx = self.ir_view.getListIndex(call.args_start, 1);
-        const statement = self.getLiteralString(stmt_idx) orelse {
+        const statement = self.ir_view.getStringLiteral(stmt_idx) orelse {
             self.sql_dynamic = true;
             return;
         };
@@ -1691,7 +1691,7 @@ pub const ContractBuilder = struct {
         const tag = self.ir_view.getTag(node_idx) orelse return null;
         switch (tag) {
             .lit_string => {
-                const raw = self.getLiteralString(node_idx) orelse return null;
+                const raw = self.ir_view.getStringLiteral(node_idx) orelse return null;
                 var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, raw, .{}) catch return null;
                 defer parsed.deinit();
                 return try self.allocator.dupe(u8, raw);
@@ -1736,7 +1736,7 @@ pub const ContractBuilder = struct {
     fn getObjectPropertyKey(self: *const ContractBuilder, key_idx: NodeIndex) ?[]const u8 {
         const tag = self.ir_view.getTag(key_idx) orelse return null;
         return switch (tag) {
-            .lit_string => self.getLiteralString(key_idx),
+            .lit_string => self.ir_view.getStringLiteral(key_idx),
             .identifier => blk: {
                 const binding = self.ir_view.getBinding(key_idx) orelse break :blk null;
                 break :blk self.resolveAtomName(binding.name_atom);
@@ -1751,13 +1751,6 @@ pub const ContractBuilder = struct {
     fn jsonLiteralAtomResolver(atom_idx: u16, ctx: *const anyopaque) ?[]const u8 {
         const self: *const ContractBuilder = @ptrCast(@alignCast(ctx));
         return self.resolveAtomName(atom_idx);
-    }
-
-    fn getLiteralString(self: *const ContractBuilder, node_idx: NodeIndex) ?[]const u8 {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        if (tag != .lit_string) return null;
-        const str_idx = self.ir_view.getStringIdx(node_idx) orelse return null;
-        return self.ir_view.getString(str_idx);
     }
 
     fn upsertApiSchema(self: *ContractBuilder, name: []const u8, schema_json: []const u8) !void {
@@ -1983,7 +1976,7 @@ pub const ContractBuilder = struct {
 
                         if (call.args_count > 0) {
                             const schema_idx = self.ir_view.getListIndex(call.args_start, 0);
-                            if (self.getLiteralString(schema_idx)) |schema_ref| {
+                            if (self.ir_view.getStringLiteral(schema_idx)) |schema_ref| {
                                 try self.classifyRequestSchemaCall(route, fn_name, schema_ref);
                             } else if (is_decode_query) {
                                 route.query_params_dynamic = true;
@@ -2206,7 +2199,7 @@ pub const ContractBuilder = struct {
         }
 
         const name_idx = self.ir_view.getListIndex(call.args_start, 0);
-        const name = self.getLiteralString(name_idx) orelse {
+        const name = self.ir_view.getStringLiteral(name_idx) orelse {
             route.header_params_dynamic = true;
             return;
         };
@@ -2237,7 +2230,7 @@ pub const ContractBuilder = struct {
     }
 
     fn memberAccessName(self: *const ContractBuilder, member: Node.MemberExpr) ?[]const u8 {
-        if (member.computed != null_node) return self.getLiteralString(member.computed);
+        if (member.computed != null_node) return self.ir_view.getStringLiteral(member.computed);
         return self.resolveAtomName(member.property);
     }
 
@@ -2506,7 +2499,7 @@ pub const ContractBuilder = struct {
         if (call.args_count == 0) return null;
 
         const schema_idx = self.ir_view.getListIndex(call.args_start, 0);
-        const schema_name = self.getLiteralString(schema_idx) orelse return null;
+        const schema_name = self.ir_view.getStringLiteral(schema_idx) orelse return null;
         return try self.allocator.dupe(u8, schema_name);
     }
 
