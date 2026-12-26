@@ -147,6 +147,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` proves `authenticated`, `cost_bounded`, `read_only`, and `total` for a function that
+  calls a method on the result of a callback, such as `const tags = names.map((n) => n);` and
+  then `tags.join(",")`. The result of `match` counts too. Before, the check reported "a function
+  value hides a call from the analysis".
 - `zttp check` accepts a value of type `Proof<Status, "pure">` where the type is `Status`, when
   `Status` is an alias of a record. The same applies to `Effects` and to an intersection of
   named records. Before, the check gave ZTS204 for a helper that returned the result of

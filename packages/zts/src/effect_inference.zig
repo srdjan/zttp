@@ -541,8 +541,14 @@ pub const Analyzer = struct {
     /// Counts function values the walk has met: an import, a user function,
     /// a function-holding module binding, or a closure created in place. A
     /// caller reads the difference across a subtree to learn whether that
-    /// subtree created or referenced one.
+    /// subtree created or referenced one. A function in a callback slot is not
+    /// counted, because the result of the call cannot hold it.
     fn_value_count: u32 = 0,
+    /// The function values that a builtin calls during the call and neither
+    /// returns nor keeps: positions P2, P2b, and P4 of
+    /// `scanFunctionValueEscapes`, which fills this set. It is empty while the
+    /// module pass runs, so a module binding counts every function value.
+    callback_slots: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty,
     /// Name atoms of body-local bindings whose initializer created or
     /// referenced a function value (`const o = { f: w }`). A member call on
     /// such a binding is a lower bound. Keyed by name, not slot, because a
@@ -604,6 +610,7 @@ pub const Analyzer = struct {
         self.module_bindings.deinit(self.allocator);
         self.module_by_key.deinit(self.allocator);
         self.holding_names.deinit(self.allocator);
+        self.callback_slots.deinit(self.allocator);
         self.inline_route_stack.deinit(self.allocator);
     }
 
@@ -1344,7 +1351,7 @@ pub const Analyzer = struct {
             // Anonymous closures inherit their enclosing function's effect row
             // by-design: callbacks passed to map/filter run inside the caller.
             .function_expr, .arrow_function => {
-                self.fn_value_count += 1;
+                self.countFunctionValue(node);
                 if (self.ir_view.getFunction(node)) |func| {
                     try self.walkBaseStmt(func.body, owner, row, seen_users);
                 }
@@ -1745,24 +1752,28 @@ pub const Analyzer = struct {
                 const supplied = self.importedEffect(binding.slot) orelse .blocked;
                 switch (supplied) {
                     .data => {},
-                    .callable => self.fn_value_count += 1,
+                    .callable => self.countFunctionValue(node),
                     .blocked => {
-                        self.fn_value_count += 1;
+                        self.countFunctionValue(node);
                         if (self.module_acc) |acc| acc.blocked_value = true;
                     },
                 }
             } else {
-                self.fn_value_count += 1;
+                self.countFunctionValue(node);
             }
             self.chargeImportValue(imported, owner, row);
             return;
         }
         if (self.userFnOf(binding)) |callee_idx| {
-            self.fn_value_count += 1;
+            self.countFunctionValue(node);
             try self.addValueEdge(callee_idx, owner, seen_users);
             return;
         }
         try self.chargeModuleBinding(binding, owner, row, seen_users);
+    }
+
+    fn countFunctionValue(self: *Analyzer, node: NodeIndex) void {
+        if (!self.callback_slots.contains(node)) self.fn_value_count += 1;
     }
 
     /// Record a value edge from the function being walked to `callee_idx`. A
@@ -1979,6 +1990,7 @@ pub const Analyzer = struct {
     /// an escape of its own.
     fn scanFunctionValueEscapes(self: *Analyzer) WalkError!void {
         self.function_value_escape = null;
+        self.callback_slots.clearRetainingCapacity();
         const node_count = self.ir_view.nodeCount();
         if (node_count == 0) return;
         const closed = try self.allocator.alloc(bool, node_count);
@@ -2037,12 +2049,12 @@ pub const Analyzer = struct {
                 // `builtins/result.zig`), so a function there comes back out as
                 // a value with no call-graph edge.
                 if (call.args_count > 1 and self.isCallbackImport(call.callee)) {
-                    self.closeFunctionArgument(self.ir_view.getListIndex(call.args_start, 1), &declared, closed);
+                    try self.closeCallbackSlot(self.ir_view.getListIndex(call.args_start, 1), &declared, closed);
                 }
             } else if (callee_tag == .member_access and call.args_count > 0 and
                 self.isCallbackMethod(call.callee))
             {
-                self.closeFunctionArgument(self.ir_view.getListIndex(call.args_start, 0), &declared, closed);
+                try self.closeCallbackSlot(self.ir_view.getListIndex(call.args_start, 0), &declared, closed);
             }
         }
 
@@ -2056,6 +2068,7 @@ pub const Analyzer = struct {
             if (arm.kind != .callback or arm.body >= node_count) continue;
             if (self.ir_view.getTag(arm.body) != .arrow_function) continue;
             closed[arm.body] = true;
+            try self.callback_slots.put(self.allocator, arm.body, {});
         }
 
         // P3.
@@ -2184,6 +2197,17 @@ pub const Analyzer = struct {
             // holds one the final pass judges on its own.
             else => {},
         }
+    }
+
+    /// Close `arg` in a slot whose function the builtin calls and then drops.
+    fn closeCallbackSlot(
+        self: *Analyzer,
+        arg: NodeIndex,
+        declared: *const DeclaredFunctions,
+        closed: []bool,
+    ) WalkError!void {
+        self.closeFunctionArgument(arg, declared, closed);
+        if (arg < closed.len and closed[arg]) try self.callback_slots.put(self.allocator, arg, {});
     }
 
     /// Whether `callee` is `R.m` with `m` a builtin that calls its first
@@ -5262,6 +5286,9 @@ test "a call through a member of a function-holding binding is a lower bound" {
         "function w(k) { return k; }\nfunction handler(xs) { const o = { a: w }; return xs.map((x) => o.a(x)); }",
         // a closure held at module scope that calls through its own binding
         "function viaB(k) { return ops.b(k); }\nfunction idB(k) { return k; }\nconst ops = { a: viaB, b: idB };\nfunction handler(k) { return ops.a(k); }",
+        // a callback that returns a function, and a callback that keeps one
+        "function w(k) { return k; }\nfunction handler(xs, k) { const fs = xs.map(() => w); return fs.at(k); }",
+        "function w(k) { return k; }\nfunction handler(k) { const fs = [w].filter((f) => true); return fs.at(k); }",
         // an alias of a holder
         "function w(k) { return k; }\nconst ops = { a: w };\nconst ops2 = ops;\nfunction handler(k) { return ops2.a(k); }",
     };

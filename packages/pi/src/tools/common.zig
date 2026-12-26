@@ -1137,7 +1137,7 @@ test "R7c census: tool diagnostics equal production over tests/corpus" {
         }
     }.lessThan);
 
-    const floor: usize = 306;
+    const floor: usize = 307;
     if (cases.items.len < floor) {
         std.debug.print("R7c census: found {d} corpus cases, the floor is {d}\n", .{ cases.items.len, floor });
         return error.CorpusBelowFloor;
