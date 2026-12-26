@@ -23,13 +23,23 @@ const project_context = @import("context/project_context.zig");
 const change_transaction = @import("change_transaction.zig");
 const ui_payload = @import("ui_payload.zig");
 const agent = @import("agent.zig");
-const agent_fork = @import("agent_fork.zig");
 
 const Registry = registry_mod.Registry;
 const Provider = models_registry.Provider;
 const AgentSession = agent.AgentSession;
 const SessionConfig = agent.SessionConfig;
-const PreparedResume = agent_fork.PreparedResume;
+
+/// The newest session of this workspace, read before the live session is torn down.
+pub const PreparedResume = struct {
+    session_id: []u8,
+    meta: session_events.Meta,
+
+    pub fn deinit(self: *PreparedResume, allocator: std.mem.Allocator) void {
+        session_events.freeMeta(allocator, &self.meta);
+        allocator.free(self.session_id);
+        self.* = undefined;
+    }
+};
 
 fn recoverWorkspaceSourcesBeforeBackend(allocator: std.mem.Allocator) !void {
     var workspace = try change_transaction.RecoveredWorkspace.acquire(allocator, ".");

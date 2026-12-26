@@ -15,6 +15,7 @@ const Registry = registry_mod.Registry;
 const AgentSession = agent.AgentSession;
 const SessionConfig = agent.SessionConfig;
 const initFromEnvWithPreparedResume = agent_bootstrap.initFromEnvWithPreparedResume;
+const PreparedResume = agent_bootstrap.PreparedResume;
 const readSessionMeta = agent_bootstrap.readSessionMeta;
 
 /// Branch the current session: create a new session directory, copy the
@@ -103,19 +104,6 @@ pub fn fork(
     return result;
 }
 
-/// Tear down `session` and rebuild it in place from the same environment.
-/// Used by `/resume` and `/new`.
-pub const PreparedResume = struct {
-    session_id: []u8,
-    meta: session_events.Meta,
-
-    fn deinit(self: *PreparedResume, allocator: std.mem.Allocator) void {
-        session_events.freeMeta(allocator, &self.meta);
-        allocator.free(self.session_id);
-        self.* = undefined;
-    }
-};
-
 fn prepareLatestResume(allocator: std.mem.Allocator) !?PreparedResume {
     const root = try session_paths.sessionRoot(allocator);
     defer allocator.free(root);
@@ -135,6 +123,8 @@ fn prepareLatestResume(allocator: std.mem.Allocator) !?PreparedResume {
     };
 }
 
+/// Tear down `session` and rebuild it in place from the same environment.
+/// Used by `/resume` and `/new`.
 pub fn rebuildSession(
     allocator: std.mem.Allocator,
     session: *AgentSession,
