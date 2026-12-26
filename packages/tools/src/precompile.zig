@@ -27,7 +27,6 @@ pub const StageSet = check_mod.StageSet;
 pub const formatProofCard = check_mod.formatProofCard;
 pub const formatFailureSections = check_mod.formatFailureSections;
 pub const formatDriverDiagnostics = check_mod.formatDriverDiagnostics;
-pub const generateTypeDefs = check_mod.generateTypeDefs;
 pub const appendExportCapsuleDiagnostics = check_mod.appendExportCapsuleDiagnostics;
 const refreshContractSpecDiagnostics = check_mod.refreshContractSpecDiagnostics;
 
@@ -4164,6 +4163,7 @@ test "compileHandler without strict checking does not claim canonical form" {
 test {
     _ = @import("precompile_args.zig");
     _ = check_mod;
+    _ = @import("declaration_output.zig");
     _ = @import("precompile_stderr.zig");
     _ = @import("precompile_cli.zig");
     _ = @import("precompile_contract.zig");

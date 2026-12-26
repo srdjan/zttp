@@ -2,6 +2,7 @@ const std = @import("std");
 
 pub const help_token = @import("help_token.zig");
 pub const precompile = @import("precompile.zig");
+const declaration_output = @import("declaration_output.zig");
 pub const deploy_manifest = @import("deploy_manifest.zig");
 pub const upgrade_verifier = @import("upgrade_verifier.zig");
 // Re-exports for the pi package, which consumes shared tool cores through
@@ -411,7 +412,7 @@ fn runCheckCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void
         var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         var aw: std.Io.Writer.Allocating = .fromArrayList(allocator, &buf);
-        precompile.generateTypeDefs(&aw.writer);
+        declaration_output.generateTypeDefs(&aw.writer);
         buf = aw.toArrayList();
         zts_file_io.writeFile(allocator, "zttp.d.ts", buf.items) catch |err| {
             std.debug.print("Error writing zttp.d.ts: {}\n", .{err});
