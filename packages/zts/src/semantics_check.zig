@@ -27,7 +27,6 @@ const Term = semantics.Term;
 const Step = semantics.Step;
 const Lowering = semantics.Lowering;
 const Opcode = semantics.Opcode;
-const Transition = semantics.Transition;
 const BinKind = semantics.BinKind;
 const UnKind = semantics.UnKind;
 

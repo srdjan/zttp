@@ -11,7 +11,6 @@ const handler_contract = @import("zts-contracts").handler_contract;
 
 const TypePool = type_pool_mod.TypePool;
 const TypeIndex = type_pool_mod.TypeIndex;
-const TypeTag = type_pool_mod.TypeTag;
 const TypeEnv = type_env_mod.TypeEnv;
 
 const SeenSet = std.AutoHashMapUnmanaged(TypeIndex, void);

@@ -18,8 +18,6 @@ const compat = @import("zts-base").compat;
 const bytecode = @import("bytecode.zig");
 const value = @import("value.zig");
 const string = @import("string.zig");
-const heap = @import("heap.zig");
-const ic = @import("interpreter/ic.zig");
 
 /// Cache key derived from source content
 pub const CacheKey = [32]u8;
@@ -1082,7 +1080,6 @@ test "constant serialization - mixed types" {
 // - Bytecode is scanned for atom references and remapped after deserialization
 
 const object = @import("object.zig");
-const Context = @import("context.zig").Context;
 const AtomTable = @import("context.zig").AtomTable;
 
 /// Atom remapping table: source atom ID -> target atom ID

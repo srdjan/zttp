@@ -5,7 +5,6 @@
 //! functions and template literals. Classes are rejected with diagnostics.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const retired_types_module = @import("zts-base").module_specifier.retired_types_module;
 const tokenizer_mod = @import("tokenizer.zig");
 const ir = @import("ir.zig");
@@ -17,7 +16,6 @@ const object = @import("../object.zig");
 const atom_table = @import("../atom_table.zig");
 
 const Tokenizer = tokenizer_mod.Tokenizer;
-const TokenizerState = tokenizer_mod.TokenizerState;
 const Token = token_mod.Token;
 const TokenType = token_mod.TokenType;
 const SourceLocation = token_mod.SourceLocation;
@@ -34,8 +32,6 @@ const FunctionFlags = ir.FunctionFlags;
 const null_node = ir.null_node;
 
 const ScopeAnalyzer = scope_mod.ScopeAnalyzer;
-const ScopeKind = scope_mod.ScopeKind;
-const Binding = scope_mod.Binding;
 
 const ErrorList = error_mod.ErrorList;
 

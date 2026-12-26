@@ -1,6 +1,5 @@
 //! Interpreter performance counters and opcode histogram.
 
-const std = @import("std");
 const build_options = @import("build_options");
 
 pub const enable_opcode_histogram = build_options.perf_histogram;

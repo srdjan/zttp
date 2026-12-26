@@ -21,7 +21,6 @@
 //! a comment - the tokenizer already put that inside a token.
 //!
 const std = @import("std");
-const token = @import("token.zig");
 const Tokenizer = @import("tokenizer.zig").Tokenizer;
 
 pub const Kind = enum {

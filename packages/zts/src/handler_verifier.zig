@@ -37,8 +37,6 @@ const IrView = ir.IrView;
 const null_node = ir.null_node;
 const TypeEnv = type_env_mod.TypeEnv;
 const TypeChecker = type_checker_mod.TypeChecker;
-const TypeIndex = type_pool_mod.TypeIndex;
-const null_type_idx = type_pool_mod.null_type_idx;
 
 // ---------------------------------------------------------------------------
 // Diagnostic types

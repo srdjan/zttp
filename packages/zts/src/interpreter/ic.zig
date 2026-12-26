@@ -5,7 +5,6 @@
 //! PIC layout (PolymorphicInlineCache, PICEntry, PIC_ENTRIES) is consumed
 //! only by the interpreter.
 
-const std = @import("std");
 const object = @import("../object.zig");
 const env_cache = @import("env_cache.zig");
 

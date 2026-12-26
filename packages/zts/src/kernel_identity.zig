@@ -26,7 +26,6 @@ const object = engine.object;
 const AtomTable = engine.atom_table.AtomTable;
 const IrView = parser_mod.ir.IrView;
 const NodeIndex = parser_mod.ir.NodeIndex;
-const NodeTag = parser_mod.ir.NodeTag;
 
 pub const Side = enum { original, repaired };
 

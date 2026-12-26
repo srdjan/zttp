@@ -10,7 +10,6 @@ const source_frontend = @import("zts-engine").source_frontend;
 const bytecode = @import("zts-engine").bytecode;
 const value = @import("zts-engine").value;
 const string = @import("zts-engine").string;
-const context = @import("zts-engine").context;
 
 // ============================================================================
 // Simple Single-Threaded Compile API

@@ -38,7 +38,6 @@ const abi_types = @import("abi_types.zig");
 
 const TypePool = type_pool_mod.TypePool;
 const TypeEnv = type_env_mod.TypeEnv;
-const TypeIndex = type_pool_mod.TypeIndex;
 const null_type_idx = type_pool_mod.null_type_idx;
 
 /// Which of the four sites gives a published name its meaning. A client reads

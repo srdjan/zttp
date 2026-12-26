@@ -110,7 +110,6 @@ const import_signatures_mod = @import("import_signatures.zig");
 
 const Node = ir.Node;
 const NodeIndex = ir.NodeIndex;
-const NodeTag = ir.NodeTag;
 const IrView = ir.IrView;
 const null_node = ir.null_node;
 const TypePool = type_pool_mod.TypePool;

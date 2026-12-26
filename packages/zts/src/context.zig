@@ -3,10 +3,8 @@
 //! Explicit execution context with stack, atoms, and runtime-owned state.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const value = @import("value.zig");
 const gc = @import("gc.zig");
-const heap = @import("heap.zig");
 const object = @import("object.zig");
 const atom_table_mod = @import("atom_table.zig");
 const http_cache_mod = @import("http_cache.zig");
@@ -14,10 +12,8 @@ const arena_mod = @import("arena.zig");
 const string = @import("string.zig");
 const bytes_mod = @import("bytes.zig");
 const cmp = @import("interpreter/cmp.zig");
-const builtins = @import("builtins/root.zig");
 const bytecode = @import("bytecode.zig");
 const handler_policy = @import("handler_policy.zig");
-const modules = @import("modules/root.zig");
 const module_authorization = @import("zts-base").module_authorization;
 
 pub const cost_meter = @import("cost_meter.zig");

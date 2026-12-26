@@ -18,7 +18,6 @@ const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const handler_verifier = @import("handler_verifier.zig");
 const contract_types = @import("zts-contracts").contract_types;
 const strict_checker = @import("strict_checker.zig");
-const handler_policy = @import("zts-engine").handler_policy;
 const flow_checker = @import("flow_checker.zig");
 const path_generator = @import("path_generator.zig");
 const repair_intent_mod = @import("repair_intent.zig");

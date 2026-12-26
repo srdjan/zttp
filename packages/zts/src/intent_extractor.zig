@@ -31,7 +31,6 @@
 const std = @import("std");
 const ir_mod = @import("zts-engine").parser.ir;
 const handler_contract = @import("zts-contracts").handler_contract;
-const object = @import("zts-engine").object;
 const ir_json_literal = @import("ir_json_literal.zig");
 
 const IrView = ir_mod.IrView;

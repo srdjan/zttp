@@ -10,7 +10,6 @@ const resolver = @import("resolver.zig");
 
 // Engine types
 const zts_parser = @import("../../parser/root.zig");
-const context = @import("../../context.zig");
 const source_frontend = @import("../../source_frontend.zig");
 const atom_table_mod = @import("../../atom_table.zig");
 const object = @import("../../object.zig");

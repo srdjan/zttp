@@ -8,7 +8,6 @@ const type_key = @import("type_key.zig");
 const TypeSyntax = engine.parser.type_syntax;
 const TypePool = type_pool_mod.TypePool;
 const TypeIndex = type_pool_mod.TypeIndex;
-const NameRef = type_pool_mod.NameRef;
 const RecordField = type_pool_mod.RecordField;
 const FuncParam = type_pool_mod.FuncParam;
 const PoolTemplatePart = type_pool_mod.TemplatePart;

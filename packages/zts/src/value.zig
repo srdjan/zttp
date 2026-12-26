@@ -14,7 +14,6 @@
 //! Quiet NaN patterns 0xFFFC-0xFFFF are canonicalized to 0x7FF8 on storage.
 
 const std = @import("std");
-const heap = @import("heap.zig");
 
 /// 64-bit NaN-boxed JavaScript value
 pub const JSValue = packed struct(u64) {

@@ -9,7 +9,6 @@
 //! files and external callers reference it.
 
 const std = @import("std");
-const handler_contract = @import("zts-contracts").handler_contract;
 const contract_types = @import("zts-contracts").contract_types;
 const api_schema = @import("api_schema.zig");
 const endpoint = @import("zts-base").endpoint;
@@ -56,10 +55,8 @@ const JsParser = @import("zts-engine").parser.JsParser;
 
 const Node = ir.Node;
 const NodeIndex = ir.NodeIndex;
-const NodeTag = ir.NodeTag;
 const IrView = ir.IrView;
 const null_node = ir.null_node;
-const HandlerPattern = bytecode.HandlerPattern;
 const PatternDispatchTable = bytecode.PatternDispatchTable;
 const TypeChecker = type_checker_mod.TypeChecker;
 const TypeEnv = type_env_mod.TypeEnv;
@@ -74,7 +71,6 @@ const ApiBodyInfo = contract_types.ApiBodyInfo;
 const ApiResponseInfo = contract_types.ApiResponseInfo;
 const ApiRouteInfo = contract_types.ApiRouteInfo;
 const VerificationInfo = contract_types.VerificationInfo;
-const FaultCoverageInfo = contract_types.FaultCoverageInfo;
 const HandlerProperties = contract_types.HandlerProperties;
 const RateLimitInfo = contract_types.RateLimitInfo;
 const computeCapabilityMatrix = @import("zts-engine").builtin_modules.computeCapabilityMatrix;

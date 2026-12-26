@@ -32,7 +32,6 @@ const import_signatures_mod = @import("import_signatures.zig");
 const proof_trace_mod = @import("proof_trace.zig");
 const NodeIndex = ir_mod.NodeIndex;
 const IrView = ir_mod.IrView;
-const TypeChecker = type_checker_mod.TypeChecker;
 const AtomTable = context_mod.AtomTable;
 const TypeEnv = type_env_mod.TypeEnv;
 const TypePool = type_pool_mod.TypePool;

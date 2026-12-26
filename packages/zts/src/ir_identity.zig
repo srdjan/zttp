@@ -36,7 +36,6 @@ const ir = parser_mod.ir;
 const IrView = ir.IrView;
 const NodeIndex = ir.NodeIndex;
 const NodeTag = ir.NodeTag;
-const null_node = ir.null_node;
 const ConstantPool = ir.ConstantPool;
 
 /// Which of the two sources a side-specific answer is about.

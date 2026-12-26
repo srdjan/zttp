@@ -19,10 +19,8 @@ const literal_node = @import("literal_node.zig");
 const HandlerPattern = bytecode.HandlerPattern;
 const PatternDispatchTable = bytecode.PatternDispatchTable;
 const PatternType = bytecode.PatternType;
-const HandlerFlags = bytecode.HandlerFlags;
 const Node = ir.Node;
 const NodeIndex = ir.NodeIndex;
-const NodeTag = ir.NodeTag;
 const IrView = ir.IrView;
 const null_node = ir.null_node;
 

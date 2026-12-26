@@ -29,7 +29,6 @@ const value = @import("../value.zig");
 const context = @import("../context.zig");
 const gc = @import("../gc.zig");
 const interpreter = @import("../interpreter.zig");
-const object = @import("../object.zig");
 const arena_mod = @import("../arena.zig");
 
 const O = bytecode.Opcode;

@@ -27,7 +27,6 @@ const TypePool = type_pool_mod.TypePool;
 const TypeIndex = type_pool_mod.TypeIndex;
 const null_type_idx = type_pool_mod.null_type_idx;
 const TypeEnv = type_env_mod.TypeEnv;
-const FuncParam = type_pool_mod.FuncParam;
 
 /// Map a ReturnKind from the binding spec to a TypeIndex in the type pool.
 fn mapReturnKind(

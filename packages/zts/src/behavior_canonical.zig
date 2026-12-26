@@ -63,7 +63,6 @@ const PathIoCall = handler_contract.PathIoCall;
 const PathCondition = handler_contract.PathCondition;
 const BehaviorPath = handler_contract.BehaviorPath;
 const FunctionBinding = mb.FunctionBinding;
-const Law = mb.Law;
 const LawKind = mb.LawKind;
 
 // ---------------------------------------------------------------------------

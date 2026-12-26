@@ -4,16 +4,11 @@
 //! It does not intern names or allocate runtime nodes, constants, or scopes.
 
 const std = @import("std");
-const retired_types_module = @import("zts-base").module_specifier.retired_types_module;
 const ir = @import("ir.zig");
 const lexical = @import("lexical.zig");
 const token_mod = @import("token.zig");
-const TokenType = token_mod.TokenType;
-const tokenizer_mod = @import("tokenizer.zig");
 
 const BindingRef = ir.BindingRef;
-const Token = token_mod.Token;
-const Tokenizer = tokenizer_mod.Tokenizer;
 
 const type_syntax_store_mod = @import("type_syntax_store.zig");
 const type_syntax_scan_mod = @import("type_syntax_scan.zig");

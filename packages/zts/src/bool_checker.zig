@@ -28,7 +28,6 @@ const node_types = @import("zts-engine").node_types;
 
 const Node = ir.Node;
 const NodeIndex = ir.NodeIndex;
-const NodeTag = ir.NodeTag;
 const IrView = ir.IrView;
 const null_node = ir.null_node;
 const packBindingKey = @import("binding_key.zig").packBindingKey;

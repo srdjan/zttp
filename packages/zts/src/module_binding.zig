@@ -18,15 +18,11 @@
 //! `module_binding/bridge.zig`. Their facade exports remain here.
 
 const std = @import("std");
-const object = @import("object.zig");
 const value = @import("value.zig");
 const context = @import("context.zig");
-const resolver = @import("modules/internal/resolver.zig");
 const gc = @import("gc.zig");
 const module_slots = @import("zts-base").module_slots;
-const compat = @import("zts-base").compat;
 const handler_policy = @import("handler_policy.zig");
-const security_events = @import("security_events.zig");
 
 pub const capabilities = @import("module_binding/capabilities.zig");
 pub const bridge = @import("module_binding/bridge.zig");

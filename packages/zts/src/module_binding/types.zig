@@ -11,14 +11,12 @@
 const std = @import("std");
 const sdk = @import("zttp-sdk");
 const object = @import("../object.zig");
-const value = @import("../value.zig");
 const resolver = @import("../modules/internal/resolver.zig");
 const capabilities = @import("capabilities.zig");
 
 const ModuleCapability = capabilities.ModuleCapability;
 const ModuleFn = capabilities.ModuleFn;
 const wrapModuleFn = capabilities.wrapModuleFn;
-const wrapModuleFnWithCapabilities = capabilities.wrapModuleFnWithCapabilities;
 
 /// Re-export EffectClass from resolver
 pub const EffectClass = resolver.EffectClass;

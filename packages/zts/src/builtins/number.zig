@@ -8,9 +8,7 @@ const bytecode = @import("../bytecode.zig");
 
 // Aliased helpers for use in this module
 const allocFloat = h.allocFloat;
-const toNumber = h.toNumber;
 const getStringDataCtx = h.getStringDataCtx;
-const createArrayWithPrototype = h.createArrayWithPrototype;
 
 // ============================================================================
 // Number methods

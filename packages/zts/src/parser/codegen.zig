@@ -12,7 +12,6 @@ const bytecode = @import("../bytecode.zig");
 const bytecode_opt = @import("../bytecode_opt.zig");
 const translation_witness = @import("../translation_witness.zig");
 const value = @import("../value.zig");
-const heap = @import("../heap.zig");
 const string = @import("../string.zig");
 const js_object = @import("../object.zig");
 const atom_table = @import("../atom_table.zig");
@@ -33,13 +32,10 @@ const IrView = ir.IrView;
 const ConstantPool = ir.ConstantPool;
 const BindingRef = ir.BindingRef;
 const BinaryOp = ir.BinaryOp;
-const UnaryOp = ir.UnaryOp;
 const null_node = ir.null_node;
 
 const ScopeAnalyzer = scope_mod.ScopeAnalyzer;
-const Scope = scope_mod.Scope;
 const ScopeId = scope_mod.ScopeId;
-const Upvalue = scope_mod.Upvalue;
 
 /// Label for jump patching
 const Label = struct {

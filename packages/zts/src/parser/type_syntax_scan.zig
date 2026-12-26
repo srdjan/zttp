@@ -4,7 +4,6 @@ const std = @import("std");
 const retired_types_module = @import("zts-base").module_specifier.retired_types_module;
 const lexical = @import("lexical.zig");
 const token_mod = @import("token.zig");
-const TokenType = token_mod.TokenType;
 const tokenizer_mod = @import("tokenizer.zig");
 const Token = token_mod.Token;
 const Tokenizer = tokenizer_mod.Tokenizer;

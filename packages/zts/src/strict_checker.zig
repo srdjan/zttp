@@ -7,7 +7,6 @@
 const std = @import("std");
 const SourceView = @import("zts-base").source_diagnostics.SourceView;
 const handler_verifier = @import("handler_verifier.zig");
-const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const diagnostic_projection = @import("diagnostic_projection.zig");
 const ir = @import("zts-engine").parser.ir;
 const engine_parser = @import("zts-engine").parser;
@@ -29,7 +28,6 @@ const guard_catalog = @import("zts-base").guard_catalog;
 pub const RepairIntent = repair_intent_mod.RepairIntent;
 
 const NodeIndex = ir.NodeIndex;
-const NodeTag = ir.NodeTag;
 const IrView = ir.IrView;
 const null_node = ir.null_node;
 const TypeEnv = type_env_mod.TypeEnv;

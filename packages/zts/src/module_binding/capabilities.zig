@@ -19,7 +19,6 @@ const sqlite_runtime = @import("../sqlite.zig");
 const security_events = @import("../security_events.zig");
 const file_io = @import("../file_io.zig");
 const gc = @import("../gc.zig");
-const handler_policy = @import("../handler_policy.zig");
 const module_slots = @import("zts-base").module_slots;
 const module_authorization = @import("zts-base").module_authorization;
 const identifier = @import("zts-base").identifier;

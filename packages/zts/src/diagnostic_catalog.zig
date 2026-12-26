@@ -11,7 +11,6 @@ const contracts = @import("zts-contracts");
 const bool_checker = @import("bool_checker.zig");
 const flow_checker = @import("flow_checker.zig");
 const handler_verifier = @import("handler_verifier.zig");
-const property_diagnostics = @import("property_diagnostics.zig");
 const strict_checker = @import("strict_checker.zig");
 const type_checker = @import("type_checker.zig");
 const framed_hash = @import("zts-base").framed_hash;

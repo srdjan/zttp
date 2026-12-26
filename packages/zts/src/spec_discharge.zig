@@ -11,7 +11,6 @@
 const std = @import("std");
 const contract_types = @import("zts-contracts").contract_types;
 const module_binding = @import("zts-engine").module_binding;
-const ir = @import("zts-engine").parser.ir;
 const effect_inference = @import("effect_inference.zig");
 
 const HandlerProperties = contract_types.HandlerProperties;

@@ -40,7 +40,6 @@ const type_pool = @import("type_pool.zig");
 const TypePool = type_pool.TypePool;
 const TypeIndex = type_pool.TypeIndex;
 const null_type_idx = type_pool.null_type_idx;
-const TemplatePart = type_pool.TemplatePart;
 
 pub const KeyError = error{
     /// A `t_ref` reached the encoder. The caller must resolve names through
