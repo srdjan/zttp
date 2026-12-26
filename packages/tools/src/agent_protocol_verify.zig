@@ -4,6 +4,7 @@ const std = @import("std");
 const zts = @import("zts");
 const project_config_mod = @import("project_config");
 const agent_identity = @import("agent_identity.zig");
+const CheckContext = @import("check_context.zig").CheckContext;
 const module_graph_record = @import("module_graph_record.zig");
 const precompile = @import("precompile.zig");
 const testing = std.testing;
@@ -39,16 +40,8 @@ pub fn runVerify(
     const policy_source = try analysis_ctx.readPolicySource(allocator);
     defer if (policy_source) |src| allocator.free(src);
 
-    var result = precompile.runCheckOnlyFromSourceWithOptions(
-        allocator,
-        file.effective_source,
-        file.absolute_path,
-        .{
-            .json_mode = true,
-            .sql_schema_path = analysis_ctx.sqlite,
-            .policy_source = policy_source,
-        },
-    ) catch |err| switch (err) {
+    const context = CheckContext{ .analysis = analysis_ctx, .policy_source = policy_source, .explicit_sql_schema = null };
+    var result = precompile.runCheckOnlyFromSourceWithOptions(allocator, file.effective_source, file.absolute_path, context.options(true)) catch |err| switch (err) {
         // Every property is undecided rather than false: the analysis never
         // ran, and reporting `analyzer_not_proved` would claim a verdict nothing
         // produced.
@@ -764,4 +757,40 @@ test "a verifier's published grades are the grades verify can actually answer wi
         }
         try testing.expect(found_in_published);
     }
+}
+
+test "verify fails when a required property of the project is not proved" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "h.ts", .data =
+        \\export function handler(req: Request): Response {
+        \\  return Response.json({ ok: true });
+        \\}
+        \\
+    });
+    const root = try std.Io.Dir.realPathFileAlloc(tmp.dir, testing.io, ".", a);
+    defer a.free(root);
+    const req = try a.print(
+        \\{{"schema_version":2,"operation":"verify","project_root":"{s}","input":{{"file":"h.ts","properties":["authenticated"]}}}}
+    , .{root});
+    defer a.free(req);
+
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "zttp.json", .data = "{\"entry\":\"h.ts\"}" });
+    const optional_out = try respond(a, req);
+    defer a.free(optional_out);
+    var optional = try parse(a, optional_out);
+    defer optional.deinit();
+    try testing.expect(optional.value.object.get("success").?.bool);
+
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "zttp.json", .data = "{\"entry\":\"h.ts\",\"requiredProperties\":[\"authenticated\"]}" });
+    const required_out = try respond(a, req);
+    defer a.free(required_out);
+    var required = try parse(a, required_out);
+    defer required.deinit();
+    try testing.expect(!required.value.object.get("success").?.bool);
+    const results = required.value.object.get("payload").?.object.get("results").?.array;
+    try testing.expectEqual(@as(usize, 1), results.items.len);
+    try testing.expectEqualStrings("authenticated", results.items[0].object.get("property").?.string);
+    try testing.expectEqualStrings("analyzer_not_proved", results.items[0].object.get("grade").?.string);
 }

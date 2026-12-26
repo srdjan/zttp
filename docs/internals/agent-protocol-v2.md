@@ -82,7 +82,7 @@ second metadata contract.
 | `canonicalize` | implemented | `file`, `simulate` | |
 | `normalize` | implemented | `file`, `write` | `write: true` is refused |
 | `simulate_edit` | implemented | `file`, `repairs` | |
-| `verify` | implemented | `file`, `properties`, `content` | `content` verifies supplied bytes without a write |
+| `verify` | implemented | `file`, `properties`, `content` | `content` verifies supplied bytes without a write. `success` is false when the file has an error or does not prove a property of `requiredProperties`. The payload holds grades only: `check` names the cause |
 
 ### Every `modules` row has the same shape
 

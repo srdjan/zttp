@@ -26,8 +26,8 @@ For releases prior to v0.16 see git tags and
   `hole()` in any module, and write no binary. The expert veto refuses an edit
   that adds a hole. Fill each hole before you build. `zttp check` and
   `zttp serve` still accept a hole.
-- `zttp doctor`, `zttp test`, `zts verify-paths`, the `check` operation of the agent
-  protocol, the expert check tools, and the expert edit simulation use the
+- `zttp doctor`, `zttp test`, `zts verify-paths`, the `check` and `verify` operations of
+  the agent protocol, the expert check tools, and the expert edit simulation use the
   settings of `zttp check`, including `requiredProperties`.
   A handler that does not prove a listed property now fails them. Make the
   handler hold each listed property, or remove the property from the list.
