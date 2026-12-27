@@ -17,7 +17,7 @@ const ir = zts.parser;
 const handler_contract = zts.handler_contract;
 const HandlerContract = handler_contract.HandlerContract;
 const diagnostic_catalog = zts.DiagnosticCatalog;
-const precompile = @import("precompile.zig");
+const graph_module_mod = @import("precompile_graph_module.zig");
 const json_diag = @import("json_diagnostics.zig");
 const check_mod = @import("precompile_check.zig");
 const CheckResult = check_mod.CheckResult;
@@ -34,7 +34,7 @@ const SourceReader = zts.modules.module_graph.SourceReader;
 const ReadFileError = zts.modules.module_graph.ReadFileError;
 
 const FrontendFailureAdapter = struct {
-    sink: *precompile.GraphSink,
+    sink: *graph_module_mod.GraphSink,
     analysis_observer: ?check_run_mod.AnalysisObserver,
 
     fn reportTypeDiagnostics(
@@ -263,7 +263,7 @@ pub const GraphCheck = struct {
             if (try appendDependencyRefusals(allocator, result, module.source, module.path, opts.json_mode)) return .refused;
         }
 
-        var sink: precompile.GraphSink = .{
+        var sink: graph_module_mod.GraphSink = .{
             .allocator = allocator,
             .diagnostics = &result.json_diagnostics,
             .json_mode = opts.json_mode,
@@ -287,7 +287,7 @@ pub const GraphCheck = struct {
         };
         std.mem.swap(zts.ExportedSignatures, &self.exports, &frontend_validation.exports);
         const compile_result = &self.compile_result.?;
-        const compile_opts: precompile.CompileOptions = .{
+        const compile_opts: graph_module_mod.CompileOptions = .{
             .emit_verify = !opts.skip_contract,
             .strict = true,
             .policy = opts.policy,
@@ -304,7 +304,7 @@ pub const GraphCheck = struct {
         }
         for (self.graph.analysis_order[0..dependency_count]) |graph_index| {
             const errors_before = sink.errorTotal();
-            var checks = precompile.checkGraphModule(
+            var checks = graph_module_mod.checkGraphModule(
                 allocator,
                 &self.graph,
                 compile_result,
@@ -341,7 +341,7 @@ pub const GraphCheck = struct {
         return .passed;
     }
 
-    fn applySink(result: *CheckResult, sink: *const precompile.GraphSink) void {
+    fn applySink(result: *CheckResult, sink: *const graph_module_mod.GraphSink) void {
         result.bool_errors += sink.bool_errors;
         result.bool_warnings += sink.bool_warnings;
         result.type_errors += sink.type_errors;
@@ -375,7 +375,7 @@ pub const GraphCheck = struct {
         const diagnostic = facts_mod.flowWriteDiagnostic(site);
         result.verify_warnings += 1;
         if (json_mode) {
-            var sink: precompile.GraphSink = .{
+            var sink: graph_module_mod.GraphSink = .{
                 .allocator = self.allocator,
                 .diagnostics = &result.json_diagnostics,
                 .json_mode = true,
@@ -465,8 +465,8 @@ pub const GraphCheck = struct {
         const entry_position = self.entryIndex();
         const compile_result = &self.compile_result.?;
         const entry_path = self.entryModule().path;
-        try precompile.verifyModuleBytecode(entry_path, &compile_result.modules[entry_position].func);
-        var entry_evidence = try precompile.moduleProofEvidence(
+        try graph_module_mod.verifyModuleBytecode(entry_path, &compile_result.modules[entry_position].func);
+        var entry_evidence = try graph_module_mod.moduleProofEvidence(
             allocator,
             view,
             compile_result.modules[entry_position].root,
@@ -487,7 +487,7 @@ pub const GraphCheck = struct {
                     json_mode,
                     .module_link_refused,
                     entry_path,
-                    precompile.foldRefusalMessage(&buffer, fold_error),
+                    graph_module_mod.foldRefusalMessage(&buffer, fold_error),
                 );
                 return .refused;
             },
@@ -606,7 +606,7 @@ pub fn appendLinkRefusal(
     path: []const u8,
     message: []const u8,
 ) !void {
-    var sink: precompile.GraphSink = .{
+    var sink: graph_module_mod.GraphSink = .{
         .allocator = allocator,
         .diagnostics = &result.json_diagnostics,
         .json_mode = json_mode,

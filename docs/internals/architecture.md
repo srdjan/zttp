@@ -55,7 +55,7 @@ re-exports every public name, so a caller imports the same file as before.
   `precompile_cli.zig` holds the `-Dhandler` command line and the generated Zig writers.
   `precompile_check_run.zig` is the CHECK facade, and `precompile_contract.zig` builds the
   contract and policy. `precompile_facts.zig` holds the facts that both drivers write on a
-  contract. `precompile_sql.zig`, `precompile_reports.zig`,
+  contract. `precompile_graph_module.zig` checks one module of an import graph. `precompile_sql.zig`, `precompile_reports.zig`,
   `precompile_virtual_imports.zig`, and `precompile_stderr.zig` hold the smaller parts.
 - `packages/tools/src/agent_protocol.zig` re-exports the protocol. One file owns each operation:
   `agent_protocol_envelope.zig` (operation table, schema hash, envelope), `_request`, `_dispatch`,

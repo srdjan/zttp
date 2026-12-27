@@ -1581,7 +1581,7 @@ later.
     packages/zts/src/type_checker.zig#TypeChecker.collectSchemaCompileCall
     (a non-literal registration at top level),
     packages/tools/src/precompile.zig#hasTopLevelAssert and the ZTS063
-    branch of packages/tools/src/precompile.zig#checkGraphModule, and the
+    branch of packages/tools/src/precompile_graph_module.zig#checkGraphModule, and the
     drop capture in packages/zts/src/semantics_corpus.zig#recover.
   - The skill text in canonical-style.md shows top-level statements, such
     as `count = count + 1;`. The skill census lists ZTS074 for those
@@ -1615,7 +1615,7 @@ later.
     packages/zts/src/flow_interp.zig#FlowInterp.storeGlobal,
     packages/zts/src/flow_interp.zig#FlowInterp.notePersistentGlobalWrite,
     and the label carry across an exported `const` in
-    packages/tools/src/precompile.zig#checkGraphModule.
+    packages/tools/src/precompile_graph_module.zig#checkGraphModule.
   - A call of a module function that is declared later in the file
     reports ZTS629, "unpublished ambient global". Spec 5.6 gives mutual
     recursion a call semantics, so this refusal is a defect that predates
