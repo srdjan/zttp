@@ -134,18 +134,18 @@ check_types() {
     fi
 }
 
-# The handlers that pass `zttp check` and that a deploy refuses. A handler that
-# enters or leaves this set fails the run.
-deploy_refused() {
+# The handlers that pass `zttp check` and that a deploy refuses, each with the
+# property, the line, and the cause that the card and the build must name. A
+# handler that enters or leaves this set fails the run.
+deploy_refusal() {
     case "$1" in
-        examples/sql/sql-crud.ts) return 0 ;;          # the response holds SQL rows
-        examples/handler/feature-probes.ts) return 0 ;;  # a call that the flow analysis cannot follow
+        examples/sql/sql-crud.ts) echo "no_secret_leakage|50|data of unknown origin, such as a cache or SQL read" ;;
+        examples/handler/feature-probes.ts) echo "no_secret_leakage|107|code that the flow analysis cannot follow" ;;
     esac
-    return 1
 }
 
 # Assert that the check card and the build agree. The card has a `Deploy` line
-# if and only if the build refuses the handler, and both name the property.
+# if and only if the build refuses the handler, and both name the same cause.
 deploy_matches_card() {
     local handler=$1
     local card=$2
@@ -154,21 +154,24 @@ deploy_matches_card() {
     local name
     name=$(echo "$handler" | sed 's|examples/||')
 
-    local property
-    property=$(echo "$card" | sed -n 's/^  Deploy \.* REFUSED (\([a-z_]*\).*/\1/p')
+    local verdict
+    verdict=$(echo "$card" | sed -n 's/^  Deploy \.* //p')
+    local property line cause
+    IFS='|' read -r property line cause <<< "$(deploy_refusal "$handler")"
 
-    if deploy_refused "$handler"; then
-        if [ -n "$property" ] && [ "$build_status" -ne 0 ] && echo "$build_output" | grep -qF "requires $property, which"; then
+    if [ -n "$property" ]; then
+        if [ "$verdict" = "REFUSED ($property: line $line, $cause)" ] && [ "$build_status" -ne 0 ] &&
+            echo "$build_output" | grep -qF "requires $property, which this handler does not establish (line $line: $cause)"; then
             echo "  PASS  $name (deploy refuses $property)"
             PASS=$((PASS + 1))
             return
         fi
-    elif [ -z "$property" ] && [ "$build_status" -eq 0 ]; then
+    elif [ -z "$verdict" ] && [ "$build_status" -eq 0 ]; then
         echo "  PASS  $name (deploy)"
         PASS=$((PASS + 1))
         return
     fi
-    echo "  FAIL  $name (card property '${property:-none}', build exit $build_status)"
+    echo "  FAIL  $name (card verdict '${verdict:-none}', build exit $build_status)"
     echo "$build_output" | grep -E "refused|Aborted|error" | head -5 | sed 's/^/        /'
     FAIL=$((FAIL + 1))
 }

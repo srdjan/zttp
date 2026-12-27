@@ -872,7 +872,11 @@ A computed capability call in a dependency appears in the residual plan. The cal
 
 ### `zttp check` and the build
 
-`zttp check` runs the checks and the contract merge of the build on every module of a handler with file imports. A handler that passes `zttp check` with no `Deploy` line therefore passes `zttp build`, with one exception. `GraphResultsNotProved` stays build-only, because no source reached it in 11 probes.
+`zttp check` runs the checks and the contract merge of the build on every module of a handler with file imports. A handler that passes `zttp check` with no `Deploy` line passes `zttp build`, with three exceptions that only the build reports:
+
+- a `hole()`, which `zttp check` and `zttp serve` accept;
+- more than 64 Result bindings in a handler with no file imports (`ModuleNotClassified`);
+- a guarded Result read that the certificate check cannot follow, such as a read inside 130 nested `if` blocks (`GraphResultsNotProved`).
 
 A diagnostic in a dependency keeps its code and names the dependency in `file`. Two codes cover the refusals that no checker reports:
 

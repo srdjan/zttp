@@ -203,14 +203,19 @@ if [ "$1" = "serve" ]; then
   fi
   echo "Results: $FAKE_PASSED passed, 0 failed, $FAKE_PASSED total"
 fi
+probe_cause="code that the flow analysis cannot follow"
+sql_cause="data of unknown origin, such as a cache or SQL read"
 refuse_build() {
-  echo "Build refused: production acceptance requires no_secret_leakage, which this handler does not establish"
+  echo "Build refused: production acceptance requires no_secret_leakage, which this handler does not establish ($1); the artifact would refuse to serve."
   exit 1
 }
 case "$1 $2" in
-  "check examples/sql/sql-crud.ts"|"check examples/handler/feature-probes.ts")
-    echo "  Deploy ................. REFUSED (no_secret_leakage)" ;;
-  "compile "*/examples/handler/feature-probes.ts|"build -o") refuse_build ;;
+  "check examples/sql/sql-crud.ts")
+    echo "  Deploy ................. REFUSED (no_secret_leakage: line 50, $sql_cause)" ;;
+  "check examples/handler/feature-probes.ts")
+    echo "  Deploy ................. REFUSED (no_secret_leakage: line ${FAKE_CARD_LINE:-107}, $probe_cause)" ;;
+  "build -o") refuse_build "line 50: $sql_cause" ;;
+  "compile "*/examples/handler/feature-probes.ts) refuse_build "line ${FAKE_BUILD_LINE:-107}: $probe_cause" ;;
 esac
 exit 0
 STUB
@@ -237,5 +242,15 @@ case "$zero_output" in
   *"FAIL  handler/handler.ts (0 passed, 0 failed)"*) ;;
   *) fail "examples: zero-test run failed for the wrong reason: $zero_output" ;;
 esac
+# A card or a build that names another line must fail.
+for wrong_line in FAKE_CARD_LINE FAKE_BUILD_LINE; do
+  if line_output="$(env "$wrong_line=999" FAKE_PASSED=1 bash scripts/test-examples.sh "$fake" 2>&1)"; then
+    fail "examples: a refusal at the wrong line was accepted ($wrong_line)"
+  fi
+  case "$line_output" in
+    *"FAIL  handler/feature-probes.ts (card verdict"*) ;;
+    *) fail "examples: a wrong line failed for the wrong reason: $line_output" ;;
+  esac
+done
 
 echo "gate floor test: ok (scanner and input floors, module-spec inventory, examples zero-test probe)"

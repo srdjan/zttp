@@ -215,7 +215,7 @@ pub const earlierWrite = effect_inference.earlierWrite;
 
 /// The ZTS500 suggestion for a `no_secret_leakage` that a cause explains: data of unknown origin,
 /// or code that the flow analysis cannot follow.
-const unknown_origin_suggestion = "the check cannot prove that no secret leaves the handler: change the code at the named line, or remove `no_secret_leakage` from the capsule.";
+const unknown_origin_suggestion = "the check cannot prove that no secret leaves the handler: change the code at the named line. A deploy requires `no_secret_leakage`, also when the capsule does not name it.";
 
 /// The remedy for a property that a write to module state removed.
 pub const state_write_remedy = "copy the value into a local before the write, or move the state to zttp:cache";
