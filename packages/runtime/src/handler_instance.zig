@@ -1732,21 +1732,10 @@ pub const HandlerInstance = struct {
 /// Render parse errors for a person: the ZTS code, `file:line:column`, the
 /// source line, and an underline, translated into the file the author wrote.
 /// Caller owns the result.
-fn renderParseErrors(
-    allocator: std.mem.Allocator,
-    view: zq.SourceView,
-    errors: []const zq.ParseError,
-) ![]u8 {
-    var aw: std.Io.Writer.Allocating = .init(allocator);
-    errdefer aw.deinit();
-    try zq.DiagnosticProjection.writeParseErrors(view, errors, &aw.writer);
-    return aw.toOwnedSlice();
-}
-
 /// Log the rendered parse errors. A rendering failure falls back to the
 /// position and message, so a parse failure is never logged as nothing.
 fn logParseErrors(allocator: std.mem.Allocator, view: zq.SourceView, errors: []const zq.ParseError) void {
-    if (renderParseErrors(allocator, view, errors)) |text| {
+    if (zq.DiagnosticProjection.renderParseErrors(allocator, view, errors)) |text| {
         defer allocator.free(text);
         if (!builtin.is_test) std.log.err("parse error\n{s}", .{text});
     } else |_| {
@@ -1772,7 +1761,7 @@ test "a load parse failure renders its code, file, source line, and underline" {
         else => return error.TestExpectedParseFailure,
     }
 
-    const text = try renderParseErrors(allocator, frontend.sourceView(), frontend.parserErrors());
+    const text = try zq.DiagnosticProjection.renderParseErrors(allocator, frontend.sourceView(), frontend.parserErrors());
     defer allocator.free(text);
     try std.testing.expect(std.mem.find(u8, text, "error[ZTS") != null);
     try std.testing.expect(std.mem.find(u8, text, "  --> bad.ts:2:") != null);

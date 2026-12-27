@@ -233,6 +233,14 @@ pub fn writeParseErrors(view: SourceView, errors: []const ParseError, writer: an
     for (errors) |parse_error| try writeParseError(view, parse_error, writer);
 }
 
+/// `writeParseErrors` into a string that the caller owns.
+pub fn renderParseErrors(allocator: std.mem.Allocator, view: SourceView, errors: []const ParseError) ![]u8 {
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    errdefer aw.deinit();
+    try writeParseErrors(view, errors, &aw.writer);
+    return aw.toOwnedSlice();
+}
+
 fn booleanCode(kind: bool_checker.DiagnosticKind) []const u8 {
     return diagnostic_catalog.booleanCode(kind);
 }

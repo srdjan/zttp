@@ -14,31 +14,15 @@ pub fn debugPrint(comptime fmt: []const u8, args: anytype) void {
     }
 }
 
-/// Print a TypeScript admission failure with `file:line:column` and a remediation
-/// message when parsing supplied a structured diagnostic, falling back to
-/// the bare error name when it did not (OOM and other location-free failures).
-/// Render parse errors for a person: the ZTS code, `file:line:column`, the
-/// source line, and an underline. Positions refer to the original source.
-/// Caller owns the result.
-fn renderParseErrors(
-    allocator: std.mem.Allocator,
-    view: zts.SourceView,
-    errors: []const zts.ParseError,
-) ![]u8 {
-    var aw: std.Io.Writer.Allocating = .init(allocator);
-    errdefer aw.deinit();
-    try zts.DiagnosticProjection.writeParseErrors(view, errors, &aw.writer);
-    return aw.toOwnedSlice();
-}
-
-/// Print `renderParseErrors` to stderr. A rendering failure falls back to the
+/// Print the parse errors to stderr: the ZTS code, `file:line:column`, the source
+/// line, and an underline. A rendering failure falls back to the
 /// position and message, so a parse failure is never reported as nothing.
 pub fn printParseErrors(
     allocator: std.mem.Allocator,
     view: zts.SourceView,
     errors: []const zts.ParseError,
 ) void {
-    if (renderParseErrors(allocator, view, errors)) |text| {
+    if (zts.DiagnosticProjection.renderParseErrors(allocator, view, errors)) |text| {
         defer allocator.free(text);
         debugPrint("{s}", .{text});
     } else |_| {
@@ -53,6 +37,9 @@ pub fn printParseErrors(
     }
 }
 
+/// Print a TypeScript admission failure with `file:line:column` and a remediation
+/// message when parsing supplied a structured diagnostic, falling back to
+/// the bare error name when it did not (OOM and other location-free failures).
 pub fn debugPrintStripError(path: []const u8, err: anyerror, diag: ?zts.StripDiagnostic) void {
     if (diag) |d| {
         debugPrint("{s}:{d}:{d}: {s}\n", .{ path, d.line, d.column, d.kind.message() });
@@ -88,7 +75,7 @@ fn parseFailureText(allocator: std.mem.Allocator, source: []const u8, path: []co
         .parser_refused => {},
         else => return error.TestExpectedParseFailure,
     }
-    return renderParseErrors(allocator, frontend.sourceView(), frontend.parserErrors());
+    return zts.DiagnosticProjection.renderParseErrors(allocator, frontend.sourceView(), frontend.parserErrors());
 }
 
 test "parse failure text names the code, file, line, and underline" {
