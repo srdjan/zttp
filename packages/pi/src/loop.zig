@@ -345,20 +345,6 @@ const max_auto_repairs: usize = 8;
 /// the edit landed" from "past it because the compiler bounced it".
 pub const veto_reject_preamble = "The compiler rejected this edit.";
 
-fn callModel(
-    allocator: std.mem.Allocator,
-    arena: std.mem.Allocator,
-    client: ModelClient,
-    transcript: *transcript_mod.Transcript,
-    extra_prompt: ?[]const u8,
-) !ModelCallResult {
-    const result = try client.request(arena, transcript, extra_prompt);
-    if (result.reply.preamble) |text| {
-        if (text.len > 0) try transcript.append(allocator, .{ .model_text = text });
-    }
-    return result;
-}
-
 /// Serialize a model change-set draft into `propose_change_set` tool-input JSON so the draft
 /// can be recorded in the transcript as an assistant tool call. Recording the
 /// draft on the wire - paired with the compiler veto verdict as a tool_result -
@@ -416,7 +402,7 @@ fn appendChangeSetToolUse(
 }
 
 /// Append the `tool_result` that closes a draft's synthetic `propose_change_set` tool
-/// call. Every path out of `.run_change_set_veto` must call this so the transcript never
+/// call. Every path out of `TurnRun.runChangeSetVeto` must close it so the transcript never
 /// carries a dangling tool_use (which the Messages API rejects on the next
 /// request, and which would break `--resume`). The body/id are duplicated into
 /// `allocator` by the transcript, so arena-owned inputs are safe.
@@ -474,6 +460,25 @@ const GateState = struct {
     calls: std.ArrayListUnmanaged(gate_record.CallOutcome) = .empty,
     tool_set_hash: gate_record.ToolSetHash = std.mem.zeroes(gate_record.ToolSetHash),
     started_ns: u64 = 0,
+
+    /// Count one graded call. Its execution outcome stays null until it runs.
+    fn grade(self: *GateState, allocator: std.mem.Allocator, tool_name: []const u8, verdict: contract_gate.Verdict) !void {
+        const failure: ?contract_gate.FailureReason = switch (verdict) {
+            .pass => null,
+            .fail => |f| f.reason,
+        };
+        if (failure == null) {
+            self.passed += 1;
+        } else if (self.first_failure == null) {
+            self.first_failure = failure;
+        }
+        try self.calls.append(allocator, .{
+            .tool_name = tool_name,
+            .gate_pass = failure == null,
+            .failure = failure,
+            .execution_ok = null,
+        });
+    }
 };
 
 /// Publish the turn's gate counts and, when a sink is attached, one record.
@@ -545,505 +550,485 @@ fn runTurnBody(
         workflow_hint_injected = true;
     }
 
-    var machine: turn.TurnMachine = .{ .max_attempts = options.max_attempts };
-    var next_event: turn.TurnEvent = .{ .user_submitted = user_text };
-    var model_roundtrips: u8 = 0;
-    var tool_calls_used: usize = 0;
-    var turn_usage: turn.Usage = .{};
-    // Set when we stop the turn for running out of model round-trips. The
-    // `.prompt_user` arm reads it to append a concrete next step to the bare
-    // "budget exhausted" line so the user is not left at a dead end.
-    var hit_roundtrip_budget = false;
-    // Set when the per-turn tool-call budget is exceeded. The model still gets
-    // the refusal and may answer, but a turn that ends on a text answer logs
-    // budget_tool_calls instead of approved.
-    var hit_tool_budget = false;
-    // Set when the per-turn wall-time budget is exhausted. The `.prompt_user`
-    // arm reads it to show a timeout-specific message instead of the generic
-    // round-trip exhaustion text.
-    var hit_timeout_budget = false;
-    const turn_start_ms: i64 = nowMonotonicMs();
+    var run: TurnRun = .{
+        .allocator = allocator,
+        .arena = ta,
+        .client = client,
+        .registry = registry,
+        .transcript = transcript,
+        .options = options,
+        .gate = gate,
+        .machine = .{ .max_attempts = options.max_attempts },
+        .workflow_hint = workflow_hint,
+        .workflow_hint_injected = workflow_hint_injected,
+        .start_ms = nowMonotonicMs(),
+    };
     const turn_deadline_ms: ?i64 = if (options.turn_timeout_ms == 0)
         null
     else
         std.math.add(
             i64,
-            turn_start_ms,
+            run.start_ms,
             std.math.cast(i64, options.turn_timeout_ms) orelse std.math.maxInt(i64),
         ) catch std.math.maxInt(i64);
     client.setDeadline(turn_deadline_ms);
     defer client.setDeadline(null);
-    // Mutable outcome facts accumulated across the state-machine exits.
-    var progress: TurnProgress = .{};
-    // Diagnostic code from the most recent unresolved veto rejection, resolved
-    // once the state machine decides between `.retry_draft` and veto exhaustion.
-    var pending_rejection_code: ?[]const u8 = null;
 
+    var event: turn.TurnEvent = .{ .user_submitted = user_text };
     while (true) {
-        const action = machine.transition(next_event);
-        switch (action) {
-            .request_model => {
-                if (model_roundtrips >= options.max_model_roundtrips_per_turn) {
-                    hit_roundtrip_budget = true;
-                    next_event = .budget_exhausted;
-                    continue;
-                }
-                if (options.turn_timeout_ms > 0 and
-                    nowMonotonicMs() - turn_start_ms >= @as(i64, @intCast(options.turn_timeout_ms)))
-                {
-                    hit_timeout_budget = true;
-                    next_event = .budget_exhausted;
-                    continue;
-                }
-                model_roundtrips += 1;
-                const result = try callModel(allocator, ta, client, transcript, null);
-                turn_usage.add(result.usage);
-                next_event = .{ .model_replied = result.reply };
-            },
-            .retry_draft => |payload| {
-                if (model_roundtrips >= options.max_model_roundtrips_per_turn) {
-                    if (pending_rejection_code) |code| {
-                        progress.veto_outcomes.record(code, .exhausted);
-                        pending_rejection_code = null;
-                    }
-                    hit_roundtrip_budget = true;
-                    next_event = .budget_exhausted;
-                    continue;
-                }
-                if (options.turn_timeout_ms > 0 and
-                    nowMonotonicMs() - turn_start_ms >= @as(i64, @intCast(options.turn_timeout_ms)))
-                {
-                    if (pending_rejection_code) |code| {
-                        progress.veto_outcomes.record(code, .exhausted);
-                        pending_rejection_code = null;
-                    }
-                    hit_timeout_budget = true;
-                    next_event = .budget_exhausted;
-                    continue;
-                }
-                if (pending_rejection_code) |code| {
-                    progress.veto_outcomes.record(code, .model_retry);
-                    pending_rejection_code = null;
-                }
-                progress.veto_retry_count += 1;
-                model_roundtrips += 1;
-                // The failed draft and its full diagnostic - plus any compiler-
-                // authored repair block and SQL escalation - are already in the
-                // transcript as an `propose_change_set` tool_use paired with a failed
-                // tool_result (see the `.run_change_set_veto` arm). The model can therefore
-                // see exactly what it wrote and precisely which lines the
-                // compiler flagged, and that context survives even if the model
-                // runs a tool before re-drafting. Only a short framing nudge
-                // rides in the transient prompt; losing it is harmless because
-                // the substantive repair context is persisted, not re-sent.
-                const prompt = try ta.print(veto_retry_prefix ++ " (attempt {d}/{d}). " ++
-                    "Emit a new, complete edit that fixes every flagged violation " ++
-                    "without re-introducing one you already fixed in an earlier attempt.", .{ payload.attempt, payload.max_attempts });
-                const result = try callModel(allocator, ta, client, transcript, prompt);
-                turn_usage.add(result.usage);
-                next_event = .{ .model_replied = result.reply };
-            },
-            .run_change_set_veto => |proposal| {
-                // propose_change_set never reaches the tool-batch arm: the
-                // provider layer remaps it and the raw arguments are gone by
-                // here, so the verdict rides on the proposal instead. Without
-                // this the instrument would omit the tool the expert exists to
-                // call, and every change-set turn would encode the way a turn
-                // that made no call encodes.
-                const gate_call_index = gate.calls.items.len;
-                {
-                    const verdict = proposal.gate_verdict;
-                    const gate_pass = verdict == .pass;
-                    if (gate_pass) {
-                        gate.passed += 1;
-                    } else if (gate.first_failure == null) {
-                        gate.first_failure = switch (verdict) {
-                            .pass => null,
-                            .fail => |f| f.reason,
-                        };
-                    }
-                    try gate.calls.append(allocator, .{
-                        .tool_name = propose_change_set.tool_name,
-                        .gate_pass = gate_pass,
-                        .failure = switch (verdict) {
-                            .pass => null,
-                            .fail => |f| f.reason,
-                        },
-                        .execution_ok = null,
-                    });
-                }
-                const call_id = try ta.print("propose_change_set-{d}", .{transcript.len()});
-                var acquisition_phase: change_transaction.AcquisitionPhase = .locking;
-                var workspace = change_transaction.RecoveredWorkspace.acquireReporting(ta, options.workspace_root, &acquisition_phase) catch |err| {
-                    if (err == error.OutOfMemory) return err;
-                    const message = switch (acquisition_phase) {
-                        .locking => try ta.print("change set rejected before proof: workspace transaction lock failed ({s}); no source was written.", .{@errorName(err)}),
-                        .recovering => try ta.print("change set rejected before proof: workspace recovery failed ({s}); resolve the recorded transaction conflict before retrying.", .{@errorName(err)}),
-                    };
-                    try appendChangeSetToolUse(allocator, ta, transcript, call_id, proposal, null);
-                    try transcript.append(allocator, .{ .diagnostic_box = .{ .llm_text = message } });
-                    try appendEditToolResult(allocator, transcript, call_id, false, message);
-                    // A held lock or a recovery conflict is a host condition the model
-                    // cannot fix, so retrying the draft cannot help.
-                    return finishTurn(
-                        &machine,
-                        turn_usage,
-                        .error_exit,
-                        model_roundtrips,
-                        workflow_hint,
-                        workflow_hint_injected,
-                        tool_calls_used,
-                        progress,
-                    );
-                };
-
-                defer workspace.deinit();
-
-                var prepared = change_set.prepare(ta, workspace.root(), proposal) catch |err| {
-                    if (err == error.OutOfMemory) return err;
-                    pending_rejection_code = null;
-                    const message = try ta.print("change set rejected: the host could not establish authoritative source baselines ({s}); no source was written.", .{@errorName(err)});
-                    try appendChangeSetToolUse(allocator, ta, transcript, call_id, proposal, null);
-                    try transcript.append(allocator, .{ .diagnostic_box = .{ .llm_text = message } });
-                    try appendEditToolResult(allocator, transcript, call_id, false, message);
-                    next_event = .{ .change_set_verified = .{ .ok = false, .llm_text = message } };
-                    continue;
-                };
-                defer prepared.deinit(ta);
-                try appendChangeSetToolUse(allocator, ta, transcript, call_id, proposal, &prepared);
-
-                var snapshot = workspace_snapshot.Snapshot.capture(ta, &prepared) catch |err| {
-                    if (err == error.OutOfMemory) return err;
-                    pending_rejection_code = null;
-                    const message = try ta.print("change set rejected: proof input capture failed closed ({s}); no source was written.", .{@errorName(err)});
-                    try transcript.append(allocator, .{ .diagnostic_box = .{ .llm_text = message } });
-                    try appendEditToolResult(allocator, transcript, call_id, false, message);
-                    next_event = .{ .change_set_verified = .{ .ok = false, .llm_text = message } };
-                    continue;
-                };
-                defer snapshot.deinit(ta);
-                var proof_result = try aggregate_proof.prove(ta, &prepared, &snapshot);
-                // All proof allocations live in the turn arena. Do not call
-                // `deinit` here: the state machine consumes rejection text on
-                // the next loop iteration, and an arena can reclaim or poison
-                // a just-freed tail allocation before that transition.
-                switch (proof_result) {
-                    .rejected => |rejection| {
-                        gate.calls.items[gate_call_index].execution_ok = false;
-                        const body = try ta.print(veto_reject_preamble ++ " Fix every flagged violation below:\n\n{s}: {s}", .{ rejection.code, rejection.message });
-                        if (!options.replay_mode and prepared.changes.len == 1) repair: {
-                            var candidate = pi_goal_candidate.candidateFromSource(
-                                ta,
-                                proposal.content,
-                                proposal.file,
-                                &.{},
-                                max_auto_repairs,
-                            ) catch |err| switch (err) {
-                                error.OutOfMemory => return err,
-                                else => break :repair,
-                            };
-                            defer candidate.deinit(ta);
-                            const repaired_source = candidate.proposed_content orelse break :repair;
-                            if (!candidate.verified() or std.mem.eql(u8, repaired_source, proposal.content))
-                                break :repair;
-
-                            var repaired_prepared = change_set.prepare(ta, workspace.root(), .{
-                                .file = proposal.file,
-                                .content = repaired_source,
-                            }) catch |err| switch (err) {
-                                error.OutOfMemory => return err,
-                                else => break :repair,
-                            };
-                            defer repaired_prepared.deinit(ta);
-                            var repaired_snapshot = workspace_snapshot.Snapshot.capture(ta, &repaired_prepared) catch |err| switch (err) {
-                                error.OutOfMemory => return err,
-                                else => break :repair,
-                            };
-                            defer repaired_snapshot.deinit(ta);
-                            var repaired_result = try aggregate_proof.prove(ta, &repaired_prepared, &repaired_snapshot);
-                            switch (repaired_result) {
-                                .rejected => break :repair,
-                                .accepted => |*repaired_proof| {
-                                    progress.veto_outcomes.record(rejection.code, .compiler_repaired);
-                                    pending_rejection_code = null;
-                                    try appendEditToolResult(allocator, transcript, call_id, false, body);
-                                    const repair_note = try ta.print(compiler_repair_prefix ++ ": applied {d} compiler-validated repair{s} through a fresh aggregate proof.", .{ candidate.plan_ids.len, if (candidate.plan_ids.len == 1) "" else "s" });
-                                    try transcript.append(allocator, .{ .system_note = repair_note });
-                                    const repair_plan_ids = try ta.alloc([]const u8, candidate.plan_ids.len);
-                                    for (candidate.plan_ids, repair_plan_ids) |src_id, *dst_id| dst_id.* = src_id;
-                                    const state = try applyVerifiedChangeSet(
-                                        allocator,
-                                        ta,
-                                        transcript,
-                                        options,
-                                        &workspace,
-                                        &repaired_prepared,
-                                        &repaired_snapshot,
-                                        repaired_proof,
-                                        .{ .repair_plan_ids = repair_plan_ids },
-                                    );
-                                    if (state.denied) {
-                                        return finishTurn(&machine, turn_usage, .approval_denied, model_roundtrips, workflow_hint, workflow_hint_injected, tool_calls_used, progress);
-                                    }
-                                    progress.applied_change_set = state.applied;
-                                    progress.applied_proven = state.proven;
-                                    progress.applied_tracked = state.tracked;
-                                    progress.compiler_authored_apply = true;
-                                    if (machine.attempt == 1) progress.draft_quality = .compiler_repaired;
-                                    next_event = .{ .change_set_verified = .{
-                                        .ok = true,
-                                        .llm_text = "compiler-authored repair passed aggregate proof",
-                                    } };
-                                    continue;
-                                },
-                            }
-                        }
-                        pending_rejection_code = rejection.code;
-                        try appendEditToolResult(allocator, transcript, call_id, false, body);
-                        next_event = .{ .change_set_verified = .{
-                            .ok = false,
-                            .llm_text = rejection.message,
-                        } };
-                    },
-                    .accepted => |*proof| {
-                        pending_rejection_code = null;
-                        gate.calls.items[gate_call_index].execution_ok = true;
-                        try appendEditToolResult(
-                            allocator,
-                            transcript,
-                            call_id,
-                            true,
-                            if (options.replay_mode)
-                                "verified, not written: this turn replays a resumed session, so no file changed"
-                            else
-                                "verified: aggregate compiler and read-set proof passed",
-                        );
-                        recordSalvagedOutcomes(&progress.veto_outcomes, prepared.changes);
-                        if (machine.attempt == 1) {
-                            var rewrite_count: usize = 0;
-                            for (prepared.changes) |change| rewrite_count += change.rewrite_trace.len;
-                            progress.draft_quality = if (rewrite_count == 0) .raw_veto_pass else .normalized;
-                        }
-                        if (!options.replay_mode) {
-                            const state = try applyVerifiedChangeSet(
-                                allocator,
-                                ta,
-                                transcript,
-                                options,
-                                &workspace,
-                                &prepared,
-                                &snapshot,
-                                proof,
-                                .{},
-                            );
-                            if (state.denied) {
-                                return finishTurn(&machine, turn_usage, .approval_denied, model_roundtrips, workflow_hint, workflow_hint_injected, tool_calls_used, progress);
-                            }
-                            progress.applied_change_set = state.applied;
-                            progress.applied_proven = state.proven;
-                            progress.applied_tracked = state.tracked;
-                        }
-                        next_event = .{ .change_set_verified = .{
-                            .ok = true,
-                            .llm_text = try ta.print(
-                                "aggregate proof passed for {d} source file{s}{s}",
-                                .{ prepared.changes.len, if (prepared.changes.len == 1) "" else "s", if (options.replay_mode) "; replay turn, nothing written" else "" },
-                            ),
-                        } };
-                    },
-                }
-            },
-            .invoke_tool_batch => |calls| {
-                try transcript.append(allocator, .{ .assistant_tool_use = calls });
-
-                // Grade before the refusal branch below, so a batch the host
-                // refuses is still counted: a schema verdict is a property of
-                // what the model emitted, not of what the host did with it.
-                for (calls) |call| {
-                    var gate_arena = std.heap.ArenaAllocator.init(ta);
-                    const declared: ?*const registry_mod.ToolDef = blk: {
-                        const found = registry.findByName(call.name) orelse break :blk null;
-                        // A trusted-only tool was never shown to the
-                        // model, so a call naming it is undeclared, not merely
-                        // mis-typed. `findByName` alone cannot tell them apart.
-                        break :blk if (found.allowedOn(.model)) found else null;
-                    };
-                    // An allocation failure inside the gate degrades to a pass.
-                    // An instrument must never abort the turn it measures.
-                    const verdict = contract_gate.check(
-                        gate_arena.allocator(),
-                        declared,
-                        call.args_json,
-                    ) catch contract_gate.Verdict{ .pass = {} };
-                    gate_arena.deinit();
-
-                    const gate_pass = verdict == .pass;
-                    const failure: ?contract_gate.FailureReason = switch (verdict) {
-                        .pass => null,
-                        .fail => |f| f.reason,
-                    };
-                    if (gate_pass) {
-                        gate.passed += 1;
-                    } else if (gate.first_failure == null) {
-                        gate.first_failure = failure;
-                    }
-                    try gate.calls.append(allocator, .{
-                        .tool_name = call.name,
-                        .gate_pass = gate_pass,
-                        .failure = failure,
-                        .execution_ok = null,
-                    });
-                }
-
-                const mixed_propose_change_set = containsProposeChangeSet(calls) and calls.len > 1;
-                const over_budget = calls.len > options.max_tool_batch_size or
-                    tool_calls_used + calls.len > options.max_tool_calls_per_turn;
-
-                if (mixed_propose_change_set or over_budget) {
-                    if (over_budget) hit_tool_budget = true;
-                    for (calls) |call| {
-                        const message = if (mixed_propose_change_set)
-                            "propose_change_set was grouped with other tool calls. It must be issued alone in a single response so the compiler veto can run cleanly. Re-issue just the propose_change_set call without any other tools."
-                        else
-                            "tool-call budget exceeded for this turn";
-                        try transcript.append(allocator, .{ .tool_result = .{
-                            .tool_use_id = call.id,
-                            .tool_name = call.name,
-                            .ok = false,
-                            .llm_text = message,
-                            .ui_payload = null,
-                        } });
-                    }
-                    next_event = .tool_batch_completed;
-                    continue;
-                }
-
-                tool_calls_used += calls.len;
-                for (calls, 0..) |call, index| {
-                    var result = try invokeToolRecovering(ta, registry, call);
-                    defer result.deinit(ta);
-                    // Separate from the gate verdict and never merged with it:
-                    // a schema-satisfying call can still fail when it runs. A
-                    // graded call that never ran keeps a null outcome.
-                    gate.calls.items[gate.calls.items.len - calls.len + index].execution_ok = result.ok;
-                    const projected = try projectToolResult(
-                        ta,
-                        registry,
-                        call.name,
-                        result.ok,
-                        result.llm_text,
-                    );
-                    try transcript.append(allocator, .{ .tool_result = .{
-                        .tool_use_id = call.id,
-                        .tool_name = call.name,
-                        .ok = projected.ok,
-                        .llm_text = projected.llm_text,
-                        .ui_payload = result.ui_payload,
-                    } });
-                }
-                next_event = .tool_batch_completed;
-            },
-            .render => |msg| {
-                // A diagnostic_box in the render arm always means veto exhaustion
-                // (the turn machine emits it only after the final failed attempt).
-                // Append a concrete next step so the user is not left at a dead end,
-                // mirroring the budget-exhausted path. ui_payload is preserved so the
-                // structured diagnostic surface is unchanged.
-                const entry: turn.Message = switch (msg) {
-                    .diagnostic_box => |box| .{ .diagnostic_box = .{
-                        .llm_text = try ta.print("{s}\n\n{s}", .{ box.llm_text, veto_exhausted_next_step }),
-                        .ui_payload = box.ui_payload,
-                    } },
-                    else => msg,
-                };
-                try transcript.append(allocator, entry);
-                const end_reason: session_events.TurnEndReason = switch (msg) {
-                    .diagnostic_box => blk: {
-                        if (pending_rejection_code) |code| {
-                            progress.veto_outcomes.record(code, .exhausted);
-                            pending_rejection_code = null;
-                        }
-                        break :blk .veto_exhausted;
-                    },
-                    // A verified change set is the outcome of the turn, whatever
-                    // tool batch the host refused before it.
-                    .proof_card => .approved,
-                    else => if (hit_tool_budget) .budget_tool_calls else .approved,
-                };
-                return finishTurn(
-                    &machine,
-                    turn_usage,
-                    end_reason,
-                    model_roundtrips,
-                    workflow_hint,
-                    workflow_hint_injected,
-                    tool_calls_used,
-                    progress,
-                );
-            },
-            .prompt_user => |question| {
-                const text = if (hit_timeout_budget)
-                    try ta.print("{s}\nTurn time limit reached ({d}s). Run /compact or narrow the task and retry.", .{ question, options.turn_timeout_ms / 1000 })
-                else if (hit_roundtrip_budget)
-                    try ta.print("{s}\n{s}", .{ question, budget_exhausted_next_step })
-                else
-                    question;
-                try transcript.append(allocator, .{ .diagnostic_box = .{ .llm_text = text } });
-                const budget_reason: session_events.TurnEndReason = if (hit_timeout_budget) .budget_timeout else .budget_roundtrips;
-                return finishTurn(
-                    &machine,
-                    turn_usage,
-                    budget_reason,
-                    model_roundtrips,
-                    workflow_hint,
-                    workflow_hint_injected,
-                    tool_calls_used,
-                    progress,
-                );
-            },
-            .none => return finishTurn(
-                &machine,
-                turn_usage,
-                if (hit_tool_budget) .budget_tool_calls else .approved,
-                model_roundtrips,
-                workflow_hint,
-                workflow_hint_injected,
-                tool_calls_used,
-                progress,
-            ),
+        const step: Step = switch (run.machine.transition(event)) {
+            .request_model => try run.requestModel(),
+            .retry_draft => |payload| try run.retryDraft(payload),
+            .run_change_set_veto => |proposal| try run.runChangeSetVeto(proposal),
+            .invoke_tool_batch => |calls| try run.runToolBatch(calls),
+            .render => |message| try run.render(message),
+            .prompt_user => |question| try run.promptUser(question),
+            .none => .{ .end = run.textEndReason() },
+        };
+        switch (step) {
+            .next => |next| event = next,
+            .end => |reason| return run.finish(reason),
         }
     }
 }
 
-fn finishTurn(
-    machine: *const turn.TurnMachine,
-    usage: turn.Usage,
-    reason: session_events.TurnEndReason,
-    model_roundtrips: u8,
+/// What one stage of a turn decides: the event that drives the machine next, or
+/// the reason that the turn ends.
+const Step = union(enum) {
+    next: turn.TurnEvent,
+    end: session_events.TurnEndReason,
+};
+
+/// A limit that forbids one more model request.
+const ExhaustedBudget = enum { roundtrips, timeout };
+
+/// The state of one turn. Each stage of the turn is one method.
+const TurnRun = struct {
+    allocator: std.mem.Allocator,
+    /// Lives as long as the turn, so proof results and event text stay valid.
+    arena: std.mem.Allocator,
+    client: ModelClient,
+    registry: *const registry_mod.Registry,
+    transcript: *transcript_mod.Transcript,
+    options: RunOptions,
+    gate: *GateState,
+    machine: turn.TurnMachine,
     workflow_hint: expert_workflow.WorkflowHint,
     workflow_hint_injected: bool,
-    tool_calls_used: usize,
-    progress: TurnProgress,
-) TurnResult {
-    return .{
-        .final_state = machine.state,
-        .attempt = machine.attempt,
-        .usage = usage,
-        .end_reason = reason,
-        .roundtrips = model_roundtrips,
-        .applied_change_set = progress.applied_change_set,
-        .proven_guarantees = progress.applied_proven,
-        .tracked_guarantees = progress.applied_tracked,
-        .workflow_kind = workflow_hint.kind,
-        .workflow_confidence = workflow_hint.confidence,
-        .workflow_hint_injected = workflow_hint_injected,
-        .draft_quality = progress.draft_quality,
-        .veto_retry_count = progress.veto_retry_count,
-        .tool_call_count = @intCast(@min(tool_calls_used, std.math.maxInt(u32))),
-        .compiler_authored_apply = progress.compiler_authored_apply,
-        .veto_outcomes = progress.veto_outcomes,
-    };
-}
+    start_ms: i64,
+    model_roundtrips: u8 = 0,
+    tool_calls_used: usize = 0,
+    usage: turn.Usage = .{},
+    /// Set when a budget stops the turn. `promptUser` names it to the user.
+    exhausted: ?ExhaustedBudget = null,
+    /// Set when a tool batch exceeds the per-turn tool-call budget. The model
+    /// gets the refusal and can still answer in text.
+    hit_tool_budget: bool = false,
+    progress: TurnProgress = .{},
+    /// Code of the last veto rejection, until the machine chooses between a
+    /// retry and veto exhaustion.
+    pending_rejection_code: ?[]const u8 = null,
+
+    /// True when a budget forbids one more model request.
+    fn checkBudget(self: *TurnRun) bool {
+        if (self.model_roundtrips >= self.options.max_model_roundtrips_per_turn) {
+            self.exhausted = .roundtrips;
+        } else if (self.options.turn_timeout_ms > 0 and
+            nowMonotonicMs() - self.start_ms >= @as(i64, @intCast(self.options.turn_timeout_ms)))
+        {
+            self.exhausted = .timeout;
+        }
+        return self.exhausted != null;
+    }
+
+    fn callModel(self: *TurnRun, extra_prompt: ?[]const u8) !Step {
+        self.model_roundtrips += 1;
+        const result = try self.client.request(self.arena, self.transcript, extra_prompt);
+        if (result.reply.preamble) |text| {
+            if (text.len > 0) try self.transcript.append(self.allocator, .{ .model_text = text });
+        }
+        self.usage.add(result.usage);
+        return .{ .next = .{ .model_replied = result.reply } };
+    }
+
+    fn requestModel(self: *TurnRun) !Step {
+        if (self.checkBudget()) return .{ .next = .budget_exhausted };
+        return self.callModel(null);
+    }
+
+    fn retryDraft(self: *TurnRun, payload: turn.RetryPayload) !Step {
+        if (self.checkBudget()) {
+            self.resolveRejection(.exhausted);
+            return .{ .next = .budget_exhausted };
+        }
+        self.resolveRejection(.model_retry);
+        self.progress.veto_retry_count += 1;
+        // The failed draft and its full diagnostic - plus any compiler-authored
+        // repair block and SQL escalation - are already in the transcript as a
+        // `propose_change_set` tool_use paired with a failed tool_result (see
+        // `runChangeSetVeto`). The model can therefore see exactly what it wrote
+        // and precisely which lines the compiler flagged, and that context
+        // survives even if the model runs a tool before re-drafting. Only a
+        // short framing nudge rides in the transient prompt; losing it is
+        // harmless because the substantive repair context is persisted, not
+        // re-sent.
+        const prompt = try self.arena.print(veto_retry_prefix ++ " (attempt {d}/{d}). " ++
+            "Emit a new, complete edit that fixes every flagged violation " ++
+            "without re-introducing one you already fixed in an earlier attempt.", .{ payload.attempt, payload.max_attempts });
+        return self.callModel(prompt);
+    }
+
+    /// Record the outcome of the last veto rejection, once.
+    fn resolveRejection(self: *TurnRun, outcome: session_events.VetoOutcomeKind) void {
+        const code = self.pending_rejection_code orelse return;
+        self.progress.veto_outcomes.record(code, outcome);
+        self.pending_rejection_code = null;
+    }
+
+    fn runChangeSetVeto(self: *TurnRun, proposal: turn.ChangeSet) !Step {
+        // propose_change_set never reaches `runToolBatch`: the provider layer
+        // remaps it and the raw arguments are gone by here, so the verdict
+        // rides on the proposal instead. Without this the instrument would omit
+        // the tool the expert exists to call, and every change-set turn would
+        // encode the way a turn that made no call encodes.
+        const gate_call_index = self.gate.calls.items.len;
+        try self.gate.grade(self.allocator, propose_change_set.tool_name, proposal.gate_verdict);
+        const call_id = try self.arena.print("propose_change_set-{d}", .{self.transcript.len()});
+        var acquisition_phase: change_transaction.AcquisitionPhase = .locking;
+        var workspace = change_transaction.RecoveredWorkspace.acquireReporting(self.arena, self.options.workspace_root, &acquisition_phase) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            const message = switch (acquisition_phase) {
+                .locking => try self.arena.print("change set rejected before proof: workspace transaction lock failed ({s}); no source was written.", .{@errorName(err)}),
+                .recovering => try self.arena.print("change set rejected before proof: workspace recovery failed ({s}); resolve the recorded transaction conflict before retrying.", .{@errorName(err)}),
+            };
+            try appendChangeSetToolUse(self.allocator, self.arena, self.transcript, call_id, proposal, null);
+            try self.appendRefusal(call_id, message);
+            // A held lock or a recovery conflict is a host condition the model
+            // cannot fix, so retrying the draft cannot help.
+            return .{ .end = .error_exit };
+        };
+        defer workspace.deinit();
+
+        var prepared = change_set.prepare(self.arena, workspace.root(), proposal) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            const message = try self.arena.print("change set rejected: the host could not establish authoritative source baselines ({s}); no source was written.", .{@errorName(err)});
+            try appendChangeSetToolUse(self.allocator, self.arena, self.transcript, call_id, proposal, null);
+            return self.refuseBeforeProof(call_id, message);
+        };
+        defer prepared.deinit(self.arena);
+        try appendChangeSetToolUse(self.allocator, self.arena, self.transcript, call_id, proposal, &prepared);
+
+        var snapshot = workspace_snapshot.Snapshot.capture(self.arena, &prepared) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            const message = try self.arena.print("change set rejected: proof input capture failed closed ({s}); no source was written.", .{@errorName(err)});
+            return self.refuseBeforeProof(call_id, message);
+        };
+        defer snapshot.deinit(self.arena);
+        var proof_result = try aggregate_proof.prove(self.arena, &prepared, &snapshot);
+        // All proof allocations live in the turn arena. Do not call `deinit`
+        // here: the state machine consumes rejection text on the next loop
+        // iteration, and an arena can reclaim or poison a just-freed tail
+        // allocation before that transition.
+        switch (proof_result) {
+            .rejected => |rejection| {
+                self.gate.calls.items[gate_call_index].execution_ok = false;
+                const body = try self.arena.print(veto_reject_preamble ++ " Fix every flagged violation below:\n\n{s}: {s}", .{ rejection.code, rejection.message });
+                if (!self.options.replay_mode and prepared.changes.len == 1) {
+                    if (try self.applyCompilerRepair(&workspace, proposal, call_id, rejection.code, body)) |step| return step;
+                }
+                self.pending_rejection_code = rejection.code;
+                try appendEditToolResult(self.allocator, self.transcript, call_id, false, body);
+                return .{ .next = .{ .change_set_verified = .{ .ok = false, .llm_text = rejection.message } } };
+            },
+            .accepted => |*proof| {
+                self.gate.calls.items[gate_call_index].execution_ok = true;
+                return self.acceptChangeSet(&workspace, &prepared, &snapshot, proof, call_id);
+            },
+        }
+    }
+
+    /// Show a refusal and close the draft's tool call with it.
+    fn appendRefusal(self: *TurnRun, call_id: []const u8, message: []const u8) !void {
+        try self.transcript.append(self.allocator, .{ .diagnostic_box = .{ .llm_text = message } });
+        try appendEditToolResult(self.allocator, self.transcript, call_id, false, message);
+    }
+
+    /// Close a draft that did not reach the proof. The model can draft again.
+    fn refuseBeforeProof(self: *TurnRun, call_id: []const u8, message: []const u8) !Step {
+        self.pending_rejection_code = null;
+        try self.appendRefusal(call_id, message);
+        return .{ .next = .{ .change_set_verified = .{ .ok = false, .llm_text = message } } };
+    }
+
+    /// Replace a rejected one-file draft with the compiler's repair of it, when
+    /// that repair passes a new proof. Null when there is no such repair.
+    fn applyCompilerRepair(
+        self: *TurnRun,
+        workspace: *change_transaction.RecoveredWorkspace,
+        proposal: turn.ChangeSet,
+        call_id: []const u8,
+        rejected_code: []const u8,
+        rejection_body: []const u8,
+    ) !?Step {
+        var candidate = pi_goal_candidate.candidateFromSource(
+            self.arena,
+            proposal.content,
+            proposal.file,
+            &.{},
+            max_auto_repairs,
+        ) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return null,
+        };
+        defer candidate.deinit(self.arena);
+        const repaired_source = candidate.proposed_content orelse return null;
+        if (!candidate.verified() or std.mem.eql(u8, repaired_source, proposal.content))
+            return null;
+
+        var prepared = change_set.prepare(self.arena, workspace.root(), .{
+            .file = proposal.file,
+            .content = repaired_source,
+        }) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return null,
+        };
+        defer prepared.deinit(self.arena);
+        var snapshot = workspace_snapshot.Snapshot.capture(self.arena, &prepared) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return null,
+        };
+        defer snapshot.deinit(self.arena);
+        var proof_result = try aggregate_proof.prove(self.arena, &prepared, &snapshot);
+        switch (proof_result) {
+            .rejected => return null,
+            .accepted => |*proof| {
+                self.progress.veto_outcomes.record(rejected_code, .compiler_repaired);
+                self.pending_rejection_code = null;
+                try appendEditToolResult(self.allocator, self.transcript, call_id, false, rejection_body);
+                const repair_note = try self.arena.print(compiler_repair_prefix ++ ": applied {d} compiler-validated repair{s} through a fresh aggregate proof.", .{ candidate.plan_ids.len, if (candidate.plan_ids.len == 1) "" else "s" });
+                try self.transcript.append(self.allocator, .{ .system_note = repair_note });
+                const repair_plan_ids = try self.arena.alloc([]const u8, candidate.plan_ids.len);
+                for (candidate.plan_ids, repair_plan_ids) |src_id, *dst_id| dst_id.* = src_id;
+                if (!try self.applyProved(workspace, &prepared, &snapshot, proof, .{ .repair_plan_ids = repair_plan_ids }))
+                    return .{ .end = .approval_denied };
+                self.progress.compiler_authored_apply = true;
+                if (self.machine.attempt == 1) self.progress.draft_quality = .compiler_repaired;
+                return .{ .next = .{ .change_set_verified = .{
+                    .ok = true,
+                    .llm_text = "compiler-authored repair passed aggregate proof",
+                } } };
+            },
+        }
+    }
+
+    /// Close an accepted draft, and write it unless this is a replay turn.
+    fn acceptChangeSet(
+        self: *TurnRun,
+        workspace: *change_transaction.RecoveredWorkspace,
+        prepared: *const change_set.PreparedChangeSet,
+        snapshot: *const workspace_snapshot.Snapshot,
+        proof: *const aggregate_proof.AggregateProof,
+        call_id: []const u8,
+    ) !Step {
+        self.pending_rejection_code = null;
+        const replay = self.options.replay_mode;
+        try appendEditToolResult(
+            self.allocator,
+            self.transcript,
+            call_id,
+            true,
+            if (replay)
+                "verified, not written: this turn replays a resumed session, so no file changed"
+            else
+                "verified: aggregate compiler and read-set proof passed",
+        );
+        recordSalvagedOutcomes(&self.progress.veto_outcomes, prepared.changes);
+        if (self.machine.attempt == 1) {
+            var rewrite_count: usize = 0;
+            for (prepared.changes) |change| rewrite_count += change.rewrite_trace.len;
+            self.progress.draft_quality = if (rewrite_count == 0) .raw_veto_pass else .normalized;
+        }
+        if (!replay) {
+            if (!try self.applyProved(workspace, prepared, snapshot, proof, .{}))
+                return .{ .end = .approval_denied };
+        }
+        return .{ .next = .{ .change_set_verified = .{
+            .ok = true,
+            .llm_text = try self.arena.print(
+                "aggregate proof passed for {d} source file{s}{s}",
+                .{ prepared.changes.len, if (prepared.changes.len == 1) "" else "s", if (replay) "; replay turn, nothing written" else "" },
+            ),
+        } } };
+    }
+
+    /// Ask for approval and write a proved change set. False when nothing was
+    /// written.
+    fn applyProved(
+        self: *TurnRun,
+        workspace: *change_transaction.RecoveredWorkspace,
+        prepared: *const change_set.PreparedChangeSet,
+        snapshot: *const workspace_snapshot.Snapshot,
+        proof: *const aggregate_proof.AggregateProof,
+        provenance: change_set_receipt.Provenance,
+    ) !bool {
+        const state = try applyVerifiedChangeSet(
+            self.allocator,
+            self.arena,
+            self.transcript,
+            self.options,
+            workspace,
+            prepared,
+            snapshot,
+            proof,
+            provenance,
+        );
+        if (state.denied) return false;
+        self.progress.applied_change_set = state.applied;
+        self.progress.applied_proven = state.proven;
+        self.progress.applied_tracked = state.tracked;
+        return true;
+    }
+
+    fn runToolBatch(self: *TurnRun, calls: []const turn.ToolCall) !Step {
+        try self.transcript.append(self.allocator, .{ .assistant_tool_use = calls });
+
+        // Grade before the refusal branch below, so a batch the host refuses is
+        // still counted: a schema verdict is a property of what the model
+        // emitted, not of what the host did with it.
+        for (calls) |call| try self.gradeToolCall(call);
+
+        const mixed_propose_change_set = containsProposeChangeSet(calls) and calls.len > 1;
+        const over_budget = calls.len > self.options.max_tool_batch_size or
+            self.tool_calls_used + calls.len > self.options.max_tool_calls_per_turn;
+
+        if (mixed_propose_change_set or over_budget) {
+            if (over_budget) self.hit_tool_budget = true;
+            const message = if (mixed_propose_change_set)
+                "propose_change_set was grouped with other tool calls. It must be issued alone in a single response so the compiler veto can run cleanly. Re-issue just the propose_change_set call without any other tools."
+            else
+                "tool-call budget exceeded for this turn";
+            for (calls) |call| {
+                try self.transcript.append(self.allocator, .{ .tool_result = .{
+                    .tool_use_id = call.id,
+                    .tool_name = call.name,
+                    .ok = false,
+                    .llm_text = message,
+                    .ui_payload = null,
+                } });
+            }
+            return .{ .next = .tool_batch_completed };
+        }
+
+        self.tool_calls_used += calls.len;
+        const first_graded = self.gate.calls.items.len - calls.len;
+        for (calls, 0..) |call, index| {
+            var result = try invokeToolRecovering(self.arena, self.registry, call);
+            defer result.deinit(self.arena);
+            // Separate from the gate verdict and never merged with it: a
+            // schema-satisfying call can still fail when it runs. A graded call
+            // that never ran keeps a null outcome.
+            self.gate.calls.items[first_graded + index].execution_ok = result.ok;
+            const projected = try projectToolResult(
+                self.arena,
+                self.registry,
+                call.name,
+                result.ok,
+                result.llm_text,
+            );
+            try self.transcript.append(self.allocator, .{ .tool_result = .{
+                .tool_use_id = call.id,
+                .tool_name = call.name,
+                .ok = projected.ok,
+                .llm_text = projected.llm_text,
+                .ui_payload = result.ui_payload,
+            } });
+        }
+        return .{ .next = .tool_batch_completed };
+    }
+
+    /// Check one call against the schema that the model saw, and count it.
+    fn gradeToolCall(self: *TurnRun, call: turn.ToolCall) !void {
+        var gate_arena = std.heap.ArenaAllocator.init(self.arena);
+        defer gate_arena.deinit();
+        const declared: ?*const registry_mod.ToolDef = blk: {
+            const found = self.registry.findByName(call.name) orelse break :blk null;
+            // A trusted-only tool was never shown to the model, so a call
+            // naming it is undeclared, not merely mis-typed. `findByName`
+            // alone cannot tell them apart.
+            break :blk if (found.allowedOn(.model)) found else null;
+        };
+        // An allocation failure inside the gate degrades to a pass. An
+        // instrument must never abort the turn it measures.
+        const verdict = contract_gate.check(
+            gate_arena.allocator(),
+            declared,
+            call.args_json,
+        ) catch contract_gate.Verdict{ .pass = {} };
+        try self.gate.grade(self.allocator, call.name, verdict);
+    }
+
+    fn render(self: *TurnRun, message: turn.Message) !Step {
+        // A diagnostic_box in the render arm always means veto exhaustion
+        // (the turn machine emits it only after the final failed attempt).
+        // Append a concrete next step so the user is not left at a dead end,
+        // mirroring the budget-exhausted path. ui_payload is preserved so the
+        // structured diagnostic surface is unchanged.
+        const entry: turn.Message = switch (message) {
+            .diagnostic_box => |box| .{ .diagnostic_box = .{
+                .llm_text = try self.arena.print("{s}\n\n{s}", .{ box.llm_text, veto_exhausted_next_step }),
+                .ui_payload = box.ui_payload,
+            } },
+            else => message,
+        };
+        try self.transcript.append(self.allocator, entry);
+        const reason: session_events.TurnEndReason = switch (message) {
+            .diagnostic_box => blk: {
+                self.resolveRejection(.exhausted);
+                break :blk .veto_exhausted;
+            },
+            // A verified change set is the outcome of the turn, whatever tool
+            // batch the host refused before it.
+            .proof_card => .approved,
+            else => self.textEndReason(),
+        };
+        return .{ .end = reason };
+    }
+
+    /// The reason for a turn that ends on an answer in text.
+    fn textEndReason(self: *const TurnRun) session_events.TurnEndReason {
+        return if (self.hit_tool_budget) .budget_tool_calls else .approved;
+    }
+
+    fn promptUser(self: *TurnRun, question: []const u8) !Step {
+        const text = if (self.exhausted) |budget| switch (budget) {
+            .timeout => try self.arena.print("{s}\nTurn time limit reached ({d}s). Run /compact or narrow the task and retry.", .{ question, self.options.turn_timeout_ms / 1000 }),
+            .roundtrips => try self.arena.print("{s}\n{s}", .{ question, budget_exhausted_next_step }),
+        } else question;
+        try self.transcript.append(self.allocator, .{ .diagnostic_box = .{ .llm_text = text } });
+        return .{ .end = if (self.exhausted == .timeout) .budget_timeout else .budget_roundtrips };
+    }
+
+    fn finish(self: *const TurnRun, reason: session_events.TurnEndReason) TurnResult {
+        return .{
+            .final_state = self.machine.state,
+            .attempt = self.machine.attempt,
+            .usage = self.usage,
+            .end_reason = reason,
+            .roundtrips = self.model_roundtrips,
+            .applied_change_set = self.progress.applied_change_set,
+            .proven_guarantees = self.progress.applied_proven,
+            .tracked_guarantees = self.progress.applied_tracked,
+            .workflow_kind = self.workflow_hint.kind,
+            .workflow_confidence = self.workflow_hint.confidence,
+            .workflow_hint_injected = self.workflow_hint_injected,
+            .draft_quality = self.progress.draft_quality,
+            .veto_retry_count = self.progress.veto_retry_count,
+            .tool_call_count = @intCast(@min(self.tool_calls_used, std.math.maxInt(u32))),
+            .compiler_authored_apply = self.progress.compiler_authored_apply,
+            .veto_outcomes = self.progress.veto_outcomes,
+        };
+    }
+};
 
 fn recordSalvagedOutcomes(
     table: *session_events.VetoOutcomeTable(session_events.max_veto_codes_per_turn),
