@@ -1514,6 +1514,7 @@ test "headers made by Request() and Response outlive another runtime" {
     , response.body);
 }
 
+// unchecked-bytecode guard: the checker refuses Request and Response called as functions and a missing member (ZTS214, ZTS201); the HTTP model still holds.
 test "Request and Response factories share the HTTP model" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

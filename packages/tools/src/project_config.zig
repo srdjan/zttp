@@ -40,11 +40,12 @@ pub fn zttpHomePath(allocator: std.mem.Allocator, sub_path: []const u8) error{ H
 /// nothing names one.
 pub const default_port: u16 = 3000;
 
-/// Version control, tool output, and dependency names that a walk of a project
-/// tree skips: the proof read set of the expert and the watcher of `--watch`.
-pub fn isExcludedName(name: []const u8) bool {
-    const excluded = [_][]const u8{ ".git", ".zttp", ".zig-cache", "zig-out", "node_modules", "dist", "coverage" };
-    for (excluded) |value| if (std.mem.eql(u8, name, value)) return true;
+/// True for a directory that a tool writes, which a walk of a project tree
+/// skips: the proof read set of the expert and the watcher of `--watch`.
+/// `dist` is not one: a project can serve static files from it.
+pub fn isToolDirectory(name: []const u8) bool {
+    const names = [_][]const u8{ ".git", ".zttp", ".zig-cache", "zig-out", "node_modules" };
+    for (names) |value| if (std.mem.eql(u8, name, value)) return true;
     return false;
 }
 

@@ -1729,9 +1729,6 @@ pub const HandlerInstance = struct {
     }
 };
 
-/// Render parse errors for a person: the ZTS code, `file:line:column`, the
-/// source line, and an underline, translated into the file the author wrote.
-/// Caller owns the result.
 /// Log the rendered parse errors. A rendering failure falls back to the
 /// position and message, so a parse failure is never logged as nothing.
 fn logParseErrors(allocator: std.mem.Allocator, view: zq.SourceView, errors: []const zq.ParseError) void {

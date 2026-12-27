@@ -748,7 +748,7 @@ fn buildSpecStates(
 
 /// Compute a hash over all watched paths (files and directory contents) and
 /// over the compile inputs of each source directory. No walk enters a directory
-/// that `project_config.isExcludedName` names.
+/// that `project_config.isToolDirectory` names.
 fn computeStamp(io: std.Io, paths: []const []const u8, source_dirs: []const []const u8) !u64 {
     var hash = std.hash.Wyhash.init(0);
     for (paths) |path| {
@@ -760,13 +760,13 @@ fn computeStamp(io: std.Io, paths: []const []const u8, source_dirs: []const []co
     return hash.final();
 }
 
-/// The next entry of a watched tree. The walk passes over an excluded directory
+/// The next entry of a watched tree. The walk passes over a tool directory
 /// and enters each other one. A directory that does not open ends the walk, as
 /// a read error does.
 fn nextWatched(walker: *std.Io.Dir.SelectiveWalker, io: std.Io) ?std.Io.Dir.Walker.Entry {
     while (walker.next(io) catch null) |entry| {
         if (entry.kind != .directory) return entry;
-        if (project_config.isExcludedName(entry.basename)) continue;
+        if (project_config.isToolDirectory(entry.basename)) continue;
         walker.enter(io, entry) catch return null;
         return entry;
     }
@@ -1229,7 +1229,7 @@ test "stamp of a lone handler directory changes when an imported module changes"
     try std.testing.expect(before != after);
 }
 
-test "a lone handler watch ignores dependency and output directories" {
+test "a lone handler watch ignores node_modules and follows dist" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1246,12 +1246,14 @@ test "a lone handler watch ignores dependency and output directories" {
 
     const before = try computeStamp(std.testing.io, watch.paths, watch.source_dirs);
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "node_modules/pkg/index.ts", .data = "export const b = 12345;" });
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/dist/out.ts", .data = "export const c = 12345;" });
     try std.testing.expectEqual(before, try computeStamp(std.testing.io, watch.paths, watch.source_dirs));
 
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/dist/out.ts", .data = "export const c = 12345;" });
+    const after_dist = try computeStamp(std.testing.io, watch.paths, watch.source_dirs);
+    try std.testing.expect(before != after_dist);
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/utils.ts", .data = "export const a = 12345;" });
     const after_import = try computeStamp(std.testing.io, watch.paths, watch.source_dirs);
-    try std.testing.expect(before != after_import);
+    try std.testing.expect(after_dist != after_import);
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "export const a = 1;" });
     try std.testing.expect(after_import != try computeStamp(std.testing.io, watch.paths, watch.source_dirs));
 }
