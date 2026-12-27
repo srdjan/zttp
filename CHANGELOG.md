@@ -162,6 +162,12 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- The contract lists the schema of a renamed decoder under its true kind. With
+  `import { decodeQuery as readQuery } from "zttp:decode"`, the fields are query parameters, and
+  a renamed `decodeForm` is a form body. Before, the contract listed both as a JSON request body.
+- The contract lists only the header that `req.headers.get("x-client-id")` or
+  `req.headers.has("x-client-id")` reads. Before, it added a header parameter with the name of
+  the method, `get` or `has`, and it did not list the header that `has` reads.
 - `zttp check` proves `authenticated` for a handler that reads an imported constant which a call
   built, when the type of the constant is a scalar or an array, a tuple, a `Dict`, or a union of
   scalars, such as `export const labels: string[] = make("a");`. Before, the check reported "a

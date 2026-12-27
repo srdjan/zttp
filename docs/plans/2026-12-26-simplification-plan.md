@@ -111,10 +111,11 @@ Behavior differences that the reviews accepted:
 - A resumed expert session computes the protocol hash before it reads the metadata. When both
   fail, the session reports the hash error (SM-13).
 
-Defects that are older than this plan. They stay open, because a fix changes the contract or a
-documented option:
+Defects that are older than this plan. The owner approved the repair of each one on 2026-12-26,
+after the plan closed:
 
 - `-m` and `--memory` limit nothing. No request allocation reads the limit.
-- An import alias of `decodeQuery` or `decodeForm` is classified by its local name, so the
-  contract lists its schema as a JSON request body.
-- `req.headers.get("x-client-id")` adds a second header parameter with the name `get`.
+- An import alias of `decodeQuery` or `decodeForm` was classified by its local name, so the
+  contract listed its schema as a JSON request body. Repaired: the exported name decides.
+- `req.headers.get("x-client-id")` added a second header parameter with the name `get`.
+  Repaired: a method call on the headers adds only the header that it reads.

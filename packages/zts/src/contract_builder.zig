@@ -1900,35 +1900,19 @@ pub const ContractBuilder = struct {
             },
             .call => {
                 const call = self.ir_view.getCall(node_idx) orelse return;
-                try self.captureApiHeaderGetter(call, request_bindings, route);
+                const is_header_method = try self.captureApiHeaderMethod(call, request_bindings, route);
                 const callee_tag = self.ir_view.getTag(call.callee) orelse return;
                 if (callee_tag == .identifier) {
                     const binding = self.ir_view.getBinding(call.callee) orelse return;
-                    if (self.isBindingCategory(binding, .request_schema)) {
-                        const fn_name = self.resolveAtomName(binding.name_atom);
-                        const is_decode_query = fn_name != null and std.mem.eql(u8, fn_name.?, "decodeQuery");
-
-                        if (!is_decode_query) {
-                            try self.extractLiteralArg(call, .{ .list = &route.request_schema_refs, .dynamic = &route.request_schema_dynamic }, null);
-                        }
-
-                        if (call.args_count > 0) {
-                            const schema_idx = self.ir_view.getListIndex(call.args_start, 0);
-                            if (self.ir_view.getStringLiteral(schema_idx)) |schema_ref| {
-                                try self.classifyRequestSchemaCall(route, fn_name, schema_ref);
-                            } else if (is_decode_query) {
-                                route.query_params_dynamic = true;
-                            }
-                        }
-                    } else {
-                        // Check for auth flags via generic bindings.
-                        if (self.factsRef().genericBindingForReference(binding, .module_reference)) |gb| {
-                            if (gb.flags.sets_bearer_auth) route.requires_bearer = true;
-                            if (gb.flags.sets_jwt_auth) route.requires_jwt = true;
+                    if (self.factsRef().genericBindingForReference(binding, .module_reference)) |export_binding| {
+                        if (export_binding.flags.sets_bearer_auth) route.requires_bearer = true;
+                        if (export_binding.flags.sets_jwt_auth) route.requires_jwt = true;
+                        if (self.isBindingCategory(binding, .request_schema)) {
+                            try self.captureApiSchemaCall(call, export_binding.binding_name, route);
                         }
                     }
                 }
-                try self.scanFunctionNodeForApiFacts(call.callee, request_bindings, route);
+                if (!is_header_method) try self.scanFunctionNodeForApiFacts(call.callee, request_bindings, route);
                 var i: u8 = 0;
                 while (i < call.args_count) : (i += 1) {
                     try self.scanFunctionNodeForApiFacts(self.ir_view.getListIndex(call.args_start, i), request_bindings, route);
@@ -2115,33 +2099,36 @@ pub const ContractBuilder = struct {
         }
     }
 
-    fn captureApiHeaderGetter(
+    /// Whether `call` is a method call on the headers of the request. The
+    /// method name is not a header. `get` and `has` read the header that the
+    /// first argument names.
+    fn captureApiHeaderMethod(
         self: *ContractBuilder,
         call: Node.CallExpr,
         request_bindings: ?*const RequestBinding,
         route: *ApiRouteInfo,
-    ) !void {
-        const callee_tag = self.ir_view.getTag(call.callee) orelse return;
-        if (callee_tag != .member_access and callee_tag != .computed_access and callee_tag != .optional_chain) return;
+    ) !bool {
+        const callee_tag = self.ir_view.getTag(call.callee) orelse return false;
+        if (callee_tag != .member_access and callee_tag != .computed_access and callee_tag != .optional_chain) return false;
 
-        const member = self.ir_view.getMember(call.callee) orelse return;
-        const method_name = self.memberAccessName(member) orelse return;
-        if (!std.mem.eql(u8, method_name, "get")) return;
-
-        const root_property = self.requestRootProperty(member.object, request_bindings) orelse return;
-        if (!std.mem.eql(u8, root_property, "headers")) return;
+        const member = self.ir_view.getMember(call.callee) orelse return false;
+        const root_property = self.requestRootProperty(member.object, request_bindings) orelse return false;
+        if (!std.mem.eql(u8, root_property, "headers")) return false;
+        const method_name = self.memberAccessName(member) orelse return false;
+        if (!std.mem.eql(u8, method_name, "get") and !std.mem.eql(u8, method_name, "has")) return true;
 
         if (call.args_count == 0) {
             route.header_params_dynamic = true;
-            return;
+            return true;
         }
 
         const name_idx = self.ir_view.getListIndex(call.args_start, 0);
         const name = self.ir_view.getStringLiteral(name_idx) orelse {
             route.header_params_dynamic = true;
-            return;
+            return true;
         };
         try self.appendApiParam(&route.header_params, name, "header", false, true);
+        return true;
     }
 
     fn requestRootProperty(
@@ -2209,13 +2196,29 @@ pub const ContractBuilder = struct {
         }
     }
 
+    /// Record the schema that a decoder call names. `decoder` is the exported
+    /// name, because an import may rename the decoder.
+    fn captureApiSchemaCall(self: *ContractBuilder, call: Node.CallExpr, decoder: []const u8, route: *ApiRouteInfo) !void {
+        const is_decode_query = std.mem.eql(u8, decoder, "decodeQuery");
+        if (!is_decode_query) {
+            try self.extractLiteralArg(call, .{ .list = &route.request_schema_refs, .dynamic = &route.request_schema_dynamic }, null);
+        }
+        if (call.args_count == 0) return;
+
+        const schema_idx = self.ir_view.getListIndex(call.args_start, 0);
+        if (self.ir_view.getStringLiteral(schema_idx)) |schema_ref| {
+            try self.classifyRequestSchemaCall(route, decoder, schema_ref);
+        } else if (is_decode_query) {
+            route.query_params_dynamic = true;
+        }
+    }
+
     fn classifyRequestSchemaCall(
         self: *ContractBuilder,
         route: *ApiRouteInfo,
-        fn_name: ?[]const u8,
+        name: []const u8,
         schema_ref: []const u8,
     ) !void {
-        const name = fn_name orelse return;
         if (std.mem.eql(u8, name, "validateJson") or
             std.mem.eql(u8, name, "coerceJson") or
             std.mem.eql(u8, name, "decodeJson"))
@@ -3677,4 +3680,62 @@ test "serializeJsonValue frees buffer on error without leaking" {
         error.UnsupportedJsonValue,
         ContractBuilder.serializeJsonValue(allocator, .{ .object = obj }),
     );
+}
+
+test "a renamed schema decoder is recorded under its exported name" {
+    const source =
+        \\import { routerMatch } from "zttp:router";
+        \\import { schemaCompile } from "zttp:validate";
+        \\import { decodeForm as readForm, decodeQuery as readQuery } from "zttp:decode";
+        \\schemaCompile("search", "{\"type\":\"object\",\"properties\":{\"verbose\":{\"type\":\"boolean\"}}}");
+        \\schemaCompile("login", "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}}}");
+        \\function login(req) {
+        \\  const query = readQuery("search", req.query ?? {});
+        \\  const form = readForm("login", req.body ?? "");
+        \\  return Response.json({ query: query.ok, form: form.ok });
+        \\}
+        \\const routes = { "POST /login": login };
+        \\function handler(req) {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.json({ error: "not found" }, { status: 404 });
+        \\}
+    ;
+    var contract = try buildTestContract(source);
+    defer contract.deinit(std.testing.allocator);
+
+    const route = contract.api.routes.items[0];
+    try std.testing.expectEqual(@as(usize, 1), route.query_params.items.len);
+    try std.testing.expectEqualStrings("verbose", route.query_params.items[0].name);
+    try std.testing.expectEqual(@as(usize, 1), route.request_schema_refs.items.len);
+    try std.testing.expectEqualStrings("login", route.request_schema_refs.items[0]);
+    try std.testing.expectEqual(@as(usize, 1), route.request_bodies.items.len);
+    try std.testing.expectEqualStrings("application/x-www-form-urlencoded", route.request_bodies.items[0].content_type.?);
+}
+
+test "a header method call adds the header that it reads and not the method" {
+    const source =
+        \\import { routerMatch } from "zttp:router";
+        \\function show(req) {
+        \\  const client = req.headers.get("X-Client-Id") ?? "none";
+        \\  const traced = req.headers.has("x-trace");
+        \\  const agent = req.headers["user-agent"] ?? "none";
+        \\  return Response.json({ client: client, traced: traced, agent: agent });
+        \\}
+        \\const routes = { "GET /show": show };
+        \\function handler(req) {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.json({ error: "not found" }, { status: 404 });
+        \\}
+    ;
+    var contract = try buildTestContract(source);
+    defer contract.deinit(std.testing.allocator);
+
+    const route = contract.api.routes.items[0];
+    try std.testing.expectEqual(@as(usize, 3), route.header_params.items.len);
+    try std.testing.expectEqualStrings("x-client-id", route.header_params.items[0].name);
+    try std.testing.expectEqualStrings("x-trace", route.header_params.items[1].name);
+    try std.testing.expectEqualStrings("user-agent", route.header_params.items[2].name);
+    try std.testing.expect(!route.header_params_dynamic);
 }
