@@ -65,6 +65,7 @@ comptime {
     _ = @import("app.zig");
     _ = @import("expert_flags.zig");
     _ = @import("print_mode.zig");
+    _ = @import("edit_diff_view.zig");
     _ = @import("session/paths.zig");
     _ = @import("session/events.zig");
     _ = @import("session/protocol_identity.zig");

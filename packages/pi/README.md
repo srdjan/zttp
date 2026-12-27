@@ -30,6 +30,7 @@ packages/pi/
   src/
     app.zig               # entrypoint; dispatches to REPL / print
     expert_flags.zig      # launch flag table and parser
+    edit_diff_view.zig    # line diff shown by the approval prompt
     agent.zig             # AgentSession: transcript, backend union, resolved provider identity, persistence
     agent_bootstrap.zig   # session startup: crash recovery, receipts, launch identity, resume
     agent_compaction.zig  # manual and automatic transcript compaction
