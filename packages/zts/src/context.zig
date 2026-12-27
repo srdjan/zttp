@@ -122,7 +122,7 @@ pub const SdkPathAllowList = struct {
 pub const Context = struct {
     /// Allocator for context-owned memory
     allocator: std.mem.Allocator,
-    /// Garbage collector
+    /// Owner of the closure upvalues
     gc_state: *gc.GC,
     /// Value stack
     stack: []value.JSValue,

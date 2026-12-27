@@ -10,9 +10,7 @@
 //! Storage is one `ByteBuffer` block held in a single object slot. That is the
 //! difference from `Dict`, which interleaves its keys and values across the
 //! object's own slots: a Bytes has one outgoing edge, and the block it points
-//! at is tagged `MemTag.byte_array`, which the GC already scans as holding no
-//! pointers. So the trace terminates at the buffer with no new tracing path to
-//! keep in step.
+//! at is tagged `MemTag.byte_array` and holds no pointers.
 //!
 //! Slicing copies. A slice that shared its parent's buffer would keep the
 //! parent alive and, worse, would outlive it in the arena case where the
@@ -31,8 +29,6 @@ const JSValue = value.JSValue;
 
 /// The octet buffer behind a Bytes value: a header, a length, and the octets
 /// inline after it - the same shape `JSString` uses, for the same reason.
-/// The tag is `MemTag.byte_array`, which `gc.scanObject` already treats as
-/// pointer-free, so a Bytes adds no case to the marker.
 pub const ByteBuffer = extern struct {
     header: heap.MemBlockHeader,
     len: u32,

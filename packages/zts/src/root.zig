@@ -1,7 +1,7 @@
 //! zts - Zig TypeScript compiler
 //!
 //! A performance-oriented JavaScript engine featuring:
-//! - Generational GC with bump allocation
+//! - Request-scoped arena allocation
 //! - SIMD-accelerated string operations
 //! - Hidden classes and inline caching
 //! - Lock-free runtime pooling

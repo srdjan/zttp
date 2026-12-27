@@ -102,9 +102,10 @@ A request that stores a request-arena value into longer-lived state fails with
 allocations. The guard tests in `packages/runtime/src/runtime_pool.zig` and the
 example census require that count to stay fixed during steady-state requests.
 
-The engine includes a garbage collector, but the default serving configuration
-uses the hybrid arena allocator, which disables collection on the serving path
-(`Context.setHybridAllocator` in `packages/zts/src/context.zig`).
+The engine has no garbage collector. A runtime with the hybrid arena allocator
+puts request objects in the request arena, and the arena reset reclaims them
+(`Context.setHybridAllocator` in `packages/zts/src/context.zig`). `GC` in
+`packages/zts/src/gc.zig` owns the closure upvalues and frees them at teardown.
 
 ## Expert Model Context
 
