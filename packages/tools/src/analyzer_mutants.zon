@@ -960,5 +960,25 @@
             .killed_by = .{"type_checker.test.a second parameter of a request root admits undefined"},
             .equivalent = null,
         },
+        .{
+            .id = "type-pool-optional-into-union-ignores-undefined",
+            .file = "packages/zts/src/type_pool.zig",
+            .old = "                return self.assignableIn(ctx, self.idx_undefined, target) and\n",
+            .new = "                return (true or self.assignableIn(ctx, self.idx_undefined, target)) and\n",
+            .killed_by = .{
+                "type_pool.test.an optional value is assignable to a union that holds the value type and undefined",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "type-pool-optional-into-union-ignores-value",
+            .file = "packages/zts/src/type_pool.zig",
+            .old = "                    self.assignableIn(ctx, self.getNullableInner(source), target);\n            }\n            return false;",
+            .new = "                    (true or self.assignableIn(ctx, self.getNullableInner(source), target));\n            }\n            return false;",
+            .killed_by = .{
+                "type_pool.test.an optional value is assignable to a union that holds the value type and undefined",
+            },
+            .equivalent = null,
+        },
     },
 }

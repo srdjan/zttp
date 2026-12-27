@@ -2050,6 +2050,12 @@ pub const TypePool = struct {
             for (self.getUnionMembers(target)) |member| {
                 if (self.assignableIn(ctx, source, member)) return true;
             }
+            // No single member holds `T | undefined`. The target does when it
+            // holds `T` and also holds `undefined`.
+            if (src_tag == .t_nullable) {
+                return self.assignableIn(ctx, self.idx_undefined, target) and
+                    self.assignableIn(ctx, self.getNullableInner(source), target);
+            }
             return false;
         }
 
@@ -3110,6 +3116,21 @@ test "a Dict of string keys is still not assignable to a Dict of number keys" {
     const number_number = parseTypeText(&pool, allocator, "Dict<number, number>");
 
     try std.testing.expect(!pool.isAssignableTo(string_number, number_number));
+}
+
+test "an optional value is assignable to a union that holds the value type and undefined" {
+    const allocator = std.testing.allocator;
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+
+    const optional_string = parseTypeText(&pool, allocator, "string | undefined");
+    const with_both = parseTypeText(&pool, allocator, "string | number | undefined");
+    const without_undefined = parseTypeText(&pool, allocator, "string | number");
+    const without_string = parseTypeText(&pool, allocator, "boolean | number | undefined");
+
+    try std.testing.expect(pool.isAssignableTo(optional_string, with_both));
+    try std.testing.expect(!pool.isAssignableTo(optional_string, without_undefined));
+    try std.testing.expect(!pool.isAssignableTo(optional_string, without_string));
 }
 
 test "null is admitted only where the type names it" {

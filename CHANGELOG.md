@@ -147,6 +147,8 @@ For releases prior to v0.16 see git tags and
 
 ### Changed
 
+- A value of type `string | undefined` fits a union that holds both members, such as
+  `string | number | undefined`. It got a false type error before.
 - The value of `requestText(req)` is a `string` after the `ok` check. It was `unknown`, so
   `validateJson(name, body.value)` got a false ZTS203.
 - `zttp test` and `zttp serve --test` print a warning when a stub answers a call of another
