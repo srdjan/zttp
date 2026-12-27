@@ -34,13 +34,10 @@ pub const HttpState = struct {
     }
 };
 
-/// The largest response body a fetch reads when the handler config sets no limit.
-pub const default_max_response_bytes: usize = 1024 * 1024;
-
 pub const Config = struct {
     enabled: bool = false,
     allow_host: ?[]const u8 = null,
-    max_response_bytes: usize = default_max_response_bytes,
+    max_response_bytes: usize = fetch_deadline.default_max_response_bytes,
     timeout_ms: u32 = fetch_deadline.default_timeout_ms,
     replay: bool = false,
 };

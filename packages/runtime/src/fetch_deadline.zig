@@ -10,6 +10,9 @@ const std = @import("std");
 /// handler's `outbound_timeout_ms` and of each request of `zttp verify`.
 pub const default_timeout_ms: u32 = 10_000;
 
+/// The largest response body a fetch reads when the handler config sets no limit.
+pub const default_max_response_bytes: usize = 1024 * 1024;
+
 /// Wall-clock deadline for one outbound fetch, enforced by a watchdog thread
 /// that full-shutdowns the socket once the deadline passes. SO_RCVTIMEO is
 /// unusable because the Threaded backend treats a socket EAGAIN as a
