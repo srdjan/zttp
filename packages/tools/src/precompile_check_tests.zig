@@ -13686,7 +13686,7 @@ const ObserverProbe = struct {
     verifier_count: usize = 0,
     flow_count: usize = 0,
 
-    fn onChecked(context: *anyopaque, checked: check_run_mod.CheckedView) error{OutOfMemory}!void {
+    fn onChecked(context: *anyopaque, checked: check_mod.CheckedView) error{OutOfMemory}!void {
         const self: *ObserverProbe = @ptrCast(@alignCast(context));
         self.calls += 1;
         self.verifier_count = checked.verifier_diagnostics.len;

@@ -25,7 +25,6 @@ const imports_mod = @import("precompile_imports.zig");
 const ImportReader = imports_mod.ImportReader;
 const FlowModuleGraph = imports_mod.FlowModuleGraph;
 const contract_mod = @import("precompile_contract.zig");
-const check_run_mod = @import("precompile_check_run.zig");
 const facts_mod = @import("precompile_facts.zig");
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
@@ -35,7 +34,7 @@ const ReadFileError = zts.modules.module_graph.ReadFileError;
 
 const FrontendFailureAdapter = struct {
     sink: *graph_module_mod.GraphSink,
-    analysis_observer: ?check_run_mod.AnalysisObserver,
+    analysis_observer: ?check_mod.AnalysisObserver,
 
     fn reportTypeDiagnostics(
         raw_context: *anyopaque,
@@ -161,7 +160,7 @@ pub const RunOptions = struct {
     json_mode: bool,
     policy: ?zts.HandlerPolicy,
     sql_schema_path: ?[]const u8,
-    analysis_observer: ?check_run_mod.AnalysisObserver,
+    analysis_observer: ?check_mod.AnalysisObserver,
 };
 
 pub const Outcome = enum {
@@ -631,11 +630,11 @@ fn appendDependencyRefusals(
     };
     defer source_owner.deinit();
     const start = result.json_diagnostics.items.len;
-    if (!try check_run_mod.appendSourceRefusals(allocator, result, &source_owner, source, path, json_mode)) return false;
+    if (!try check_mod.appendSourceRefusals(allocator, result, &source_owner, source, path, json_mode)) return false;
     // A parser finding keeps the coordinates of the parser. Read them against
     // the source of this dependency.
     switch (source_owner.outcome().*) {
-        .parser_refused => check_run_mod.remapDiagnosticsToSource(result, .{ .text = source, .normalize_positions = true }, start),
+        .parser_refused => check_mod.remapDiagnosticsToSource(result, .{ .text = source, .normalize_positions = true }, start),
         else => {},
     }
     // The path belongs to the graph, which the result outlives.

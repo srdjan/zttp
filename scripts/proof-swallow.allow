@@ -429,14 +429,14 @@ packages/zts/src/strict_checker.zig collectAssignments catch-multiline
 packages/zts/src/strict_checker.zig collectAssignments catch-multiline@2
 packages/zts/src/strict_checker.zig collectEntriesDerivedBindings catch-multiline
 
-# --- CHECK facade (precompile_check_run.zig, precompile_contract.zig) ---
+# --- CHECK facade (precompile_check.zig, precompile_check_run.zig, precompile_contract.zig) ---
 # Reviewed 2026-10-25 when reset R6b moved this code out of precompile.zig,
 # which the gate never listed. The CHECK verdict is CheckResult.totalErrors(),
 # the sum of the per-stage counters; it never reads json_diagnostics or the
 # rendered text. Each stage sets its counter before it appends or formats, so
 # a failed append or format drops presentation only and cannot turn a refusal
 # into a pass.
-packages/tools/src/precompile_check_run.zig appendCheckAdmissionDiagnostic catch-block
+packages/tools/src/precompile_check.zig appendCheckAdmissionDiagnostic catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@2
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@3
@@ -445,6 +445,80 @@ packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@5
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@6
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@7
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@8
+
+# The presentation rows of a CheckResult. An error row that fails to format or
+# append drops text only: CheckResult.totalErrors() reads the stage counters and
+# contract.spec_diagnostics, and canonical_errors is incremented after the append
+# whatever its outcome. The ZTS508 rows of appendExportCapsuleDiagnostics are
+# warnings, and a suggestion that cannot be built is left out.
+packages/tools/src/precompile_check.zig appendCanonicalPublicHelperDiagnostics catch-block
+packages/tools/src/precompile_check.zig appendCanonicalPublicHelperDiagnostics catch-block@2
+packages/tools/src/precompile_check.zig appendCanonicalPublicHelperDiagnostics catch-block@3
+packages/tools/src/precompile_check.zig appendExportCapsuleDiagnostics catch-value
+packages/tools/src/precompile_check.zig appendSpecDiagnosticsJson catch-block
+packages/tools/src/precompile_check.zig appendSpecDiagnosticsJson catch-value
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-return
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-return@2
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-return@3
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-return@4
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-return@5
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-return@6
+packages/tools/src/precompile_check.zig computedCapsuleRepair catch-value
+
+# `refreshContractSpecDiagnostics` frees the copy and returns the error of a
+# failed append, so the refresh fails and the old list stays.
+packages/tools/src/precompile_check.zig refreshContractSpecDiagnostics catch-block
+
+# The printers of the proof card. Each writes text for a reader, and a failed
+# write ends the output. The verdict and the exit status read the counters of
+# the CheckResult, which no printer changes.
+packages/tools/src/precompile_check.zig formatDriverDiagnostics catch-return
+packages/tools/src/precompile_check.zig formatDriverDiagnostics catch-return@2
+packages/tools/src/precompile_check.zig formatFailureSections catch-return
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@10
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@11
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@12
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@13
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@2
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@3
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@4
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@5
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@6
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@7
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@8
+packages/tools/src/precompile_check.zig formatFailureSections catch-return@9
+packages/tools/src/precompile_check.zig formatProofCard catch-return
+packages/tools/src/precompile_check.zig formatProofCard catch-return@10
+packages/tools/src/precompile_check.zig formatProofCard catch-return@11
+packages/tools/src/precompile_check.zig formatProofCard catch-return@12
+packages/tools/src/precompile_check.zig formatProofCard catch-return@13
+packages/tools/src/precompile_check.zig formatProofCard catch-return@14
+packages/tools/src/precompile_check.zig formatProofCard catch-return@15
+packages/tools/src/precompile_check.zig formatProofCard catch-return@16
+packages/tools/src/precompile_check.zig formatProofCard catch-return@17
+packages/tools/src/precompile_check.zig formatProofCard catch-return@18
+packages/tools/src/precompile_check.zig formatProofCard catch-return@19
+packages/tools/src/precompile_check.zig formatProofCard catch-return@2
+packages/tools/src/precompile_check.zig formatProofCard catch-return@20
+packages/tools/src/precompile_check.zig formatProofCard catch-return@21
+packages/tools/src/precompile_check.zig formatProofCard catch-return@22
+packages/tools/src/precompile_check.zig formatProofCard catch-return@23
+packages/tools/src/precompile_check.zig formatProofCard catch-return@24
+packages/tools/src/precompile_check.zig formatProofCard catch-return@3
+packages/tools/src/precompile_check.zig formatProofCard catch-return@4
+packages/tools/src/precompile_check.zig formatProofCard catch-return@5
+packages/tools/src/precompile_check.zig formatProofCard catch-return@6
+packages/tools/src/precompile_check.zig formatProofCard catch-return@7
+packages/tools/src/precompile_check.zig formatProofCard catch-return@8
+packages/tools/src/precompile_check.zig formatProofCard catch-return@9
+packages/tools/src/precompile_check.zig writeCostBound catch-return
+packages/tools/src/precompile_check.zig writeCostBound catch-return@2
+packages/tools/src/precompile_check.zig writeDotted catch-return
+packages/tools/src/precompile_check.zig writeDotted catch-return@2
+packages/tools/src/precompile_check.zig writeDotted catch-return@3
+packages/tools/src/precompile_check.zig writeProven catch-return
+packages/tools/src/precompile_check.zig writeProven catch-return@2
+packages/tools/src/precompile_check.zig writeProven catch-return@3
 
 # Type materialization retains a typed refusal before teardown. CHECK returns
 # one counted error and no contract. Storage propagates the original error;

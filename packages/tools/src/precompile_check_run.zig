@@ -12,6 +12,11 @@ const check_mod = @import("precompile_check.zig");
 const CheckResult = check_mod.CheckResult;
 const syncCheckResultProperties = check_mod.syncCheckResultProperties;
 const appendSpecDiagnosticsJson = check_mod.appendSpecDiagnosticsJson;
+const CheckOptions = check_mod.CheckOptions;
+const CheckedView = check_mod.CheckedView;
+const AnalysisView = check_mod.AnalysisView;
+const appendSourceRefusals = check_mod.appendSourceRefusals;
+const remapDiagnosticsToSource = check_mod.remapDiagnosticsToSource;
 const appendCanonicalPublicHelperDiagnostics = check_mod.appendCanonicalPublicHelperDiagnostics;
 const refreshSpecDiagnostics = check_mod.refreshSpecDiagnostics;
 const readFilePosix = zts.file_io.readFile;
@@ -42,76 +47,8 @@ const extractContractFromAnalysis = contract_mod.extractContractFromAnalysis;
 const validateContractPolicyInputs = contract_mod.validateContractPolicyInputs;
 const appendPolicyDiagnostics = contract_mod.appendPolicyDiagnostics;
 
-/// What a check hands an observer once the verifier and flow passes have run.
-/// Everything is borrowed and lives only during the callback: copy what you keep.
-pub const CheckedView = struct {
-    ir_view: zts.IrView,
-    atoms: *zts.AtomTable,
-    handler_fn: zts.parser.NodeIndex,
-    verifier_diagnostics: []const zts.VerifierDiagnostic,
-    flow_diagnostics: []const zts.FlowDiagnostic,
-};
-
-/// Callback run once per check that reaches the verifier and flow passes.
-/// It may fail only with `OutOfMemory`; keep any other failure in `context`.
-pub const CheckedObserver = struct {
-    context: *anyopaque,
-    on_checked: *const fn (context: *anyopaque, checked: CheckedView) error{OutOfMemory}!void,
-};
-
-/// Borrowed authority from the production analysis session. The callback runs
-/// while the parser, resolved imports, lowered IR, and type checker are live.
-pub const AnalysisView = struct {
-    module_path: []const u8,
-    source: []const u8,
-    ir_view: zts.IrView,
-    atoms: *zts.AtomTable,
-    scopes: *const zts.parser.ScopeAnalyzer,
-    type_store: *const zts.parser.type_syntax.Store,
-    module_facts: *const zts.pipeline.ModuleFacts,
-    type_env: *const zts.TypeEnv,
-    type_diagnostics: []const zts.TypeDiagnostic,
-};
-
-pub const AnalysisObserver = struct {
-    context: *anyopaque,
-    on_analysis: *const fn (context: *anyopaque, analysis: AnalysisView) error{OutOfMemory}!void,
-};
-
 /// Run the full analysis pipeline without generating bytecode.
 /// Returns a CheckResult with all verification, contract, and coverage data.
-pub const CheckOptions = struct {
-    sql_schema_path: ?[]const u8 = null,
-    json_mode: bool = false,
-    skip_contract: bool = false,
-    /// Use the prepared evaluation graph for a virtual entry from `serve -e`.
-    prepared_eval: bool = false,
-    /// Include detail rows in the proof card for strict advisories printed in text mode.
-    repeat_strict_advisories_in_card: bool = true,
-    /// Capability policy JSON source. When present, the contract is validated
-    /// against it and each violation becomes a coded POL diagnostic rather than
-    /// the `error.PolicyViolation` the build path raises: a check reports, it
-    /// does not abort. Null means no policy, which is what a project that
-    /// declares none has, and the POL rules stay silent.
-    policy_source: ?[]const u8 = null,
-    /// Project-pinned proof properties from `zttp.json` (`requiredProperties`).
-    /// Empty means no project-level property pin is enforced.
-    required_properties: []const []const u8 = &.{},
-    /// Where the files the handler imports are read from. Null reads the
-    /// working tree. A caller that checks a revision other than the working
-    /// tree (the PR gate, for the base side) passes a reader for that
-    /// revision, so a helper is analyzed at the revision of the handler that
-    /// imports it. Borrowed for the call.
-    import_reader: ?ImportReader = null,
-    /// Called once after the verifier and flow passes, when the file has a
-    /// handler and the earlier stages passed. Observes only: the check's
-    /// output does not change.
-    observer: ?CheckedObserver = null,
-    /// Observe resolved imports, completed intrinsic lowering, and typing.
-    /// All pointers are callback-local.
-    analysis_observer: ?AnalysisObserver = null,
-};
-
 pub fn runCheckOnlyWithOptions(
     allocator: std.mem.Allocator,
     handler_path: []const u8,
@@ -324,94 +261,6 @@ fn remapEntryDiagnosticsToSource(
         const mapped = source_view.position(diagnostic.line, diagnostic.column);
         diagnostic.line = mapped.line;
         diagnostic.column = mapped.column;
-    }
-}
-
-/// Apply source-view coordinates after the recorded diagnostic boundary.
-pub fn remapDiagnosticsToSource(
-    result: *CheckResult,
-    source_view: zts.SourceView,
-    already_mapped: usize,
-) void {
-    const items = result.json_diagnostics.items;
-    for (items[@min(already_mapped, items.len)..]) |*diagnostic| {
-        const mapped = source_view.position(diagnostic.line, diagnostic.column);
-        diagnostic.line = mapped.line;
-        diagnostic.column = mapped.column;
-    }
-}
-
-fn appendCheckAdmissionDiagnostic(
-    allocator: std.mem.Allocator,
-    result: *CheckResult,
-    source: []const u8,
-    diagnostic: zts.parser.type_syntax.AdmissionDiagnostic,
-    handler_path: []const u8,
-) void {
-    const projected = json_diag.fromAdmissionError(source, diagnostic, handler_path);
-    result.json_diagnostics.append(allocator, projected) catch {};
-    if (!builtin.is_test) {
-        debugPrint("{s}:{d}:{d}: error[{s}]: {s}{s}{s}\n", .{
-            handler_path,
-            projected.line,
-            projected.column,
-            projected.code,
-            projected.message,
-            if (projected.suggestion != null) "; " else "",
-            projected.suggestion orelse "",
-        });
-    }
-}
-
-/// Report why the front end refused a source, under `path`, and say whether it
-/// did. An accepted source leaves the result unchanged except for the parse
-/// stage. The entry and each dependency of a graph go through here.
-pub fn appendSourceRefusals(
-    allocator: std.mem.Allocator,
-    result: *CheckResult,
-    source_owner: *zts.DirectCheckSource,
-    source: []const u8,
-    path: []const u8,
-    json_mode: bool,
-) !bool {
-    switch (source_owner.outcome().*) {
-        .recovered_admission_refused => {
-            const start = result.json_diagnostics.items.len;
-            const diagnostics = source_owner.selectedAdmissionDiagnostics();
-            for (diagnostics) |diagnostic| {
-                appendCheckAdmissionDiagnostic(allocator, result, source, diagnostic, path);
-            }
-            remapDiagnosticsToSource(result, .{ .text = source, .normalize_positions = true }, start);
-            result.parse_errors += @intCast(diagnostics.len);
-            return true;
-        },
-        .terminal_admission_refused => |failure| {
-            if (source_owner.terminalAdmissionDiagnostic()) |diagnostic| {
-                appendCheckAdmissionDiagnostic(allocator, result, source, diagnostic, path);
-            }
-            if (!builtin.is_test) debugPrint("TypeScript strip error: {}\n", .{zts.prepareErrorForAdmissionFailure(failure)});
-            result.parse_errors += 1;
-            return true;
-        },
-        .parser_refused => {
-            result.stages_run.insert(.parse);
-            const errors = source_owner.parserErrors();
-            if (json_mode) {
-                for (errors) |parse_error| {
-                    var diagnostic = try json_diag.fromParseErrorOwned(allocator, parse_error, path);
-                    errdefer diagnostic.deinit(allocator);
-                    try result.json_diagnostics.append(allocator, diagnostic);
-                }
-            } else if (!builtin.is_test) {
-                printParseErrors(allocator, source_owner.sourceView(), errors);
-            }
-            result.parse_errors += @intCast(errors.len);
-            return true;
-        },
-        .accepted => {
-            result.stages_run.insert(.parse);
-            return false;
-        },
     }
 }
 
