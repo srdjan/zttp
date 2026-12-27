@@ -2072,8 +2072,10 @@ fn unguardedSurfaceHelp(module: []const u8, name: []const u8) []const u8 {
 /// The two exports that register request-independent text as argument 1: the
 /// SQL statement behind a query name and the schema behind a validator name.
 fn registersStatementText(module: []const u8, name: []const u8) bool {
-    if (std.mem.eql(u8, module, "zttp:sql") and std.mem.eql(u8, name, "sql")) return true;
-    return std.mem.eql(u8, module, "zttp:validate") and std.mem.eql(u8, name, "schemaCompile");
+    for (engine_parser.registration_exports) |row| {
+        if (std.mem.eql(u8, module, row.specifier) and std.mem.eql(u8, name, row.name)) return true;
+    }
+    return false;
 }
 
 fn literalRequiredArg(module: []const u8, name: []const u8) ?u8 {

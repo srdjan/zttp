@@ -44,6 +44,9 @@ pub const REQUEST_TYPE_NAME = "Request";
 /// is why the encodability rule below applies to `json` and not to it.
 pub const RESPONSE_CONSTRUCTORS = [_][]const u8{ "json", "text", "html", "redirect", "rawJson" };
 
+/// The HTTP methods a handler can name.
+pub const REQUEST_METHODS = [_][]const u8{ "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS" };
+
 fn addField(
     pool: *TypePool,
     allocator: std.mem.Allocator,

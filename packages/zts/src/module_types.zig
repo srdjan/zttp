@@ -22,6 +22,7 @@ const type_env_mod = @import("type_env.zig");
 const mb = @import("zts-base").module_descriptors;
 const builtin_modules = @import("zts-engine").builtin_modules;
 const result_errors = @import("module_result_errors.zig");
+const abi_types = @import("abi_types.zig");
 
 const TypePool = type_pool_mod.TypePool;
 const TypeIndex = type_pool_mod.TypeIndex;
@@ -89,9 +90,8 @@ fn mapReturnKind(
 fn registerFetchOptions(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
     if (env.getTypeAlias("FetchOptions") != null) return;
 
-    const methods = [_][]const u8{ "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS" };
-    var method_literals: [methods.len]TypeIndex = undefined;
-    for (methods, 0..) |name, i| {
+    var method_literals: [abi_types.REQUEST_METHODS.len]TypeIndex = undefined;
+    for (abi_types.REQUEST_METHODS, 0..) |name, i| {
         method_literals[i] = pool.addLiteralString(allocator, name);
     }
     const method_union = pool.addUnion(allocator, &method_literals);

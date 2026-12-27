@@ -7,6 +7,7 @@ const engine = @import("zts-engine");
 const ir = engine.parser.ir;
 const report_types = @import("flow_report.zig");
 const flow_value = @import("flow_value.zig");
+const abi_types = @import("abi_types.zig");
 
 const NodeIndex = ir.NodeIndex;
 const NodeTag = ir.NodeTag;
@@ -386,7 +387,7 @@ pub const operation_rows =
     rowsOf("Object", .object_values, .keep, "", &.{"values"}) ++
     rowsOf("Object", .object_entries, .drop_html, "", &.{"entries"}) ++
     rowsOf("Number", .deep_scalar, .keep, "", &.{ "isInteger", "isNaN", "isFinite" }) ++
-    rowsOf("Response", .response_static, .keep, "", &.{ "json", "text", "html", "redirect", "rawJson" }) ++
+    rowsOf("Response", .response_static, .keep, "", &abi_types.RESPONSE_CONSTRUCTORS) ++
     rowsOf("Date", .nondeterministic, .keep, "", &.{"now"}) ++
     rowsOf("Array", .deep_scalar, .keep, "", &.{"isArray"}) ++
     rowsOf("String", .deep_scalar, .drop_all, "", &.{"fromCharCode"}) ++

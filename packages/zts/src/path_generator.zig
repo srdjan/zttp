@@ -21,6 +21,7 @@ const module_facts_mod = @import("module_facts.zig");
 const route_resolution = @import("route_resolution.zig");
 const effect_inference = @import("effect_inference.zig");
 const flow_rules = @import("flow_rules.zig");
+const abi_types = @import("abi_types.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
 const mb = @import("zts-engine").module_binding;
 const type_pool_mod = @import("type_pool.zig");
@@ -320,9 +321,6 @@ fn dupePathIoCall(
 /// unknown status there, so a refusal through `unauthorized()` lost
 /// `fault_covered`.
 pub const path_analyzer_version: u32 = 8;
-
-/// Methods tried in order for a path whose constraints name no method.
-const request_method_candidates = [_][]const u8{ "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS" };
 
 /// URLs tried in order for a path whose constraints name no URL.
 const request_url_candidates = [_][]const u8{
@@ -3303,7 +3301,7 @@ pub const PathGenerator = struct {
             }
         }
         return .{
-            .method = method orelse self.firstUnexcluded(&request_method_candidates, .method),
+            .method = method orelse self.firstUnexcluded(&abi_types.REQUEST_METHODS, .method),
             .url = url orelse self.firstUnexcluded(&request_url_candidates, .url),
         };
     }
@@ -3618,8 +3616,7 @@ pub const PathGenerator = struct {
         if (!std.mem.eql(u8, obj_name, "Response")) return null;
 
         const method_name = self.resolveAtomName(member.property) orelse return null;
-        const helpers = [_][]const u8{ "json", "text", "html", "rawJson", "redirect" };
-        for (helpers) |helper| {
+        for (abi_types.RESPONSE_CONSTRUCTORS) |helper| {
             if (std.mem.eql(u8, method_name, helper)) return helper;
         }
         return null;

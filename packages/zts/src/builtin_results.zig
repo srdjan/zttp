@@ -20,6 +20,7 @@
 const std = @import("std");
 const engine = @import("zts-engine");
 const flow_rules = @import("flow_rules.zig");
+const abi_types = @import("abi_types.zig");
 const known_globals = @import("zts-base").known_globals;
 
 /// What the runtime reads from one argument position.
@@ -340,7 +341,7 @@ fn skipsOf(
 pub const skips =
     // Array.prototype: the seven methods that the checker already types.
     skipsOf("Array.prototype", typed_elsewhere_array, &.{ "filter", "every", "some", "find", "findIndex", "toSorted" }) ++
-    skipsOf("Response", typed_elsewhere_response, &.{ "json", "text", "html", "redirect", "rawJson" }) ++
+    skipsOf("Response", typed_elsewhere_response, &abi_types.RESPONSE_CONSTRUCTORS) ++
     skipsOf("Result.prototype", result_unmodeled, &.{
         "isOk", "isErr", "unwrap", "unwrapOr", "unwrapErr", "map", "mapErr", "andThen", "match",
     }) ++

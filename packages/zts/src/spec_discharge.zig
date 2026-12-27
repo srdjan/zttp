@@ -297,11 +297,8 @@ pub fn importedWriterSuggestion(allocator: std.mem.Allocator, cause: ImportedWri
 /// used.
 pub fn suggestionForIncompatible(spec_name: []const u8, module: []const u8) ?[]const u8 {
     if (std.mem.eql(u8, spec_name, "read_only")) {
-        if (std.mem.eql(u8, module, "zttp:cache")) {
-            return "drop `read_only` from your proof-property set, or remove the zttp:cache import from this handler.";
-        }
-        if (std.mem.eql(u8, module, "zttp:sql")) {
-            return "drop `read_only` from your proof-property set, or remove the zttp:sql import from this handler.";
+        for (read_only_conflicts) |conflict| {
+            if (std.mem.eql(u8, module, conflict.module)) return conflict.suggestion;
         }
     }
     return null;
@@ -384,9 +381,17 @@ fn levenshtein(a: []const u8, b: []const u8) usize {
     return prev[short.len];
 }
 
-const incompatible_modules_for_read_only = [_][]const u8{
-    "zttp:cache",
-    "zttp:sql",
+/// Each module that forbids `read_only` at the import level, with its ZTS501
+/// suggestion.
+const read_only_conflicts = [_]struct { module: []const u8, suggestion: []const u8 }{
+    .{
+        .module = "zttp:cache",
+        .suggestion = "drop `read_only` from your proof-property set, or remove the zttp:cache import from this handler.",
+    },
+    .{
+        .module = "zttp:sql",
+        .suggestion = "drop `read_only` from your proof-property set, or remove the zttp:sql import from this handler.",
+    },
 };
 
 /// True when any imported module forbids the `read_only` property at the import
@@ -394,8 +399,8 @@ const incompatible_modules_for_read_only = [_][]const u8{
 /// recommending a property the import would then reject, and by the edit-simulate
 /// HUD to show the agent read_only as not-declarable for such handlers.
 pub fn readOnlyForbiddenByImport(modules: []const []const u8) bool {
-    for (incompatible_modules_for_read_only) |m| {
-        if (containsString(modules, m)) return true;
+    for (read_only_conflicts) |conflict| {
+        if (containsString(modules, conflict.module)) return true;
     }
     return false;
 }
@@ -467,7 +472,8 @@ pub fn dischargeSpecs(
         // resolved.
         var emitted_incompat = false;
         if (spec.?.field == .read_only) {
-            for (incompatible_modules_for_read_only) |module_name| {
+            for (read_only_conflicts) |conflict| {
+                const module_name = conflict.module;
                 if (containsString(modules, module_name)) {
                     const spec_name = try allocator.dupe(u8, name);
                     errdefer allocator.free(spec_name);
