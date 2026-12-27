@@ -2766,16 +2766,11 @@ test "End-to-end: parse and execute JS" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const gc_mod = @import("gc.zig");
-    const heap_mod = @import("heap.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -2821,17 +2816,12 @@ test "Hybrid: reject arena escape to global" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const gc_mod = @import("gc.zig");
-    const heap_mod = @import("heap.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
     const arena_mod = @import("arena.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -4592,16 +4582,11 @@ test "End-to-end: polymorphic property access" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const gc_mod = @import("gc.zig");
-    const heap_mod = @import("heap.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();

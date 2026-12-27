@@ -6,7 +6,6 @@ const std = @import("std");
 const context = @import("context.zig");
 const builtins = @import("builtins/root.zig");
 const gc = @import("gc.zig");
-const heap = @import("heap.zig");
 const arena_mod = @import("arena.zig");
 const string = @import("string.zig");
 
@@ -97,7 +96,6 @@ pub const LockFreePool = struct {
         // Persistent state (lives across requests)
         ctx: *context.Context,
         gc_state: *gc.GC,
-        heap_state: *heap.Heap,
         strings: string.StringTable,
 
         /// Owns every runtime-lifetime allocation, so teardown returns whole
@@ -162,13 +160,6 @@ pub const LockFreePool = struct {
             gc_state.* = try gc.GC.init(allocator, config.gc_config);
             errdefer gc_state.deinit();
 
-            // Initialize heap for size-class allocation and wire up to GC
-            const heap_state = try allocator.create(heap.Heap);
-            errdefer allocator.destroy(heap_state);
-            heap_state.* = heap.Heap.init(allocator, .{});
-            errdefer heap_state.deinit();
-            gc_state.setHeap(heap_state);
-
             // Initialize request arena if hybrid allocation enabled.
             //
             // Zig's `errdefer` is scope-bound: an `errdefer arena.deinit()`
@@ -217,7 +208,6 @@ pub const LockFreePool = struct {
             rt.* = .{
                 .ctx = ctx,
                 .gc_state = gc_state,
-                .heap_state = heap_state,
                 .strings = string.StringTable.init(allocator),
                 .lifetime_arena = arena_owner,
                 .backing = backing,
@@ -258,7 +248,6 @@ pub const LockFreePool = struct {
             // owned by this pooled runtime.
             self.ctx.deinit();
             self.gc_state.deinit();
-            self.heap_state.deinit();
             if (self.request_arena) |arena| {
                 arena.deinit();
             }

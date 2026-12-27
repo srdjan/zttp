@@ -1273,7 +1273,6 @@ test "renderToString handles string slices" {
 
 test "Hybrid: h and renderToString accept arena values" {
     const gc = @import("gc.zig");
-    const heap_mod = @import("heap.zig");
     const arena_mod = @import("arena.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1281,10 +1280,6 @@ test "Hybrid: h and renderToString accept arena values" {
 
     var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();

@@ -153,7 +153,6 @@ pub const JSValue = value.JSValue;
 pub const Context = context.Context;
 pub const GC = gc.GC;
 pub const GCConfig = gc.GCConfig;
-pub const Heap = heap.Heap;
 pub const LockFreePool = pool.LockFreePool;
 pub const Interpreter = interpreter.Interpreter;
 pub const Opcode = bytecode.Opcode;
@@ -936,16 +935,8 @@ pub fn createContext(allocator: std.mem.Allocator, gc_config: GCConfig) !*Contex
     const gc_state = try allocator.create(GC);
     errdefer allocator.destroy(gc_state);
 
-    // Initialize heap before GC so errdefer tears down GC (which frees tenured
-    // blocks via heap_ptr) before heap_state.deinit() destroys the backing heap.
-    const heap_state = try allocator.create(heap.Heap);
-    errdefer allocator.destroy(heap_state);
-    heap_state.* = heap.Heap.init(allocator, .{});
-    errdefer heap_state.deinit();
-
     gc_state.* = try GC.init(allocator, gc_config);
     errdefer gc_state.deinit();
-    gc_state.setHeap(heap_state);
 
     return try Context.init(allocator, gc_state, .{});
 }
@@ -954,13 +945,8 @@ pub fn createContext(allocator: std.mem.Allocator, gc_config: GCConfig) !*Contex
 pub fn destroyContext(ctx: *Context) void {
     const allocator = ctx.allocator;
     const gc_state = ctx.gc_state;
-    const heap_state = gc_state.heap_ptr;
     ctx.deinit();
     gc_state.deinit();
-    if (heap_state) |h| {
-        h.deinit();
-        allocator.destroy(h);
-    }
     allocator.destroy(gc_state);
 }
 

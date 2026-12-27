@@ -149,7 +149,6 @@ pub const HandlerInstance = struct {
     response_allocator: std.mem.Allocator,
     ctx: *zq.Context,
     gc_state: *zq.GC,
-    heap: *zq.Heap,
     interpreter: zq.Interpreter,
     last_opt_stats: zq.OptStats,
     strings: *zq.StringTable,
@@ -227,13 +226,6 @@ pub const HandlerInstance = struct {
         var initialized = false;
         errdefer if (!initialized) allocator.destroy(self);
 
-        // Construct the heap first so early failure cleanup, like normal
-        // teardown, releases the GC before the heap it may still reference.
-        const heap_state = try allocator.create(zq.Heap);
-        errdefer if (!initialized) allocator.destroy(heap_state);
-        heap_state.* = zq.Heap.init(allocator, .{});
-        errdefer if (!initialized) heap_state.deinit();
-
         // Initialize GC
         const gc_state = try allocator.create(zq.GC);
         errdefer if (!initialized) allocator.destroy(gc_state);
@@ -241,8 +233,6 @@ pub const HandlerInstance = struct {
             .nursery_size = config.nursery_size,
         });
         errdefer if (!initialized) gc_state.deinit();
-
-        gc_state.setHeap(heap_state);
 
         // Initialize context
         const ctx = try zq.Context.init(allocator, gc_state, .{});
@@ -285,7 +275,6 @@ pub const HandlerInstance = struct {
             .response_allocator = allocator,
             .ctx = ctx,
             .gc_state = gc_state,
-            .heap = heap_state,
             .interpreter = interp,
             .last_opt_stats = .{},
             .strings = undefined,
@@ -349,7 +338,6 @@ pub const HandlerInstance = struct {
             .response_allocator = pool_rt.backing,
             .ctx = pool_rt.ctx,
             .gc_state = pool_rt.gc_state,
-            .heap = pool_rt.heap_state,
             .interpreter = interp,
             .last_opt_stats = .{},
             .strings = &pool_rt.strings,
@@ -413,7 +401,6 @@ pub const HandlerInstance = struct {
             // still reference interned unique strings from this runtime.
             self.ctx.deinit();
             self.gc_state.deinit();
-            self.heap.deinit();
             // Clean up hybrid allocation state after the context has released any
             // arena-backed request allocations it still knows about.
             if (self.arena_state) |a| {
@@ -424,7 +411,6 @@ pub const HandlerInstance = struct {
                 self.allocator.destroy(h);
             }
             self.allocator.destroy(self.gc_state);
-            self.allocator.destroy(self.heap);
             self.request_trace.closeFile(self.allocator);
         }
         self.http_state.deinit(self.allocator);

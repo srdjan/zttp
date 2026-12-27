@@ -817,14 +817,9 @@ test "JSON.parse number full precision: decimals, large ints, and exponents" {
 test "JSON.parse is strict and preserves negative zero" {
     const allocator = std.testing.allocator;
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -846,14 +841,9 @@ test "JSON.parse is strict and preserves negative zero" {
 test "JSON.parse object duplicate keys use the last value" {
     const allocator = std.testing.allocator;
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -871,13 +861,9 @@ test "JSON.parse object duplicate keys use the last value" {
 test "JSON shape cache stays bound to each hidden class pool" {
     const allocator = std.testing.allocator;
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_a = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_a.deinit();
-    var heap_a = heap_mod.Heap.init(allocator, .{});
-    defer heap_a.deinit();
-    gc_a.setHeap(&heap_a);
     const ctx_a = try context.Context.init(allocator, &gc_a, .{});
     defer ctx_a.deinit();
 
@@ -890,9 +876,6 @@ test "JSON shape cache stays bound to each hidden class pool" {
     {
         var gc_b = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
         defer gc_b.deinit();
-        var heap_b = heap_mod.Heap.init(allocator, .{});
-        defer heap_b.deinit();
-        gc_b.setHeap(&heap_b);
         const ctx_b = try context.Context.init(allocator, &gc_b, .{});
         defer ctx_b.deinit();
 
@@ -935,14 +918,9 @@ test "JSON shape cache stays bound to each hidden class pool" {
 test "JSON.parse unicode escapes combine surrogate pairs and reject lone surrogates" {
     const allocator = std.testing.allocator;
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -968,14 +946,9 @@ test "JSON.parse unicode escapes combine surrogate pairs and reject lone surroga
 test "JSON.parse returns null_val for JSON null" {
     const allocator = std.testing.allocator;
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();

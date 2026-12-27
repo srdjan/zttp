@@ -181,14 +181,9 @@ test "Object enumeration orders array indexes before string keys" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -219,14 +214,9 @@ test "Object enumeration includes dense array indexes" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
@@ -252,14 +242,9 @@ test "Object enumeration skips array holes and length-only slots" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();

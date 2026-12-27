@@ -251,8 +251,6 @@ fn dictMapValuesNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue) a
     const call_fn = helpers.getCallFn(ctx) orelse return JSValue.undefined_val;
 
     // The input keys are unique, so each result entry is appended in place.
-    // No collection runs inside the callback (`minorGC` runs between
-    // requests), and the GC scans every slot of a Dict whatever its count.
     const out = try dict.empty(ctx);
     const total = dict.count(d);
     var i: u32 = 0;

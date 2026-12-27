@@ -1558,31 +1558,23 @@ test "parseTraceFile rejects response-less traces without a witness tag" {
 /// import closure. See
 /// pre-rebase:docs/archive/plans/2026-08-07-021-zts-three-module-split-plan.md.
 ///
-/// The allocator is expected to be an arena: the GC and heap records are
-/// allocated from it and reclaimed when it is torn down, so only the resources
-/// their `deinit` methods own are released explicitly.
+/// The allocator is expected to be an arena: the GC record is allocated from
+/// it and reclaimed when it is torn down, so only the resources that its
+/// `deinit` owns are released explicitly.
 fn testCreateContext(allocator: std.mem.Allocator) !*context.Context {
     const gc_mod = @import("gc.zig");
-    const heap_mod = @import("heap.zig");
 
     const gc_state = try allocator.create(gc_mod.GC);
     gc_state.* = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
     errdefer gc_state.deinit();
-
-    const heap_state = try allocator.create(heap_mod.Heap);
-    heap_state.* = heap_mod.Heap.init(allocator, .{});
-    errdefer heap_state.deinit();
-    gc_state.setHeap(heap_state);
 
     return try context.Context.init(allocator, gc_state, .{});
 }
 
 fn testDestroyContext(ctx: *context.Context) void {
     const gc_state = ctx.gc_state;
-    const heap_state = gc_state.heap_ptr;
     ctx.deinit();
     gc_state.deinit();
-    if (heap_state) |h| h.deinit();
 }
 
 test "parseTraceFile preserves optional absence and recorded undefined" {

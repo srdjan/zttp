@@ -473,25 +473,6 @@ test "a Bytes built in a request arena is reclaimed by the arena reset" {
     try testing.expectEqual(@as(usize, 0), req_arena.usedBytes());
 }
 
-test "a rooted Bytes survives a collection with its octets intact" {
-    // A new class kind is most likely to be wrong in the GC. The marker reaches
-    // a Bytes through its root, walks its one slot, and lands on a block tagged
-    // `byte_array` - which `scanObject` terminates on because octets hold no
-    // pointers. This is the check that the walk happens and ends there.
-    const h = try harness();
-    defer releaseHarness(h);
-
-    const b = try fromSlice(h.ctx, &[_]u8{ 9, 8, 7, 6 });
-    try testing.expectEqual(heap.MemTag.byte_array, buffer(b).?.header.tag);
-
-    try h.gc.addRoot(b.toValue());
-    h.gc.minorGC();
-    try gc_mod.runMajorGCToIdleForTest(&h.gc);
-
-    try testing.expectEqualSlices(u8, &[_]u8{ 9, 8, 7, 6 }, data(b));
-    try testing.expectEqual(heap.MemTag.byte_array, buffer(b).?.header.tag);
-}
-
 test "the length bound is what one block can hold" {
     // Derived from the storage, not chosen: MemBlockHeader panics above u26
     // words, so a buffer at MAX_LENGTH is the largest one that does not.

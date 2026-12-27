@@ -159,17 +159,12 @@ pub fn traceBytecodeWindow(self: *Interpreter, center_off: usize) void {
 test "interpreter TypeError records source line" {
     const allocator = std.testing.allocator;
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
     const context_mod = @import("../context.zig");
     const parser_mod = @import("../parser/root.zig");
     const string_mod = @import("../string.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
 
     var ctx = try context_mod.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();

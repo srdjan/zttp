@@ -952,14 +952,9 @@ test "stringCharCodeAt returns UTF-16 code units" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
-
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
 
@@ -989,14 +984,9 @@ test "string length/charAt/slice index by UTF-16 code units ENG-utf16" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
-
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
 
@@ -1079,14 +1069,9 @@ test "stringConstructor converts scalars to strings ENG-String" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
     const gc_mod = @import("../gc.zig");
-    const heap_mod = @import("../heap.zig");
 
     var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
     defer gc_state.deinit();
-    var heap_state = heap_mod.Heap.init(allocator, .{});
-    defer heap_state.deinit();
-    gc_state.setHeap(&heap_state);
-
     var ctx = try context.Context.init(allocator, &gc_state, .{});
     defer ctx.deinit();
 
