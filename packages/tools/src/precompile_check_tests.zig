@@ -4144,6 +4144,46 @@ test "CHECK keeps pure and data sibling controls clean" {
     try std.testing.expect(!properties.has_egress);
 }
 
+fn expectMatchInImportedFile(dep_source: []const u8, no_secret_leakage: bool) !void {
+    // The numbers put the function `f` at the node index that the match arm of
+    // dep.ts has in its own file.
+    var fixture = try SiblingFixture.init(
+        \\import { pick } from "./dep.ts";
+        \\const pad: number[] = [1, 1, 1];
+        \\function f(x: string): string { return "a"; }
+        \\function g(x: string): string { return "a"; }
+        \\function j(x: string): string { return "a"; }
+        \\function k(x: string): string { return "a"; }
+        \\function handler(req: Request): Response { return Response.text(pick("a")); }
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("dep.ts", dep_source);
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(no_secret_leakage, result.contract.?.properties.?.no_secret_leakage);
+}
+
+test "CHECK follows a match arm of an imported file" {
+    try expectMatchInImportedFile(
+        \\import { match } from "zttp:core";
+        \\import { env } from "zttp:env";
+        \\type Key = "a";
+        \\export function pick(key: Key): string {
+        \\  return match(key).with("a", (value: Key): string => env("API_SECRET") ?? "none").exhaustive();
+        \\}
+        \\
+    , false);
+    try expectMatchInImportedFile(
+        \\import { match } from "zttp:core";
+        \\type Key = "a" | "b";
+        \\export function pick(key: Key): string {
+        \\  return match(key).with("a", (value: Key): string => "one").with("b", (value: Key): string => "two").exhaustive();
+        \\}
+        \\
+    , true);
+}
+
 test "CHECK reports a ZTS310 warning for a push onto an imported const array" {
     var fixture = try SiblingFixture.init(
         \\import { seen } from "./dep.ts";

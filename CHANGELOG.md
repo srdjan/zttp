@@ -199,6 +199,10 @@ For releases prior to v0.16 see git tags and
 
 ### Fixed
 
+- `zttp check` follows a `match` callback in an imported file. Before, the flow analysis could
+  read a function of the entry file in its place. For some files, the check then proved
+  `no_secret_leakage` for a handler that returned a secret, and `zttp build` accepted it. For other
+  files, it refused a correct handler. Check again each handler that imports a file with a `match`.
 - The contract lists the schema of a renamed decoder under its true kind. With
   `import { decodeQuery as readQuery } from "zttp:decode"`, the fields are query parameters, and
   a renamed `decodeForm` is a form body. Before, the contract listed both as a JSON request body.

@@ -2790,7 +2790,8 @@ pub const FlowInterp = struct {
         const entry = heapState(st);
         const depth = self.activations.items.len;
         if (depth >= max_activation_depth) {
-            try self.record(func_node, tag, .budget_limit);
+            const ref = self.functionRef(func_node) orelse unreachable;
+            try self.record(ref.node, tag, .budget_limit);
             return error.BudgetExhausted;
         }
         try self.activations.append(arena, .{
@@ -3709,7 +3710,7 @@ pub const FlowInterp = struct {
                 const previous_call = self.current_call_node;
                 self.current_call_node = self.functionHandle(pending.node);
                 defer self.current_call_node = previous_call;
-                const summary = try self.invoke(arm.body, &.{pending.discriminant}, pending.arm_state);
+                const summary = try self.invoke(self.functionHandle(arm.body), &.{pending.discriminant}, pending.arm_state);
                 const value = try self.takeSummary(pending.node, pending.arm_state, summary, .{});
                 if (pending.arm_state.reachable) pending.result = try joinOpt(self.mem(), pending.result, value);
                 pending.joined = try joinStates(self.mem(), pending.joined, pending.arm_state.*);

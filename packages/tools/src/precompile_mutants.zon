@@ -26,6 +26,14 @@
             .equivalent = null,
         },
         .{
+            .id = "flow-interp-match-arm-reads-the-entry-file",
+            .file = "packages/zts/src/flow_interp.zig",
+            .old = "self.invoke(self.functionHandle(arm.body), ",
+            .new = "self.invoke(arm.body, ",
+            .killed_by = .{"precompile_check_tests.test.CHECK follows a match arm of an imported file"},
+            .equivalent = null,
+        },
+        .{
             .id = "check-run-fault-total-off-by-one",
             .file = "packages/tools/src/precompile_check_run.zig",
             .old = "    result.fault_total = path_analysis.fault_coverage.total_failable;\n",
