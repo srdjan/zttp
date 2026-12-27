@@ -89,6 +89,8 @@ const graph_module_mod = @import("precompile_graph_module.zig");
 const CompileOptions = graph_module_mod.CompileOptions;
 const GuardResolver = graph_module_mod.GuardResolver;
 const checkGraphModule = graph_module_mod.checkGraphModule;
+const printGraphDiagnostics = graph_module_mod.printGraphDiagnostics;
+const writeVerifierDiagnostics = graph_module_mod.writeVerifierDiagnostics;
 const foldRefusalMessage = graph_module_mod.foldRefusalMessage;
 const precompile_stderr_mod = @import("precompile_stderr.zig");
 const precompile_contract_mod = @import("precompile_contract.zig");
@@ -399,23 +401,89 @@ fn compileResolvedHandler(
     const emit_verify = opts.emit_verify;
     const emit_contract = opts.emit_contract;
     const policy = opts.policy;
-    const sql_schema_path = opts.sql_schema_path;
     const generate_tests = opts.generate_tests;
     var diag_view = zts.SourceView.of(source);
     diag_view.name = filename;
     diag_view.normalize_positions = true;
     const resolved = try analysis.resolvedForReport();
 
+    try reportSoundness(allocator, analysis, resolved, diag_view, filename);
+
+    // Unified violations list: collects from FlowChecker, HandlerVerifier, and
+    // FaultCoverageChecker. Declared here so it spans the verifier block,
+    // reportCompletedFlow (flow violations), and the PathGenerator block (fault violations).
+    var all_violations: std.ArrayList(zts.property_diagnostics.PropertyViolation) = .empty;
+    defer {
+        zts.property_diagnostics.deinitViolations(allocator, all_violations.items);
+        all_violations.deinit(allocator);
+    }
+
+    const input: BuildInput = .{
+        .analysis = analysis,
+        .ir_view = ir_view_check,
+        .atoms = atoms,
+        .diag_view = diag_view,
+        .filename = filename,
+    };
+    var facts: VerifiedFacts = .{};
+    const handler_fn = zts.findHandlerFunction(ir_view_check, root);
+    const env_public: []const []const u8 = if (policy) |*configured| configured.envPublic() else &.{};
+    try analysis.prepareChecked(handler_fn, .{ .module_facts = try analysis.facts(), .env_public = env_public });
+    if (emit_verify) {
+        if (handler_fn) |hf| {
+            if (try runVerification(allocator, input, hf, &all_violations, &facts)) |refused| return refused;
+        } else {
+            if (!builtin.is_test) debugPrint("Warning: no handler function found for verification\n", .{});
+        }
+    }
+
+    var emitted = try emitBytecode(allocator, opts, js_parser, atoms, root, strings, resolved);
+    errdefer allocator.free(emitted.bytes);
+    errdefer if (emitted.evidence) |*evidence| evidence.deinit();
+
+    var contract = try buildContract(allocator, opts, input, js_parser, root, handler_fn, env_public, facts, &all_violations);
+    errdefer contract.deinit(allocator);
+
+    // Generate exhaustive test cases from path analysis.
+    // Also runs when emitting a contract, to populate behavioral paths.
+    var path_tests: PathTests = .{};
+    if (generate_tests or emit_contract) {
+        if (handler_fn) |hf| path_tests = try generatePathTests(allocator, input, parsed, hf, &contract, &all_violations);
+    }
+
+    return .{
+        .bytecode = emitted.bytes,
+        .contract = contract,
+        .generated_tests = path_tests.generated_tests,
+        .violations_jsonl = path_tests.violations_jsonl,
+        .violations_summary = path_tests.violations_summary,
+        .proof_evidence = emitted.evidence,
+    };
+}
+
+/// The handler of one build, as the stages after code admission read it.
+const BuildInput = struct {
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    ir_view: zts.IrView,
+    atoms: *zts.AtomTable,
+    diag_view: zts.SourceView,
+    filename: []const u8,
+};
+
+/// The boolean, type, and strict stages of a build. Each prints its findings,
+/// and the first stage with an error refuses the resolution.
+fn reportSoundness(
+    allocator: std.mem.Allocator,
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    resolved: *zts.pipeline.ResolvedModule,
+    diag_view: zts.SourceView,
+    filename: []const u8,
+) !void {
     {
         const bool_diags = resolved.boolDiagnostics();
         if (bool_diags.len > 0 and !builtin.is_test) {
             debugPrint("\n", .{});
-            var bool_aw: std.Io.Writer.Allocating = .init(allocator);
-            defer bool_aw.deinit();
-            resolved.formatBoolDiagnostics(diag_view, &bool_aw.writer) catch {};
-            if (bool_aw.written().len > 0) {
-                debugPrint("{s}", .{bool_aw.written()});
-            }
+            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatBoolDiagnostics, diag_view);
             debugPrint("{d} boolean check error(s), {d} warning(s)\n", .{
                 resolved.bool_error_count,
                 bool_diags.len - resolved.bool_error_count,
@@ -431,12 +499,7 @@ fn compileResolvedHandler(
 
     const tc_diags = resolved.typeDiagnostics();
     if (tc_diags.len > 0 and !builtin.is_test) {
-        var tc_aw: std.Io.Writer.Allocating = .init(allocator);
-        defer tc_aw.deinit();
-        resolved.formatTypeDiagnostics(diag_view, &tc_aw.writer) catch {};
-        if (tc_aw.written().len > 0) {
-            debugPrint("{s}", .{tc_aw.written()});
-        }
+        printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatTypeDiagnostics, diag_view);
     }
     if (resolved.typeErrorCount() > 0) {
         analysis.refuseResolution();
@@ -448,12 +511,7 @@ fn compileResolvedHandler(
     if (resolved.strict_checker != null) {
         const strict_diags = resolved.strictDiagnostics();
         if (strict_diags.len > 0 and !builtin.is_test) {
-            var strict_aw: std.Io.Writer.Allocating = .init(allocator);
-            defer strict_aw.deinit();
-            resolved.formatStrictDiagnostics(diag_view, &strict_aw.writer) catch {};
-            if (strict_aw.written().len > 0) {
-                debugPrint("{s}", .{strict_aw.written()});
-            }
+            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatStrictDiagnostics, diag_view);
         }
         if (resolved.strict_error_count > 0) {
             analysis.refuseResolution();
@@ -462,117 +520,118 @@ fn compileResolvedHandler(
         }
         if (!builtin.is_test) debugPrint("Strict check passed\n", .{});
     }
+}
 
-    // Unified violations list: collects from FlowChecker, HandlerVerifier, and
-    // FaultCoverageChecker. Declared here so it spans the verifier block,
-    // reportCompletedFlow (flow violations), and the PathGenerator block (fault violations).
-    var all_violations: std.ArrayList(zts.property_diagnostics.PropertyViolation) = .empty;
-    defer {
-        zts.property_diagnostics.deinitViolations(allocator, all_violations.items);
-        all_violations.deinit(allocator);
+/// What the verifier stage of a build leaves for the contract. A member stays
+/// false, which means unproven, until the verifier runs and passes.
+const VerifiedFacts = struct {
+    info: ?VerificationInfo = null,
+    state_isolated: bool = false,
+    shares_state: bool = false,
+    result_safe: bool = false,
+    optional_safe: bool = false,
+    state_write: ?handler_contract.PropertyCause = null,
+};
+
+/// The verifier stage of a build. Returns the result of a build that the
+/// verifier refuses, and null when the build goes on.
+fn runVerification(
+    allocator: std.mem.Allocator,
+    input: BuildInput,
+    hf: zts.parser.NodeIndex,
+    all_violations: *std.ArrayList(zts.property_diagnostics.PropertyViolation),
+    facts: *VerifiedFacts,
+) !?CompiledHandler {
+    const analysis = input.analysis;
+    const ir_view_check = input.ir_view;
+    const atoms = input.atoms;
+    const diag_view = input.diag_view;
+    const filename = input.filename;
+    const error_count = try analysis.runVerifier(hf);
+    const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
+    const verifier = &checked.verifier;
+    const diags = checked.verifierDiagnostics();
+
+    if (diags.len > 0 and !builtin.is_test) {
+        debugPrint("\n", .{});
+        printGraphDiagnostics(allocator, verifier, writeVerifierDiagnostics, diag_view);
+        debugPrint("{d} error(s), {d} warning(s)\n", .{
+            error_count,
+            diags.len - error_count,
+        });
     }
 
-    // Run handler verification if requested
-    var verify_info: ?VerificationInfo = null;
-    var state_isolated: bool = false;
-    var shares_state: bool = false;
-    var state_write: ?handler_contract.PropertyCause = null;
-    // result_safe and optional_safe default false (unproven) until verification runs and passes.
-    var result_safe: bool = false;
-    var optional_safe: bool = false;
-    const handler_fn = zts.findHandlerFunction(ir_view_check, root);
-    const env_public: []const []const u8 = if (policy) |*configured| configured.envPublic() else &.{};
-    try analysis.prepareChecked(handler_fn, .{ .module_facts = try analysis.facts(), .env_public = env_public });
-    if (emit_verify) {
-        if (handler_fn) |hf| {
-            const error_count = try analysis.runVerifier(hf);
-            const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
-            const verifier = &checked.verifier;
-            const diags = checked.verifierDiagnostics();
+    // Collect violations before deciding to fail so counterexample tests can be
+    // generated and returned even when verification fails.
+    try zts.property_diagnostics.collectVerifierViolations(allocator, all_violations, diags, ir_view_check);
 
-            if (diags.len > 0 and !builtin.is_test) {
-                debugPrint("\n", .{});
-                var diag_aw: std.Io.Writer.Allocating = .init(allocator);
-                defer diag_aw.deinit();
-                zts.DiagnosticProjection.writeAll(.verifier, diag_view, verifier.getDiagnostics(), verifier.ir_view, &diag_aw.writer) catch {};
-                if (diag_aw.written().len > 0) {
-                    debugPrint("{s}", .{diag_aw.written()});
-                }
-                debugPrint("{d} error(s), {d} warning(s)\n", .{
-                    error_count,
-                    diags.len - error_count,
-                });
-            }
+    if (error_count > 0) {
+        // Run PathGenerator to fill counterexample refs for result_unsafe violations
+        // before returning the failure result.
+        const path_effects = try analysis.pathEffectFacts();
+        var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
+        defer gen.deinit();
+        gen.generate(hf) catch {};
+        const handler_tests = gen.getHandlerTests();
+        zts.property_diagnostics.fillVerifierCounterexamples(all_violations.items, handler_tests);
 
-            // Collect violations before deciding to fail so counterexample tests can be
-            // generated and returned even when verification fails.
-            try zts.property_diagnostics.collectVerifierViolations(allocator, &all_violations, diags, ir_view_check);
+        var viol_jsonl_result: ?[]const u8 = null;
+        errdefer if (viol_jsonl_result) |s| allocator.free(s);
+        var viol_summary_result: ?[]const u8 = null;
+        errdefer if (viol_summary_result) |s| allocator.free(s);
+        try writeViolations(allocator, all_violations.items, handler_tests, filename, &viol_jsonl_result, &viol_summary_result);
 
-            if (error_count > 0) {
-                // Run PathGenerator to fill counterexample refs for result_unsafe violations
-                // before returning the failure result.
-                const path_effects = try analysis.pathEffectFacts();
-                var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
-                defer gen.deinit();
-                gen.generate(hf) catch {};
-                const handler_tests = gen.getHandlerTests();
-                zts.property_diagnostics.fillVerifierCounterexamples(all_violations.items, handler_tests);
+        if (!builtin.is_test) debugPrint("\nVerification failed for {s}\n", .{filename});
+        return .{
+            .verify_failed = true,
+            .violations_jsonl = viol_jsonl_result,
+            .violations_summary = viol_summary_result,
+        };
+    }
 
-                var viol_jsonl_result: ?[]const u8 = null;
-                errdefer if (viol_jsonl_result) |s| allocator.free(s);
-                var viol_summary_result: ?[]const u8 = null;
-                errdefer if (viol_summary_result) |s| allocator.free(s);
-                if (all_violations.items.len > 0) {
-                    var vj_aw: std.Io.Writer.Allocating = .init(allocator);
-                    defer vj_aw.deinit();
-                    try zts.property_diagnostics.writeViolationsJsonl(&vj_aw.writer, allocator, all_violations.items, handler_tests);
-                    if (vj_aw.written().len > 0) {
-                        viol_jsonl_result = try vj_aw.toOwnedSlice();
-                    }
-                    var vs_aw: std.Io.Writer.Allocating = .init(allocator);
-                    defer vs_aw.deinit();
-                    zts.property_diagnostics.formatViolationsSummary(&vs_aw.writer, all_violations.items, filename, null) catch {};
-                    if (vs_aw.written().len > 0) {
-                        viol_summary_result = try vs_aw.toOwnedSlice();
-                    }
-                }
-
-                if (!builtin.is_test) debugPrint("\nVerification failed for {s}\n", .{filename});
-                return .{
-                    .verify_failed = true,
-                    .violations_jsonl = viol_jsonl_result,
-                    .violations_summary = viol_summary_result,
-                };
-            }
-
-            // Track verification results for contract
-            var has_unreachable = false;
-            for (diags) |d| {
-                if (d.kind == .unreachable_after_return) {
-                    has_unreachable = true;
-                    break;
-                }
-            }
-            verify_info = .{
-                .exhaustive_returns = true,
-                .results_safe = error_count == 0,
-                .unreachable_code = has_unreachable,
-                .bytecode_verified = true, // will be set after bytecode gen
-            };
-            shares_state = verifier.has_module_mutation or verifier.unresolved_route_dispatch;
-            state_isolated = !shares_state;
-
-            // unchecked_result_value and unchecked_optional_* are .err severity,
-            // so reaching here (error_count == 0) guarantees both properties hold.
-            result_safe = true;
-            optional_safe = true;
-
-            if (!builtin.is_test) debugPrint("Verification passed\n", .{});
-        } else {
-            if (!builtin.is_test) debugPrint("Warning: no handler function found for verification\n", .{});
+    // Track verification results for contract
+    var has_unreachable = false;
+    for (diags) |d| {
+        if (d.kind == .unreachable_after_return) {
+            has_unreachable = true;
+            break;
         }
     }
+    facts.info = .{
+        .exhaustive_returns = true,
+        .results_safe = error_count == 0,
+        .unreachable_code = has_unreachable,
+        .bytecode_verified = true, // will be set after bytecode gen
+    };
+    facts.shares_state = verifier.has_module_mutation or verifier.unresolved_route_dispatch;
+    facts.state_isolated = !facts.shares_state;
 
+    // unchecked_result_value and unchecked_optional_* are .err severity,
+    // so reaching here (error_count == 0) guarantees both properties hold.
+    facts.result_safe = true;
+    facts.optional_safe = true;
+
+    if (!builtin.is_test) debugPrint("Verification passed\n", .{});
+    return null;
+}
+
+/// The serialized bytecode of a build, and the evidence of its certificate when
+/// the caller asked for it. The caller owns both.
+const EmittedBytecode = struct {
+    bytes: []const u8,
+    evidence: ?zts.ProofEvidence,
+};
+
+/// Generate, verify, and serialize the bytecode of the handler.
+fn emitBytecode(
+    allocator: std.mem.Allocator,
+    opts: CompileOptions,
+    js_parser: *zts.parser.JsParser,
+    atoms: *zts.AtomTable,
+    root: zts.parser.NodeIndex,
+    strings: *zts.StringTable,
+    resolved: *zts.pipeline.ResolvedModule,
+) !EmittedBytecode {
     var code_gen = zts.parser.CodeGen.initWithIRStore(
         allocator,
         &js_parser.nodes,
@@ -657,216 +716,247 @@ fn compileResolvedHandler(
     const bytecode_data = try bytecode_aw.toOwnedSlice();
     errdefer allocator.free(bytecode_data);
 
-    // Every compiled handler needs its contract for auto-sandboxing.
-    // The contract reads its route table from the pattern analysis.
-    var contract: ?HandlerContract = null;
-    errdefer if (contract) |*built| built.deinit(allocator);
-    {
-        const route_analysis = try analyzeRoutes(allocator, js_parser, atoms, root);
-        defer if (route_analysis) |routes| destroyRoutes(allocator, routes);
+    return .{ .bytes = bytecode_data, .evidence = proof_evidence };
+}
 
-        contract = try extractContractFromAnalysis(
-            analysis,
-            filename,
-            .{ .routes = route_analysis, .verification = verify_info },
+/// The contract of the handler, with the flow facts and the verifier facts.
+/// Every compiled handler needs it for auto-sandboxing, and its route table
+/// comes from the pattern analysis. The caller owns it.
+fn buildContract(
+    allocator: std.mem.Allocator,
+    opts: CompileOptions,
+    input: BuildInput,
+    js_parser: *zts.parser.JsParser,
+    root: zts.parser.NodeIndex,
+    handler_fn: ?zts.parser.NodeIndex,
+    env_public: []const []const u8,
+    verified: VerifiedFacts,
+    all_violations: *std.ArrayList(zts.property_diagnostics.PropertyViolation),
+) !HandlerContract {
+    const analysis = input.analysis;
+    const ir_view_check = input.ir_view;
+    const atoms = input.atoms;
+    const diag_view = input.diag_view;
+    const filename = input.filename;
+    const emit_verify = opts.emit_verify;
+    const policy = opts.policy;
+    const sql_schema_path = opts.sql_schema_path;
+    var facts = verified;
+
+    const route_analysis = try analyzeRoutes(allocator, js_parser, atoms, root);
+    defer if (route_analysis) |routes| destroyRoutes(allocator, routes);
+
+    var contract = try extractContractFromAnalysis(
+        analysis,
+        filename,
+        .{ .routes = route_analysis, .verification = facts.info },
+    );
+    errdefer contract.deinit(allocator);
+    // `extractContract` ran the flow pass and applied it to the contract.
+    if (handler_fn != null) {
+        const completed = try analysis.completedFlow();
+        try reportCompletedFlow(
+            allocator,
+            completed,
+            analysis.flowErrorCount(),
+            true,
+            all_violations,
+            ir_view_check,
         );
-        // `extractContract` ran the flow pass and applied it to the contract.
-        if (handler_fn != null) {
-            const completed = try analysis.completedFlow();
-            try reportCompletedFlow(
-                allocator,
-                completed,
-                analysis.flowErrorCount(),
-                true,
-                &all_violations,
-                ir_view_check,
-            );
-            // The verifier names the writes that it can read. The flow
-            // evaluation joins the ones that it follows through a parameter, a
-            // call result, or an element read, and a handler it cannot follow.
-            const flow_shares_state = precompile_facts_mod.flowSharesState(completed);
-            if (emit_verify and flow_shares_state) {
-                shares_state = true;
-                state_isolated = false;
-            }
-            if (emit_verify and shares_state) {
-                const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
-                const unreported: []const precompile_facts_mod.WriteSite = if (flow_shares_state)
-                    try precompile_facts_mod.unreportedWrites(allocator, completed, checked.verifierDiagnostics(), &.{})
-                else
-                    &.{};
-                defer if (flow_shares_state) allocator.free(unreported);
-                state_write = precompile_facts_mod.firstWriteCause(ir_view_check, checked.verifierDiagnostics(), unreported, &.{}, null);
-                for (unreported) |site| {
-                    if (builtin.is_test) continue;
-                    var output_writer: std.Io.Writer.Allocating = .init(allocator);
-                    defer output_writer.deinit();
-                    const flow_write = [_]zts.VerifierDiagnostic{precompile_facts_mod.flowWriteDiagnostic(site)};
-                    zts.DiagnosticProjection.writeAll(.verifier, diag_view, &flow_write, ir_view_check, &output_writer.writer) catch {};
-                    if (output_writer.written().len > 0) debugPrint("{s}", .{output_writer.written()});
-                }
+        // The verifier names the writes that it can read. The flow
+        // evaluation joins the ones that it follows through a parameter, a
+        // call result, or an element read, and a handler it cannot follow.
+        const flow_shares_state = precompile_facts_mod.flowSharesState(completed);
+        if (emit_verify and flow_shares_state) {
+            facts.shares_state = true;
+            facts.state_isolated = false;
+        }
+        if (emit_verify and facts.shares_state) {
+            const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
+            const unreported: []const precompile_facts_mod.WriteSite = if (flow_shares_state)
+                try precompile_facts_mod.unreportedWrites(allocator, completed, checked.verifierDiagnostics(), &.{})
+            else
+                &.{};
+            defer if (flow_shares_state) allocator.free(unreported);
+            facts.state_write = precompile_facts_mod.firstWriteCause(ir_view_check, checked.verifierDiagnostics(), unreported, &.{}, null);
+            for (unreported) |site| {
+                if (builtin.is_test) continue;
+                var output_writer: std.Io.Writer.Allocating = .init(allocator);
+                defer output_writer.deinit();
+                const flow_write = [_]zts.VerifierDiagnostic{precompile_facts_mod.flowWriteDiagnostic(site)};
+                zts.DiagnosticProjection.writeAll(.verifier, diag_view, &flow_write, ir_view_check, &output_writer.writer) catch {};
+                if (output_writer.written().len > 0) debugPrint("{s}", .{output_writer.written()});
             }
         }
-        try validateContractPolicyInputs(allocator, filename, &contract.?, sql_schema_path, policy);
-        try precompile_contract_mod.disclosePublicEnv(allocator, &contract.?, env_public);
-
-        // Inject verification-derived properties (Checks 2, 6, 7)
-        try applyContractFacts(allocator, &contract.?, .{ .verifier = .{
-            .state_isolated = state_isolated,
-            .shares_state = shares_state,
-            .result_safe = result_safe,
-            .optional_safe = optional_safe,
-            .state_write = state_write,
-        } });
-        try refreshContractSpecDiagnostics(allocator, &contract.?);
     }
+    try validateContractPolicyInputs(allocator, filename, &contract, sql_schema_path, policy);
+    try precompile_contract_mod.disclosePublicEnv(allocator, &contract, env_public);
 
-    // Generate exhaustive test cases from path analysis.
-    // Also runs when emitting a contract, to populate behavioral paths.
+    // Inject verification-derived properties (Checks 2, 6, 7)
+    try applyContractFacts(allocator, &contract, .{ .verifier = .{
+        .state_isolated = facts.state_isolated,
+        .shares_state = facts.shares_state,
+        .result_safe = facts.result_safe,
+        .optional_safe = facts.optional_safe,
+        .state_write = facts.state_write,
+    } });
+    try refreshContractSpecDiagnostics(allocator, &contract);
+    return contract;
+}
+
+/// The counterexample rows and the summary of the collected violations. Both
+/// stay null when there is no violation. The caller owns them.
+fn writeViolations(
+    allocator: std.mem.Allocator,
+    violations: []const zts.property_diagnostics.PropertyViolation,
+    handler_tests: anytype,
+    filename: []const u8,
+    jsonl: *?[]const u8,
+    summary: *?[]const u8,
+) !void {
+    if (violations.len == 0) return;
+    var jsonl_aw: std.Io.Writer.Allocating = .init(allocator);
+    defer jsonl_aw.deinit();
+    try zts.property_diagnostics.writeViolationsJsonl(&jsonl_aw.writer, allocator, violations, handler_tests);
+    if (jsonl_aw.written().len > 0) {
+        jsonl.* = try jsonl_aw.toOwnedSlice();
+    }
+    var summary_aw: std.Io.Writer.Allocating = .init(allocator);
+    defer summary_aw.deinit();
+    zts.property_diagnostics.formatViolationsSummary(&summary_aw.writer, violations, filename, null) catch {};
+    if (summary_aw.written().len > 0) {
+        summary.* = try summary_aw.toOwnedSlice();
+    }
+}
+
+/// What path analysis adds to a build. The caller owns each member.
+const PathTests = struct {
+    generated_tests: ?[]const u8 = null,
+    violations_jsonl: ?[]const u8 = null,
+    violations_summary: ?[]const u8 = null,
+};
+
+/// The exhaustive test cases of the handler paths, and the path facts of the
+/// contract.
+fn generatePathTests(
+    allocator: std.mem.Allocator,
+    input: BuildInput,
+    parsed: zts.pipeline.ParsedModule,
+    hf: zts.parser.NodeIndex,
+    contract: *HandlerContract,
+    all_violations: *std.ArrayList(zts.property_diagnostics.PropertyViolation),
+) !PathTests {
+    const analysis = input.analysis;
+    const ir_view_check = input.ir_view;
+    const atoms = input.atoms;
+    const filename = input.filename;
     var generated_tests_jsonl: ?[]const u8 = null;
     errdefer if (generated_tests_jsonl) |bytes| allocator.free(bytes);
     var violations_jsonl: ?[]const u8 = null;
     errdefer if (violations_jsonl) |bytes| allocator.free(bytes);
     var violations_summary: ?[]const u8 = null;
     errdefer if (violations_summary) |bytes| allocator.free(bytes);
-    if (generate_tests or (emit_contract and contract != null)) {
-        if (handler_fn) |hf| {
-            // See analyzeHandlerPaths: the imported files decide `fault_covered`.
-            var path_module_facts = try zts.pipeline.buildModuleFacts(allocator, parsed, null);
-            defer path_module_facts.deinit();
-            var imported_scan = try collectImportedCalls(
-                allocator,
-                .failable,
-                &path_module_facts,
-                filename,
-                null,
-            );
-            defer if (imported_scan) |*scan| scan.deinit(allocator);
-            const path_effects = try analysis.pathEffectFacts();
-            var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
-            defer gen.deinit();
-            gen.facts = &path_module_facts;
-            gen.setImportedScan(if (imported_scan) |scan| scan.entries.items else null);
 
-            try gen.generate(hf);
+    // See analyzeHandlerPaths: the imported files decide `fault_covered`.
+    var path_module_facts = try zts.pipeline.buildModuleFacts(allocator, parsed, null);
+    defer path_module_facts.deinit();
+    var imported_scan = try collectImportedCalls(
+        allocator,
+        .failable,
+        &path_module_facts,
+        filename,
+        null,
+    );
+    defer if (imported_scan) |*scan| scan.deinit(allocator);
+    const path_effects = try analysis.pathEffectFacts();
+    var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
+    defer gen.deinit();
+    gen.facts = &path_module_facts;
+    gen.setImportedScan(if (imported_scan) |scan| scan.entries.items else null);
 
-            const handler_tests = gen.getHandlerTests();
-            const test_count = handler_tests.len;
-            if (test_count > 0) {
-                var jsonl_aw: std.Io.Writer.Allocating = .init(allocator);
-                defer jsonl_aw.deinit();
-                // An allocating writer fails only when it cannot allocate.
-                gen.writeJsonl(&jsonl_aw.writer) catch return error.OutOfMemory;
-                generated_tests_jsonl = try jsonl_aw.toOwnedSlice();
+    try gen.generate(hf);
+
+    const handler_tests = gen.getHandlerTests();
+    const test_count = handler_tests.len;
+    if (test_count > 0) {
+        var jsonl_aw: std.Io.Writer.Allocating = .init(allocator);
+        defer jsonl_aw.deinit();
+        // An allocating writer fails only when it cannot allocate.
+        gen.writeJsonl(&jsonl_aw.writer) catch return error.OutOfMemory;
+        generated_tests_jsonl = try jsonl_aw.toOwnedSlice();
+    }
+
+    var summary = try summarizeGeneratedPaths(allocator, &gen, true);
+    defer summary.deinit(allocator);
+
+    // Fault coverage analysis on generated paths
+    var fc = zts.FaultCoverageChecker.init(allocator, gen.getTests());
+    defer fc.deinit();
+    try fc.analyze();
+    const fc_report = fc.getReport();
+    var fault_stamp = try stampFaultCoverage(allocator, ir_view_check, &gen, &fc);
+    defer fault_stamp.deinit(allocator);
+
+    // The check path and this path write the record and the property
+    // bit for every handler through `applyContractFacts`. A handler
+    // with no failable site holds `fault_covered` when the analysis
+    // is complete.
+    summary.takeFaultStamp(&fault_stamp);
+    try summary.takeAuthentication(allocator, &gen, hf, try analysis.completedFlow(), &path_module_facts, filename, null);
+    try applyContractFacts(allocator, contract, .{ .paths = &summary });
+    // The path facts change cost_bounded and fault_covered, so the
+    // ZTS500 must be discharged again against them.
+    try refreshContractSpecDiagnostics(allocator, contract);
+
+    if (fc_report.total_failable > 0) {
+        if (!builtin.is_test) {
+            var fc_aw: std.Io.Writer.Allocating = .init(allocator);
+            defer fc_aw.deinit();
+            fc.formatMatrix(fc_report, &fc_aw.writer) catch {};
+            if (fc_aw.written().len > 0) {
+                debugPrint("{s}", .{fc_aw.written()});
             }
 
-            var path_analysis: ?PathAnalysis = if (contract != null)
-                try summarizeGeneratedPaths(allocator, &gen, true)
-            else
-                null;
-            defer if (path_analysis) |*summary| summary.deinit(allocator);
-
-            // Fault coverage analysis on generated paths
-            var fc = zts.FaultCoverageChecker.init(allocator, gen.getTests());
-            defer fc.deinit();
-            try fc.analyze();
-            const fc_report = fc.getReport();
-            var fault_stamp = try stampFaultCoverage(allocator, ir_view_check, &gen, &fc);
-            defer fault_stamp.deinit(allocator);
-
-            // The check path and this path write the record and the property
-            // bit for every handler through `applyContractFacts`. A handler
-            // with no failable site holds `fault_covered` when the analysis
-            // is complete.
-            if (path_analysis) |*summary| {
-                summary.takeFaultStamp(&fault_stamp);
-                try summary.takeAuthentication(allocator, &gen, hf, try analysis.completedFlow(), &path_module_facts, filename, null);
-                try applyContractFacts(allocator, &contract.?, .{ .paths = summary });
-                // The path facts change cost_bounded and fault_covered, so the
-                // ZTS500 must be discharged again against them.
-                try refreshContractSpecDiagnostics(allocator, &contract.?);
-            }
-
-            if (fc_report.total_failable > 0) {
-                if (!builtin.is_test) {
-                    var fc_aw: std.Io.Writer.Allocating = .init(allocator);
-                    defer fc_aw.deinit();
-                    fc.formatMatrix(fc_report, &fc_aw.writer) catch {};
-                    if (fc_aw.written().len > 0) {
-                        debugPrint("{s}", .{fc_aw.written()});
-                    }
-
-                    if (fc_report.warning_count > 0) {
-                        var diag_aw: std.Io.Writer.Allocating = .init(allocator);
-                        defer diag_aw.deinit();
-                        fc.formatDiagnostics(&diag_aw.writer) catch {};
-                        if (diag_aw.written().len > 0) {
-                            debugPrint("{s}", .{diag_aw.written()});
-                        }
-                    }
-                }
-            }
-
-            // Collect fault coverage violations into the unified all_violations list.
-            // Flow and verifier violations were already collected earlier.
             if (fc_report.warning_count > 0) {
-                try zts.property_diagnostics.collectFaultViolations(
-                    allocator,
-                    &all_violations,
-                    fc_report.diagnostics,
-                    handler_tests,
-                );
-            }
-
-            // Fill counterexample refs for result_unsafe violations now that tests exist.
-            zts.property_diagnostics.fillVerifierCounterexamples(
-                all_violations.items,
-                handler_tests,
-            );
-
-            // Generate JSONL counterexamples and summary from all violations
-            // (fault coverage, flow, and verifier combined).
-            if (all_violations.items.len > 0) {
-                var viol_aw: std.Io.Writer.Allocating = .init(allocator);
-                defer viol_aw.deinit();
-                try zts.property_diagnostics.writeViolationsJsonl(
-                    &viol_aw.writer,
-                    allocator,
-                    all_violations.items,
-                    handler_tests,
-                );
-                if (viol_aw.written().len > 0) {
-                    violations_jsonl = try viol_aw.toOwnedSlice();
+                var diag_aw: std.Io.Writer.Allocating = .init(allocator);
+                defer diag_aw.deinit();
+                fc.formatDiagnostics(&diag_aw.writer) catch {};
+                if (diag_aw.written().len > 0) {
+                    debugPrint("{s}", .{diag_aw.written()});
                 }
-
-                // Pre-format violations summary for build output. Path is unknown here;
-                // the emit section in main() appends the file path separately.
-                var sum_aw: std.Io.Writer.Allocating = .init(allocator);
-                defer sum_aw.deinit();
-                zts.property_diagnostics.formatViolationsSummary(
-                    &sum_aw.writer,
-                    all_violations.items,
-                    filename,
-                    null,
-                ) catch {};
-                if (sum_aw.written().len > 0) {
-                    violations_summary = try sum_aw.toOwnedSlice();
-                }
-            }
-
-            if (!builtin.is_test) {
-                debugPrint("Generated {d} test case(s) from path analysis\n", .{test_count});
             }
         }
     }
 
+    // Collect fault coverage violations into the unified all_violations list.
+    // Flow and verifier violations were already collected earlier.
+    if (fc_report.warning_count > 0) {
+        try zts.property_diagnostics.collectFaultViolations(
+            allocator,
+            all_violations,
+            fc_report.diagnostics,
+            handler_tests,
+        );
+    }
+
+    // Fill counterexample refs for result_unsafe violations now that tests exist.
+    zts.property_diagnostics.fillVerifierCounterexamples(
+        all_violations.items,
+        handler_tests,
+    );
+
+    // Generate JSONL counterexamples and summary from all violations
+    // (fault coverage, flow, and verifier combined).
+    // The path is unknown here; the emit section in main() appends the file path.
+    try writeViolations(allocator, all_violations.items, handler_tests, filename, &violations_jsonl, &violations_summary);
+
+    if (!builtin.is_test) {
+        debugPrint("Generated {d} test case(s) from path analysis\n", .{test_count});
+    }
     return .{
-        .bytecode = bytecode_data,
-        .contract = contract,
         .generated_tests = generated_tests_jsonl,
         .violations_jsonl = violations_jsonl,
         .violations_summary = violations_summary,
-        .proof_evidence = proof_evidence,
     };
 }
 

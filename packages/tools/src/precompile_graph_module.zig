@@ -89,7 +89,8 @@ pub const GraphModuleChecks = struct {
     }
 };
 
-fn printGraphDiagnostics(
+/// Print the text that a checker writes for its diagnostics.
+pub fn printGraphDiagnostics(
     allocator: std.mem.Allocator,
     owner: anytype,
     comptime formatFn: anytype,
@@ -101,7 +102,7 @@ fn printGraphDiagnostics(
     if (writer.written().len > 0) debugPrint("{s}", .{writer.written()});
 }
 
-fn writeVerifierDiagnostics(verifier: *const zts.HandlerVerifier, view: zts.SourceView, writer: *std.Io.Writer) !void {
+pub fn writeVerifierDiagnostics(verifier: *const zts.HandlerVerifier, view: zts.SourceView, writer: *std.Io.Writer) !void {
     try zts.DiagnosticProjection.writeAll(.verifier, view, verifier.getDiagnostics(), verifier.ir_view, writer);
 }
 
@@ -321,6 +322,51 @@ pub fn checkGraphModule(
         return error.FileImportUntyped;
     }
 
+    try reportModuleSoundness(allocator, &analysis, resolved, sink, view, module, diag_view);
+
+    if (!is_entry) {
+        const checker = if (resolved.type_checker) |*checker| checker else return error.AnalysisPassIncomplete;
+        try checker.recordExportedSignatures(root, module.path, exports);
+    }
+
+    var checks: GraphModuleChecks = .{};
+    errdefer checks.deinit(allocator);
+    if (opts.emit_verify and runtime_position != null) {
+        try verifyModule(allocator, &analysis, sink, view, root, module, diag_view, is_entry, &checks);
+        if (checks.verify_failed) return checks;
+    }
+
+    if (runtime_position != null) {
+        try verifyModuleBytecode(module.path, &compiled.func);
+
+        if (opts.emit_proof_evidence) {
+            checks.evidence = try moduleProofEvidence(
+                allocator,
+                view,
+                root,
+                &compile_result.recorders[compile_position],
+                if (resolved.strict_checker) |*checker| checker else null,
+                atoms,
+                module.path,
+                is_entry,
+            );
+        }
+    }
+    return checks;
+}
+
+/// The boolean, type, and strict stages of one module. With no sink the first
+/// stage with an error refuses the module. With a sink all three stages report
+/// before the refusal.
+fn reportModuleSoundness(
+    allocator: std.mem.Allocator,
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    resolved: *zts.pipeline.ResolvedModule,
+    sink: ?*GraphSink,
+    view: zts.IrView,
+    module: *const zts.modules.module_graph.Module,
+    diag_view: zts.SourceView,
+) !void {
     // One message per node: a boolean or strict diagnostic under a node that
     // has a type error repeats it.
     if (sink != null) resolved.dropRepeatsOfTypeErrors();
@@ -400,80 +446,66 @@ pub fn checkGraphModule(
             return error.SoundModeViolation;
         }
     }
+}
 
-    if (!is_entry) {
-        const checker = if (resolved.type_checker) |*checker| checker else return error.AnalysisPassIncomplete;
-        try checker.recordExportedSignatures(root, module.path, exports);
-    }
-
-    var checks: GraphModuleChecks = .{};
-    errdefer checks.deinit(allocator);
-    if (opts.emit_verify and runtime_position != null) {
-        const handler_fn = if (is_entry) findHandlerFunction(view, root) else null;
-        const facts = try analysis.facts();
-        var error_count: u32 = 0;
-        var ran = false;
-        if (is_entry) {
-            if (handler_fn) |hf| {
-                try analysis.prepareChecked(hf, .{ .module_facts = facts });
-                error_count = try analysis.runVerifier(hf);
-                ran = true;
-            } else if (!builtin.is_test) {
-                debugPrint("Warning: no handler function found for verification\n", .{});
-            }
-        } else {
-            error_count = try analysis.runModuleVerifier(.{ .module_facts = facts });
+/// The verifier stage of one module. It puts what the verifier found into
+/// `checks`.
+fn verifyModule(
+    allocator: std.mem.Allocator,
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    sink: ?*GraphSink,
+    view: zts.IrView,
+    root: ir.NodeIndex,
+    module: *const zts.modules.module_graph.Module,
+    diag_view: zts.SourceView,
+    is_entry: bool,
+    checks: *GraphModuleChecks,
+) !void {
+    const handler_fn = if (is_entry) findHandlerFunction(view, root) else null;
+    const facts = try analysis.facts();
+    var error_count: u32 = 0;
+    var ran = false;
+    if (is_entry) {
+        if (handler_fn) |hf| {
+            try analysis.prepareChecked(hf, .{ .module_facts = facts });
+            error_count = try analysis.runVerifier(hf);
             ran = true;
+        } else if (!builtin.is_test) {
+            debugPrint("Warning: no handler function found for verification\n", .{});
         }
-        if (ran) {
-            const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
-            const diags = checked.verifierDiagnostics();
-            if (sink) |s| {
-                s.verify_errors += error_count;
-                s.verify_warnings += @intCast(diags.len -| error_count);
-                if (s.json_mode) {
-                    for (diags) |diag| try s.appendChecker(.verifier, diag, view, module.path, module.source);
-                } else if (diags.len > 0 and !builtin.is_test) {
-                    printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
-                }
+    } else {
+        error_count = try analysis.runModuleVerifier(.{ .module_facts = facts });
+        ran = true;
+    }
+    if (ran) {
+        const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
+        const diags = checked.verifierDiagnostics();
+        if (sink) |s| {
+            s.verify_errors += error_count;
+            s.verify_warnings += @intCast(diags.len -| error_count);
+            if (s.json_mode) {
+                for (diags) |diag| try s.appendChecker(.verifier, diag, view, module.path, module.source);
             } else if (diags.len > 0 and !builtin.is_test) {
-                debugPrint("\n", .{});
                 printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
-                debugPrint("{d} error(s), {d} warning(s)\n", .{ error_count, diags.len - error_count });
             }
-            var mutation_nodes: std.ArrayList(ir.NodeIndex) = .empty;
-            errdefer mutation_nodes.deinit(allocator);
-            for (diags) |diag| {
-                if (diag.kind == .module_scope_mutation) try mutation_nodes.append(allocator, diag.node);
-            }
-            checks.mutation_nodes = try mutation_nodes.toOwnedSlice(allocator);
-            checks.has_module_mutation = checked.verifier.has_module_mutation;
-            checks.unresolved_route_dispatch = checked.verifier.unresolved_route_dispatch;
-            if (error_count > 0) {
-                if (sink == null and !builtin.is_test) debugPrint("\nVerification failed for {s}\n", .{module.path});
-                checks.verify_failed = true;
-                return checks;
-            }
+        } else if (diags.len > 0 and !builtin.is_test) {
+            debugPrint("\n", .{});
+            printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
+            debugPrint("{d} error(s), {d} warning(s)\n", .{ error_count, diags.len - error_count });
+        }
+        var mutation_nodes: std.ArrayList(ir.NodeIndex) = .empty;
+        errdefer mutation_nodes.deinit(allocator);
+        for (diags) |diag| {
+            if (diag.kind == .module_scope_mutation) try mutation_nodes.append(allocator, diag.node);
+        }
+        checks.mutation_nodes = try mutation_nodes.toOwnedSlice(allocator);
+        checks.has_module_mutation = checked.verifier.has_module_mutation;
+        checks.unresolved_route_dispatch = checked.verifier.unresolved_route_dispatch;
+        if (error_count > 0) {
+            if (sink == null and !builtin.is_test) debugPrint("\nVerification failed for {s}\n", .{module.path});
+            checks.verify_failed = true;
         }
     }
-
-    if (runtime_position != null) {
-        try verifyModuleBytecode(module.path, &compiled.func);
-
-        if (opts.emit_proof_evidence) {
-            checks.evidence = try moduleProofEvidence(
-                allocator,
-                view,
-                root,
-                &compile_result.recorders[compile_position],
-                if (resolved.strict_checker) |*checker| checker else null,
-                atoms,
-                module.path,
-                is_entry,
-            );
-        }
-    }
-    return checks;
 }
 
 /// Verify the bytecode of one module. A refusal prints the module path.
