@@ -356,7 +356,7 @@ pub fn resolve(
     errdefer if (type_checker_opt) |*tc| tc.deinit();
 
     var bool_checker = BoolChecker.init(allocator, parsed.ir_view, parsed.atoms);
-    bool_checker.facts = opts.module_facts;
+    bool_checker.facts.borrowed = opts.module_facts;
     bool_checker.authoritative_type_checker = if (type_checker_opt) |*tc| tc else null;
     bool_checker.refuse_untyped_operands = opts.strict;
     errdefer bool_checker.deinit();
@@ -380,7 +380,7 @@ pub fn resolve(
             env_ptr,
             tc_ptr,
         );
-        sc.facts = opts.module_facts;
+        sc.facts.borrowed = opts.module_facts;
         sc.policy_sections = opts.policy_sections;
         sc.allow_raw_exported_boundary = opts.allow_raw_exported_boundary;
         errdefer sc.deinit();
@@ -437,7 +437,7 @@ pub const CheckedModule = struct {
             env_ptr,
             tc_ptr,
         );
-        verifier.facts = opts.module_facts;
+        verifier.facts.borrowed = opts.module_facts;
         errdefer verifier.deinit();
 
         var flow = FlowChecker.init(
@@ -885,7 +885,7 @@ pub const GraphFrontendValidation = struct {
                 self.atoms,
             );
             defer boolean_checker.deinit();
-            boolean_checker.facts = &facts;
+            boolean_checker.facts.borrowed = &facts;
             boolean_checker.refuse_untyped_operands = self.check_strict;
             boolean_checker.authoritative_type_checker = if (self.check_types) &checker else null;
             if (try boolean_checker.check(root) != 0) return error.SoundModeViolation;
@@ -893,7 +893,7 @@ pub const GraphFrontendValidation = struct {
         if (self.check_strict) {
             var strict_checker = StrictChecker.init(self.allocator, view, self.atoms, &env, &checker);
             defer strict_checker.deinit();
-            strict_checker.facts = &facts;
+            strict_checker.facts.borrowed = &facts;
             strict_checker.policy_sections = self.policy_sections;
             // Only the entry module of the graph keeps ZTS061.
             strict_checker.allow_raw_exported_boundary = graph.runtimePosition(graph_index) != graph.execution_order.len - 1;

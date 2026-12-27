@@ -377,7 +377,7 @@ pub fn analyzeHandlerPaths(
     var generator = zts.PathGenerator.init(state_allocator, ir_view, atoms, path_effects);
     defer generator.deinit();
     // The CHECK analysis owner keeps these facts alive through path cleanup.
-    generator.facts = module_facts;
+    generator.facts.borrowed = module_facts;
     generator.setImportedScan(if (imported) |scan| scan.entries.items else null);
     try generator.generate(handler_fn);
 

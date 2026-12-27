@@ -504,6 +504,39 @@ pub const ModuleFacts = struct {
 
 /// The names of the ambient globals that return a Result. `abi_types.zig`
 /// registers each of them.
+/// The index a reader uses: one that the caller injects, or a private one that
+/// the reader builds on first use.
+pub const LazyFacts = struct {
+    /// Injected index. It must outlive the reader.
+    borrowed: ?*const ModuleFacts = null,
+    owned: ?ModuleFacts = null,
+
+    /// The injected index, or the private one, built here if it is absent. The
+    /// build arguments have no effect on an index that exists.
+    pub fn get(
+        self: *LazyFacts,
+        allocator: std.mem.Allocator,
+        ir_view: IrView,
+        atoms: ?*context.AtomTable,
+        registry: ?*const manifest_registry_mod.Registry,
+    ) !*const ModuleFacts {
+        if (self.borrowed) |facts| return facts;
+        if (self.owned == null) self.owned = try ModuleFacts.build(allocator, ir_view, atoms, registry);
+        return &self.owned.?;
+    }
+
+    /// The index if one exists. Never builds one.
+    pub fn peek(self: *const LazyFacts) ?*const ModuleFacts {
+        if (self.borrowed) |facts| return facts;
+        if (self.owned) |*owned| return owned;
+        return null;
+    }
+
+    pub fn deinit(self: *LazyFacts) void {
+        if (self.owned) |*owned| owned.deinit();
+    }
+};
+
 pub const result_globals = [_][]const u8{ "requestJson", "requestText" };
 
 /// What a call that returns a Result names. `func` and `module_name` are null

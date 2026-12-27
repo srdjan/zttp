@@ -190,8 +190,7 @@ pub const StrictChecker = struct {
     /// a round trip spelled across two statements is seen as one.
     entries_derived_bindings: std.AutoHashMapUnmanaged(u32, EntryChain),
     /// The injected index must outlive the checker. Otherwise check builds its own.
-    facts: ?*const module_facts_mod.ModuleFacts = null,
-    owned_facts: ?module_facts_mod.ModuleFacts = null,
+    facts: module_facts_mod.LazyFacts = .{},
     /// Which sections the configured capability policy declares. Injected by
     /// the orchestrator; empty means no policy file, which is not the same as a
     /// policy whose sections are empty lists. A computed resource needs its
@@ -242,7 +241,7 @@ pub const StrictChecker = struct {
                 if (diagnostic.help) |help| self.allocator.free(help);
             }
         }
-        if (self.owned_facts) |*owned| owned.deinit();
+        self.facts.deinit();
         self.literals.deinit(self.allocator);
         self.entries_derived_bindings.deinit(self.allocator);
         self.annotated_function_bindings.deinit(self.allocator);
@@ -258,9 +257,7 @@ pub const StrictChecker = struct {
             try env.pool.ensureHealthy();
         }
         if (self.type_checker) |tc| try tc.ensureHealthy();
-        if (self.facts == null and self.owned_facts == null) {
-            self.owned_facts = try module_facts_mod.ModuleFacts.build(self.allocator, self.ir_view, self.atoms, null);
-        }
+        _ = try self.facts.get(self.allocator, self.ir_view, self.atoms, null);
         self.collectAnnotatedFunctions(root);
         self.literals = try literal_node.Index.build(self.allocator, self.ir_view);
         self.collectEntriesDerivedBindings(root);
@@ -1962,7 +1959,7 @@ pub const StrictChecker = struct {
     }
 
     fn importedFunctionForBinding(self: *const StrictChecker, binding: ir.BindingRef) ?ImportedFunction {
-        const facts = self.facts orelse if (self.owned_facts) |*owned| owned else return null;
+        const facts = self.facts.peek() orelse return null;
         // Even an unresolved import can name a callback with unknown effects.
         const rec = facts.importForReference(binding, .module_reference, .any) orelse return null;
         return .{ .slot = rec.slot, .module = rec.module_specifier, .name = rec.imported_name };

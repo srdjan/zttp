@@ -503,11 +503,9 @@ pub const Analyzer = struct {
     /// See `EffectFactsOptions.data_exports`.
     data_exports: []const []const u8 = &.{},
     /// Shared import index, injected by the orchestrator when one exists for
-    /// this compile. Borrowed; it must outlive the analyzer. When null the
-    /// analyzer builds `owned_facts` for itself, which is what the in-file
-    /// tests and any un-migrated caller do.
-    facts: ?*const module_facts_mod.ModuleFacts = null,
-    owned_facts: ?module_facts_mod.ModuleFacts = null,
+    /// this compile. A borrowed index must outlive the analyzer. With none, the
+    /// analyzer builds its own.
+    facts: module_facts_mod.LazyFacts = .{},
     /// Type environment for reading a function-typed parameter's declared
     /// ceiling. Borrowed and optional: without it a call through a parameter
     /// stays a lower bound, which is the conservative answer this had before
@@ -605,7 +603,7 @@ pub const Analyzer = struct {
     }
 
     pub fn deinit(self: *Analyzer) void {
-        if (self.owned_facts) |*owned| owned.deinit();
+        self.facts.deinit();
         self.functions.deinit(self.allocator);
         self.user_fn_by_slot.deinit(self.allocator);
         self.callee_starts.deinit(self.allocator);
@@ -833,16 +831,7 @@ pub const Analyzer = struct {
     /// Resolve the index to read: the injected one, or a private one built on
     /// first use.
     fn resolveFacts(self: *Analyzer) !*const module_facts_mod.ModuleFacts {
-        if (self.facts) |f| return f;
-        if (self.owned_facts == null) {
-            self.owned_facts = try module_facts_mod.ModuleFacts.build(
-                self.allocator,
-                self.ir_view,
-                self.atoms,
-                self.manifest_registry,
-            );
-        }
-        return &self.owned_facts.?;
+        return self.facts.get(self.allocator, self.ir_view, self.atoms, self.manifest_registry);
     }
 
     fn collectFunctions(self: *Analyzer, root: NodeIndex) !void {
@@ -2392,7 +2381,7 @@ pub const Analyzer = struct {
     /// `b`) resolves as `.undeclared_global`, whose slot is also the atom, so
     /// that kind passes too; dropping it stopped mutual recursion being found.
     fn importOf(self: *const Analyzer, binding: ir.BindingRef) ?ImportedFunction {
-        const facts = self.facts orelse if (self.owned_facts) |*owned| owned else return null;
+        const facts = self.facts.peek() orelse return null;
         const record = facts.importForReference(
             binding,
             .module_reference,
@@ -3116,7 +3105,7 @@ pub fn buildEffectFacts(
         options.manifest_registry,
     );
     defer analyzer.deinit();
-    analyzer.facts = options.module_facts;
+    analyzer.facts.borrowed = options.module_facts;
     analyzer.type_source = source;
     analyzer.imported_effects = options.imported_effects;
     analyzer.data_exports = options.data_exports;
@@ -3369,7 +3358,7 @@ test "supplied sibling outcomes preserve relative-import charges and add complet
 
     var analyzer = Analyzer.init(allocator, view, &atoms);
     defer analyzer.deinit();
-    analyzer.facts = &facts;
+    analyzer.facts.borrowed = &facts;
     analyzer.imported_effects = supplied[0..supplied_count];
     try analyzer.analyze(root);
 
@@ -3576,7 +3565,7 @@ test "incomplete sibling rows include possible writes and egress" {
         const imported = [_]ImportedEffect{.{ .slot = facts.imports.items[0].slot, .effect = outcome }};
         var analyzer = Analyzer.init(allocator, view, &atoms);
         defer analyzer.deinit();
-        analyzer.facts = &facts;
+        analyzer.facts.borrowed = &facts;
         analyzer.imported_effects = &imported;
         try analyzer.analyze(root);
         const row = analyzer.lookup("handler") orelse return error.FunctionNotFound;
@@ -3686,7 +3675,7 @@ test "export projection keeps supplied data aliases as data" {
     }};
     var analyzer = Analyzer.init(allocator, view, &atoms);
     defer analyzer.deinit();
-    analyzer.facts = &facts;
+    analyzer.facts.borrowed = &facts;
     analyzer.imported_effects = &imported;
     try analyzer.analyze(root);
     var effects = try analyzer.exportEffects();
@@ -5591,7 +5580,7 @@ test "a sibling module's escaped function value reaches every function of the im
 
     var analyzer = Analyzer.init(allocator, view, &atoms);
     defer analyzer.deinit();
-    analyzer.facts = &facts;
+    analyzer.facts.borrowed = &facts;
     analyzer.imported_effects = supplied[0..count];
     try analyzer.analyze(root);
 
@@ -5633,7 +5622,7 @@ test "a clean sibling module leaves the importer's escape flag clear" {
 
     var analyzer = Analyzer.init(allocator, view, &atoms);
     defer analyzer.deinit();
-    analyzer.facts = &facts;
+    analyzer.facts.borrowed = &facts;
     analyzer.imported_effects = supplied[0..count];
     try analyzer.analyze(root);
 

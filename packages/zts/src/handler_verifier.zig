@@ -327,9 +327,8 @@ pub const HandlerVerifier = struct {
     /// it changed when it ends. See `journalMark` and `journalRestore`.
     checked_journal: std.ArrayList(CheckedChange),
     /// Shared import index, injected by the orchestrator when one exists.
-    /// Borrowed; must outlive the verifier. Null means build a private one.
-    facts: ?*const module_facts_mod.ModuleFacts = null,
-    owned_facts: ?module_facts_mod.ModuleFacts = null,
+    /// A borrowed index must outlive the verifier.
+    facts: module_facts_mod.LazyFacts = .{},
 
     // Dead variable tracking
     all_bindings: std.ArrayList(BindingState),
@@ -383,7 +382,7 @@ pub const HandlerVerifier = struct {
     pub fn deinit(self: *HandlerVerifier) void {
         self.diagnostics.deinit(self.allocator);
         self.result_bindings.deinit(self.allocator);
-        if (self.owned_facts) |*owned| owned.deinit();
+        self.facts.deinit();
         self.result_covers.deinit(self.allocator);
         self.result_unrecognized.deinit(self.allocator);
         self.optional_bindings.deinit(self.allocator);
@@ -637,19 +636,10 @@ pub const HandlerVerifier = struct {
     /// Scan top-level import declarations to identify which local bindings
     /// Resolve the index to read: injected, or private on first use.
     fn resolveFacts(self: *HandlerVerifier) ?*const module_facts_mod.ModuleFacts {
-        if (self.facts) |f| return f;
-        if (self.owned_facts == null) {
-            self.owned_facts = module_facts_mod.ModuleFacts.build(
-                self.allocator,
-                self.ir_view,
-                self.atoms,
-                null,
-            ) catch {
-                self.markAllocationFailure();
-                return null;
-            };
-        }
-        return &self.owned_facts.?;
+        return self.facts.get(self.allocator, self.ir_view, self.atoms, null) catch {
+            self.markAllocationFailure();
+            return null;
+        };
     }
 
     /// Map local binding slots to tracked virtual module functions

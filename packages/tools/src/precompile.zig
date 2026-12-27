@@ -859,7 +859,7 @@ fn generatePathTests(
     const path_effects = try analysis.pathEffectFacts();
     var gen = zts.PathGenerator.init(allocator, ir_view_check, atoms, path_effects);
     defer gen.deinit();
-    gen.facts = &path_module_facts;
+    gen.facts.borrowed = &path_module_facts;
     gen.setImportedScan(if (imported_scan) |scan| scan.entries.items else null);
 
     try gen.generate(hf);

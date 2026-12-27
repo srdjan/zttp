@@ -347,9 +347,8 @@ pub const PathGenerator = struct {
     /// Binding tracking: local slot -> module function metadata.
     module_fn_bindings: std.AutoHashMapUnmanaged(u16, FnMeta),
     /// Shared import index, injected by the orchestrator when one exists.
-    /// Borrowed; must outlive the generator. Null means build a private one.
-    facts: ?*const module_facts_mod.ModuleFacts = null,
-    owned_facts: ?module_facts_mod.ModuleFacts = null,
+    /// A borrowed index must outlive the generator.
+    facts: module_facts_mod.LazyFacts = .{},
     /// Initializer of each `const`: packed(scope, slot) -> NodeIndex. A `let`
     /// has no entry, because an assignment can replace its initializer.
     var_inits: std.AutoHashMapUnmanaged(u32, NodeIndex),
@@ -682,7 +681,7 @@ pub const PathGenerator = struct {
     }
 
     pub fn deinit(self: *PathGenerator) void {
-        if (self.owned_facts) |*owned| owned.deinit();
+        self.facts.deinit();
         self.module_fn_bindings.deinit(self.allocator);
         self.var_inits.deinit(self.allocator);
         self.bound_arms.deinit(self.allocator);
@@ -1505,16 +1504,7 @@ pub const PathGenerator = struct {
 
     /// Resolve the index to read: injected, or private on first use.
     fn resolveFacts(self: *PathGenerator) error{OutOfMemory}!*const module_facts_mod.ModuleFacts {
-        if (self.facts) |f| return f;
-        if (self.owned_facts == null) {
-            self.owned_facts = module_facts_mod.ModuleFacts.build(
-                self.allocator,
-                self.ir_view,
-                self.atoms,
-                null,
-            ) catch return error.OutOfMemory;
-        }
-        return &self.owned_facts.?;
+        return self.facts.get(self.allocator, self.ir_view, self.atoms, null) catch return error.OutOfMemory;
     }
 
     /// Map local binding slots to builtin module function metadata.
@@ -5551,7 +5541,7 @@ test "a partner import is unseen even when an answer calls it clean" {
     defer effect_facts.deinit(allocator);
     var generator = PathGenerator.init(allocator, ir_view, &atoms, .{ .complete = &effect_facts });
     defer generator.deinit();
-    generator.facts = &facts;
+    generator.facts.borrowed = &facts;
     const clean = [_]PathGenerator.ImportScanEntry{.{ .slot = facts.imports.items[0].slot, .scan = .clean }};
     generator.setImportedScan(&clean);
     try generator.generate(handler_fn);

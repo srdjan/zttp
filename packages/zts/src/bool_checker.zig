@@ -137,9 +137,8 @@ pub const BoolChecker = struct {
     /// Populated by scanImports before the main walk.
     module_fn_types: std.AutoHashMapUnmanaged(u16, ExprType),
     /// Shared import index, injected by the orchestrator when one exists.
-    /// Borrowed; must outlive the checker. Null means build a private one.
-    facts: ?*const module_facts_mod.ModuleFacts = null,
-    owned_facts: ?module_facts_mod.ModuleFacts = null,
+    /// A borrowed index must outlive the checker.
+    facts: module_facts_mod.LazyFacts = .{},
     /// Binding slots that hold Result objects (from jwtVerify, validateJson, etc.).
     /// Used to infer result.ok as boolean. Key: packed(scope_id, slot).
     result_bindings: std.AutoHashMapUnmanaged(u32, void),
@@ -202,7 +201,7 @@ pub const BoolChecker = struct {
         self.const_types.deinit(self.allocator);
         self.fn_return_types.deinit(self.allocator);
         self.narrowed_types.deinit(self.allocator);
-        if (self.owned_facts) |*owned| owned.deinit();
+        self.facts.deinit();
         self.module_fn_types.deinit(self.allocator);
         self.result_bindings.deinit(self.allocator);
     }
@@ -1638,19 +1637,10 @@ pub const BoolChecker = struct {
 
     /// Resolve the index to read: injected, or private on first use.
     fn resolveFacts(self: *BoolChecker) ?*const module_facts_mod.ModuleFacts {
-        if (self.facts) |f| return f;
-        if (self.owned_facts == null) {
-            self.owned_facts = module_facts_mod.ModuleFacts.build(
-                self.allocator,
-                self.ir_view,
-                self.atoms,
-                null,
-            ) catch {
-                self.markAllocationFailure();
-                return null;
-            };
-        }
-        return &self.owned_facts.?;
+        return self.facts.get(self.allocator, self.ir_view, self.atoms, null) catch {
+            self.markAllocationFailure();
+            return null;
+        };
     }
 
     /// Map local binding slots to known return types.

@@ -52,7 +52,7 @@ pub const TypedPathGeneratorFixture = struct {
             try self.session.pathEffectFacts(),
         );
         errdefer self.generator.deinit();
-        self.generator.facts = try self.session.facts();
+        self.generator.facts.borrowed = try self.session.facts();
         try self.generator.generate(handler_fn);
     }
 
