@@ -72,7 +72,6 @@ fn effectiveOutboundTimeoutMs(rt: View) u32 {
     return rt.config.timeout_ms;
 }
 const natives = @import("runtime_natives.zig");
-pub const getStringData = natives.getStringData;
 // Context-aware string accessor for flat and slice strings. Response extraction
 // uses it so slice bodies and headers are not dropped.
 const getStringDataCtx = zq.builtins.helpers.getStringDataCtx;
@@ -292,7 +291,7 @@ pub fn headersDeleteNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const 
 pub fn requestConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
     const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
 
-    const url = if (args.len > 0) getStringData(args[0]) else null;
+    const url = if (args.len > 0) args[0].stringBytes() else null;
     if (url == null or url.?.len == 0) {
         return throwTypeError(ctx, "Request(url, init?) expects a non-empty string url");
     }
@@ -306,13 +305,13 @@ pub fn requestConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []cons
         const init = args[1].toPtr(zq.JSObject);
 
         if (getObjectProperty(ctx, init, pool, zq.Atom.method, "method")) |method_val| {
-            method = getStringData(method_val) orelse return throwTypeError(ctx, "Request method must be string");
+            method = method_val.stringBytes() orelse return throwTypeError(ctx, "Request method must be string");
         }
         if (getObjectProperty(ctx, init, pool, zq.Atom.body, "body")) |body_val| {
             if (body_val.isNull() or body_val.isUndefined()) {
                 body = null;
             } else {
-                body = getStringData(body_val) orelse return throwTypeError(ctx, "Request body must be string|null");
+                body = body_val.stringBytes() orelse return throwTypeError(ctx, "Request body must be string|null");
             }
         }
         if (getObjectProperty(ctx, init, pool, zq.Atom.headers, "headers")) |headers_val| {
@@ -675,7 +674,7 @@ pub fn parseFetchArgs(rt: View, pool: *const zq.HiddenClassPool, args: []const z
             const url_val = getObjectProperty(rt.ctx, init_obj.?, pool, zq.Atom.url, "url") orelse {
                 return .{ .err = try createFetchErrorResponse(rt, "InvalidUrl", "missing url field") };
             };
-            const url_str = getStringData(url_val) orelse {
+            const url_str = url_val.stringBytes() orelse {
                 return .{ .err = try createFetchErrorResponse(rt, "InvalidUrl", "url must be a non-empty string") };
             };
             if (url_str.len == 0) {
@@ -683,7 +682,7 @@ pub fn parseFetchArgs(rt: View, pool: *const zq.HiddenClassPool, args: []const z
             }
             break :blk url_str;
         }
-        const url_str = getStringData(args[0]) orelse {
+        const url_str = args[0].stringBytes() orelse {
             return .{ .err = try createFetchErrorResponse(rt, "InvalidArgs", "expected url string or init object") };
         };
         if (url_str.len == 0) {
@@ -797,7 +796,7 @@ fn parseFetchInitOptions(
     const init = init_obj orelse return .{ .ok = options };
 
     if (getObjectProperty(rt.ctx, init, pool, zq.Atom.method, "method")) |method_val| {
-        const method_name = getStringData(method_val) orelse {
+        const method_name = method_val.stringBytes() orelse {
             return fetchInitError(rt, allocator, &options, "InvalidMethod", "method must be string");
         };
         options.method = parseHttpMethod(method_name) orelse {
@@ -816,7 +815,7 @@ fn parseFetchInitOptions(
             // to be valid UTF-8.
             options.body = zq.bytes.data(raw);
         } else {
-            const body_string = getStringData(body_val);
+            const body_string = body_val.stringBytes();
             options.body = body_string orelse {
                 return fetchInitError(rt, allocator, &options, "InvalidBody", "body must be string|Bytes|null");
             };
@@ -844,7 +843,7 @@ fn parseFetchInitOptions(
         for (keys) |key_atom| {
             const key_name = rt.ctx.atoms.getName(key_atom) orelse continue;
             const header_val = headers_obj.getOwnProperty(pool, key_atom) orelse continue;
-            const header_str = getStringData(header_val) orelse {
+            const header_str = header_val.stringBytes() orelse {
                 return fetchInitError(rt, allocator, &options, "InvalidHeaders", "header values must be strings");
             };
             if (key_name.len == 0) {
@@ -1278,7 +1277,7 @@ fn skipJsonWhitespace(json: []const u8, start: usize) usize {
 }
 
 fn appendEncodedJsValue(rt: View, buf: *std.ArrayList(u8), val: zq.JSValue) !bool {
-    if (getStringData(val)) |text| {
+    if (val.stringBytes()) |text| {
         try appendPercentEncoded(rt, buf, text);
         return true;
     }

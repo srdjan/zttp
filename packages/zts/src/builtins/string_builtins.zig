@@ -7,7 +7,6 @@ const object = h.object;
 const arena_mod = @import("../arena.zig");
 const err_builtin = @import("error.zig");
 
-const getStringData = h.getStringData;
 const getStringDataCtx = h.getStringDataCtx;
 const allocFloat = h.allocFloat;
 
@@ -1003,40 +1002,40 @@ test "string length/charAt/slice index by UTF-16 code units ENG-utf16" {
 
     // .length counts UTF-16 code units, not UTF-8 bytes.
     const e_acute = try ctx.createString("é"); // 2 bytes, 1 code unit
-    try std.testing.expectEqual(@as(i32, 1), @as(i32, @intCast(string.utf16Length(getStringData(e_acute) orelse return error.TestUnexpectedResult))));
+    try std.testing.expectEqual(@as(i32, 1), @as(i32, @intCast(string.utf16Length(e_acute.stringBytes() orelse return error.TestUnexpectedResult))));
 
     const grin = try ctx.createString("😀"); // 4 bytes, 2 code units (surrogate pair)
-    try std.testing.expectEqual(@as(i32, 2), @as(i32, @intCast(string.utf16Length(getStringData(grin) orelse return error.TestUnexpectedResult))));
+    try std.testing.expectEqual(@as(i32, 2), @as(i32, @intCast(string.utf16Length(grin.stringBytes() orelse return error.TestUnexpectedResult))));
 
     // ASCII length is unchanged (fast path).
     const ascii = try ctx.createString("hello");
-    try std.testing.expectEqual(@as(i32, 5), @as(i32, @intCast(string.utf16Length(getStringData(ascii) orelse return error.TestUnexpectedResult))));
+    try std.testing.expectEqual(@as(i32, 5), @as(i32, @intCast(string.utf16Length(ascii.stringBytes() orelse return error.TestUnexpectedResult))));
 
     // h é l l o : 5 code units across 6 bytes.
     const hello = try ctx.createString("héllo");
-    try std.testing.expectEqual(@as(i32, 5), @as(i32, @intCast(string.utf16Length(getStringData(hello) orelse return error.TestUnexpectedResult))));
+    try std.testing.expectEqual(@as(i32, 5), @as(i32, @intCast(string.utf16Length(hello.stringBytes() orelse return error.TestUnexpectedResult))));
 
     // charAt returns whole codepoints and never splits a UTF-8 sequence.
-    try std.testing.expectEqualStrings("é", getStringData(stringCharAt(ctx, hello, &.{value.JSValue.fromInt(1)})) orelse return error.TestUnexpectedResult);
-    try std.testing.expectEqualStrings("o", getStringData(stringCharAt(ctx, hello, &.{value.JSValue.fromInt(4)})) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("é", stringCharAt(ctx, hello, &.{value.JSValue.fromInt(1)}).stringBytes() orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("o", stringCharAt(ctx, hello, &.{value.JSValue.fromInt(4)}).stringBytes() orelse return error.TestUnexpectedResult);
 
     // slice clamps by code units and cut on codepoint boundaries.
-    try std.testing.expectEqualStrings("hé", getStringData(stringSlice(ctx, hello, &.{ value.JSValue.fromInt(0), value.JSValue.fromInt(2) })) orelse return error.TestUnexpectedResult);
-    try std.testing.expectEqualStrings("éllo", getStringData(stringSlice(ctx, hello, &.{value.JSValue.fromInt(1)})) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("hé", stringSlice(ctx, hello, &.{ value.JSValue.fromInt(0), value.JSValue.fromInt(2) }).stringBytes() orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("éllo", stringSlice(ctx, hello, &.{value.JSValue.fromInt(1)}).stringBytes() orelse return error.TestUnexpectedResult);
 
     // Astral charAt: a lone surrogate cannot be represented in UTF-8, so the
     // whole codepoint is returned for either unit index (documented limitation).
-    try std.testing.expectEqualStrings("😀", getStringData(stringCharAt(ctx, grin, &.{value.JSValue.fromInt(0)})) orelse return error.TestUnexpectedResult);
-    try std.testing.expectEqualStrings("😀", getStringData(stringCharAt(ctx, grin, &.{value.JSValue.fromInt(1)})) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("😀", stringCharAt(ctx, grin, &.{value.JSValue.fromInt(0)}).stringBytes() orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("😀", stringCharAt(ctx, grin, &.{value.JSValue.fromInt(1)}).stringBytes() orelse return error.TestUnexpectedResult);
 
     // Zero-copy SliceString path (>= 16-byte result) with leading non-ASCII:
     // "é" (2 bytes) + 20 ASCII bytes = 21 code units. Slicing from unit 1 must
     // start at the byte after the 2-byte 'é'.
     const long_input = "é" ++ (&@as([20:0]u8, @splat('a')));
     const long = try ctx.createString(long_input);
-    try std.testing.expectEqual(@as(i32, 21), @as(i32, @intCast(string.utf16Length(getStringData(long) orelse return error.TestUnexpectedResult))));
-    try std.testing.expectEqualStrings(long_input, getStringData(stringSlice(ctx, long, &.{ value.JSValue.fromInt(0), value.JSValue.fromInt(21) })) orelse return error.TestUnexpectedResult);
-    try std.testing.expectEqualStrings(&@as([20:0]u8, @splat('a')), getStringData(stringSlice(ctx, long, &.{value.JSValue.fromInt(1)})) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqual(@as(i32, 21), @as(i32, @intCast(string.utf16Length(long.stringBytes() orelse return error.TestUnexpectedResult))));
+    try std.testing.expectEqualStrings(long_input, stringSlice(ctx, long, &.{ value.JSValue.fromInt(0), value.JSValue.fromInt(21) }).stringBytes() orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings(&@as([20:0]u8, @splat('a')), stringSlice(ctx, long, &.{value.JSValue.fromInt(1)}).stringBytes() orelse return error.TestUnexpectedResult);
 
     // indexOf/lastIndexOf return UTF-16 code-unit indices that agree with slice
     // (a byte offset would make slice(indexOf(...)) cut at the wrong place for
@@ -1047,7 +1046,7 @@ test "string length/charAt/slice index by UTF-16 code units ENG-utf16" {
     try std.testing.expectEqual(@as(i32, 5), stringLastIndexOf(ctx, cafe, &.{x_needle}).getInt());
     // The slice(indexOf(t)) idiom now lands on the match for non-ASCII input.
     const x_at = stringIndexOf(ctx, cafe, &.{x_needle});
-    try std.testing.expectEqualStrings("x", getStringData(stringSlice(ctx, cafe, &.{x_at})) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("x", stringSlice(ctx, cafe, &.{x_at}).stringBytes() orelse return error.TestUnexpectedResult);
     // 'l' in "héllo" is units 2 and 3 (é is one code unit, two bytes).
     const l_needle = try ctx.createString("l");
     try std.testing.expectEqual(@as(i32, 2), stringIndexOf(ctx, hello, &.{l_needle}).getInt());
@@ -1092,17 +1091,17 @@ test "stringConstructor converts scalars to strings ENG-String" {
     defer ctx.deinit();
 
     const num = stringConstructor(ctx, value.JSValue.undefined_val, &.{value.JSValue.fromInt(5)});
-    try std.testing.expectEqualStrings("5", getStringData(num) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("5", num.stringBytes() orelse return error.TestUnexpectedResult);
 
     const yes = stringConstructor(ctx, value.JSValue.undefined_val, &.{value.JSValue.fromBool(true)});
-    try std.testing.expectEqualStrings("true", getStringData(yes) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("true", yes.stringBytes() orelse return error.TestUnexpectedResult);
 
     const undef = stringConstructor(ctx, value.JSValue.undefined_val, &.{value.JSValue.undefined_val});
-    try std.testing.expectEqualStrings("undefined", getStringData(undef) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("undefined", undef.stringBytes() orelse return error.TestUnexpectedResult);
 
     const empty = stringConstructor(ctx, value.JSValue.undefined_val, &.{});
-    try std.testing.expectEqualStrings("", getStringData(empty) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("", empty.stringBytes() orelse return error.TestUnexpectedResult);
 
     const flt = stringConstructor(ctx, value.JSValue.undefined_val, &.{value.JSValue.fromFloat(3.5)});
-    try std.testing.expectEqualStrings("3.5", getStringData(flt) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("3.5", flt.stringBytes() orelse return error.TestUnexpectedResult);
 }

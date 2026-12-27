@@ -67,7 +67,6 @@ runtime spec_discharge
 # Opening the handler's database directly, so a runtime test can count the rows
 # a denied write did not add.
 runtime sqlite
-runtime string
 runtime trace
 
 # tools

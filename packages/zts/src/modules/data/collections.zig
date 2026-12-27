@@ -434,7 +434,7 @@ fn describeResult(ctx: *context.Context, result: JSValue) ![]u8 {
 }
 
 fn renderKey(buf: *std.ArrayList(u8), key: JSValue) !void {
-    if (helpers.getStringData(key)) |text| {
+    if (key.stringBytes()) |text| {
         try buf.appendSlice(std.testing.allocator, text);
     } else {
         try buf.print(std.testing.allocator, "{d}", .{key.toNumber().?});

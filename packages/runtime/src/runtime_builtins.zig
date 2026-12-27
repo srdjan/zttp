@@ -1,9 +1,8 @@
 //! Native JS-callable runtime builtins extracted from the handler instance.
 //!
 //! HandlerInstance registers native adapters that pass explicit HTTP state
-//! to these body readers. The helpers used here
-//! (`beginBodyRead`, `getStringData`) live with the HTTP natives they
-//! belong to.
+//! to these body readers. The helper used here (`beginBodyRead`) lives with
+//! the HTTP natives it belongs to.
 
 const std = @import("std");
 const zq = @import("zts");
@@ -28,6 +27,6 @@ pub fn bodyJson(ctx: *zq.Context, state: ?*http.HttpState, allocator: std.mem.Al
     if (body_val.isNull() or body_val.isUndefined()) {
         return zq.JSValue.undefined_val;
     }
-    const body = natives.getStringData(body_val) orelse return zq.JSValue.undefined_val;
+    const body = body_val.stringBytes() orelse return zq.JSValue.undefined_val;
     return zq.builtins.parseJsonValue(ctx, body) catch zq.JSValue.undefined_val;
 }

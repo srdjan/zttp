@@ -57,17 +57,6 @@ pub fn headerKeyToAtom(key: []const u8) ?zq.Atom {
     return null;
 }
 
-pub fn getStringData(val: zq.JSValue) ?[]const u8 {
-    if (val.isString()) {
-        return val.toPtr(zq.JSString).data();
-    }
-    if (val.isStringSlice()) {
-        return val.toPtr(zq.string.SliceString).data();
-    }
-    return null;
-}
-
-/// Context-aware string accessor. Same as getStringData.
 const getStringDataCtx = zq.builtins.helpers.getStringDataCtx;
 
 pub fn getDynamicProperty(ctx: *zq.Context, obj: *zq.JSObject, pool: *const zq.HiddenClassPool, name: []const u8) ?zq.JSValue {

@@ -134,21 +134,10 @@ pub fn getCallbackArg(args: []const value.JSValue) ?*object.JSObject {
     return args[0].toPtr(object.JSObject);
 }
 
-/// Get string data from any string type (flat string or slice).
-pub fn getStringData(val: value.JSValue) ?[]const u8 {
-    if (val.isString()) {
-        return val.toPtr(string.JSString).data();
-    }
-    if (val.isStringSlice()) {
-        return val.toPtr(string.SliceString).data();
-    }
-    return null;
-}
-
-/// Same as getStringData. The context parameter is kept so callers stay unchanged.
+/// `val.stringBytes()` for callers that pass a context. The context is not read.
 pub fn getStringDataCtx(val: value.JSValue, ctx: *context.Context) ?[]const u8 {
     _ = ctx;
-    return getStringData(val);
+    return val.stringBytes();
 }
 
 pub fn toNumber(val: value.JSValue) ?f64 {

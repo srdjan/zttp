@@ -72,7 +72,7 @@ pub const sdk_bridge = struct {
     const util_mod = @import("../modules/internal/util.zig");
 
     pub export fn zttpSdkExtractString(val: value.JSValue, out_ptr: *[*]const u8, out_len: *usize) bool {
-        const slice = util_mod.extractString(val) orelse return false;
+        const slice = val.stringBytes() orelse return false;
         out_ptr.* = slice.ptr;
         out_len.* = slice.len;
         return true;

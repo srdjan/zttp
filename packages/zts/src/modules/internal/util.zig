@@ -15,18 +15,6 @@ pub fn castContext(ctx_ptr: *anyopaque) *context.Context {
     return @ptrCast(@alignCast(ctx_ptr));
 }
 
-/// Extract string data from a JSValue.
-/// Handles flat JSString and SliceString.
-pub fn extractString(val: value.JSValue) ?[]const u8 {
-    if (val.isString()) {
-        return val.toPtr(string.JSString).data();
-    }
-    if (val.isStringSlice()) {
-        return val.toPtr(string.SliceString).data();
-    }
-    return null;
-}
-
 /// Create a plain result object: { ok: true, value: payload }
 pub fn createPlainResultOk(ctx: *context.Context, payload: value.JSValue) !value.JSValue {
     return builtins_helpers.createResultOk(ctx, payload);

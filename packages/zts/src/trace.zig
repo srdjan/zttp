@@ -292,12 +292,6 @@ pub const TraceRecorder = struct {
     }
 };
 
-pub fn extractStringData(val: value.JSValue) ?[]const u8 {
-    if (val.isString()) return val.toPtr(string.JSString).data();
-    if (val.isStringSlice()) return val.toPtr(string.SliceString).data();
-    return null;
-}
-
 fn atomToString(atom: object.Atom, ctx: *context.Context) ?[]const u8 {
     if (atom.isPredefined()) return atom.toPredefinedName();
     return ctx.atoms.getName(atom);
@@ -1224,7 +1218,7 @@ fn appendJSValueBuf(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, ctx: 
         }
     } else if (val.isAnyString()) {
         appendByte(buf, allocator, '"') orelse return null;
-        const data = extractStringData(val) orelse "";
+        const data = val.stringBytes() orelse "";
         appendEscapedSlice(buf, allocator, data) orelse return null;
         appendByte(buf, allocator, '"') orelse return null;
     } else if (val.isObject()) {
