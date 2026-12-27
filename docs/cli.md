@@ -113,6 +113,7 @@ For a handler file with no `zttp.json`, `--watch` watches the handler
 directory. It reloads only when a `.ts` file or a `.sql` file in that
 directory changes. A write to another file does not reload the handler. This
 includes a SQLite database with its `-wal` and `-shm` files, and a log file.
+`--watch` does not read `.git`, `.zttp`, `.zig-cache`, `zig-out`, or `node_modules`.
 The compile reads only the schema of a `.sqlite` file, so a schema change in
 that file does not reload the handler. Save the handler to reload it.
 

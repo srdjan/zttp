@@ -63,3 +63,58 @@ Wave D splits the long functions. Units of one wave change different files.
 
 ## Results
 
+All 15 units are on local `main`. The measurements compare `86ba729b` with the last code commit
+of the plan.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Production functions | 10,973 | 10,804 |
+| Production branch points | 68,630 | 67,333 |
+| Sum of cyclomatic complexity | 79,603 | 78,137 |
+| Identical function bodies (30 tokens or more), redundant lines | 648 | 390 |
+| Import cycles that production code uses | 12 groups, 92 files | 6 groups, 27 files |
+
+| Unit | Last commit | Result |
+| --- | --- | --- |
+| SM-1 | `cd0c392d` | One checked reader for a string literal node. Both defects have a test that failed before the fix |
+| SM-2 | `eddf98be` | Each of the three suites runs once |
+| SM-3, SM-4 | `fde09c26`, `8dd920f5` | Dead code, unread state, and discarded parameters deleted |
+| SM-5 | `83d26de9` | The engine import cycle went from 38 files to 9 |
+| SM-6 | `c0d62383` | The checker cycle of 9 files is gone. `module_facts.LazyFacts`, `AtomTable.nameOf`, and `ir_json_literal` each own one rule. The intrinsic lowering has four passes |
+| SM-7 | `43e13795` | The runtime cycle of 9 files is gone. `--watch` skips the directories that a tool writes |
+| SM-8 | `25a5e944` | The two model clients share one exchange, and the journal is read once at open |
+| SM-9 | `20588d7a` | The gates share one Git listing and one process helper |
+| SM-10 | `f2e6ef91` | The precompile cycle of 5 files is gone. `runCheckOnParsedSource` went from 650 lines to 426, and `compileResolvedHandler` from 487 to 76 |
+| SM-11 | `dbd6a044` | `canonicalize_legacy.zig` and `declaration_output.zig` |
+| SM-12 | `6df93aa2` | One writer function for each contract section, and `api_schema_diff.zig` |
+| SM-13 | `c5648508` | `runTurnBody` went from 490 lines to 62, and `initFromEnvWithPreparedResume` from 322 to 59 |
+| SM-14 | `d9f6d8e0` | `Context` owns the closure upvalues, so the engine tests no longer set up a collector |
+| SM-15 | `f034d0d8` | The collectors, the write barrier, and the size-class heap deleted: 2,862 lines |
+
+Each unit passed `zig build test`, `zig build test-zruntime`, and `zig build test-proof-swallow`.
+After each unit, 3,244 command outputs of the new binaries were equal to the output of the
+binaries from `86ba729b`. Two read-only reviews of the full diff found one regression: an arena
+for the upvalues hid single allocations from the lifetime guard. `d9f6d8e0` fixed it.
+
+The in-process benchmarks ran 25 alternating rounds against the binary from `86ba729b`, with a
+copy of that binary as the control. The mean change is 0.3 %. `intArithmetic` is 5 % slower
+and `functionCalls` 2 %, and `httpHandlerHeavy` is 5 % faster. The control differs by up to 2 %.
+No source change on the path of the first two explains the shift, so code layout is the probable
+cause. A run with equal function alignment can confirm it. `zig build bench-check` fails for the
+binary from `86ba729b` too: its recorded baseline comes from another commit and an older macOS.
+
+Behavior differences that the reviews accepted:
+
+- An import renamed to `toolInput`, such as `decodeForm as toolInput`, no longer adds an
+  `application/json` request body to the contract. No `zttp:` module exports that name.
+- A Debug build prints no allocation trace in a leak report (SM-2).
+- A resumed expert session computes the protocol hash before it reads the metadata. When both
+  fail, the session reports the hash error (SM-13).
+
+Defects that are older than this plan. They stay open, because a fix changes the contract or a
+documented option:
+
+- `-m` and `--memory` limit nothing. No request allocation reads the limit.
+- An import alias of `decodeQuery` or `decodeForm` is classified by its local name, so the
+  contract lists its schema as a JSON request body.
+- `req.headers.get("x-client-id")` adds a second header parameter with the name `get`.

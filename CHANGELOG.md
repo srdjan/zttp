@@ -152,6 +152,8 @@ For releases prior to v0.16 see git tags and
   typed hole, and the policy seeds of the two sibling cases. In
   `docs/evidence.json`, 10 of 18 first drafts pass unchanged, 17 reach green,
   and 17 pass their intent tests.
+- `--watch` no longer reads the directories `.git`, `.zttp`, `.zig-cache`, `zig-out`, and
+  `node_modules`, so an edit there does not reload the handler.
 - `zttp check` and `zttp compile` take less time and memory on large inputs,
   with the same output. A check of a handler of 7,684 lines and 320 routes
   takes 36 ms, not 2,675 ms, and 50 MB, not 13 GB. A check of a project of 200
