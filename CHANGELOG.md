@@ -163,6 +163,10 @@ For releases prior to v0.16 see git tags and
   takes 36 ms, not 2,675 ms, and 50 MB, not 13 GB. A check of a project of 200
   small files takes 45 ms, not 121 ms. The time for a small handler is almost
   the same, because process start is most of it.
+- The server builds handler runtimes in parallel. Before, each build waited for one lock. A
+  runtime that recycles after a fixed number of requests no longer stops the others. With 8
+  connections, a deployed handler of 30 files answers about 50,000 requests per second, not
+  17,000. A small handler answers the same number as before.
 
 ### Fixed
 

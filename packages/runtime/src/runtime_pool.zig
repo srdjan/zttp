@@ -71,20 +71,22 @@ pub const HandlerPool = struct {
     /// Requests that exceeded the per-request timeout deadline.
     timeouts: std.atomic.Value(u64),
     /// Contract-derived lifecycle policy. Atomic because live-reload updates it
-    /// under runtime_init_mutex while request threads read it lock-free.
+    /// under generation_lock while request threads read it lock-free.
     pooling_policy: std.atomic.Value(contract_runtime.PoolingPolicy) = std.atomic.Value(contract_runtime.PoolingPolicy).init(.reuse_bounded_by_count),
     pooling_thresholds: contract_runtime.PoolingThresholds = .{},
     pool: zq.LockFreePool,
     cache: zq.BytecodeCache,
-    cache_mutex: compat.Mutex,
     /// Latches to true after a cache deserialize failure so subsequent
     /// requests skip both reads and writes and always recompile from
     /// source. Protects the runtime from looping on a serialize/deserialize
     /// mismatch that is, by definition, only visible on cache hits.
     cache_disabled: std.atomic.Value(bool),
-    runtime_init_mutex: compat.Mutex,
+    /// Guards the generation that a runtime build reads: the handler source, the
+    /// config, the embedded bytecode, and the policy. Builds share the lock, so they
+    /// run in parallel. A reload takes it alone, so no build sees half a swap.
+    generation_lock: compat.RwLock,
     /// Bumped by reloadSourceGeneration / installDevPolicyGeneration so idle runtimes rebuild
-    /// lazily on their next acquire (under runtime_init_mutex) instead of being
+    /// lazily on their next acquire (under generation_lock) instead of being
     /// torn down from the reload thread while a worker may be executing on them.
     reload_generation: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     /// Pool-owned reference to the immutable capability-policy generation.
@@ -257,9 +259,8 @@ pub const HandlerPool = struct {
             .timeouts = std.atomic.Value(u64).init(0),
             .pool = pool,
             .cache = zq.BytecodeCache.init(allocator),
-            .cache_mutex = .{},
             .cache_disabled = std.atomic.Value(bool).init(false),
-            .runtime_init_mutex = .{},
+            .generation_lock = .{},
             .policy_generation = policy_generation,
             .next_policy_generation = 2,
             .embedded_bytecode = embedded_bytecode,
@@ -328,9 +329,9 @@ pub const HandlerPool = struct {
         dev_policy: ?SourcePolicy,
         serving: ?ServingSettings,
     ) !usize {
-        self.runtime_init_mutex.lock();
+        self.generation_lock.lock();
         if (self.policy_generation.index != null and !(dev_policy != null and dev_policy.?.checked)) {
-            self.runtime_init_mutex.unlock();
+            self.generation_lock.unlock();
             return error.GuardedGenerationSwapRefused;
         }
 
@@ -342,12 +343,10 @@ pub const HandlerPool = struct {
                 incoming.policy,
                 incoming.index_required,
             ) catch |err| {
-                self.runtime_init_mutex.unlock();
+                self.generation_lock.unlock();
                 return err;
             };
         }
-
-        self.cache_mutex.lock();
 
         self.handler_code = new_code;
         self.handler_filename = new_filename;
@@ -363,16 +362,15 @@ pub const HandlerPool = struct {
             break :blk previous;
         } else null;
 
-        self.cache_mutex.unlock();
         _ = self.reload_generation.fetchAdd(1, .acq_rel);
-        self.runtime_init_mutex.unlock();
+        self.generation_lock.unlock();
         if (previous_policy) |generation| generation.release();
 
         // Bump the reload generation rather than tearing idle runtimes down from
         // this (watcher) thread: a worker may have just CAS-acquired a slot and
         // be executing on its user_data, so freeing it here is a use-after-free /
         // double-free. ensureRuntime rebuilds any runtime whose generation lags,
-        // under runtime_init_mutex, on its next acquire. In-flight requests
+        // under generation_lock, on its next acquire. In-flight requests
         // finish on the old generation. We count currently-idle runtimes purely
         // for the caller's log line.
         var invalidated: usize = 0;
@@ -392,9 +390,9 @@ pub const HandlerPool = struct {
         incoming: SourcePolicy,
         serving: ?ServingSettings,
     ) !void {
-        self.runtime_init_mutex.lock();
+        self.generation_lock.lock();
         if (self.policy_generation.index != null and !incoming.checked) {
-            self.runtime_init_mutex.unlock();
+            self.generation_lock.unlock();
             return error.GuardedGenerationSwapRefused;
         }
         const candidate = RuntimePolicyGeneration.create(
@@ -403,7 +401,7 @@ pub const HandlerPool = struct {
             incoming.policy,
             incoming.index_required,
         ) catch |err| {
-            self.runtime_init_mutex.unlock();
+            self.generation_lock.unlock();
             return err;
         };
         const previous = self.policy_generation;
@@ -411,11 +409,11 @@ pub const HandlerPool = struct {
         if (serving) |settings| self.applyServingSettingsLocked(settings);
         self.next_policy_generation += 1;
         _ = self.reload_generation.fetchAdd(1, .acq_rel);
-        self.runtime_init_mutex.unlock();
+        self.generation_lock.unlock();
         previous.release();
 
         // Same rationale as reloadSourceGeneration: bump the generation so idle runtimes
-        // rebuild lazily (reading the new config) under runtime_init_mutex on
+        // rebuild lazily (reading the new config) under generation_lock on
         // their next acquire, instead of being freed from this thread underneath
         // an in-flight request.
     }
@@ -705,8 +703,8 @@ pub const HandlerPool = struct {
 
     /// Metadata-only embedding updates must also retire warmed fault facts.
     pub fn setServingSettings(self: *Self, settings: ServingSettings) void {
-        self.runtime_init_mutex.lock();
-        defer self.runtime_init_mutex.unlock();
+        self.generation_lock.lock();
+        defer self.generation_lock.unlock();
         const proof_changed = !std.meta.eql(self.config.handler_proof, settings.handler_proof);
         self.applyServingSettingsLocked(settings);
         if (proof_changed) _ = self.reload_generation.fetchAdd(1, .acq_rel);
@@ -926,8 +924,8 @@ pub const HandlerPool = struct {
             if (rt.pool_generation == cur_gen) return rt;
         }
 
-        self.runtime_init_mutex.lock();
-        defer self.runtime_init_mutex.unlock();
+        self.generation_lock.lockShared();
+        defer self.generation_lock.unlockShared();
 
         // Re-read under the lock; only the owning (acquiring) worker reaches here
         // for this base_rt, so the stale teardown cannot race an in-flight request.
@@ -1015,13 +1013,8 @@ pub const HandlerPool = struct {
         // Fallback: runtime compilation (for development without -Dhandler)
         const key = zq.sourceCacheKey(self.handler_code, self.handler_filename);
 
-        // Acquire lock for single-flight compilation on cache miss.
         // `getRawAlloc` returns an owned copy taken under the cache's shared
         // lock so deserialization is immune to concurrent eviction or clear().
-        self.cache_mutex.lock();
-        defer self.cache_mutex.unlock();
-
-        // Double-check: another thread may have populated cache while we waited
         var slow_path_recovered = false;
         if (!self.cache_disabled.load(.monotonic)) {
             if (try self.cache.getRawAlloc(self.allocator, key)) |cached_data| {
@@ -1039,7 +1032,8 @@ pub const HandlerPool = struct {
             }
         }
 
-        // Cache MISS confirmed: parse and compile (only one thread does this)
+        // Cache miss: parse and compile. Builds that miss at the same time each
+        // compile the same source.
         const serialized = if (self.prepared_eval)
             try rt.loadPreparedEvalWithCachingAlloc(.{ .code = self.handler_code }, self.handler_filename, self.allocator)
         else

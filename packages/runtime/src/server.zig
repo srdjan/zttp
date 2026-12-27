@@ -352,7 +352,7 @@ pub const Server = struct {
     }
 
     pub fn replaceSourceGeneration(self: *Self, candidate: *SourceCandidate) !usize {
-        // Requests acquire contract then runtime-init. Use the same order, and
+        // Requests take this lock and then the pool generation lock. Use the same order, and
         // keep the metadata lock until code, policy and metadata all agree.
         self.contract_lock.lock();
         defer self.contract_lock.unlock();
@@ -362,7 +362,7 @@ pub const Server = struct {
         try activation.requireSourceSwap(self.generationIsGuarded(), null, policy_checked);
         const invalidated = try pool.reloadSourceGeneration(source.code, source.filename, source.imports, candidate.policy, self.sourceServingSettings(if (candidate.contract) |*incoming| incoming else null));
         // Pool preparation is the final fallible operation. It does not read
-        // the retired source under runtime-init before any backing is freed.
+        // the retired source under the generation lock before any backing is freed.
         if (self.superseded_source) |*retired| retired.deinit();
         self.superseded_source = self.source_generation;
         self.source_generation = source;

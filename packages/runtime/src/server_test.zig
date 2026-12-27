@@ -1116,3 +1116,104 @@ test "buildDynamicResponseHeader drops reserved handler headers and keeps the se
         buf[0..len],
     );
 }
+
+// Long enough that a build is still reading a source when the next reload comes.
+const reload_helpers = blk: {
+    @setEvalBranchQuota(100_000);
+    var source: []const u8 = "";
+    for (0..100) |i| source = source ++ std.fmt.comptimePrint("function add{d}(x: number): number {{ return x + {d}; }} ", .{ i, i });
+    break :blk source;
+};
+const reload_first = reload_helpers ++ "function handler(req: Request): Response { return Response.text('first'); }";
+const reload_second = "function name(): string { return 'second'; } " ++ reload_helpers ++
+    "function handler(req: Request): Response { return Response.text(name()); }";
+
+/// Sends requests from its own thread until `stop` is set.
+const ReloadTraffic = struct {
+    pool: *HandlerPool,
+    stop: std.atomic.Value(bool) = .init(false),
+    done: std.atomic.Value(usize) = .init(0),
+    wrong: std.atomic.Value(usize) = .init(0),
+
+    fn run(self: *ReloadTraffic) void {
+        while (!self.stop.load(.acquire)) {
+            self.requestOnce() catch {
+                _ = self.wrong.fetchAdd(1, .monotonic);
+            };
+            _ = self.done.fetchAdd(1, .release);
+        }
+    }
+
+    fn requestOnce(self: *ReloadTraffic) !void {
+        const allocator = std.heap.c_allocator;
+        var req = try getRequest(allocator, "/");
+        defer req.deinit(allocator);
+        var resp = try self.pool.executeHandler(req.asView());
+        defer resp.deinit();
+        if (!std.mem.eql(u8, resp.body, "first") and !std.mem.eql(u8, resp.body, "second")) return error.WrongBody;
+    }
+};
+
+/// Reloads the pool as the server does: a source stays readable until the second
+/// reload after it, and is unreadable from then on.
+const ReloadSources = struct {
+    pool: *HandlerPool,
+    current: ?[]u8 = null,
+    previous: ?[]u8 = null,
+
+    fn reload(self: *ReloadSources, source: []const u8) !void {
+        const next = try std.heap.c_allocator.dupe(u8, source);
+        _ = try self.pool.reloadSourceGeneration(next, "<reload>", null, .{ .policy = .{} }, null);
+        retire(self.previous);
+        self.previous = self.current;
+        self.current = next;
+    }
+
+    fn retire(source: ?[]u8) void {
+        const text = source orelse return;
+        @memset(text, 0);
+        std.heap.c_allocator.free(text);
+    }
+
+    fn deinit(self: *ReloadSources) void {
+        retire(self.previous);
+        retire(self.current);
+    }
+};
+
+test "a reload while another thread builds runtimes serves only whole handlers and then the new one" {
+    const allocator = std.heap.c_allocator;
+    var pool = try HandlerPool.init(allocator, .{}, reload_first, "<reload>", 2, 5_000);
+    var sources = ReloadSources{ .pool = &pool };
+    defer sources.deinit();
+    defer pool.deinit();
+    // Each request drops its runtime, so each one also builds a runtime.
+    pool.setPoolingPolicy(.ephemeral);
+    // Without the cache, each build reads the source for all of its compile time.
+    pool.cache_disabled.store(true, .monotonic);
+
+    var traffic = ReloadTraffic{ .pool = &pool };
+    const thread = try std.Thread.spawn(.{}, ReloadTraffic.run, .{&traffic});
+
+    var stale: usize = 0;
+    for (0..25) |_| {
+        // Reload for as long as one request and its builds take.
+        const seen = traffic.done.load(.acquire);
+        while (traffic.done.load(.acquire) == seen) {
+            try sources.reload(reload_first);
+            try sources.reload(reload_second);
+        }
+        var req = try getRequest(allocator, "/");
+        defer req.deinit(allocator);
+        var resp = try pool.executeHandler(req.asView());
+        defer resp.deinit();
+        if (!std.mem.eql(u8, resp.body, "second")) stale += 1;
+    }
+    traffic.stop.store(true, .release);
+    thread.join();
+
+    try std.testing.expectEqual(@as(usize, 0), stale);
+    try std.testing.expectEqual(@as(usize, 0), traffic.wrong.load(.acquire));
+    // A build that runs before its request reports a failure only here.
+    try std.testing.expectEqual(@as(u64, 0), pool.getMetrics().prebuild_failures);
+}

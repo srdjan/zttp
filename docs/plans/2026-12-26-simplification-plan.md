@@ -140,3 +140,26 @@ server without the recycle.
 
 The first review also said that deployed binaries do not have the rebuild cost. They do: they load
 bytecode, but the rebuilds wait for the same lock.
+
+## The rebuild lock after the fix
+
+Runtime builds now share a read-write lock, and only a reload takes it alone. The separate
+compile lock is deleted, because the bytecode cache has its own lock. These numbers come from
+ReleaseFast builds of `f6bf6140` (before) and of the fix (after) on the same host, with 8
+connections. The large handler is a new one of 30 files and 5,253 lines, so its numbers do not
+compare with the table above.
+
+| Case | Before | After |
+| --- | --- | --- |
+| Deployed binary, 30 files | 17.1k requests per second | 49.6k |
+| `zttp serve`, 30 files | 3.6k | 19.0k |
+| `zttp serve`, the same code in one file | 16.6k | 46.5k |
+| `zttp serve`, one line | 101.9k | 105.4k |
+
+ThreadSanitizer reported no race in 24,803 parallel builds, and it did report a race that was
+added on purpose. The one-file handler has no deployed number: `zttp compile` refuses it with
+`TooManyFunctions`.
+
+An older defect remains. With 8 busy connections, `zttp serve --watch` took more than 12 s to
+serve a saved change, before and after the fix. An idle server took 0.2 s. Each request holds
+`contract_lock` as a reader, and a waiting reload does not stop new readers.
