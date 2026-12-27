@@ -502,8 +502,6 @@ pub const ModuleFacts = struct {
     }
 };
 
-/// The names of the ambient globals that return a Result. `abi_types.zig`
-/// registers each of them.
 /// The index a reader uses: one that the caller injects, or a private one that
 /// the reader builds on first use.
 pub const LazyFacts = struct {
@@ -537,6 +535,8 @@ pub const LazyFacts = struct {
     }
 };
 
+/// The names of the ambient globals that return a Result. `abi_types.zig`
+/// registers each of them.
 pub const result_globals = [_][]const u8{ "requestJson", "requestText" };
 
 /// What a call that returns a Result names. `func` and `module_name` are null
