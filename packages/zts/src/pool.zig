@@ -14,13 +14,13 @@ const string = @import("string.zig");
 pub const PoolConfig = struct {
     /// Maximum number of runtimes in pool
     max_size: usize = 16,
-    /// GC configuration for each runtime (used for persistent allocations)
+    /// GC configuration for each runtime
     gc_config: gc.GCConfig = .{},
     /// Context configuration
     ctx_config: context.ContextConfig = .{},
     /// Arena configuration for ephemeral request allocations
     arena_config: arena_mod.ArenaConfig = .{},
-    /// Use hybrid allocation (arena for ephemeral, GC for persistent)
+    /// Use hybrid allocation (arena for request-scoped allocations)
     use_hybrid_allocation: bool = true,
 };
 
@@ -159,9 +159,7 @@ pub const LockFreePool = struct {
 
             const gc_state = try allocator.create(gc.GC);
             errdefer allocator.destroy(gc_state);
-            var gc_cfg = config.gc_config;
-            if (config.use_hybrid_allocation) gc_cfg.hybrid_mode = true;
-            gc_state.* = try gc.GC.init(allocator, gc_cfg);
+            gc_state.* = try gc.GC.init(allocator, config.gc_config);
             errdefer gc_state.deinit();
 
             // Initialize heap for size-class allocation and wire up to GC
@@ -293,10 +291,6 @@ pub const LockFreePool = struct {
                         }
                         arena.reset();
                     }
-                }
-            } else {
-                if (self.gc_state.nursery.used() > self.gc_state.config.nursery_size / 2) {
-                    self.gc_state.minorGC();
                 }
             }
 

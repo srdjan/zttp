@@ -998,10 +998,7 @@ pub const Interpreter = struct {
                         if (self.ctx.enforce_arena_escape and self.ctx.hybrid != null and !obj.flags.is_arena and self.ctx.isEphemeralValue(val)) {
                             return error.ArenaObjectEscape;
                         }
-                        // Barriered: a literal being initialized can be evacuated to
-                        // tenured by an allocation between create and this store, so a
-                        // nursery value needs the cross-gen edge recorded.
-                        try self.ctx.setSlotBarriered(obj, slot_idx, val);
+                        obj.setSlot(slot_idx, val);
                     }
                 }
                 continue :sw @fromBackingInt(@intCast(self.pc[0]));
@@ -1144,8 +1141,8 @@ pub const Interpreter = struct {
 
                     if (pic.lookup(obj.hidden_class_idx, atom)) |slot_offset| {
                         self.pic_hits +%= 1;
-                        // Arena-escape already checked above; barrier the fast-path store.
-                        try self.ctx.setSlotBarriered(obj, slot_offset, val);
+                        // Arena-escape already checked above.
+                        obj.setSlot(slot_offset, val);
                         continue :sw @fromBackingInt(@intCast(self.pc[0]));
                     }
 
@@ -1156,8 +1153,8 @@ pub const Interpreter = struct {
                     };
                     if (pool.findProperty(obj.hidden_class_idx, atom)) |slot_offset| {
                         self.updatePic(pic, obj.hidden_class_idx, atom, slot_offset);
-                        // Arena-escape already checked above; barrier the fast-path store.
-                        try self.ctx.setSlotBarriered(obj, slot_offset, val);
+                        // Arena-escape already checked above.
+                        obj.setSlot(slot_offset, val);
                     } else {
                         try self.ctx.setPropertyChecked(obj, atom, val);
                     }

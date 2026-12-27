@@ -167,7 +167,6 @@ pub const HandlerInstance = struct {
     outbound_io_backend: ?OutboundIo,
     owns_resources: bool,
     active_request_id: std.atomic.Value(u64),
-    last_request_body_len: usize,
     /// Source location of the most recent handler type fault, resolved from the
     /// bytecode line table (feature A). Set at the fault catch; the pool copies
     /// it out on the error path, because the server builds the 500 body after
@@ -240,7 +239,6 @@ pub const HandlerInstance = struct {
         errdefer if (!initialized) allocator.destroy(gc_state);
         gc_state.* = try zq.GC.init(allocator, .{
             .nursery_size = config.nursery_size,
-            .hybrid_mode = config.use_hybrid_allocation,
         });
         errdefer if (!initialized) gc_state.deinit();
 
@@ -250,7 +248,7 @@ pub const HandlerInstance = struct {
         const ctx = try zq.Context.init(allocator, gc_state, .{});
         errdefer if (!initialized) ctx.deinit();
 
-        applyRuntimeConfig(ctx, gc_state, heap_state, config);
+        applyRuntimeConfig(ctx, config);
         applyEmbeddedCapabilityPolicy(ctx, config, null);
 
         // Install core JS builtins (Array.prototype, Object, Math, JSON, etc.)
@@ -302,7 +300,6 @@ pub const HandlerInstance = struct {
                 null,
             .owns_resources = true,
             .active_request_id = std.atomic.Value(u64).init(0),
-            .last_request_body_len = 0,
             .last_fault_location = null,
             .http_state = .{},
             .request_trace = .{},
@@ -369,7 +366,6 @@ pub const HandlerInstance = struct {
                 null,
             .owns_resources = false,
             .active_request_id = std.atomic.Value(u64).init(0),
-            .last_request_body_len = 0,
             .last_fault_location = null,
             .http_state = .{},
             .request_trace = .{},
@@ -382,7 +378,7 @@ pub const HandlerInstance = struct {
         // teardown clears its published host without destroying pooled cores.
         errdefer self.deinit();
 
-        applyRuntimeConfig(pool_rt.ctx, pool_rt.gc_state, pool_rt.heap_state, config);
+        applyRuntimeConfig(pool_rt.ctx, config);
         applyEmbeddedCapabilityPolicy(pool_rt.ctx, config, retained_policy.policy);
         if (config.shared_rate_store) |store| try zq.modules.ratelimit.installShared(pool_rt.ctx, store);
         pool_rt.ctx.policy_generation = retained_policy.id;
@@ -850,12 +846,9 @@ pub const HandlerInstance = struct {
         if (try self.resolveModuleImports(&p)) return error.UncheckedBytecodeFileImports;
         // Module init runs without the request arena, as the pool runs it.
         const saved_hybrid = self.ctx.hybrid;
-        const saved_hybrid_mode = self.gc_state.hybrid_mode;
         self.ctx.hybrid = null;
-        self.gc_state.hybrid_mode = false;
         defer {
             self.ctx.hybrid = saved_hybrid;
-            self.gc_state.hybrid_mode = saved_hybrid_mode;
         }
         const serialized = try self.emitAndRun(&p, .{ .alloc = out_allocator }, true);
         return if (serialized) |s| @constCast(s) else error.UncheckedBytecodeNotSerialized;
@@ -1276,7 +1269,6 @@ pub const HandlerInstance = struct {
     }
 
     fn executeHandlerFrame(self: *Self, request: HttpRequestView, request_id: u64, borrow_body: bool) !HttpResponse {
-        self.last_request_body_len = if (request.body) |b| b.len else 0;
         // A request starts with no open upvalue. A box that an earlier request
         // left in the list lived in that request's arena and is gone.
         self.interpreter.open_upvalues = null;
@@ -1674,21 +1666,7 @@ pub const HandlerInstance = struct {
         self.http_state.reset();
 
         // Reset ephemeral allocations when hybrid allocation is enabled
-        if (self.hybrid_state) |h| {
-            h.resetEphemeral();
-        } else {
-            // Trigger minor GC if nursery is half full
-            const used = self.gc_state.nursery.used();
-            const base_threshold = self.gc_state.config.nursery_size / 2;
-            const body_threshold = self.gc_state.config.nursery_size / 4;
-            const threshold = if (self.last_request_body_len >= base_threshold) body_threshold else base_threshold;
-            if (used > threshold) {
-                self.gc_state.minorGC();
-            }
-            // Interleave major-GC sweep work between requests to reduce pause spikes.
-            self.gc_state.runIncrementalGCStep(self.gc_state.config.sweep_chunk_size);
-        }
-        self.last_request_body_len = 0;
+        if (self.hybrid_state) |h| h.resetEphemeral();
 
         // Note: We do NOT clear user globals here. The handler code and all its
         // dependencies (functions, constants, component definitions) are loaded
@@ -1704,7 +1682,6 @@ pub const HandlerInstance = struct {
         self.ctx.cost_meter.reset();
         self.ctx.module_state[zq.TRACE_STATE_SLOT] = null;
         self.http_state.reset();
-        self.last_request_body_len = 0;
     }
 };
 

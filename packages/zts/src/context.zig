@@ -335,11 +335,8 @@ pub const Context = struct {
     }
 
     /// Set hybrid allocator (called by Runtime when using hybrid allocation)
-    /// Also enables hybrid_mode on GC to disable collection
     pub fn setHybridAllocator(self: *Context, hybrid: *arena_mod.HybridAllocator) void {
         self.hybrid = hybrid;
-        // Disable GC when hybrid allocator is active - arena handles ephemeral cleanup
-        self.gc_state.hybrid_mode = true;
     }
 
     pub fn createObjectWithClass(self: *Context, class_idx: object.HiddenClassIndex, prototype: ?*object.JSObject) !*object.JSObject {
@@ -579,12 +576,6 @@ pub const Context = struct {
             return error.ArenaObjectEscape;
         }
         const pool = self.hidden_class_pool orelse return error.NoHiddenClassPool;
-        // Fail closed: if the remembered-set entry cannot be allocated, do not
-        // install a tenured-to-nursery edge that minor GC cannot see.
-        self.gc_state.writeBarrier(@ptrCast(obj), val) catch |err| {
-            self.throwException(value.JSValue.exception_val);
-            return err;
-        };
         obj.setProperty(self.allocator, pool, name, val) catch |err| {
             self.throwException(value.JSValue.exception_val);
             return err;
@@ -598,33 +589,10 @@ pub const Context = struct {
             self.throwException(value.JSValue.exception_val);
             return error.ArenaObjectEscape;
         }
-        // Same fail-closed barrier as setPropertyChecked.
-        self.gc_state.writeBarrier(@ptrCast(obj), val) catch |err| {
-            self.throwException(value.JSValue.exception_val);
-            return err;
-        };
         obj.setIndex(self.allocator, index, val) catch |err| {
             self.throwException(value.JSValue.exception_val);
             return err;
         };
-    }
-
-    /// Store a value into a precomputed object slot with the cross-generation
-    /// write barrier applied. Fail-closed on barrier OOM and installs an
-    /// exception exactly like setPropertyChecked/setIndexChecked, so fast and
-    /// slow store paths behave identically on failure (single barrier, no
-    /// double-barrier).
-    ///
-    /// PRECONDITION: the caller has already run the arena-escape check for this
-    /// store (the interpreter IC fast path does so before dispatching here, as
-    /// does jitPutFieldIC). This helper deliberately does NOT re-run that check,
-    /// so it must never be used on an unchecked store path.
-    pub fn setSlotBarriered(self: *Context, obj: *object.JSObject, slot: u16, val: value.JSValue) !void {
-        self.gc_state.writeBarrier(@ptrCast(obj), val) catch |err| {
-            self.throwException(value.JSValue.exception_val);
-            return err;
-        };
-        obj.setSlot(slot, val);
     }
 
     pub fn deinit(self: *Context) void {
@@ -1020,119 +988,6 @@ test "Context exception handling" {
     // Clear exception
     ctx.clearException();
     try std.testing.expect(!ctx.hasException());
-}
-
-test "setPropertyChecked fails before mutating when write barrier cannot allocate" {
-    const allocator = std.testing.allocator;
-
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
-    defer ctx.deinit();
-
-    const pool = ctx.hidden_class_pool.?;
-    var obj = try object.JSObject.create(allocator, ctx.root_class_idx, null, pool);
-    defer obj.destroy(allocator);
-
-    const nursery_ptr = gc_state.allocNursery(64) orelse return error.NurseryAllocFailed;
-    const nursery_val = value.JSValue.fromPtr(nursery_ptr);
-
-    gc_state.remembered_set.deinit();
-    var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
-    gc_state.remembered_set = gc.RememberedSet.init(failing.allocator());
-
-    try std.testing.expectError(error.OutOfMemory, ctx.setPropertyChecked(obj, .name, nursery_val));
-    try std.testing.expect(ctx.hasException());
-    try std.testing.expect(!obj.hasOwnProperty(pool, .name));
-    try std.testing.expectEqual(@as(usize, 0), gc_state.remembered_set.entries.items.len);
-}
-
-test "setIndexChecked fails before mutating when write barrier cannot allocate" {
-    const allocator = std.testing.allocator;
-
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
-    defer ctx.deinit();
-
-    var arr = try object.JSObject.createArray(allocator, ctx.root_class_idx);
-    defer arr.destroy(allocator);
-
-    const nursery_ptr = gc_state.allocNursery(64) orelse return error.NurseryAllocFailed;
-    const nursery_val = value.JSValue.fromPtr(nursery_ptr);
-
-    gc_state.remembered_set.deinit();
-    var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
-    gc_state.remembered_set = gc.RememberedSet.init(failing.allocator());
-
-    try std.testing.expectError(error.OutOfMemory, ctx.setIndexChecked(arr, 0, nursery_val));
-    try std.testing.expect(ctx.hasException());
-    try std.testing.expectEqual(@as(u32, 0), arr.getArrayLength());
-    try std.testing.expect(arr.getIndex(0) == null);
-    try std.testing.expectEqual(@as(usize, 0), gc_state.remembered_set.entries.items.len);
-}
-
-test "setSlotBarriered fails before mutating when write barrier cannot allocate" {
-    const allocator = std.testing.allocator;
-
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
-    defer ctx.deinit();
-
-    const pool = ctx.hidden_class_pool.?;
-    var obj = try object.JSObject.create(allocator, ctx.root_class_idx, null, pool);
-    defer obj.destroy(allocator);
-
-    // obj is heap-allocated (tenured-classified); nursery_val is a young pointer,
-    // so the barrier must record a cross-gen edge - which the failing allocator denies.
-    const nursery_ptr = gc_state.allocNursery(64) orelse return error.NurseryAllocFailed;
-    const nursery_val = value.JSValue.fromPtr(nursery_ptr);
-
-    const slot: u16 = 0;
-    const before = obj.inline_slots[slot];
-
-    gc_state.remembered_set.deinit();
-    var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
-    gc_state.remembered_set = gc.RememberedSet.init(failing.allocator());
-
-    try std.testing.expectError(error.OutOfMemory, ctx.setSlotBarriered(obj, slot, nursery_val));
-    try std.testing.expect(ctx.hasException());
-    try std.testing.expectEqual(before.raw, obj.inline_slots[slot].raw);
-    try std.testing.expectEqual(@as(usize, 0), gc_state.remembered_set.entries.items.len);
-}
-
-test "setSlotBarriered records the cross-gen edge the interpreter fast path relies on" {
-    // Regression for the put_field_ic / set_slot UAF: the bare obj.setSlot fast
-    // path wrote the slot but never recorded the tenured->nursery edge, so minor
-    // GC could not find the young survivor. The interpreter and JIT fast paths now
-    // route through this helper; this exercises it directly.
-    const allocator = std.testing.allocator;
-
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
-    defer ctx.deinit();
-
-    const pool = ctx.hidden_class_pool.?;
-    var holder = try object.JSObject.create(allocator, ctx.root_class_idx, null, pool);
-    defer holder.destroy(allocator);
-
-    // holder is heap-allocated (tenured-classified); child is a young nursery value.
-    const child = gc_state.allocNursery(64) orelse return error.NurseryAllocFailed;
-    try std.testing.expect(!gc_state.isInNursery(@ptrCast(holder)));
-    try std.testing.expect(gc_state.isInNursery(child));
-
-    try std.testing.expectEqual(@as(usize, 0), gc_state.remembered_set.entries.items.len);
-    try ctx.setSlotBarriered(holder, 1, value.JSValue.fromPtr(child));
-
-    // The store both wrote the slot and recorded the cross-gen edge.
-    try std.testing.expectEqual(value.JSValue.fromPtr(child).raw, holder.inline_slots[1].raw);
-    try std.testing.expect(gc_state.remembered_set.contains(@ptrCast(holder)));
 }
 
 test "Context stack overflow surfaces typed errors" {

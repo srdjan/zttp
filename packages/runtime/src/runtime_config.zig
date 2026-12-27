@@ -95,16 +95,10 @@ pub fn openTraceFile(allocator: std.mem.Allocator, path: []const u8) !std.c.fd_t
     return zq.file_io.openAppend(allocator, path);
 }
 
-pub fn applyRuntimeConfig(ctx: *zq.Context, gc_state: *zq.GC, heap_state: *zq.Heap, config: RuntimeConfig) void {
+pub fn applyRuntimeConfig(ctx: *zq.Context, config: RuntimeConfig) void {
     ctx.enforce_arena_escape = config.enforce_arena_escape;
 
-    // FaaS workloads see less benefit from the stock 10k threshold; the
-    // higher value trades memory for fewer mid-request pauses.
-    gc_state.setMajorGCThreshold(50_000);
-
     if (config.memory_limit > 0) {
-        gc_state.setMemoryLimit(config.memory_limit);
-        heap_state.setMemoryLimit(config.memory_limit);
         if (ctx.hybrid) |h| {
             h.setMemoryLimit(config.memory_limit);
         }

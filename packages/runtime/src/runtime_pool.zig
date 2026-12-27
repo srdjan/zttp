@@ -974,12 +974,9 @@ pub const HandlerPool = struct {
         // arena resets between requests. Without this, closures or function objects
         // could reference arena-allocated memory that gets invalidated.
         const saved_hybrid = rt.ctx.hybrid;
-        const saved_hybrid_mode = rt.gc_state.hybrid_mode;
         rt.ctx.hybrid = null;
-        rt.gc_state.hybrid_mode = false;
         defer {
             rt.ctx.hybrid = saved_hybrid;
-            rt.gc_state.hybrid_mode = saved_hybrid_mode;
         }
 
         // Fast path: use embedded bytecode if available (precompiled at build time)
