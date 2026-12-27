@@ -142,7 +142,8 @@ pub fn populateHandlerAbiTypes(env: *TypeEnv, pool: *TypePool, allocator: std.me
 /// The other data fields of the request that the client sent are read-only, so
 /// the value that a signature check reads is the value that the handler uses.
 /// The keys of `headers` are not declared, so this covers the field and not a
-/// write to one header.
+/// write to one header. A read of one query value or one header is
+/// `string | undefined` (`RequestMap`).
 fn populateRequestType(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Allocator) void {
     if (env.getTypeAlias(REQUEST_TYPE_NAME) != null) return;
 
@@ -156,9 +157,9 @@ fn populateRequestType(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Alloca
         addReadonlyField(pool, allocator, "url", pool.idx_string),
         addReadonlyField(pool, allocator, "method", pool.idx_string),
         addReadonlyField(pool, allocator, "path", pool.idx_string),
-        addField(pool, allocator, "query", object_ref),
+        addField(pool, allocator, "query", pool.addNominalAlias(allocator, object_ref, query_type_name)),
         addReadonlyField(pool, allocator, "body", optional_string),
-        addReadonlyField(pool, allocator, "headers", object_ref),
+        addReadonlyField(pool, allocator, "headers", pool.addNominalAlias(allocator, object_ref, headers_type_name)),
         addField(pool, allocator, "params", object_ref),
         addField(pool, allocator, "text", text_fn),
         addField(pool, allocator, "json", json_fn),
@@ -168,6 +169,22 @@ fn populateRequestType(env: *TypeEnv, pool: *TypePool, allocator: std.mem.Alloca
     const request = pool.addNominalAlias(allocator, shape, REQUEST_TYPE_NAME);
     if (request == null_type_idx) return;
     env.putTypeAlias(REQUEST_TYPE_NAME, request);
+}
+
+/// The types of `req.query` and `req.headers`. A source cannot write a name
+/// that holds a dot, so no declared type has one of these names.
+const query_type_name = "Request.query";
+const headers_type_name = "Request.headers";
+
+/// A map of the request that holds one string for each name the client sent.
+pub const RequestMap = enum { query, headers };
+
+/// Which request map a type is, or null for every other type.
+pub fn requestMap(pool: *const TypePool, idx: TypeIndex) ?RequestMap {
+    const name = pool.nominalName(idx);
+    if (std.mem.eql(u8, name, query_type_name)) return .query;
+    if (std.mem.eql(u8, name, headers_type_name)) return .headers;
+    return null;
 }
 
 /// The registered `Request` type, or `null_type_idx` when nothing registered it.

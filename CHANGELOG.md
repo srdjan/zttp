@@ -121,6 +121,12 @@ For releases prior to v0.16 see git tags and
 - `zttp check` reads each branch of a conditional expression with the type that its condition
   leaves. `item === undefined ? "" : item.weight` as a `string` gets ZTS204 when `weight` is a
   number. Before, the check accepted it. Return a value of the declared type in each branch.
+- `zttp check` gives each read of `req.query` and `req.headers`, such as `req.query.page` or
+  `req.headers["x-tenant"]`, the type `string | undefined`. Before, the read had no type, so
+  `const page: number = req.query.page` passed. Compare the value with `undefined`, or write
+  `?? "none"`, before you use it as a string. A header name with an uppercase letter in
+  `req.headers["X-Tenant"]` gets ZTS201, because the runtime stores lowercase names. Write the
+  name in lowercase, or call `req.headers.get("X-Tenant")`.
 
 ### Added
 

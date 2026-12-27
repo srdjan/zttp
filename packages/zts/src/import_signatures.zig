@@ -154,7 +154,8 @@ pub const Copier = struct {
         const base = self.copyBase(idx, tag, depth);
         if (base == null_type_idx or !nominal) return base;
         switch (tag) {
-            .t_string, .t_number, .t_boolean, .t_record => {},
+            // `req.query` and `req.headers` are nominal over the name `object`.
+            .t_string, .t_number, .t_boolean, .t_record, .t_ref => {},
             // exhaustive: a nominal over any other tag has no copy and stays
             // unknown, which grants nothing.
             else => return null_type_idx,

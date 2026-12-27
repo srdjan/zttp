@@ -423,7 +423,7 @@ A result has a type only when each argument has the type that the runtime reads.
 | `parseInt(s, 10)`, `Number(s)` with `s: string`, `Date.now()` | `number` |
 | `String(x)`, `s.toUpperCase()`, `s.slice(1)`, `xs.join(",")` | `string` |
 | `s.split(",")` with a string separator | `string[]` |
-| `s.repeat(n)`, `req.headers.get("x")` | `string \| undefined` |
+| `s.repeat(n)`, `req.headers.get("x")`, `req.headers["x"]`, `req.query.page` | `string \| undefined` |
 | `xs.slice(0, 1)`, `xs.map(f)` | an array |
 | `xs.reduce(f, seed)` | the seed type or the callback's return type |
 | `JSON.parse(s)`, `JSON.tryParse(s)`, `JSON.stringify(v)` | refused with ZTS629; use `parseJson` and `stringifyJson` from `zttp:json` |

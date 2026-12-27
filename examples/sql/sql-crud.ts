@@ -45,12 +45,11 @@ sql("createTodo", "INSERT INTO todos (title, done) VALUES (:title, 0)");
 
 function handler(req: Request): CrudGuarantees<Response> {
   if (req.method === "GET") {
-    const rawAfter: string | undefined = req.query.after;
-    if (rawAfter === undefined) {
+    const cursor = req.query.after;
+    if (cursor === undefined) {
       return Response.json({ items: sqlMany("listTodos") });
     }
 
-    const cursor = String(rawAfter);
     const after = Number(cursor);
     if (
       !Number.isInteger(after) ||

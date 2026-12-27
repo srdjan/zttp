@@ -11585,6 +11585,16 @@ fn expectAbsentReadCases(cases: []const AbsentReadCase) !void {
 }
 
 const absent_read_refused = [_]AbsentReadCase{
+    .{ .name = "r15_header_index", .expect = "ZTS309@2,ZTS500@1", .source =
+    \\function handler(req: Request): Response {
+    \\  return Response.json({ a: req.headers["x-id"].length });
+    \\}
+    },
+    .{ .name = "r16_query_member", .expect = "ZTS309@2,ZTS500@1", .source =
+    \\function handler(req: Request): Response {
+    \\  return Response.json({ a: req.query.q.length });
+    \\}
+    },
     .{ .name = "user_structural_with_the_exact_result_shape", .expect = "ZTS309@6,ZTS500@4", .source =
     \\type X = { x: number };
     \\type R = { ok: boolean; value?: X; error?: string; errors?: string };
@@ -12271,14 +12281,9 @@ const absent_read_accepted = [_]AbsentReadCase{
     \\  return Response.json({ a: p.age });
     \\}
     },
-    .{ .name = "r15_header_index", .expect = "clean", .source =
+    .{ .name = "r16_params_member", .expect = "clean", .source =
     \\function handler(req: Request): Response {
-    \\  return Response.json({ a: req.headers["x-id"].length });
-    \\}
-    },
-    .{ .name = "r16_query_member", .expect = "clean", .source =
-    \\function handler(req: Request): Response {
-    \\  return Response.json({ a: req.query.q.length });
+    \\  return Response.json({ a: req.params.id.length });
     \\}
     },
     .{ .name = "r23_tuple_in_range", .expect = "clean", .source =
@@ -12872,6 +12877,69 @@ const absent_read_member_access = [_]AbsentReadCase{
 
 test "member access: a member read or call on a value that cannot hold it is refused" {
     try expectAbsentReadCases(&absent_read_member_access);
+}
+
+const request_map_reads = [_]AbsentReadCase{
+    .{ .name = "query_value_is_not_a_number", .expect = "ZTS200@2", .source =
+    \\function handler(req: Request): Response {
+    \\  const page: number = req.query.page;
+    \\  return Response.json({ page: page });
+    \\}
+    },
+    .{ .name = "query_index_is_not_a_plain_string", .expect = "ZTS200@2", .source =
+    \\function handler(req: Request): Response {
+    \\  const page: string = req.query["page"];
+    \\  return Response.json({ page: page });
+    \\}
+    },
+    .{ .name = "query_value_by_a_computed_name", .expect = "ZTS200@3", .source =
+    \\function handler(req: Request): Response {
+    \\  const name = req.path;
+    \\  const value: string = req.query[name];
+    \\  return Response.json({ value: value });
+    \\}
+    },
+    .{ .name = "query_value_with_a_fallback_is_a_string", .expect = "clean", .source =
+    \\function handler(req: Request): Response {
+    \\  const page: string = req.query.page ?? "1";
+    \\  return Response.json({ page: page });
+    \\}
+    },
+    .{ .name = "header_value_is_not_a_plain_string", .expect = "ZTS200@2", .source =
+    \\function handler(req: Request): Response {
+    \\  const tenant: string = req.headers["x-tenant"];
+    \\  return Response.json({ tenant: tenant });
+    \\}
+    },
+    .{ .name = "header_name_with_an_uppercase_letter", .expect = "ZTS201@2", .source =
+    \\function handler(req: Request): Response {
+    \\  const tenant = req.headers["X-Tenant"] ?? "none";
+    \\  return Response.json({ tenant: tenant });
+    \\}
+    },
+    .{ .name = "header_member_with_an_uppercase_letter", .expect = "ZTS201@2", .source =
+    \\function handler(req: Request): Response {
+    \\  const tenant = req.headers.Tenant ?? "none";
+    \\  return Response.json({ tenant: tenant });
+    \\}
+    },
+    .{ .name = "get_accepts_a_header_name_in_any_case", .expect = "clean", .source =
+    \\function handler(req: Request): Response {
+    \\  const tenant: string = req.headers.get("X-Tenant") ?? "none";
+    \\  return Response.json({ tenant: tenant });
+    \\}
+    },
+    .{ .name = "get_through_a_name_for_the_headers", .expect = "ZTS200@3", .source =
+    \\function handler(req: Request): Response {
+    \\  const headers = req.headers;
+    \\  const tenant: string = headers.get("x-tenant");
+    \\  return Response.json({ tenant: tenant });
+    \\}
+    },
+};
+
+test "a read of one query value or one header is a string or undefined" {
+    try expectAbsentReadCases(&request_map_reads);
 }
 
 const absent_read_dict_types = [_]AbsentReadCase{
@@ -13489,21 +13557,21 @@ const absent_read_untyped_receiver = [_]AbsentReadCase{
     },
     .{ .name = "n1_array_literal_with_an_untyped_element_keeps_array_members", .expect = "clean", .source =
     \\function handler(req: Request): Proof<Response, "read_only"> {
-    \\  const s = req.headers["x-tag"] ?? "";
+    \\  const s = req.params.tag ?? "";
     \\  const ns = [s].map((x: unknown): number => String(x).length);
     \\  return Response.json({ n: ns.length });
     \\}
     },
     .{ .name = "n1_array_literal_with_an_untyped_element_refuses_a_string_callback", .expect = "ZTS203@3", .source =
     \\function handler(req: Request): Proof<Response, "read_only"> {
-    \\  const s = req.headers["x-tag"] ?? "";
+    \\  const s = req.params.tag ?? "";
     \\  const ns = [s].map((x: string): number => x.length);
     \\  return Response.json({ n: ns.length });
     \\}
     },
     .{ .name = "n1_array_literal_with_an_untyped_element_refuses_a_member_arrays_lack", .expect = "ZTS201@3", .source =
     \\function handler(req: Request): Proof<Response, "read_only"> {
-    \\  const s = req.headers["x-tag"] ?? "";
+    \\  const s = req.params.tag ?? "";
     \\  const ns = [s].foo();
     \\  return Response.text("x");
     \\}

@@ -55,7 +55,7 @@ a pill: `[+]` proven, `[-]` not proven. They are grouped. `[-]` means the compil
 The `optionals_safe` chip, and the `optional_safe` property in a `Proof` capsule, check a field read, index read, spread, or `for...of` on a value whose type admits `undefined`. A Dict member or index read, and a field read on the `.value` of `requestJson`, `parseJson`, or `parseJsonBytes`, are refused as ZTS201. The chip does not check these cases:
 
 - a read on a value of type `unknown`, which includes a fetch `.json()` value and any value that the source annotates `unknown`;
-- a read on `req.headers`, `req.query`, or `req.params`;
+- a read on `req.params`;
 - a value of type `T | null`;
 - a use that is not a read, call, index, spread, or iteration, such as arithmetic, a comparison, or a value placed in a response payload;
 - an expression that the type checker cannot type, such as a string index `s[5].length`.

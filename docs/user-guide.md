@@ -97,8 +97,8 @@ Request fields used by examples:
 | `req.method` | HTTP method, for example `GET` or `POST`. |
 | `req.url` | Raw URL path and query as received by the server. |
 | `req.path` | Path without query string. |
-| `req.query` | Query string object when available. |
-| `req.headers` | Lowercase header map. |
+| `req.query` | Query values by name. Each value is `string \| undefined`. |
+| `req.headers` | Header values by lowercase name. Each value is `string \| undefined`. |
 | `req.body` | Decoded request body, typed `string \| undefined`: the runtime writes `undefined` when the request carries none, so narrow it (`req.body ?? ""`) before passing it where a `string` is wanted. `Content-Length` and HTTP/1.1 chunked request bodies are accepted. |
 | `req.params` | Route parameters, when a router has assigned them. |
 
@@ -246,8 +246,12 @@ A field read on it, such as `v.name`, is refused as ZTS201. To read without a
 schema, check `isDict(v)`, then call `dictGet(v, "name")` from `zttp:collections`.
 A Dict member or index read is also ZTS201: use `dictGet`. The same applies to a
 fetch response: pass `.text()` to `decodeJson` when its fields matter. A read on a
-`.json()` value, on `req.headers`, `req.query`, or `req.params`, and on a
-`T | null` value is not checked.
+`.json()` value, on `req.params`, and on a `T | null` value is not checked.
+
+`req.query.page` and `req.headers["x-tenant"]` are `string | undefined`, because the
+client decides which names it sends. Compare the value with `undefined`, or write
+`?? "none"`, before you use it as a string. Header names are lowercase, so
+`req.headers["X-Tenant"]` is refused as ZTS201.
 
 ## Buffered SSE
 

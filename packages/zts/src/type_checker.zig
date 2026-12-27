@@ -4628,6 +4628,7 @@ pub const TypeChecker = struct {
         if (raw == null_type_idx) return null_type_idx;
         const pool = self.env.pool;
         var obj = pool.unwrapNominal(self.env.resolveRef(raw));
+        if (abi_types.requestMap(pool, obj)) |map| return self.requestMapReadType(node, map, self.ir_view.getStringLiteral(member.computed) orelse "");
         const tag = pool.getTag(obj) orelse return null_type_idx;
         if (tag == .t_record and member.computed != null_node) {
             const key = self.ir_view.getStringLiteral(member.computed) orelse return null_type_idx;
@@ -4692,6 +4693,30 @@ pub const TypeChecker = struct {
         return pool.addNullable(self.allocator, ft);
     }
 
+    /// The type of the read `node` of `req.query` or `req.headers` by `name`,
+    /// which is empty for a computed name. The client chooses the names, so each
+    /// value can be absent. The runtime stores a header under its lowercase
+    /// name, so a name with an uppercase letter finds no header. A method of
+    /// `req.headers` gets no type here: its call has a row in
+    /// `builtin_results`.
+    fn requestMapReadType(self: *const TypeChecker, node: NodeIndex, map: abi_types.RequestMap, name: []const u8) TypeIndex {
+        if (map == .headers) {
+            if (builtin_results.find(.call, "Headers.prototype", name) != null) return null_type_idx;
+            for (name) |byte| {
+                if (!std.ascii.isUpper(byte)) continue;
+                self.addInferenceDiagnostic(.{
+                    .severity = .err,
+                    .kind = .missing_field,
+                    .node = node,
+                    .message = "header names in req.headers are lowercase, so this read finds no header",
+                    .help = "Write the name in lowercase, or call req.headers.get(name), which accepts any case.",
+                });
+                return null_type_idx;
+            }
+        }
+        return self.env.pool.addNullable(self.allocator, self.env.pool.idx_string);
+    }
+
     fn inferMemberAccessType(self: *const TypeChecker, node: NodeIndex) TypeIndex {
         const member = self.ir_view.getMember(node) orelse return null_type_idx;
         const raw_obj_type = self.inferType(member.object);
@@ -4705,6 +4730,7 @@ pub const TypeChecker = struct {
         const obj_type = self.env.pool.unwrapNominal(self.env.resolveRef(raw_obj_type));
 
         const prop_name = self.resolveAtomName(member.property) orelse return null_type_idx;
+        if (abi_types.requestMap(self.env.pool, obj_type)) |map| return self.requestMapReadType(node, map, prop_name);
 
         const tag = self.env.pool.getTag(obj_type) orelse return null_type_idx;
         if (tag == .t_record) {
@@ -5317,21 +5343,12 @@ pub const TypeChecker = struct {
         };
     }
 
-    /// Whether `node` reads `headers` from a value of the `Request` type. The
-    /// type of `req.headers` is the opaque `object`, which a record with its own
-    /// `get` also satisfies, so a row applies only to the headers that the
-    /// runtime creates for a request, and not to any value typed `object`.
+    /// Whether `node` is the headers that the runtime creates for a request. A
+    /// record with its own `get` is not, so no builtin row applies to it.
     fn isRequestHeaders(self: *const TypeChecker, node: NodeIndex) bool {
-        if (self.ir_view.getTag(node) != .member_access) return false;
-        const member = self.ir_view.getMember(node) orelse return false;
-        if (member.computed != null_node or member.is_optional) return false;
-        const name = self.resolveAtomName(member.property) orelse return false;
-        if (!std.mem.eql(u8, name, "headers")) return false;
-        const holder = self.inferType(member.object);
-        if (holder == null_type_idx) return false;
-        const request = abi_types.requestType(self.env);
-        if (request == null_type_idx) return false;
-        return self.env.resolveRef(holder) == request;
+        const headers = self.inferType(node);
+        if (headers == null_type_idx) return false;
+        return abi_types.requestMap(self.env.pool, self.env.resolveRef(headers)) == .headers;
     }
 
     /// A builtin row that a call names, with the array a row of an array

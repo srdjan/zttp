@@ -2017,7 +2017,7 @@ pub const HandlerVerifier = struct {
                 .kind = .unchecked_optional_access,
                 .node = read,
                 .message = "read on a value that may be undefined, without checking for undefined",
-                .help = "check before use: if (val === undefined) { return ...; } or use optional chaining val?.prop, or a fallback val ?? fallback",
+                .help = "bind the value to a const, then check the const: if (val === undefined) { return ...; } or use optional chaining val?.prop, or a fallback val ?? fallback",
                 .repair_intent = .insert_guard_before_line,
             });
         }

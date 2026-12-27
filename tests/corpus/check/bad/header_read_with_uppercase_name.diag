@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS201","severity":"error","message":"header names in req.headers are lowercase, so this read finds no header","file":"check/bad/header_read_with_uppercase_name.ts","line":6,"column":29,"suggestion":"Write the name in lowercase, or call req.headers.get(name), which accepts any case.","repair_intent":null}

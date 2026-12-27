@@ -155,5 +155,36 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "request-map-read-drops-undefined",
+            .file = "packages/zts/src/type_checker.zig",
+            .old = "        return self.env.pool.addNullable(self.allocator, self.env.pool.idx_string);\n    }\n\n    fn inferMemberAccessType",
+            .new = "        return self.env.pool.idx_string;\n    }\n\n    fn inferMemberAccessType",
+            .killed_by = .{
+                "precompile_check_tests.test.a read of one query value or one header is a string or undefined",
+                "precompile_check_tests.test.A3: a read on a value that may be undefined is refused as ZTS309",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "request-map-accepts-an-uppercase-header",
+            .file = "packages/zts/src/type_checker.zig",
+            .old = "                if (!std.ascii.isUpper(byte)) continue;\n                self.addInferenceDiagnostic(",
+            .new = "                if (true or !std.ascii.isUpper(byte)) continue;\n                self.addInferenceDiagnostic(",
+            .killed_by = .{
+                "precompile_check_tests.test.a read of one query value or one header is a string or undefined",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "request-headers-are-the-query",
+            .file = "packages/zts/src/abi_types.zig",
+            .old = "    if (std.mem.eql(u8, name, headers_type_name)) return .headers;\n",
+            .new = "    if (std.mem.eql(u8, name, headers_type_name)) return .query;\n",
+            .killed_by = .{
+                "precompile_check_tests.test.a read of one query value or one header is a string or undefined",
+            },
+            .equivalent = null,
+        },
     },
 }

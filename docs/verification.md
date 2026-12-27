@@ -197,7 +197,7 @@ At run time, a member read of `undefined` gives `undefined`, so the response dro
 **What `optionals_safe` does not check.** Each item below passes the property without a check:
 
 - A read on a value of type `unknown`. This includes a fetch `.json()` value and any value that the source annotates `unknown`.
-- A read on `req.headers`, `req.query`, or `req.params`.
+- A read on `req.params`.
 - A value of type `T | null`.
 - A use that is not a read, call, index, spread, or iteration: arithmetic, a comparison, or a value placed in a response payload.
 - A read on an expression that the type checker cannot type, such as `u.a.b` with `u: unknown`. A call on such an expression is refused as ZTS201. A string index such as `s[5]` is refused as ZTS201.

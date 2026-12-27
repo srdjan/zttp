@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS200","severity":"error","message":"type 'string | undefined' is not assignable to type 'number'","file":"check/bad/query_value_as_number.ts","line":6,"column":3,"suggestion":"the value may be undefined: check it first, or use `?? fallback`","repair_intent":null}

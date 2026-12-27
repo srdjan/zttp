@@ -939,8 +939,8 @@
         .{
             .id = "type-checker-request-root-return-is-not-compared",
             .file = "packages/zts/src/type_checker.zig",
-            .old = "!self.holdsAliasBreach(returned) and !self.env.isAssignableTo(returned, response))",
-            .new = "!self.holdsAliasBreach(returned) and !self.env.isAssignableTo(returned, response) and false)",
+            .old = "!self.holdsAliasBreach(returned) and !self.isResponseValue(returned, response, 0))",
+            .new = "!self.holdsAliasBreach(returned) and !self.isResponseValue(returned, response, 0) and false)",
             .killed_by = .{"type_checker.test.the handler and each route function return a Response"},
             .equivalent = null,
         },
