@@ -702,31 +702,6 @@ fn parseV2ExtensionMap(
     return .{ .entries = try entries.toOwnedSlice(allocator) };
 }
 
-fn parseV2ContractWire(
-    allocator: std.mem.Allocator,
-    json_bytes: []const u8,
-) error{ InvalidJson, OutOfMemory }!std.json.Parsed(ContractWire) {
-    var scanner = std.json.Scanner.initCompleteInput(allocator, json_bytes);
-    defer scanner.deinit();
-
-    const arena = allocator.create(std.heap.ArenaAllocator) catch return error.OutOfMemory;
-    errdefer allocator.destroy(arena);
-    arena.* = std.heap.ArenaAllocator.init(allocator);
-    errdefer arena.deinit();
-
-    const options: std.json.ParseOptions = .{
-        .duplicate_field_behavior = .use_last,
-        .ignore_unknown_fields = true,
-        .max_value_len = json_bytes.len,
-        .allocate = .alloc_if_needed,
-    };
-    const value = parseV2Value(ContractWire, arena.allocator(), &scanner, options) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return error.InvalidJson,
-    };
-    return .{ .arena = arena, .value = value };
-}
-
 /// Parse a HandlerContract from JSON into an independently owned domain graph.
 pub fn parseFromJson(
     allocator: std.mem.Allocator,
@@ -735,7 +710,7 @@ pub fn parseFromJson(
     var parsed = try json_wire.parse(ContractWire, allocator, json_bytes);
     if ((parsed.value.version.value orelse 0) == 2) {
         parsed.deinit();
-        var version_two = try parseV2ContractWire(allocator, json_bytes);
+        var version_two = try json_wire.parseWith(ContractWire, allocator, json_bytes, parseV2Value);
         defer version_two.deinit();
         return projectContract(allocator, &version_two.value);
     }

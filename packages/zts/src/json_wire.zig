@@ -413,6 +413,17 @@ pub fn parse(
     allocator: std.mem.Allocator,
     source: []const u8,
 ) error{ InvalidJson, OutOfMemory }!std.json.Parsed(T) {
+    return parseWith(T, allocator, source, parseValue);
+}
+
+/// `parse` with the caller's value parser. The options and the error mapping
+/// stay the same.
+pub fn parseWith(
+    comptime T: type,
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    comptime value_parser: anytype,
+) error{ InvalidJson, OutOfMemory }!std.json.Parsed(T) {
     var scanner = std.json.Scanner.initCompleteInput(allocator, source);
     defer scanner.deinit();
 
@@ -427,7 +438,7 @@ pub fn parse(
         .max_value_len = source.len,
         .allocate = .alloc_if_needed,
     };
-    const value = parseValue(T, arena.allocator(), &scanner, options) catch |err| switch (err) {
+    const value = value_parser(T, arena.allocator(), &scanner, options) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.InvalidJson,
     };
