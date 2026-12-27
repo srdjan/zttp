@@ -362,33 +362,15 @@ fn writeApiRouteJson(
     try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requestSchemaDynamic") ++ "\": ", route.request_schema_dynamic, ",\n");
     try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requiresBearer") ++ "\": ", route.requires_bearer, ",\n");
     try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requiresJwt") ++ "\": ", route.requires_jwt, ",\n");
-    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "pathParams") ++ "\": [");
-    for (route.path_params.items, 0..) |param, j| {
-        if (j > 0) try writer.writeAll(",");
-        try writeApiParamJson(writer, &param);
-    }
-    if (route.path_params.items.len > 0) {
-        try writer.writeAll("\n        ");
-    }
-    try writer.writeAll("],\n");
-    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "queryParams") ++ "\": [");
-    for (route.query_params.items, 0..) |param, j| {
-        if (j > 0) try writer.writeAll(",");
-        try writeApiParamJson(writer, &param);
-    }
-    if (route.query_params.items.len > 0) {
-        try writer.writeAll("\n        ");
-    }
-    try writer.writeAll("],\n");
-    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "headerParams") ++ "\": [");
-    for (route.header_params.items, 0..) |param, j| {
-        if (j > 0) try writer.writeAll(",");
-        try writeApiParamJson(writer, &param);
-    }
-    if (route.header_params.items.len > 0) {
-        try writer.writeAll("\n        ");
-    }
-    try writer.writeAll("],\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "pathParams") ++ "\": ");
+    try writeApiParamList(writer, route.path_params.items);
+    try writer.writeAll(",\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "queryParams") ++ "\": ");
+    try writeApiParamList(writer, route.query_params.items);
+    try writer.writeAll(",\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "headerParams") ++ "\": ");
+    try writeApiParamList(writer, route.header_params.items);
+    try writer.writeAll(",\n");
     try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "queryParamsDynamic") ++ "\": ", route.query_params_dynamic, ",\n");
     try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "headerParamsDynamic") ++ "\": ", route.header_params_dynamic, ",\n");
     try writer.writeAll("        \"" ++ comptime contractKey(json_version, "requestBodies") ++ "\": [");
@@ -818,6 +800,16 @@ fn nextSortedKey(map: anytype, after: ?[]const u8) ?[]const u8 {
         }
     }
     return best;
+}
+
+fn writeApiParamList(writer: anytype, params: []const ApiParamInfo) !void {
+    try writer.writeAll("[");
+    for (params, 0..) |*param, j| {
+        if (j > 0) try writer.writeAll(",");
+        try writeApiParamJson(writer, param);
+    }
+    if (params.len > 0) try writer.writeAll("\n        ");
+    try writer.writeAll("]");
 }
 
 fn writeApiParamJson(writer: anytype, param: *const ApiParamInfo) !void {
