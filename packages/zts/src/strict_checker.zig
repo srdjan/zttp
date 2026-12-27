@@ -5,7 +5,7 @@
 //! normal type/sound passes, and before handler verification/contract work.
 
 const std = @import("std");
-const handler_verifier = @import("handler_verifier.zig");
+const result_use = @import("result_use.zig");
 const diagnostic_projection = @import("diagnostic_projection.zig");
 const ir = @import("zts-engine").parser.ir;
 const engine_parser = @import("zts-engine").parser;
@@ -146,7 +146,7 @@ pub const Diagnostic = struct {
     /// can take several shapes).
     repair_intent: ?RepairIntent = null,
     /// Result shape and borrowed subject name, set when the subject is a Result.
-    result_shape: ?handler_verifier.ResultShape = null,
+    result_shape: ?result_use.ResultShape = null,
     result_subject: ?[]const u8 = null,
 };
 

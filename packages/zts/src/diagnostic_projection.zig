@@ -10,6 +10,7 @@ const counterexample = @import("counterexample.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const flow_checker = @import("flow_checker.zig");
 const handler_verifier = @import("handler_verifier.zig");
+const result_use = @import("result_use.zig");
 const strict_checker = @import("strict_checker.zig");
 const type_checker = @import("type_checker.zig");
 const RepairIntent = @import("repair_intent.zig").RepairIntent;
@@ -59,7 +60,7 @@ pub const Diagnostic = struct {
     repair_intent: ?RepairIntent,
     /// Result shape the producer recognised, with the Result binding it names.
     /// Borrowed from the checker atom table like `message`.
-    result_shape: ?handler_verifier.ResultShape = null,
+    result_shape: ?result_use.ResultShape = null,
     result_subject: ?[]const u8 = null,
 };
 
@@ -115,7 +116,7 @@ pub fn locationOf(comptime source: Source, diagnostic: anytype, ir_view: anytype
     };
 }
 
-fn projectResultShape(comptime source: Source, diagnostic: anytype) ?handler_verifier.ResultShape {
+fn projectResultShape(comptime source: Source, diagnostic: anytype) ?result_use.ResultShape {
     return switch (source) {
         .boolean, .strict, .type, .verifier => diagnostic.result_shape,
         .flow => null,
@@ -419,6 +420,6 @@ test "project preserves verifier result_shape" {
 
     const projected = project(.verifier, diagnostic, FakeIrView{}).?;
     try std.testing.expectEqualStrings("ZTS303", projected.code);
-    try std.testing.expectEqual(@as(?handler_verifier.ResultShape, .unchecked_value), projected.result_shape);
+    try std.testing.expectEqual(@as(?result_use.ResultShape, .unchecked_value), projected.result_shape);
     try std.testing.expectEqual(@as(?[]const u8, null), projected.result_subject);
 }

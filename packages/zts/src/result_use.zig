@@ -14,6 +14,85 @@ const IrView = ir.IrView;
 const NodeIndex = ir.NodeIndex;
 const null_node = ir.null_node;
 
+/// Which refused Result use a ZTS303 diagnostic reports. The label changes the
+/// message and the repair plan. It never changes which programs are refused.
+pub const ResultShape = enum {
+    unchecked_value,
+    unchecked_error,
+    error_on_ok_path,
+    unrecognized_guard,
+    closure_read,
+    flat_guard,
+    unknown_member,
+    computed_key,
+    method_call,
+    alias_or_reassignment,
+    function_alias,
+    call_argument,
+    returned,
+    collection_member,
+    spread,
+    match_subject,
+    unbound_call,
+    ambiguous_upvalue,
+    depth_limit,
+    other_use,
+
+    pub fn asString(self: ResultShape) []const u8 {
+        return @tagName(self);
+    }
+
+    pub fn message(self: ResultShape) []const u8 {
+        return switch (self) {
+            .unchecked_value => "result.value accessed without checking result.ok first",
+            .unchecked_error => "result.error read where result.ok is not known to be false",
+            .error_on_ok_path => "result.error read on a path where result.ok is true",
+            .unrecognized_guard => "result.value read after a check that the proof does not recognize",
+            .closure_read => "a closure reads a Result without its own ok check",
+            .flat_guard => "a Result is read inside an assert, throw, switch, or try statement without a check before it",
+            .unknown_member => "a Result member other than ok, value, error, errors, or unwrap is read",
+            .computed_key => "a Result is read with a computed key that is not a string literal",
+            .method_call => "a method is called on a Result binding",
+            .alias_or_reassignment => "a Result is copied or reassigned",
+            .function_alias => "a Result function is named without a call",
+            .call_argument => "a Result is passed as a call argument",
+            .returned => "a Result is returned from a function",
+            .collection_member => "a Result is stored in an object or an array",
+            .spread => "a Result is spread",
+            .match_subject => "match is used on a Result",
+            .unbound_call => "a Result call is used without a const binding",
+            .ambiguous_upvalue => "a captured name matches two Result bindings",
+            .depth_limit => "an expression is too deep to check for Result use",
+            .other_use => "a Result is used in a way that the proof does not model",
+        };
+    }
+
+    pub fn help(self: ResultShape) []const u8 {
+        return switch (self) {
+            .unchecked_value => "check result.ok before accessing result.value:\n           if (result.ok) { ... result.value ... }",
+            .unchecked_error => "read result.error after if (!result.ok), or write result.error ?? fallback",
+            .error_on_ok_path => "result.error is undefined when ok is true: read it after if (result.ok) { return ...; }, or write result.error ?? fallback",
+            .unrecognized_guard => "use exactly if (result.ok) or if (!result.ok) on the const bound to the Result call: === true, isOk(), isErr(), and match are not checks",
+            .closure_read => "a check outside a closure does not reach it: check result.ok inside the closure before the read",
+            .flat_guard => "a check inside such a statement covers nothing: check result.ok in an if statement before the statement",
+            .unknown_member => "read only result.ok, result.value, result.error, or result.errors",
+            .computed_key => "use result.ok, result.value, or result.error as a plain member read",
+            .method_call => "a Result has no methods: use if (result.ok) or if (!result.ok), then read result.value or result.error",
+            .alias_or_reassignment => "keep each Result in the one const bound to its call: check result.ok, then copy result.value",
+            .function_alias => "call the Result function directly: const result = fn(...)",
+            .call_argument => "check result.ok, then pass result.value: pass the Result itself only to a zttp:result function that takes a Result",
+            .returned => "check result.ok, then return result.value or a Response",
+            .collection_member => "check result.ok, then store result.value",
+            .spread => "check result.ok, then spread result.value",
+            .match_subject => "use if (!result.ok) { return ...; } and then read result.value",
+            .unbound_call => "bind the call to a const, then check its ok: const r = call(...); if (!r.ok) { return ...; }",
+            .ambiguous_upvalue => "give each Result binding in the file a unique name",
+            .depth_limit => "split the expression into const bindings",
+            .other_use => "use a Result only through result.ok, result.value, result.error, and result.errors",
+        };
+    }
+};
+
 /// The field of a Result that a member read names.
 pub const MemberKind = enum { ok, value, unwrap, @"error", errors, other };
 

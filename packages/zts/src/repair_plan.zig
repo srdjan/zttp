@@ -8,6 +8,7 @@ const std = @import("std");
 const counterexample = @import("counterexample.zig");
 const flow_checker = @import("flow_checker.zig");
 const handler_verifier = @import("handler_verifier.zig");
+const result_use = @import("result_use.zig");
 const RepairIntent = @import("repair_intent.zig").RepairIntent;
 
 pub const SourceSpan = counterexample.SourceSpan;
@@ -57,7 +58,7 @@ pub const Plan = struct {
     summary: []const u8,
     edit_intent: EditIntent,
     /// For `check_result_before_value`: the refused Result shape.
-    result_shape: ?handler_verifier.ResultShape = null,
+    result_shape: ?result_use.ResultShape = null,
 };
 
 /// The summary of `narrow_optional_before_use` when the read has no binding to
@@ -66,7 +67,7 @@ pub const unbound_optional_summary = "Bind the value to a const first, then chec
 
 /// The advice for one refused Result shape. A diagnostic with no shape gets
 /// the advice for an unchecked value read.
-fn resultSummary(shape: ?handler_verifier.ResultShape) []const u8 {
+fn resultSummary(shape: ?result_use.ResultShape) []const u8 {
     const known = shape orelse return "Add an explicit non-2xx early return before reading result.value.";
     return switch (known) {
         .unchecked_value => "Add an explicit non-2xx early return before reading result.value.",
@@ -183,7 +184,7 @@ pub const ProductionFields = struct {
     line: u32,
     column: u32,
     help: ?[]const u8,
-    result_shape: ?handler_verifier.ResultShape,
+    result_shape: ?result_use.ResultShape,
     supported_intent: ?RepairIntent,
 };
 

@@ -12,7 +12,7 @@
 //! interpreter catch those cases at execution time.
 
 const std = @import("std");
-const handler_verifier = @import("handler_verifier.zig");
+const result_use = @import("result_use.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const ir = @import("zts-engine").parser.ir;
 const context = @import("zts-engine").context;
@@ -112,7 +112,7 @@ pub const Diagnostic = struct {
     /// Whether the message was dynamically allocated (needs freeing).
     allocated: bool = false,
     /// Result shape and borrowed subject name, set when the subject is a Result.
-    result_shape: ?handler_verifier.ResultShape = null,
+    result_shape: ?result_use.ResultShape = null,
     result_subject: ?[]const u8 = null,
 };
 

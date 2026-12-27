@@ -15,7 +15,6 @@
 //! Only annotated values are checked - unannotated code passes through unchecked.
 
 const std = @import("std");
-const handler_verifier = @import("handler_verifier.zig");
 const result_use = @import("result_use.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
@@ -189,7 +188,7 @@ pub const Diagnostic = struct {
     /// (the first missing `match` case) is built at diagnosis time.
     help_owned: bool = false,
     /// Result shape and borrowed subject name, set when the subject is a Result.
-    result_shape: ?handler_verifier.ResultShape = null,
+    result_shape: ?result_use.ResultShape = null,
     result_subject: ?[]const u8 = null,
     repair_intent: ?@import("repair_intent.zig").RepairIntent = null,
     nominal_migration: ?NominalMigrationEvidence = null,
