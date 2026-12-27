@@ -17,8 +17,8 @@
         .{
             .id = "check-run-fault-total-off-by-one",
             .file = "packages/tools/src/precompile_check_run.zig",
-            .old = "        result.fault_total = path_analysis.fault_coverage.total_failable;\n",
-            .new = "        result.fault_total = path_analysis.fault_coverage.total_failable + 1;\n",
+            .old = "    result.fault_total = path_analysis.fault_coverage.total_failable;\n",
+            .new = "    result.fault_total = path_analysis.fault_coverage.total_failable + 1;\n",
             .killed_by = .{
                 "precompile_check_tests.test.runCheckOnly keeps mirrored properties aligned with finalized fault coverage",
             },

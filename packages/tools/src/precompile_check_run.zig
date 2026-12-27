@@ -510,50 +510,24 @@ fn runCheckOnParsedSource(
     resolved.dropRepeatsOfTypeErrors();
     result.stages_run.insert(.boolean);
 
-    {
-        const bool_diags = resolved.boolDiagnostics();
-        result.bool_errors += @intCast(resolved.bool_error_count);
-        result.bool_warnings += @intCast(bool_diags.len -| resolved.bool_error_count);
-        if (bool_diags.len > 0) {
-            if (json_mode) {
-                for (bool_diags) |diag| {
-                    if (try json_diag.fromCheckerDiagnostic(allocator, .boolean, diag, ir_view, handler_path)) |jd| {
-                        var owned = jd;
-                        errdefer owned.deinit(allocator);
-                        try result.json_diagnostics.append(allocator, owned);
-                    }
-                }
-            } else {
-                var aw: std.Io.Writer.Allocating = .init(allocator);
-                defer aw.deinit();
-                resolved.formatBoolDiagnostics(diag_view, &aw.writer) catch {};
-                const written = aw.written();
-                if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
-            }
-        }
-    }
+    const entry: CheckedEntry = .{
+        .analysis = analysis,
+        .graph_check = graph_check,
+        .ir_view = ir_view,
+        .atoms = atoms,
+        .diag_view = diag_view,
+        .handler_path = handler_path,
+    };
+    const bool_diags = resolved.boolDiagnostics();
+    result.bool_errors += @intCast(resolved.bool_error_count);
+    result.bool_warnings += @intCast(bool_diags.len -| resolved.bool_error_count);
+    try reportStage(allocator, &result, json_mode, .boolean, bool_diags, entry);
 
     // Report the remaining diagnostics even when sound mode found errors.
     result.stages_run.insert(.types);
     const tc_diags = resolved.typeDiagnostics();
     result.type_errors += @intCast(resolved.typeErrorCount());
-    if (tc_diags.len > 0) {
-        if (json_mode) {
-            for (tc_diags) |diag| {
-                if (try json_diag.fromCheckerDiagnostic(allocator, .type, diag, ir_view, handler_path)) |jd| {
-                    var owned = jd;
-                    errdefer owned.deinit(allocator);
-                    try result.json_diagnostics.append(allocator, owned);
-                }
-            }
-        } else {
-            var aw: std.Io.Writer.Allocating = .init(allocator);
-            defer aw.deinit();
-            resolved.formatTypeDiagnostics(diag_view, &aw.writer) catch {};
-            const written = aw.written();
-            if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
-        }
-    }
+    try reportStage(allocator, &result, json_mode, .type, tc_diags, entry);
 
     if (resolved.strict_checker != null) {
         result.stages_run.insert(.strict);
@@ -576,22 +550,14 @@ fn runCheckOnParsedSource(
         }
         result.strict_warnings += strict_warnings;
         result.strict_advisories += strict_advisories;
+        // The strict report differs from reportStage: the rows are appended in
+        // both modes, and a text check can leave the advisories out of them.
         if (strict_diags.len > 0) {
             for (strict_diags) |diag| {
                 if (!json_mode and !opts.repeat_strict_advisories_in_card and diag.severity == .advisory) continue;
-                if (try json_diag.fromCheckerDiagnostic(allocator, .strict, diag, ir_view, handler_path)) |jd| {
-                    var owned = jd;
-                    errdefer owned.deinit(allocator);
-                    try result.json_diagnostics.append(allocator, owned);
-                }
+                try appendCheckerRow(allocator, &result, .strict, diag, ir_view, handler_path);
             }
-            if (!json_mode) {
-                var aw: std.Io.Writer.Allocating = .init(allocator);
-                defer aw.deinit();
-                resolved.formatStrictDiagnostics(diag_view, &aw.writer) catch {};
-                const written = aw.written();
-                if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
-            }
+            if (!json_mode) printStageText(allocator, .strict, strict_diags, ir_view, diag_view);
         }
     }
 
@@ -607,128 +573,10 @@ fn runCheckOnParsedSource(
     var imported_graph: ?FlowModuleGraph = null;
     defer if (imported_graph) |*graph| graph.deinit();
     defer if (analysis != &standalone_analysis) analysis.releaseDirectCheckProjection();
-    var verify_info: ?VerificationInfo = null;
-    // True only when the verifier ran and found a shared-state write.
-    var shares_state = false;
-    var state_write: ?handler_contract.PropertyCause = null;
-    if (handler_fn) |hf| {
-        // A graph supplies the flow modules from the parsers that it compiled.
-        // The fault scan below performs its own independent traversal and reads.
-        imported_graph = if (graph_check) |gc|
-            try gc.flowModules()
-        else
-            try flowModulesForSingleModule(allocator, parsed, source, try analysis.facts(), handler_path);
-        const graph = &imported_graph.?;
-        result.imports_complete = graph.complete;
-
-        try analysis.prepareChecked(hf, .{
-            .module_facts = try analysis.facts(),
-            .flow_modules = graph.views.items,
-            .flow_initialization_order = graph.initialization_order.items,
-            .flow_modules_complete = graph.complete,
-            .env_public = env_public,
-        });
-        _ = try analysis.runVerifier(hf);
-        _ = try analysis.runFlow(hf);
-        const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
-        const verifier_diags = checked.verifierDiagnostics();
-        // The writes are found before the observer runs, so the observer sees
-        // each flow-sourced ZTS310 warning that `zts check` reports.
-        const flow_shares_state = flowSharesState(&checked.flow_checker);
-        const write_sites: []const WriteSite = if (flow_shares_state)
-            try unreportedWrites(
-                allocator,
-                &checked.flow_checker,
-                verifier_diags,
-                if (graph_check) |gc| gc.reported_writes.items else &.{},
-            )
-        else
-            &.{};
-        defer allocator.free(write_sites);
-        if (opts.observer) |obs| {
-            const observed_diags = try withEntryWriteDiagnostics(allocator, verifier_diags, write_sites, ir_view);
-            defer if (observed_diags.ptr != verifier_diags.ptr) allocator.free(observed_diags);
-            try obs.on_checked(obs.context, .{
-                .ir_view = ir_view,
-                .atoms = atoms,
-                .handler_fn = hf,
-                .verifier_diagnostics = observed_diags,
-                .flow_diagnostics = checked.flowDiagnostics(),
-            });
-        }
-        result.verify_ran = true;
-        result.stages_run.insert(.verifier);
-        result.stages_run.insert(.flow);
-        result.verify_errors += @intCast(checked.verifier_error_count);
-        result.verify_warnings += @intCast(verifier_diags.len -| checked.verifier_error_count);
-
-        if (verifier_diags.len > 0) {
-            if (json_mode) {
-                for (verifier_diags) |diag| {
-                    if (try json_diag.fromCheckerDiagnostic(allocator, .verifier, diag, ir_view, handler_path)) |jd| {
-                        var owned = jd;
-                        errdefer owned.deinit(allocator);
-                        try result.json_diagnostics.append(allocator, owned);
-                    }
-                }
-            } else {
-                var aw: std.Io.Writer.Allocating = .init(allocator);
-                defer aw.deinit();
-                zts.DiagnosticProjection.writeAll(.verifier, diag_view, checked.verifier.getDiagnostics(), checked.verifier.ir_view, &aw.writer) catch {};
-                const written = aw.written();
-                if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
-            }
-        }
-
-        shares_state = checked.verifier.has_module_mutation or checked.verifier.unresolved_route_dispatch;
-        if (graph_check) |gc| shares_state = shares_state or gc.shares_state;
-        if (flow_shares_state) {
-            shares_state = true;
-            try appendFlowWriteFindings(allocator, &result, json_mode, write_sites, graph_check, ir_view, diag_view, handler_path);
-        }
-        result.state_isolated = !shares_state;
-        if (shares_state) state_write = firstWriteCause(
-            ir_view,
-            verifier_diags,
-            write_sites,
-            if (graph_check) |gc| gc.reported_writes.items else &.{},
-            if (graph_check) |gc| gc.modules() else null,
-        );
-        if (result.verify_errors == 0) {
-            result.exhaustive_returns = true;
-            result.results_safe = true;
-            result.optionals_safe = true;
-            result.no_unreachable = for (verifier_diags) |d| {
-                if (d.kind == .unreachable_after_return) break false;
-            } else true;
-            verify_info = .{
-                .exhaustive_returns = true,
-                .results_safe = true,
-                .unreachable_code = !result.no_unreachable,
-                .bytecode_verified = false,
-            };
-        }
-
-        result.flow_errors = @intCast(checked.flow_error_count);
-        const flow_diags = checked.flowDiagnostics();
-        result.flow_warnings = @intCast(flow_diags.len -| result.flow_errors);
-        result.flow_unresolved = checked.flow_checker.unresolvedCount();
-        if (json_mode) {
-            for (flow_diags) |diag| {
-                if (try json_diag.fromCheckerDiagnostic(allocator, .flow, diag, ir_view, handler_path)) |jd| {
-                    var owned = jd;
-                    errdefer owned.deinit(allocator);
-                    try result.json_diagnostics.append(allocator, owned);
-                }
-            }
-        } else if (flow_diags.len > 0) {
-            var aw: std.Io.Writer.Allocating = .init(allocator);
-            defer aw.deinit();
-            zts.DiagnosticProjection.writeAll(.flow, diag_view, flow_diags, checked.flow_checker.ir_view, &aw.writer) catch {};
-            const written = aw.written();
-            if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
-        }
-    }
+    const state: VerifiedState = if (handler_fn) |hf|
+        try runVerifierAndFlow(allocator, &result, opts, entry, parsed, source, env_public, hf, &imported_graph)
+    else
+        .{};
 
     // The proof evidence of the modules folds into one program, as the build
     // folds it. A graph that the fold cannot classify is refused here.
@@ -761,7 +609,7 @@ fn runCheckOnParsedSource(
         analysis,
         handler_path,
         .{
-            .verification = verify_info,
+            .verification = state.verify_info,
             .imported_effects = if (entry_effects) |effects|
                 effects
             else if (imported_graph) |*graph|
@@ -816,77 +664,19 @@ fn runCheckOnParsedSource(
     if (result.contract) |*c| {
         try applyContractFacts(allocator, c, .{ .verifier = .{
             .state_isolated = result.state_isolated,
-            .shares_state = shares_state,
+            .shares_state = state.shares_state,
             .result_safe = result.results_safe,
             .optional_safe = result.optionals_safe,
-            .state_write = state_write,
+            .state_write = state.state_write,
         } });
     }
     syncCheckResultProperties(&result);
 
     // Stage 9: Path generation + Stage 10: Fault coverage
-    {
-        if (handler_fn) |hf| {
-            var path_analysis = try analyzeHandlerPaths(
-                path_allocator,
-                allocator,
-                ir_view,
-                atoms,
-                try analysis.facts(),
-                analysis,
-                hf,
-                handler_path,
-                result.contract != null,
-                opts.import_reader,
-            );
-            defer path_analysis.deinit(allocator);
+    if (handler_fn) |hf| try runPathStage(allocator, path_allocator, &result, entry, hf, opts.import_reader);
 
-            result.stages_run.insert(.paths);
-            result.paths_enumerated = path_analysis.paths_enumerated;
-            result.paths_exhaustive = path_analysis.paths_exhaustive;
-            result.paths_coverage_note = path_analysis.paths_coverage_note;
-            result.max_io_depth = path_analysis.max_io_depth;
-            result.fault_total = path_analysis.fault_coverage.total_failable;
-            result.fault_covered = path_analysis.fault_coverage.covered;
-            result.fault_unseen = path_analysis.fault_coverage.unseen_calls;
-
-            // Populate behavioral contract
-            if (result.contract) |*c| {
-                try applyContractFacts(allocator, c, .{ .paths = &path_analysis });
-                // The cost facts of the paths came from the entry alone. The
-                // dependencies decide what survives of them.
-                if (graph_check) |gc| {
-                    gc.foldProperties(c);
-                    if (c.properties) |properties| result.max_io_depth = properties.max_io_depth;
-                }
-            }
-        }
-    }
-
-    // Stage 11: Proof trace - per-property reasoning for the proof card.
-    // Renders while the IR view and flow diagnostics are still alive; the
-    // result is a pre-formatted JSON object stored on CheckResult.
-    if (result.contract) |*c| {
-        result.stages_run.insert(.trace);
-        var trace_arena = std.heap.ArenaAllocator.init(allocator);
-        defer trace_arena.deinit();
-        const flow_for_trace = if (analysis.checkedModule()) |checked| checked.flowDiagnostics() else &.{};
-        const defended_for_trace = if (analysis.checkedModule()) |checked| checked.defendedPaths() else &.{};
-        const traces = try zts.proof_trace.collect(
-            trace_arena.allocator(),
-            c,
-            flow_for_trace,
-            defended_for_trace,
-            ir_view,
-            result.paths_enumerated,
-            result.paths_exhaustive,
-        );
-        var aw: std.Io.Writer.Allocating = .init(allocator);
-        defer aw.deinit();
-        // An allocating writer fails only when it cannot allocate.
-        zts.proof_trace.writeJson(&aw.writer, traces) catch return error.OutOfMemory;
-        result.proof_trace_json = try aw.toOwnedSlice();
-    }
+    // Stage 11: Proof trace
+    if (result.contract) |*c| try recordProofTrace(allocator, &result, c, analysis, ir_view);
 
     // Later analysis stages mutate contract.properties, so keep the flat
     // CheckResult mirror aligned with the finalized contract before returning.
@@ -896,24 +686,287 @@ fn runCheckOnParsedSource(
     result.stages_run.insert(.canonical);
     appendCanonicalPublicHelperDiagnostics(allocator, &result, handler_path);
     if (json_mode) appendSpecDiagnosticsJson(allocator, &result, handler_path);
-    if (opts.required_properties.len > 0) {
-        if (try project_config_mod.requiredPropertyProblem(zts.HandlerProperties, allocator, opts.required_properties, result.properties, project_config_mod.handler_subject)) |message| {
-            errdefer allocator.free(message);
-            try result.json_diagnostics.append(allocator, .{
-                .code = diagnostic_catalog.driverCode(.compiler_io_failure),
-                .severity = "error",
-                .message = message,
-                .file = handler_path,
-                .line = if (result.contract) |contract| contract.handler.line else 0,
-                .column = @intCast(@min(if (result.contract) |contract| contract.handler.column else 0, std.math.maxInt(u16))),
-                .suggestion = "satisfy each property listed in zttp.json requiredProperties, or update requiredProperties",
-                .message_owned = true,
-            });
-            result.policy_errors += 1;
-        }
-    }
+    try checkRequiredProperties(allocator, &result, opts.required_properties, handler_path);
 
     return result;
+}
+
+/// The entry of a check, as the reports and the later stages read it.
+const CheckedEntry = struct {
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    graph_check: ?*GraphCheck,
+    ir_view: zts.IrView,
+    atoms: *zts.AtomTable,
+    diag_view: zts.SourceView,
+    handler_path: []const u8,
+};
+
+/// Append the coded row of one checker diagnostic, when it has one.
+fn appendCheckerRow(
+    allocator: std.mem.Allocator,
+    result: *CheckResult,
+    comptime stage: zts.DiagnosticProjection.Source,
+    diag: anytype,
+    ir_view: zts.IrView,
+    handler_path: []const u8,
+) !void {
+    var owned = (try json_diag.fromCheckerDiagnostic(allocator, stage, diag, ir_view, handler_path)) orelse return;
+    errdefer owned.deinit(allocator);
+    try result.json_diagnostics.append(allocator, owned);
+}
+
+/// Print the text of the diagnostics of one checker.
+fn printStageText(
+    allocator: std.mem.Allocator,
+    comptime stage: zts.DiagnosticProjection.Source,
+    diagnostics: anytype,
+    ir_view: zts.IrView,
+    view: zts.SourceView,
+) void {
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    defer aw.deinit();
+    zts.DiagnosticProjection.writeAll(stage, view, diagnostics, ir_view, &aw.writer) catch {};
+    const written = aw.written();
+    if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
+}
+
+/// Report the diagnostics of one checker: a coded row for each in JSON mode,
+/// and the text of the checker otherwise. The caller counts them.
+fn reportStage(
+    allocator: std.mem.Allocator,
+    result: *CheckResult,
+    json_mode: bool,
+    comptime stage: zts.DiagnosticProjection.Source,
+    diagnostics: anytype,
+    entry: CheckedEntry,
+) !void {
+    if (diagnostics.len == 0) return;
+    if (json_mode) {
+        for (diagnostics) |diag| try appendCheckerRow(allocator, result, stage, diag, entry.ir_view, entry.handler_path);
+    } else {
+        printStageText(allocator, stage, diagnostics, entry.ir_view, entry.diag_view);
+    }
+}
+
+/// What the verifier and flow stages leave for the contract.
+const VerifiedState = struct {
+    verify_info: ?VerificationInfo = null,
+    /// True only when the verifier ran and found a shared-state write.
+    shares_state: bool = false,
+    state_write: ?handler_contract.PropertyCause = null,
+};
+
+/// The verifier and flow stages of the entry handler `hf`. The flow modules that
+/// it loads go to `imported_graph`, which the caller owns and the contract
+/// stage reads.
+fn runVerifierAndFlow(
+    allocator: std.mem.Allocator,
+    result: *CheckResult,
+    opts: CheckOptions,
+    entry: CheckedEntry,
+    parsed: zts.pipeline.ParsedModule,
+    source: []const u8,
+    env_public: []const []const u8,
+    hf: ir.NodeIndex,
+    imported_graph: *?FlowModuleGraph,
+) !VerifiedState {
+    const analysis = entry.analysis;
+    const graph_check = entry.graph_check;
+    const ir_view = entry.ir_view;
+    const atoms = entry.atoms;
+    const diag_view = entry.diag_view;
+    const handler_path = entry.handler_path;
+    var verify_info: ?VerificationInfo = null;
+    var shares_state = false;
+    var state_write: ?handler_contract.PropertyCause = null;
+
+    // A graph supplies the flow modules from the parsers that it compiled.
+    // The fault scan below performs its own independent traversal and reads.
+    imported_graph.* = if (graph_check) |gc|
+        try gc.flowModules()
+    else
+        try flowModulesForSingleModule(allocator, parsed, source, try analysis.facts(), handler_path);
+    const graph = &imported_graph.*.?;
+    result.imports_complete = graph.complete;
+
+    try analysis.prepareChecked(hf, .{
+        .module_facts = try analysis.facts(),
+        .flow_modules = graph.views.items,
+        .flow_initialization_order = graph.initialization_order.items,
+        .flow_modules_complete = graph.complete,
+        .env_public = env_public,
+    });
+    _ = try analysis.runVerifier(hf);
+    _ = try analysis.runFlow(hf);
+    const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
+    const verifier_diags = checked.verifierDiagnostics();
+    // The writes are found before the observer runs, so the observer sees
+    // each flow-sourced ZTS310 warning that `zts check` reports.
+    const flow_shares_state = flowSharesState(&checked.flow_checker);
+    const write_sites: []const WriteSite = if (flow_shares_state)
+        try unreportedWrites(
+            allocator,
+            &checked.flow_checker,
+            verifier_diags,
+            if (graph_check) |gc| gc.reported_writes.items else &.{},
+        )
+    else
+        &.{};
+    defer allocator.free(write_sites);
+    if (opts.observer) |obs| {
+        const observed_diags = try withEntryWriteDiagnostics(allocator, verifier_diags, write_sites, ir_view);
+        defer if (observed_diags.ptr != verifier_diags.ptr) allocator.free(observed_diags);
+        try obs.on_checked(obs.context, .{
+            .ir_view = ir_view,
+            .atoms = atoms,
+            .handler_fn = hf,
+            .verifier_diagnostics = observed_diags,
+            .flow_diagnostics = checked.flowDiagnostics(),
+        });
+    }
+    result.verify_ran = true;
+    result.stages_run.insert(.verifier);
+    result.stages_run.insert(.flow);
+    result.verify_errors += @intCast(checked.verifier_error_count);
+    result.verify_warnings += @intCast(verifier_diags.len -| checked.verifier_error_count);
+
+    try reportStage(allocator, result, opts.json_mode, .verifier, verifier_diags, entry);
+
+    shares_state = checked.verifier.has_module_mutation or checked.verifier.unresolved_route_dispatch;
+    if (graph_check) |gc| shares_state = shares_state or gc.shares_state;
+    if (flow_shares_state) {
+        shares_state = true;
+        try appendFlowWriteFindings(allocator, result, opts.json_mode, write_sites, graph_check, ir_view, diag_view, handler_path);
+    }
+    result.state_isolated = !shares_state;
+    if (shares_state) state_write = firstWriteCause(
+        ir_view,
+        verifier_diags,
+        write_sites,
+        if (graph_check) |gc| gc.reported_writes.items else &.{},
+        if (graph_check) |gc| gc.modules() else null,
+    );
+    if (result.verify_errors == 0) {
+        result.exhaustive_returns = true;
+        result.results_safe = true;
+        result.optionals_safe = true;
+        result.no_unreachable = for (verifier_diags) |d| {
+            if (d.kind == .unreachable_after_return) break false;
+        } else true;
+        verify_info = .{
+            .exhaustive_returns = true,
+            .results_safe = true,
+            .unreachable_code = !result.no_unreachable,
+            .bytecode_verified = false,
+        };
+    }
+
+    result.flow_errors = @intCast(checked.flow_error_count);
+    const flow_diags = checked.flowDiagnostics();
+    result.flow_warnings = @intCast(flow_diags.len -| result.flow_errors);
+    result.flow_unresolved = checked.flow_checker.unresolvedCount();
+    try reportStage(allocator, result, opts.json_mode, .flow, flow_diags, entry);
+
+    return .{ .verify_info = verify_info, .shares_state = shares_state, .state_write = state_write };
+}
+
+/// Path generation (stage 9) and fault coverage (stage 10) of the entry handler.
+fn runPathStage(
+    allocator: std.mem.Allocator,
+    path_allocator: std.mem.Allocator,
+    result: *CheckResult,
+    entry: CheckedEntry,
+    hf: ir.NodeIndex,
+    import_reader: ?ImportReader,
+) !void {
+    var path_analysis = try analyzeHandlerPaths(
+        path_allocator,
+        allocator,
+        entry.ir_view,
+        entry.atoms,
+        try entry.analysis.facts(),
+        entry.analysis,
+        hf,
+        entry.handler_path,
+        result.contract != null,
+        import_reader,
+    );
+    defer path_analysis.deinit(allocator);
+
+    result.stages_run.insert(.paths);
+    result.paths_enumerated = path_analysis.paths_enumerated;
+    result.paths_exhaustive = path_analysis.paths_exhaustive;
+    result.paths_coverage_note = path_analysis.paths_coverage_note;
+    result.max_io_depth = path_analysis.max_io_depth;
+    result.fault_total = path_analysis.fault_coverage.total_failable;
+    result.fault_covered = path_analysis.fault_coverage.covered;
+    result.fault_unseen = path_analysis.fault_coverage.unseen_calls;
+
+    // Populate behavioral contract
+    if (result.contract) |*c| {
+        try applyContractFacts(allocator, c, .{ .paths = &path_analysis });
+        // The cost facts of the paths came from the entry alone. The
+        // dependencies decide what survives of them.
+        if (entry.graph_check) |gc| {
+            gc.foldProperties(c);
+            if (c.properties) |properties| result.max_io_depth = properties.max_io_depth;
+        }
+    }
+}
+
+/// The per-property reasoning of the proof card (stage 11). It renders while
+/// the IR view and the flow diagnostics are alive, and the result holds it as a
+/// formatted JSON object.
+fn recordProofTrace(
+    allocator: std.mem.Allocator,
+    result: *CheckResult,
+    c: *const handler_contract.HandlerContract,
+    analysis: *zts.pipeline.ModuleAnalysisSession,
+    ir_view: zts.IrView,
+) !void {
+    result.stages_run.insert(.trace);
+    var trace_arena = std.heap.ArenaAllocator.init(allocator);
+    defer trace_arena.deinit();
+    const flow_for_trace = if (analysis.checkedModule()) |checked| checked.flowDiagnostics() else &.{};
+    const defended_for_trace = if (analysis.checkedModule()) |checked| checked.defendedPaths() else &.{};
+    const traces = try zts.proof_trace.collect(
+        trace_arena.allocator(),
+        c,
+        flow_for_trace,
+        defended_for_trace,
+        ir_view,
+        result.paths_enumerated,
+        result.paths_exhaustive,
+    );
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    defer aw.deinit();
+    // An allocating writer fails only when it cannot allocate.
+    zts.proof_trace.writeJson(&aw.writer, traces) catch return error.OutOfMemory;
+    result.proof_trace_json = try aw.toOwnedSlice();
+}
+
+/// Refuse a result that does not hold each property that `zttp.json` pins.
+fn checkRequiredProperties(
+    allocator: std.mem.Allocator,
+    result: *CheckResult,
+    required: []const []const u8,
+    handler_path: []const u8,
+) !void {
+    if (required.len == 0) return;
+    if (try project_config_mod.requiredPropertyProblem(zts.HandlerProperties, allocator, required, result.properties, project_config_mod.handler_subject)) |message| {
+        errdefer allocator.free(message);
+        try result.json_diagnostics.append(allocator, .{
+            .code = diagnostic_catalog.driverCode(.compiler_io_failure),
+            .severity = "error",
+            .message = message,
+            .file = handler_path,
+            .line = if (result.contract) |contract| contract.handler.line else 0,
+            .column = @intCast(@min(if (result.contract) |contract| contract.handler.column else 0, std.math.maxInt(u16))),
+            .suggestion = "satisfy each property listed in zttp.json requiredProperties, or update requiredProperties",
+            .message_owned = true,
+        });
+        result.policy_errors += 1;
+    }
 }
 
 test "check enforces zttp.json requiredProperties when configured and leaves unconfigured projects unchanged" {

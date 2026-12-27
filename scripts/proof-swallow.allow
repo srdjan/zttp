@@ -437,14 +437,10 @@ packages/zts/src/strict_checker.zig collectEntriesDerivedBindings catch-multilin
 # a failed append or format drops presentation only and cannot turn a refusal
 # into a pass.
 packages/tools/src/precompile_check.zig appendCheckAdmissionDiagnostic catch-block
+packages/tools/src/precompile_check_run.zig printStageText catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@2
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@3
-packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@4
-packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@5
-packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@6
-packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@7
-packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@8
 
 # The presentation rows of a CheckResult. An error row that fails to format or
 # append drops text only: CheckResult.totalErrors() reads the stage counters and
