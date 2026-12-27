@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "provenance": {
-    "source_commit": "43f946a40512dbd45eaec8f7b56fc6d4923ae24a",
+    "source_commit": "5ac794f508747a1404a33eb0aac194684eae6a8d",
     "source_dirty": false,
     "zig_version": "0.17.1",
     "host": {
       "os": "Darwin",
-      "os_release": "27.2.0",
+      "os_release": "27.3.0",
       "architecture": "arm64",
       "processor": "Apple M5 Max"
     },
@@ -18,8 +18,8 @@
       "name": "intArithmetic",
       "iterations": 50000,
       "success": true,
-      "time_ms": 1.713,
-      "ops_per_sec": 29188558,
+      "time_ms": 1.791,
+      "ops_per_sec": 27917364,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -45,8 +45,8 @@
       "name": "stringConcat",
       "iterations": 50000,
       "success": true,
-      "time_ms": 6.455,
-      "ops_per_sec": 7745933,
+      "time_ms": 6.874,
+      "ops_per_sec": 7273785,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -72,8 +72,8 @@
       "name": "stringOps",
       "iterations": 50000,
       "success": true,
-      "time_ms": 1.931,
-      "ops_per_sec": 25893319,
+      "time_ms": 1.933,
+      "ops_per_sec": 25866528,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -99,8 +99,8 @@
       "name": "objectCreate",
       "iterations": 50000,
       "success": true,
-      "time_ms": 2.51,
-      "ops_per_sec": 19920318,
+      "time_ms": 2.747,
+      "ops_per_sec": 18201674,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -126,8 +126,8 @@
       "name": "propertyAccess",
       "iterations": 50000,
       "success": true,
-      "time_ms": 2.352,
-      "ops_per_sec": 21258503,
+      "time_ms": 2.527,
+      "ops_per_sec": 19786307,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -153,8 +153,8 @@
       "name": "arrayOps",
       "iterations": 50000,
       "success": true,
-      "time_ms": 2.668,
-      "ops_per_sec": 18740629,
+      "time_ms": 2.787,
+      "ops_per_sec": 17940437,
       "error": null,
       "perf": {
         "backedge_count": 99995,
@@ -180,8 +180,8 @@
       "name": "functionCalls",
       "iterations": 50000,
       "success": true,
-      "time_ms": 3.119,
-      "ops_per_sec": 16030779,
+      "time_ms": 3.339,
+      "ops_per_sec": 14974543,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -207,8 +207,8 @@
       "name": "recursion",
       "iterations": 25,
       "success": true,
-      "time_ms": 8.074,
-      "ops_per_sec": 3096,
+      "time_ms": 7.796,
+      "ops_per_sec": 3206,
       "error": null,
       "perf": {
         "backedge_count": 0,
@@ -234,8 +234,8 @@
       "name": "jsonOps",
       "iterations": 5000,
       "success": true,
-      "time_ms": 2.008,
-      "ops_per_sec": 2490039,
+      "time_ms": 2.05,
+      "ops_per_sec": 2439024,
       "error": null,
       "perf": {
         "backedge_count": 5000,
@@ -261,8 +261,8 @@
       "name": "gcPressure",
       "iterations": 50000,
       "success": true,
-      "time_ms": 5.933,
-      "ops_per_sec": 8427439,
+      "time_ms": 6.225,
+      "ops_per_sec": 8032128,
       "error": null,
       "perf": {
         "backedge_count": 50000,
@@ -288,8 +288,8 @@
       "name": "httpHandler",
       "iterations": 5000,
       "success": true,
-      "time_ms": 0.831,
-      "ops_per_sec": 6016847,
+      "time_ms": 0.795,
+      "ops_per_sec": 6289308,
       "error": null,
       "perf": {
         "backedge_count": 5000,
@@ -315,8 +315,8 @@
       "name": "httpHandlerHeavy",
       "iterations": 2000,
       "success": true,
-      "time_ms": 1.977,
-      "ops_per_sec": 1011633,
+      "time_ms": 1.947,
+      "ops_per_sec": 1027221,
       "error": null,
       "perf": {
         "backedge_count": 2000,
@@ -342,8 +342,8 @@
       "name": "forOfLoop",
       "iterations": 50000,
       "success": true,
-      "time_ms": 0.719,
-      "ops_per_sec": 69541029,
+      "time_ms": 0.747,
+      "ops_per_sec": 66934404,
       "error": null,
       "perf": {
         "backedge_count": 50600,
