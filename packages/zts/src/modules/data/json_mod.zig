@@ -633,33 +633,11 @@ fn encodeString(allocator: std.mem.Allocator, text: []const u8, buf: *std.ArrayL
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
-const gc_mod = @import("../../gc.zig");
 
-const Harness = struct {
-    arena: std.heap.ArenaAllocator,
-    gc: gc_mod.GC,
-    ctx: *context.Context,
-
-    fn deinit(self: *Harness) void {
-        self.ctx.deinit();
-        self.gc.deinit();
-        self.arena.deinit();
-    }
-};
-
-fn harness() !*Harness {
-    const h = try testing.allocator.create(Harness);
-    h.arena = std.heap.ArenaAllocator.init(testing.allocator);
-    const allocator = h.arena.allocator();
-    h.gc = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    h.ctx = try context.Context.init(allocator, &h.gc, .{});
-    return h;
-}
-
-fn releaseHarness(h: *Harness) void {
-    h.deinit();
-    testing.allocator.destroy(h);
-}
+const engine_harness = @import("../../tests/engine_harness.zig");
+const Harness = engine_harness.Harness;
+const harness = engine_harness.harness;
+const releaseHarness = engine_harness.releaseHarness;
 
 fn parse(h: *Harness, text: []const u8) !JSValue {
     var parser = Parser{ .ctx = h.ctx, .temp = h.ctx.allocator, .text = text };

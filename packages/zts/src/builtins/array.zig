@@ -705,35 +705,7 @@ test "arrayToSorted sorts non-string elements without an allocator mismatch" {
     try std.testing.expectEqual(@as(i32, 3), (sorted_obj.getIndex(2) orelse value.JSValue.undefined_val).getInt());
 }
 
-const OneShotFailAllocator = struct {
-    child: std.mem.Allocator,
-    remaining_successes: usize,
-    failed: bool = false,
-
-    fn asAllocator(self: *@This()) std.mem.Allocator {
-        return .{ .ptr = self, .vtable = &.{
-            .alloc = alloc,
-            .resize = std.mem.Allocator.noResize,
-            .remap = std.mem.Allocator.noRemap,
-            .free = free,
-        } };
-    }
-
-    fn alloc(raw: *anyopaque, len: usize, alignment: std.mem.Alignment, return_address: usize) ?[*]u8 {
-        const self: *@This() = @ptrCast(@alignCast(raw));
-        if (!self.failed and self.remaining_successes == 0) {
-            self.failed = true;
-            return null;
-        }
-        if (!self.failed) self.remaining_successes -= 1;
-        return self.child.rawAlloc(len, alignment, return_address);
-    }
-
-    fn free(raw: *anyopaque, memory: []u8, alignment: std.mem.Alignment, return_address: usize) void {
-        const self: *@This() = @ptrCast(@alignCast(raw));
-        self.child.rawFree(memory, alignment, return_address);
-    }
-};
+const FailOnceAllocator = @import("zts-base").FailOnceAllocator;
 
 test "arrayToSorted default comparator reports allocation failure" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -751,8 +723,8 @@ test "arrayToSorted default comparator reports allocation failure" {
     try ctx.setIndexChecked(arr, 1, value.JSValue.fromInt(1));
     arr.setArrayLength(2);
 
-    var failing = OneShotFailAllocator{ .child = allocator, .remaining_successes = 1 };
-    ctx.allocator = failing.asAllocator();
+    var failing: FailOnceAllocator = .{ .parent = allocator, .fail_index = 1 };
+    ctx.allocator = failing.allocator();
     _ = arrayToSorted(ctx, arr.toValue(), &.{}) catch |err| {
         try std.testing.expectEqual(error.OutOfMemory, err);
         return;

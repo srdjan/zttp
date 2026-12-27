@@ -18,6 +18,9 @@
 /// Monotonic and wall clocks, and the platform shims around them.
 pub const compat = @import("compat.zig");
 
+/// Test double that fails one allocation and lets the others through.
+pub const FailOnceAllocator = @import("tests/fail_once_allocator.zig").FailOnceAllocator;
+
 /// JSON string escaping, hex output, and the small helpers every hand-written
 /// JSON writer in this repository reached for.
 pub const json_utils = @import("json_utils.zig");

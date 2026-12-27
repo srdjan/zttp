@@ -165,35 +165,21 @@ fn collectAllNative(ctx_ptr: *anyopaque, _: JSValue, args: []const JSValue) anye
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
-const gc_mod = @import("../../gc.zig");
 const http = @import("../../http.zig");
 
-const Harness = struct {
-    arena: std.heap.ArenaAllocator,
-    gc: gc_mod.GC,
-    ctx: *context.Context,
+const engine_harness = @import("../../tests/engine_harness.zig");
+const Harness = engine_harness.Harness;
 
-    fn deinit(self: *Harness) void {
-        self.ctx.deinit();
-        self.gc.deinit();
-        self.arena.deinit();
-    }
-};
-
+/// The shared harness, with the call callback that the combinators need.
 fn harness() !*Harness {
-    const h = try testing.allocator.create(Harness);
-    h.arena = std.heap.ArenaAllocator.init(testing.allocator);
-    const allocator = h.arena.allocator();
-    h.gc = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    h.ctx = try context.Context.init(allocator, &h.gc, .{});
+    const h = try engine_harness.harness();
     http.setCallFunctionCallback(h.ctx, dispatchCallback);
     return h;
 }
 
 fn releaseHarness(h: *Harness) void {
     http.clearCallFunctionCallback(h.ctx);
-    h.deinit();
-    testing.allocator.destroy(h);
+    engine_harness.releaseHarness(h);
 }
 
 fn dispatchCallback(ctx: *context.Context, func: *JSObject, args: []const JSValue) anyerror!JSValue {

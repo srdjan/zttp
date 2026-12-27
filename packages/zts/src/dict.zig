@@ -177,33 +177,11 @@ fn canonicalNumberBits(n: f64) u64 {
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
-const gc_mod = @import("gc.zig");
 
-const Harness = struct {
-    arena: std.heap.ArenaAllocator,
-    gc: gc_mod.GC,
-    ctx: *context.Context,
-
-    fn deinit(self: *Harness) void {
-        self.ctx.deinit();
-        self.gc.deinit();
-        self.arena.deinit();
-    }
-};
-
-fn harness() !*Harness {
-    const h = try testing.allocator.create(Harness);
-    h.arena = std.heap.ArenaAllocator.init(testing.allocator);
-    const allocator = h.arena.allocator();
-    h.gc = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    h.ctx = try context.Context.init(allocator, &h.gc, .{});
-    return h;
-}
-
-fn releaseHarness(h: *Harness) void {
-    h.deinit();
-    testing.allocator.destroy(h);
-}
+const engine_harness = @import("tests/engine_harness.zig");
+const Harness = engine_harness.Harness;
+const harness = engine_harness.harness;
+const releaseHarness = engine_harness.releaseHarness;
 
 fn num(n: f64) JSValue {
     return JSValue.fromFloat(n);

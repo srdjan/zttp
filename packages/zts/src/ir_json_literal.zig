@@ -161,6 +161,16 @@ fn objectKey(
     };
 }
 
+/// The initializer node of the first variable declaration.
+fn initializer(ir_view: IrView) !NodeIndex {
+    for (0..ir_view.nodeCount()) |i| {
+        const idx: NodeIndex = @intCast(i);
+        if (ir_view.getTag(idx) != .var_decl) continue;
+        return (ir_view.getVarDecl(idx) orelse continue).init;
+    }
+    return error.MissingInitializer;
+}
+
 test "serialize writes the supported literal language exactly" {
     const allocator = std.testing.allocator;
     const source =
@@ -183,21 +193,12 @@ test "serialize writes the supported literal language exactly" {
     const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
 
     const Fixture = struct {
-        fn initializer(ir_view: IrView) !NodeIndex {
-            for (0..ir_view.nodeCount()) |i| {
-                const idx: NodeIndex = @intCast(i);
-                if (ir_view.getTag(idx) != .var_decl) continue;
-                return (ir_view.getVarDecl(idx) orelse continue).init;
-            }
-            return error.MissingInitializer;
-        }
-
         fn resolve(_: u16, _: *const anyopaque) ?[]const u8 {
             return null;
         }
     };
     const context: u8 = 0;
-    const node = try Fixture.initializer(view);
+    const node = try initializer(view);
     const json = (try serialize(allocator, view, node, Fixture.resolve, &context)) orelse
         return error.ExpectedLiteral;
     defer allocator.free(json);
@@ -251,15 +252,6 @@ test "serialize refuses unsupported roots and partial literals without publishin
     };
 
     const Fixture = struct {
-        fn initializer(ir_view: IrView) !NodeIndex {
-            for (0..ir_view.nodeCount()) |i| {
-                const idx: NodeIndex = @intCast(i);
-                if (ir_view.getTag(idx) != .var_decl) continue;
-                return (ir_view.getVarDecl(idx) orelse continue).init;
-            }
-            return error.MissingInitializer;
-        }
-
         fn resolve(_: u16, _: *const anyopaque) ?[]const u8 {
             return null;
         }
@@ -274,7 +266,7 @@ test "serialize refuses unsupported roots and partial literals without publishin
         try std.testing.expect((try serialize(
             allocator,
             view,
-            try Fixture.initializer(view),
+            try initializer(view),
             Fixture.resolve,
             &context,
         )) == null);
@@ -294,21 +286,12 @@ test "serialize rejects malformed object properties before decoding their payloa
     const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
 
     const Fixture = struct {
-        fn initializer(ir_view: IrView) !NodeIndex {
-            for (0..ir_view.nodeCount()) |i| {
-                const idx: NodeIndex = @intCast(i);
-                if (ir_view.getTag(idx) != .var_decl) continue;
-                return (ir_view.getVarDecl(idx) orelse continue).init;
-            }
-            return error.MissingInitializer;
-        }
-
         fn resolve(_: u16, _: *const anyopaque) ?[]const u8 {
             return null;
         }
     };
     const context: u8 = 0;
-    const object_idx = try Fixture.initializer(view);
+    const object_idx = try initializer(view);
     const object = view.getObject(object_idx) orelse return error.ExpectedObject;
     const property_idx = view.getListIndex(object.properties_start, 0);
     parser.nodes.tags.items[property_idx] = .lit_null;
@@ -344,15 +327,6 @@ test "serialize resolves identifier keys through the caller" {
     const Fixture = struct {
         const atom: u16 = 41;
 
-        fn initializer(ir_view: IrView) !NodeIndex {
-            for (0..ir_view.nodeCount()) |i| {
-                const idx: NodeIndex = @intCast(i);
-                if (ir_view.getTag(idx) != .var_decl) continue;
-                return (ir_view.getVarDecl(idx) orelse continue).init;
-            }
-            return error.MissingInitializer;
-        }
-
         fn resolve(atom_idx: u16, _: *const anyopaque) ?[]const u8 {
             return if (atom_idx == atom) "resolved" else null;
         }
@@ -362,7 +336,7 @@ test "serialize resolves identifier keys through the caller" {
         }
     };
     const context: u8 = 0;
-    const object_idx = try Fixture.initializer(view);
+    const object_idx = try initializer(view);
     const object = view.getObject(object_idx) orelse return error.ExpectedObject;
     const property_idx = view.getListIndex(object.properties_start, 0);
     const property = view.getProperty(property_idx) orelse return error.ExpectedProperty;
@@ -404,15 +378,6 @@ test "serialize releases every allocation when serialization fails" {
     const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
 
     const Fixture = struct {
-        fn initializer(ir_view: IrView) !NodeIndex {
-            for (0..ir_view.nodeCount()) |i| {
-                const idx: NodeIndex = @intCast(i);
-                if (ir_view.getTag(idx) != .var_decl) continue;
-                return (ir_view.getVarDecl(idx) orelse continue).init;
-            }
-            return error.MissingInitializer;
-        }
-
         fn resolve(_: u16, _: *const anyopaque) ?[]const u8 {
             return null;
         }
@@ -437,7 +402,7 @@ test "serialize releases every allocation when serialization fails" {
     try std.testing.checkAllAllocationFailures(
         allocator,
         Fixture.run,
-        .{ view, try Fixture.initializer(view), &context },
+        .{ view, try initializer(view), &context },
     );
 }
 
