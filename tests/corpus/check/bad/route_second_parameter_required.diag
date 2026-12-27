@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"a route function receives one argument, so this parameter is undefined at run time","file":"check/bad/route_second_parameter_required.ts","line":4,"column":31,"suggestion":"remove the parameter, or add undefined to its type","repair_intent":null}

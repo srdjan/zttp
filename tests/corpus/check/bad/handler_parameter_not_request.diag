@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"the handler receives a Request, and this parameter type does not accept it","file":"check/bad/handler_parameter_not_request.ts","line":2,"column":18,"suggestion":"declare the first parameter as req: Request","repair_intent":null}

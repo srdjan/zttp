@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS200","severity":"error","message":"type 'number | undefined[]' is not assignable to type 'number[]'","file":"check/bad/callback_bare_return.ts","line":3,"column":5,"suggestion":"Change the value or the declared type so that the two types match.","repair_intent":null}

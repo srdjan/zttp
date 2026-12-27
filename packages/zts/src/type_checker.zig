@@ -104,6 +104,8 @@ const match_analysis_mod = @import("match_analysis.zig");
 const ir_json_literal = @import("ir_json_literal.zig");
 const module_facts_mod = @import("module_facts.zig");
 const import_signatures_mod = @import("import_signatures.zig");
+const route_resolution = @import("route_resolution.zig");
+const findHandlerFunction = @import("handler_function.zig").findHandlerFunction;
 
 const Node = ir.Node;
 const NodeIndex = ir.NodeIndex;
@@ -453,6 +455,7 @@ pub const TypeChecker = struct {
         self.scanClosureWrites(root, 0, false);
         self.reportNonContractiveAliases();
         self.walkStmt(root);
+        try self.checkRequestRoots(root);
         if (self.bound_var_annotations != self.env.varAnnotationCount()) {
             self.binding_resolution_failed = true;
         }
@@ -474,6 +477,113 @@ pub const TypeChecker = struct {
         // `check` still runs the strict stage and reports ZTS603 beside it.
         if (self.strict_checker_follows and blocking_error_count == 0) self.dropDiagnosticsOfKind(.non_exhaustive_match);
         return error_count;
+    }
+
+    const RequestRoot = enum { handler, route_function };
+
+    /// Check the signature of each request root: the handler and each route
+    /// function. The runtime calls a request root with one Request and sends
+    /// the value that it returns as the response.
+    fn checkRequestRoots(self: *TypeChecker, root: NodeIndex) !void {
+        errdefer self.markAllocationFailure();
+        const handler = findHandlerFunction(self.ir_view, root);
+        if (handler) |node| self.checkRequestRoot(node, .handler);
+        const facts = self.import_facts orelse
+            if (self.owned_import_facts) |*owned| owned else return;
+        // The handler verifier reports a route table that does not resolve.
+        var routes = try route_resolution.Resolver.init(self.ir_view, self.atoms, facts).routeRoots(self.allocator);
+        defer routes.deinit(self.allocator);
+        for (routes.functions.items) |route| {
+            if (route == handler) continue;
+            self.checkRequestRoot(route, .route_function);
+        }
+    }
+
+    /// True when each value of `declared` is a Response: `declared` itself, or
+    /// each member of a union. A proof marker does not change the value.
+    fn isResponseValue(self: *const TypeChecker, declared: TypeIndex, response: TypeIndex, depth: u8) bool {
+        const value = self.env.stripProofMarkers(self.env.resolveRef(declared));
+        if (depth < 8 and self.env.pool.getTag(value) == .t_union) {
+            // Read the list again each time: stripping can grow the pool.
+            var i: usize = 0;
+            while (i < self.env.pool.getUnionMembers(value).len) : (i += 1) {
+                if (!self.isResponseValue(self.env.pool.getUnionMembers(value)[i], response, depth + 1)) return false;
+            }
+            return true;
+        }
+        return self.env.isAssignableTo(value, response);
+    }
+
+    /// Refuse a request root that does not return a Response, or whose
+    /// parameters do not accept what the runtime passes. An unannotated return
+    /// or parameter is ZTS601.
+    fn checkRequestRoot(self: *TypeChecker, node: NodeIndex, root: RequestRoot) void {
+        const func = self.ir_view.getFunction(node) orelse return;
+        const sig = self.sourceFunctionSignature(node) orelse return;
+        const response = abi_types.responseType(self.env);
+        const returned = sig.return_type;
+        if (returned != null_type_idx and response != null_type_idx and
+            !self.holdsAliasBreach(returned) and !self.isResponseValue(returned, response, 0))
+        {
+            self.addDiagnostic(.{
+                .severity = .err,
+                .kind = .return_type_mismatch,
+                .node = node,
+                .message = switch (root) {
+                    .handler => "the handler must return a Response",
+                    .route_function => "a route function must return a Response",
+                },
+                .help = "declare the return type Response, and build the value with Response.json, Response.text, or Response.html",
+            });
+        }
+
+        // A signature holds an entry only for an annotated parameter, so the
+        // positions are known only when each parameter has one.
+        if (sig.param_count != func.params_count) return;
+        const request = abi_types.requestType(self.env);
+        for (0..sig.param_count) |i| {
+            const declared = sig.param_types[i];
+            if (declared == null_type_idx or self.holdsAliasBreach(declared)) continue;
+            const parameter = self.ir_view.getListIndex(func.params_start, @intCast(i));
+            if (i == 0) {
+                if (request == null_type_idx or self.env.isAssignableTo(request, declared)) continue;
+                self.addDiagnostic(.{
+                    .severity = .err,
+                    .kind = .arg_type_mismatch,
+                    .node = parameter,
+                    .message = switch (root) {
+                        .handler => "the handler receives a Request, and this parameter type does not accept it",
+                        .route_function => "a route function receives a Request, and this parameter type does not accept it",
+                    },
+                    .help = "declare the first parameter as req: Request",
+                });
+            } else {
+                if (self.env.isAssignableTo(self.env.pool.idx_undefined, declared)) continue;
+                self.addDiagnostic(.{
+                    .severity = .err,
+                    .kind = .arg_type_mismatch,
+                    .node = parameter,
+                    .message = switch (root) {
+                        .handler => "the handler receives one argument, so this parameter is undefined at run time",
+                        .route_function => "a route function receives one argument, so this parameter is undefined at run time",
+                    },
+                    .help = "remove the parameter, or add undefined to its type",
+                });
+            }
+        }
+    }
+
+    /// True when `declared` is a known type that does not admit `undefined`.
+    fn excludesUndefined(self: *const TypeChecker, declared: TypeIndex) bool {
+        if (declared == null_type_idx or self.holdsAliasBreach(declared)) return false;
+        return !self.env.isAssignableTo(self.env.pool.idx_undefined, declared);
+    }
+
+    /// True when the function at `node` declares a return type that does not
+    /// admit `undefined`, so each path of its body must return a value.
+    pub fn declaredReturnExcludesUndefined(self: *const TypeChecker, node: NodeIndex) bool {
+        const sig = self.sourceFunctionSignature(node) orelse return false;
+        return self.excludesUndefined(self.env.stripProofMarkers(sig.return_type));
     }
 
     /// Select and materialize file-import types before focused inference.
@@ -1779,6 +1889,14 @@ pub const TypeChecker = struct {
                 if (self.ir_view.getOptValue(node)) |ret_val| {
                     self.walkExpr(ret_val);
                     self.checkReturnedValue(node, ret_val);
+                } else if (self.excludesUndefined(self.current_return_type)) {
+                    self.addDiagnostic(.{
+                        .severity = .err,
+                        .kind = .return_type_mismatch,
+                        .node = node,
+                        .message = "a bare return gives undefined, and the declared return type does not admit it",
+                        .help = "return a value of the declared type, or add undefined to the return type",
+                    });
                 }
             },
 
@@ -6792,8 +6910,10 @@ pub const TypeChecker = struct {
         return self.env.pool.addFunctionWithReturn(self.allocator, &.{}, returned);
     }
 
-    /// The type a function body returns: the join of every `return` value the
-    /// body reaches, or `null_type_idx` when no `return` carries a value.
+    /// The type a function body returns: the join of every value the body
+    /// returns. A bare `return` returns `undefined`. A block body with no
+    /// `return` at all also returns `undefined`. `null_type_idx` when no
+    /// returned value has a known type.
     ///
     /// Nested function bodies are not entered - their `return` answers their
     /// own contract, not this one. A body whose returns disagree joins to a
@@ -6806,7 +6926,45 @@ pub const TypeChecker = struct {
     /// when the loop runs at least once, so the loop can also fall through
     /// with no value. See `bodyReturnTypeIn`.
     fn bodyReturnType(self: *const TypeChecker, node: NodeIndex, depth: u8) TypeIndex {
-        return self.bodyReturnTypeIn(node, depth, false);
+        const joined = self.bodyReturnTypeIn(node, depth, false);
+        if (joined != null_type_idx) return joined;
+        // An expression body is one `return`. Only a block body can end with
+        // no `return`.
+        if (self.ir_view.getTag(node) != .block or self.holdsReturn(node, depth)) return null_type_idx;
+        return self.env.pool.idx_undefined;
+    }
+
+    /// True when a statement under `node` can return from this function. Past
+    /// the depth limit the answer is true, so the return type stays unknown.
+    fn holdsReturn(self: *const TypeChecker, node: NodeIndex, depth: u8) bool {
+        if (node == null_node) return false;
+        if (depth > 8) return true;
+        const tag = self.ir_view.getTag(node) orelse return false;
+        switch (tag) {
+            .return_stmt => return true,
+            .assert_stmt => {
+                const assert = self.ir_view.getAssertStmt(node) orelse return false;
+                return assert.error_expr != null_node;
+            },
+            .program, .block => {
+                const block = self.ir_view.getBlock(node) orelse return false;
+                for (0..block.stmts_count) |i| {
+                    if (self.holdsReturn(self.ir_view.getListIndex(block.stmts_start, @intCast(i)), depth + 1)) return true;
+                }
+                return false;
+            },
+            .if_stmt => {
+                const if_s = self.ir_view.getIfStmt(node) orelse return false;
+                return self.holdsReturn(if_s.then_branch, depth + 1) or self.holdsReturn(if_s.else_branch, depth + 1);
+            },
+            .for_of_stmt => {
+                const fi = self.ir_view.getForIter(node) orelse return false;
+                return self.holdsReturn(fi.body, depth + 1);
+            },
+            // exhaustive: the same statement shapes as `bodyReturnTypeIn`. Any
+            // other tag holds no `return` for this function.
+            else => return false,
+        }
     }
 
     /// `bodyReturnType` with `covered`: true when a statement after this node
@@ -6822,7 +6980,7 @@ pub const TypeChecker = struct {
         const tag = self.ir_view.getTag(node) orelse return null_type_idx;
         switch (tag) {
             .return_stmt => {
-                const value = self.ir_view.getOptValue(node) orelse return null_type_idx;
+                const value = self.ir_view.getOptValue(node) orelse return self.env.pool.idx_undefined;
                 return self.inferType(value);
             },
             .assert_stmt => {
@@ -11451,6 +11609,97 @@ fn expectKindCounts(source: []const u8, expected: KindCounts) !void {
     try std.testing.expectEqual(expected, actual);
 }
 
+test "callback return type: a bare return gives undefined" {
+    try expectKindCounts(
+        callbackReturning(
+            \\    if (y > 1) {
+            \\      return "s";
+            \\    }
+            \\    return;
+        ),
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
+    );
+}
+
+test "callback return type: a body with no return gives undefined" {
+    try expectKindCounts(
+        callbackReturning(
+            \\    const w = y;
+        ),
+        .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 },
+    );
+}
+
+test "a bare return is refused where the return type does not admit undefined" {
+    try expectKindCounts(
+        \\function title(path: string): string {
+        \\  if (path === "/") {
+        \\    return "home";
+        \\  }
+        \\  return;
+        \\}
+    , .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 });
+    try expectKindCounts(
+        \\function title(path: string): string | undefined {
+        \\  if (path === "/") {
+        \\    return "home";
+        \\  }
+        \\  return;
+        \\}
+    , .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 });
+}
+
+test "the handler and each route function return a Response" {
+    try expectKindCounts(
+        \\function handler(req: Request): number {
+        \\  return 42;
+        \\}
+    , .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 });
+    try expectKindCounts(
+        \\import { routerMatch } from "zttp:router";
+        \\function answer(req: Request): number {
+        \\  return 42;
+        \\}
+        \\const routes = { "GET /": answer };
+        \\function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  return Response.text("x");
+        \\}
+    , .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 });
+}
+
+test "the handler takes a Request" {
+    try expectKindCounts(
+        \\function handler(req: { title: string }): Response {
+        \\  return Response.text(req.title);
+        \\}
+    , .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 });
+}
+
+test "a second parameter of a request root admits undefined" {
+    try expectKindCounts(
+        \\function handler(req: Request, title: string): Response {
+        \\  return Response.text(title);
+        \\}
+    , .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 });
+    try expectKindCounts(
+        \\import { routerMatch } from "zttp:router";
+        \\function answer(req: Request, title: string): Response {
+        \\  return Response.text(title);
+        \\}
+        \\const routes = { "GET /": answer };
+        \\function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  return Response.text("x");
+        \\}
+    , .{ .arg_type = 1, .return_type = 0, .ambiguous = 0 });
+    try expectKindCounts(
+        \\function handler(req: Request, title: string | undefined): Response {
+        \\  return Response.text(req.path);
+        \\}
+    , .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 });
+}
+
 /// A `count` function whose `x` is narrowed to `string` before a `for...of`
 /// loop. `body` follows `needS(x)` in the loop body.
 fn narrowedBeforeLoop(comptime body: []const u8) []const u8 {
@@ -12160,7 +12409,7 @@ test "TypeChecker: sibling exported locals use their own scoped annotations" {
 
 test "TypeChecker: exported handler argument annotation reaches nested upvalue" {
     try checkTypedSource(
-        \\export function handler(req: number): Response {
+        \\export function handler(req: Request): Response {
         \\  const nested = [0].map((k: number): string => {
         \\    const text: string = req;
         \\    return text;
@@ -16129,7 +16378,7 @@ test "P6a: dictFromEntries infers Dict<string, number> from pair entries" {
 test "P6a: dictFromEntries on unknown entries still produces Dict<unknown, unknown> refused by Response.json" {
     try expectOnlyImportDiagnostic(
         \\import { dictFromEntries } from "zttp:collections";
-        \\function handler(entries: unknown[]): Response {
+        \\function reply(entries: unknown[]): Response {
         \\  const built = dictFromEntries(entries);
         \\  if (!built.ok) {
         \\    return Response.json({ ok: false });

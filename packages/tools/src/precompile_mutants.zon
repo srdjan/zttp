@@ -124,5 +124,25 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "handler-verifier-helper-return-not-checked",
+            .file = "packages/zts/src/handler_verifier.zig",
+            .old = "self.checkHelperReturns(handler_func, route_roots.functions.items);\n",
+            .new = "\n",
+            .killed_by = .{
+                "precompile_check_tests.test.CHECK reports ZTS302 for a helper of the entry file that can fall off its end",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "handler-verifier-dependency-helper-return-not-checked",
+            .file = "packages/zts/src/handler_verifier.zig",
+            .old = "self.checkHelperReturns(null_node, &.{});\n",
+            .new = "\n",
+            .killed_by = .{
+                "precompile_check_tests.test.CHECK reports ZTS302 at the line of a dependency helper that can fall off its end",
+            },
+            .equivalent = null,
+        },
     },
 }

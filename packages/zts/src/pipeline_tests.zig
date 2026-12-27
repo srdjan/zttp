@@ -7574,7 +7574,7 @@ test "response init: a headers member behind a string literal key is accepted" {
 
 test "response init: a header value of string type is accepted" {
     try expectNoTypeDiagnostic(
-        \\function handler(req: Request, name: string): Response { return Response.text("x", { headers: { "x-service": name } }); }
+        \\function reply(name: string): Response { return Response.text("x", { headers: { "x-service": name } }); }
     );
 }
 

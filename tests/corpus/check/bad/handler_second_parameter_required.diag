@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS203","severity":"error","message":"the handler receives one argument, so this parameter is undefined at run time","file":"check/bad/handler_second_parameter_required.ts","line":2,"column":32,"suggestion":"remove the parameter, or add undefined to its type","repair_intent":null}

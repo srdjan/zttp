@@ -8002,6 +8002,7 @@ test "CHECK preserves measured lookup winners sibling scopes and captures" {
             \\    const item: string = "typed";
             \\    return item;
             \\  }
+            \\  return "none";
             \\}
             \\export function handler(req: Request): Response {
             \\  return Response.json({ top: topItem, nested: readItem(), now: Date.now() });
@@ -8014,7 +8015,7 @@ test "CHECK preserves measured lookup winners sibling scopes and captures" {
             .diagnostics = &.{.{
                 .code = "ZTS500",
                 .message = "handler returns no Proof<T, P> capsule; the default proof profile demands a property this handler does not hold",
-                .line = 9,
+                .line = 10,
                 .column = 24,
                 .suggestion = untyped_contract_suggestion,
             }},
@@ -8037,6 +8038,7 @@ test "CHECK preserves measured lookup winners sibling scopes and captures" {
             \\    const outerResult: number = thunkNumber((): number => value);
             \\    return outerResult;
             \\  }
+            \\  return 0;
             \\}
             \\export function handler(req: Request): Response {
             \\  return Response.json({ value: compute() });
@@ -8049,7 +8051,7 @@ test "CHECK preserves measured lookup winners sibling scopes and captures" {
             .diagnostics = &.{.{
                 .code = "ZTS500",
                 .message = "handler returns no Proof<T, P> capsule; the default proof profile demands a property this handler does not hold",
-                .line = 18,
+                .line = 19,
                 .column = 24,
                 .suggestion = capture_contract_suggestion,
             }},
@@ -10349,18 +10351,6 @@ const p1_range_200 =
     \\}
 ;
 
-const p1_retvoid_a =
-    \\function handler(req: Request): Response {
-    \\  return Response.json({ ok: true });
-    \\}
-;
-
-const p1_retvoid_b =
-    \\function handler(req: Request): Response {
-    \\  return;
-    \\}
-;
-
 const p1_literal_404 =
     \\function handler(req: Request): Proof<Response, "deterministic"> {
     \\  return Response.json({ a: 1 }, { status: 404 });
@@ -10400,12 +10390,6 @@ test "prove-behavior: a redirect status change is breaking" {
 
 test "prove-behavior: a redirect against a 200 response is breaking" {
     const counts = try proveBehaviorCounts(std.testing.allocator, p1_redirect_default, p1_json_default);
-    try std.testing.expectEqual(zts.contract_diff.Classification.breaking, counts.verdict);
-    try std.testing.expectEqual(@as(u32, 1), counts.response_changed);
-}
-
-test "prove-behavior: a bare return runs as 500 and differs from a response" {
-    const counts = try proveBehaviorCounts(std.testing.allocator, p1_retvoid_a, p1_retvoid_b);
     try std.testing.expectEqual(zts.contract_diff.Classification.breaking, counts.verdict);
     try std.testing.expectEqual(@as(u32, 1), counts.response_changed);
 }
@@ -10463,7 +10447,6 @@ test "contract: the status of a returned value follows the runtime rules" {
         .{ .body = "  const o = { status: 404 };\n  return Response.json({ a: 1 }, o);\n}", .expected = .unknown },
         .{ .body = "  const b = { status: 404 };\n  return Response.json({ a: 1 }, { ...b, status: 201 });\n}", .expected = .{ .known = 201 } },
         .{ .body = "  const r = Response.json({ a: 1 }, { status: 404 });\n  return r;\n}", .expected = .unknown },
-        .{ .body = "  return;\n}", .expected = .{ .known = 500 } },
     };
     for (cases) |case| {
         const allocator = std.testing.allocator;
@@ -17220,4 +17203,56 @@ test {
     _ = @import("pipeline_mutation_tests.zig");
     _ = @import("flow_false_proofs.zig");
     _ = @import("flow_precision_expectations.zig");
+}
+
+test "CHECK reports ZTS302 at the line of a dependency helper that can fall off its end" {
+    var fixture = try SiblingFixture.init(
+        \\import { pick } from "./dep.ts";
+        \\function handler(req: Request): Proof<Response, "result_safe"> {
+        \\  return Response.text(pick(req.path));
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+    try fixture.add("dep.ts",
+        \\export function pick(path: string): Proof<string, "total"> {
+        \\  if (path === "/") {
+        \\    return "home";
+        \\  }
+        \\}
+        \\
+    );
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    const directory = std.fs.path.dirname(fixture.handler_path) orelse return error.TestUnexpectedResult;
+    const dependency_path = try std.fs.path.join(std.testing.allocator, &.{ directory, "dep.ts" });
+    defer std.testing.allocator.free(dependency_path);
+    try std.testing.expectEqual(@as(usize, 1), countDiagnosticsWithCode(&result, "ZTS302"));
+    const diagnostic = diagnosticWithCode(&result, "ZTS302") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("error", diagnostic.severity);
+    try std.testing.expectEqualStrings(dependency_path, diagnostic.file);
+    try std.testing.expectEqual(@as(u32, 1), diagnostic.line);
+}
+
+test "CHECK reports ZTS302 for a helper of the entry file that can fall off its end" {
+    var fixture = try SiblingFixture.init(
+        \\function pick(path: string): string {
+        \\  if (path === "/") {
+        \\    return "home";
+        \\  }
+        \\}
+        \\function handler(req: Request): Proof<Response, "result_safe"> {
+        \\  return Response.text(pick(req.path));
+        \\}
+        \\
+    );
+    defer fixture.deinit();
+
+    var result = try fixture.check();
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), countDiagnosticsWithCode(&result, "ZTS302"));
+    const diagnostic = diagnosticWithCode(&result, "ZTS302") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("not all code paths return a value of the declared return type", diagnostic.message);
+    try std.testing.expectEqual(@as(u32, 1), diagnostic.line);
 }

@@ -24,6 +24,15 @@ For releases prior to v0.16 see git tags and
   `req.headers.get()`. The runtime no longer stores a request header named `get`,
   `set`, `append`, `has`, or `delete`. Before, such a header hid the method, and
   the handler got `500`.
+- `zttp check` refuses a handler or a route function that is not
+  `(req: Request) => Response`: a handler that returns a `string` or a `number`
+  gets ZTS204, and a first parameter that does not accept a `Request`, or a
+  further parameter that does not admit `undefined`, gets ZTS203. It also refuses
+  a function that returns `undefined` where its declared return type does not admit
+  it: a bare `return;` gets ZTS204, a helper body that can end with no return gets
+  ZTS302, and a callback with no return now has the type `undefined`. Before, these
+  passed and gave `500` at run time. Return a `Response`, or add `undefined` to the
+  return type.
 - `zttp check` refuses three more forms. An object literal that names one key
   twice gets ZTS033. A route key that an earlier key of the same route table
   always matches first gets ZTS311. A literal Response status outside 100 to

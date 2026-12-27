@@ -121,7 +121,9 @@ pub fn fromVerifierDiagnostic(
                 .template = "if (value === undefined) { return Response.json({ error: \"missing value\" }, { status: 400 }); }",
             },
         },
-        .missing_return_path => .{
+        // The plan inserts a fallback Response, which fits only a request root.
+        // A diagnostic with no repair intent gets no plan.
+        .missing_return_path => if (diag.repair_intent == null) null else .{
             .kind = .add_fallback_response,
             .target = target,
             .behavioral_change = true,

@@ -30,7 +30,7 @@ The only control flow is: `if`/`else` (forward branching), `match` (exhaustive f
 
 ### 1. Exhaustive Response Returns
 
-Every code path through the handler must return a Response. The verifier recursively determines whether each statement always, never, or sometimes returns:
+Every code path through the handler must return a Response. A helper whose declared return type does not admit `undefined` must also return on every path. A bare `return;` in such a function is ZTS204. The handler and each route function must accept one `Request` and return a `Response` (ZTS203 and ZTS204). The verifier recursively determines whether each statement always, never, or sometimes returns:
 
 - `return` - always returns
 - `if` without `else` - sometimes (even if the then-branch returns)
@@ -38,7 +38,7 @@ Every code path through the handler must return a Response. The verifier recursi
 - `for-of` - never (iterable could be empty)
 - `var_decl`, `expr_stmt` - never returns
 
-**Triggers when:** the handler body does not always return on every code path.
+**Triggers when:** the body of a handler or of such a helper does not return on every code path.
 
 ```
 verify error[ZTS302]: not all code paths return a Response
@@ -46,7 +46,7 @@ verify error[ZTS302]: not all code paths return a Response
    |
   2 | function handler(req: Request): Response {
    |                 ^
-   = help: ensure every branch (if/else, switch/default) ends with a return statement
+   = help: end every branch of the handler with a return statement
 ```
 
 **Fix:** add `else` clauses, `match(...).otherwise(...)` / `.exhaustive()` arms, or trailing return statements.

@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS204","severity":"error","message":"the handler must return a Response","file":"check/bad/handler_returns_number.ts","line":2,"column":17,"suggestion":"declare the return type Response, and build the value with Response.json, Response.text, or Response.html","repair_intent":null}

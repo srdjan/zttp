@@ -431,6 +431,7 @@ pub const HandlerVerifier = struct {
         try self.checkUnresolvedRouteDispatches(&route_resolver);
         try self.checkCoveredRouteKeys(&route_resolver);
         self.sweepHelperMutations(handler_func, route_roots.functions.items);
+        self.checkHelperReturns(handler_func, route_roots.functions.items);
 
         // Phase 4: Result uses, over every function of the program and not
         // only the request roots. A Result in a sibling helper is as unchecked
@@ -461,9 +462,9 @@ pub const HandlerVerifier = struct {
     /// Run the program-wide checks on a module that has no handler function:
     /// a dependency of a multi-module build. No function is a request root, so
     /// the helper sweep tests every function for a write to module state, the
-    /// Result and typed-absence checks cover the whole program, and the unused
-    /// import report runs. The handler-scoped checks (return totality,
-    /// Optional narrowing, unused variables) need a handler and do not run.
+    /// helper return, Result and typed-absence checks cover the whole program,
+    /// and the unused import report runs. The handler-scoped checks (Optional
+    /// narrowing, unused variables) need a handler and do not run.
     /// Returns the number of error-severity diagnostics. The caller reads
     /// `has_module_mutation` and `unresolved_route_dispatch` afterwards.
     pub fn verifyModule(self: *HandlerVerifier) !u32 {
@@ -475,6 +476,7 @@ pub const HandlerVerifier = struct {
         try self.checkUnresolvedRouteDispatches(&route_resolver);
         try self.checkCoveredRouteKeys(&route_resolver);
         self.sweepHelperMutations(null_node, &.{});
+        self.checkHelperReturns(null_node, &.{});
 
         // `result_route_roots` stays empty and `null_node` stands for the
         // absent handler, so no function is a route root.
@@ -505,11 +507,40 @@ pub const HandlerVerifier = struct {
                 .kind = .missing_return_path,
                 .node = function_node,
                 .message = "not all code paths return a Response",
-                .help = "ensure every branch (if/else, switch/default) ends with a return statement",
+                .help = "end every branch of the handler with a return statement",
                 .repair_intent = .add_trailing_return,
             });
         }
         self.walkForResultsAndRefs(function.body);
+    }
+
+    /// ZTS302 for each function that is not a request root: a path of its body
+    /// ends with no return, and its declared return type does not admit
+    /// `undefined`. `verifyRequestRoot` checks the request roots. The repair
+    /// that adds a Response does not fit a helper, so there is no repair.
+    fn checkHelperReturns(
+        self: *HandlerVerifier,
+        handler_func: NodeIndex,
+        route_functions: []const NodeIndex,
+    ) void {
+        const tc = self.type_checker orelse return;
+        for (0..self.ir_view.nodeCount()) |idx_usize| {
+            const node: NodeIndex = @intCast(idx_usize);
+            const tag = self.ir_view.getTag(node) orelse continue;
+            if (tag != .function_expr and tag != .arrow_function) continue;
+            if (node == handler_func or std.mem.findScalar(NodeIndex, route_functions, node) != null) continue;
+            const function = self.ir_view.getFunction(node) orelse continue;
+            if (self.ir_view.returnStatus(function.body) == .always) continue;
+            if (!tc.declaredReturnExcludesUndefined(node)) continue;
+            self.addDiagnostic(.{
+                .severity = .err,
+                .kind = .missing_return_path,
+                .node = node,
+                .message = "not all code paths return a value of the declared return type",
+                .help = "end every branch with a return, or add undefined to the return type",
+                .repair_intent = null,
+            });
+        }
     }
 
     fn checkUnresolvedRouteDispatches(

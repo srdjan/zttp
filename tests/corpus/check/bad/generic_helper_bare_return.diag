@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS204","severity":"error","message":"a bare return gives undefined, and the declared return type does not admit it","file":"check/bad/generic_helper_bare_return.ts","line":3,"column":5,"suggestion":"return a value of the declared type, or add undefined to the return type","repair_intent":null}

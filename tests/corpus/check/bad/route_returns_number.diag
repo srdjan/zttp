@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS204","severity":"error","message":"a route function must return a Response","file":"check/bad/route_returns_number.ts","line":4,"column":16,"suggestion":"declare the return type Response, and build the value with Response.json, Response.text, or Response.html","repair_intent":null}

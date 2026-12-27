@@ -1029,7 +1029,7 @@ test "an error inside a component fails the render" {
         "function handler(req) { return Response.html(renderToString(h(Comp, {}))); }", &.{ "ZTS201", "ZTS601", "ZTS600" }));
 }
 
-// unchecked-bytecode guard: the checker refuses a non-Response return (ZTS601); the 500 is still proof-explained.
+// unchecked-bytecode guard: the checker refuses a non-Response return (ZTS204); the 500 is still proof-explained.
 test "non-Response return 500 is proof-explained against exhaustive_returns" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1041,7 +1041,7 @@ test "non-Response return 500 is proof-explained against exhaustive_returns" {
     // Returns a primitive, not a Response -> extractResponseInternal's Path B
     // builds a 500. handler_proof defaults to unproven, so the body names the
     // exhaustive_returns chip as the predicted cause.
-    try unchecked.loadUncheckedForTest(rt, "function handler(req) { return 42; }", &.{"ZTS601"});
+    try unchecked.loadUncheckedForTest(rt, "function handler(req: Request): number { return 42; }", &.{"ZTS204"});
 
     var request = try makeTestRequest(allocator, "GET", "/", null);
     defer request.deinit(allocator);
@@ -1086,7 +1086,7 @@ test "a Response init header is sent by every helper" {
     try expectResponseHeader(response, "content-type", "text/plain; charset=utf-8");
 }
 
-// unchecked-bytecode guard: the checker refuses a non-Response return (ZTS601); the runtime still reports and logs a soundness incident.
+// unchecked-bytecode guard: the checker refuses a non-Response return (ZTS204); the runtime still reports and logs a soundness incident.
 test "non-Response return on path claiming exhaustive_returns reports and logs a soundness incident" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1105,7 +1105,7 @@ test "non-Response return on path claiming exhaustive_returns reports and logs a
     });
     defer rt.deinit();
 
-    try unchecked.loadUncheckedForTest(rt, "function handler(req) { return 42; }", &.{"ZTS601"});
+    try unchecked.loadUncheckedForTest(rt, "function handler(req: Request): number { return 42; }", &.{"ZTS204"});
 
     var request = try makeTestRequest(allocator, "GET", "/non-resp", null);
     defer request.deinit(allocator);
@@ -3839,8 +3839,8 @@ fn writeCachedTeardownFixture(allocator: std.mem.Allocator, buffer: []u8) ![]con
         \\function cachedOuter(): number[] {
         \\  return [0].map(() => 1);
         \\}
-        \\function handler(): number {
-        \\  return 1;
+        \\function handler(): Response {
+        \\  return Response.text("1");
         \\}
     ;
 
