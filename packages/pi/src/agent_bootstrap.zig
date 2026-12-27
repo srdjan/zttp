@@ -178,68 +178,8 @@ pub fn initFromEnvWithPreparedResume(
 
     // Resolve the source session and read its identity before credential
     // validation, transport readiness, or any session-directory write.
-    var resumed = false;
-    var resolved_resume_id: ?[]u8 = null;
-    defer if (resolved_resume_id) |id| allocator.free(id);
-    if (config.resume_latest) {
-        if (prepared_resume) |prepared| {
-            resumed = true;
-            resolved_resume_id = try allocator.dupe(u8, prepared.session_id);
-        } else {
-            const root = try session_paths.sessionRoot(allocator);
-            defer allocator.free(root);
-            const hash = try session_paths.cwdHashFull(allocator);
-            const entries = try session_paths.listSessions(allocator, root, hash[0..]);
-            defer {
-                for (entries) |*entry| entry.deinit(allocator);
-                allocator.free(entries);
-            }
-            if (entries.len > 0) {
-                resumed = true;
-                resolved_resume_id = try allocator.dupe(u8, entries[0].session_id);
-            }
-        }
-    }
-
-    var owned_stored_meta: ?session_events.Meta = null;
-    defer if (owned_stored_meta) |*meta| session_events.freeMeta(allocator, meta);
-    var stored_meta: ?*const session_events.Meta = null;
-    if (resolved_resume_id) |source_id| {
-        if (prepared_resume) |prepared| {
-            stored_meta = &prepared.meta;
-        } else {
-            owned_stored_meta = try readSessionMeta(allocator, source_id);
-            if (owned_stored_meta) |*meta| stored_meta = meta;
-        }
-    } else if (config.session_id) |source_id| {
-        owned_stored_meta = readSessionMeta(allocator, source_id) catch |err| switch (err) {
-            error.FileNotFound => if (try sessionEventsExist(allocator, source_id))
-                return error.MissingSessionMetadata
-            else
-                null,
-            else => return err,
-        };
-        if (owned_stored_meta != null) {
-            if (owned_stored_meta) |*meta| stored_meta = meta;
-            resumed = true;
-            resolved_resume_id = try allocator.dupe(u8, source_id);
-        }
-    } else if (config.fork_session_id) |source_id| {
-        owned_stored_meta = try readSessionMeta(allocator, source_id);
-        if (owned_stored_meta) |*meta| stored_meta = meta;
-    }
-
-    const current_protocol_hash_bytes = try protocol_identity.current(allocator, registry);
-    const current_protocol_hash = current_protocol_hash_bytes[0..];
-    const current_policy_hash_bytes = zts.policyHash();
-    const current_policy_hash = current_policy_hash_bytes[0..];
-    if (stored_meta) |meta| {
-        if (!std.mem.eql(u8, meta.protocol_hash, current_protocol_hash) or
-            !std.mem.eql(u8, meta.policy_hash, current_policy_hash))
-        {
-            return error.SessionProtocolMismatch;
-        }
-    }
+    var stored = try resolveStoredSession(allocator, registry, config, prepared_resume);
+    defer stored.deinit(allocator);
 
     const resolution: ?provider_selection.Resolution = if (config.model_free)
         null
@@ -247,35 +187,131 @@ pub fn initFromEnvWithPreparedResume(
         try provider_selection.resolve(.{
             .launch_provider = config.provider,
             .launch_model = config.model,
-            .stored = if (stored_meta) |meta| .{
+            .stored = if (stored.meta()) |meta| .{
                 .provider = meta.provider,
                 .model = meta.model,
             } else null,
         });
 
-    const settings_model = if (resolution) |resolved|
-        resolved.model
-    else
-        models_registry.defaultForProvider(models_registry.default_provider);
-    const loaded_settings = switch (try settings_mod.load(allocator, settings_model)) {
-        .loaded => |value| value,
-        .invalid => |diagnostic_value| {
-            var diagnostic = diagnostic_value;
-            defer diagnostic.deinit(allocator);
-            if (diagnostic.key) |key| {
-                std.debug.print(
-                    "invalid compaction settings at {s}: {s} ({s})\n",
-                    .{ diagnostic.path, key, @tagName(diagnostic.issue) },
-                );
-            } else {
-                std.debug.print(
-                    "invalid compaction settings at {s}: {s}\n",
-                    .{ diagnostic.path, @tagName(diagnostic.issue) },
-                );
-            }
-            return error.InvalidCompactionSettingsFile;
-        },
+    var session = try buildBackendSession(allocator, registry, config, resolution);
+    errdefer session.deinit(allocator);
+
+    const bootstrap_note: ?[]u8 = switch (session.backend) {
+        .stub => null,
+        .provider => try meta_bootstrap.buildFromCwd(allocator),
     };
+    defer if (bootstrap_note) |note| allocator.free(note);
+
+    if (config.no_session) {
+        if (bootstrap_note) |note| {
+            try ensureCurrentMetaBootstrap(allocator, &session, note, false);
+        }
+        try reconcileWorkspaceReceipts(allocator, &session);
+        return session;
+    }
+
+    try materializeSession(allocator, &session, config, &stored, resolution, &writer_lease);
+    if (bootstrap_note) |note| {
+        try ensureCurrentMetaBootstrap(allocator, &session, note, true);
+    }
+    try reconcileWorkspaceReceipts(allocator, &session);
+    return session;
+}
+
+/// The session that a launch continues or forks, and the identity of this launch.
+const StoredSession = struct {
+    protocol_hash: [64]u8,
+    policy_hash: [64]u8,
+    /// Owned. The session that the launch continues. Null for a new or forked
+    /// session.
+    resume_id: ?[]u8 = null,
+    /// Owned. The metadata that this launch read from disk.
+    read_meta: ?session_events.Meta = null,
+    /// Borrowed. The metadata that the caller read before the launch.
+    prepared_meta: ?*const session_events.Meta = null,
+
+    /// Metadata of the continued or forked session.
+    fn meta(self: *const StoredSession) ?*const session_events.Meta {
+        if (self.prepared_meta) |prepared| return prepared;
+        if (self.read_meta) |*read| return read;
+        return null;
+    }
+
+    fn deinit(self: *StoredSession, allocator: std.mem.Allocator) void {
+        if (self.resume_id) |id| allocator.free(id);
+        if (self.read_meta) |*read| session_events.freeMeta(allocator, read);
+        self.* = undefined;
+    }
+};
+
+/// Find the source session and read its metadata. Fails when the metadata names
+/// another protocol or policy than this launch. Writes nothing.
+fn resolveStoredSession(
+    allocator: std.mem.Allocator,
+    registry: ?*const Registry,
+    config: SessionConfig,
+    prepared_resume: ?*const PreparedResume,
+) !StoredSession {
+    var stored: StoredSession = .{
+        .protocol_hash = try protocol_identity.current(allocator, registry),
+        .policy_hash = zts.policyHash(),
+    };
+    errdefer stored.deinit(allocator);
+
+    if (config.resume_latest) {
+        if (prepared_resume) |prepared| {
+            stored.resume_id = try allocator.dupe(u8, prepared.session_id);
+            stored.prepared_meta = &prepared.meta;
+        } else if (try newestSessionId(allocator)) |id| {
+            stored.resume_id = id;
+            stored.read_meta = try readSessionMeta(allocator, id);
+        }
+    } else if (config.session_id) |source_id| {
+        stored.read_meta = readSessionMeta(allocator, source_id) catch |err| switch (err) {
+            error.FileNotFound => if (try sessionEventsExist(allocator, source_id))
+                return error.MissingSessionMetadata
+            else
+                null,
+            else => return err,
+        };
+        if (stored.read_meta != null) stored.resume_id = try allocator.dupe(u8, source_id);
+    } else if (config.fork_session_id) |source_id| {
+        stored.read_meta = try readSessionMeta(allocator, source_id);
+    }
+
+    if (stored.meta()) |meta| {
+        if (!std.mem.eql(u8, meta.protocol_hash, &stored.protocol_hash) or
+            !std.mem.eql(u8, meta.policy_hash, &stored.policy_hash))
+        {
+            return error.SessionProtocolMismatch;
+        }
+    }
+    return stored;
+}
+
+/// The id of the newest session of this workspace. The caller owns it.
+fn newestSessionId(allocator: std.mem.Allocator) !?[]u8 {
+    const root = try session_paths.sessionRoot(allocator);
+    defer allocator.free(root);
+    const hash = try session_paths.cwdHashFull(allocator);
+    const entries = try session_paths.listSessions(allocator, root, hash[0..]);
+    defer {
+        for (entries) |*entry| entry.deinit(allocator);
+        allocator.free(entries);
+    }
+    if (entries.len == 0) return null;
+    return try allocator.dupe(u8, entries[0].session_id);
+}
+
+/// Load the settings and the project context, then build the session with the
+/// backend of the resolved provider. Writes nothing.
+fn buildBackendSession(
+    allocator: std.mem.Allocator,
+    registry: ?*const Registry,
+    config: SessionConfig,
+    resolution: ?provider_selection.Resolution,
+) !AgentSession {
+    const loaded_settings = try loadSettings(allocator, resolution);
 
     // Load project context (AGENTS.md / CLAUDE.md) from cwd upward unless
     // the caller disabled it. Instruction failures propagate: launching with
@@ -289,40 +325,7 @@ pub fn initFromEnvWithPreparedResume(
         });
     defer if (project_ctx) |p| allocator.free(p);
 
-    var session = blk: {
-        if (config.model_free) break :blk AgentSession.initStub();
-        // A null registry is the test-only seam for sessions that exercise
-        // persistence and context loading without issuing model requests.
-        const active_registry = registry orelse break :blk AgentSession.initStub();
-        const resolved = resolution orelse return error.NoActiveProvider;
-        switch (resolved.provider) {
-            .local => {
-                const base_url = local_client.effectiveBaseUrl(project_config.envNonBlank("ZTTP_MLX_BASE_URL"));
-                try local_client.checkReadiness(allocator, base_url, resolved.model.id);
-                const system_prompt = try expert_persona.buildSystemPromptWithContext(allocator, project_ctx);
-                defer allocator.free(system_prompt);
-                const tools_json = try buildLocalToolsJson(allocator, active_registry);
-                defer allocator.free(tools_json);
-                break :blk try AgentSession.initLocal(allocator, system_prompt, tools_json, base_url);
-            },
-            .deepseek => {
-                const api_key = project_config.envNonBlank("DEEPSEEK_API_KEY") orelse return error.MissingDeepSeekCredential;
-                const base_url = deepseek_client.effectiveBaseUrl(project_config.envNonBlank("DEEPSEEK_BASE_URL"));
-                try deepseek_client.validateBaseUrl(base_url);
-                const system_prompt = try expert_persona.buildSystemPromptWithContext(allocator, project_ctx);
-                defer allocator.free(system_prompt);
-                const tools_json = try buildDeepSeekToolsJson(allocator, active_registry);
-                defer allocator.free(tools_json);
-                break :blk try AgentSession.initDeepSeek(
-                    allocator,
-                    api_key,
-                    system_prompt,
-                    tools_json,
-                    base_url,
-                );
-            },
-        }
-    };
+    var session = try initBackend(allocator, registry, config.model_free, resolution, project_ctx);
     errdefer session.deinit(allocator);
     session.compaction_enabled = loaded_settings.compaction.enabled;
     session.compaction_settings = loaded_settings.compaction.core();
@@ -346,21 +349,93 @@ pub fn initFromEnvWithPreparedResume(
             .provider => try session.setModel(allocator, resolved.model.id),
         }
     }
+    return session;
+}
 
-    const bootstrap_note: ?[]u8 = switch (session.backend) {
-        .stub => null,
-        .provider => try meta_bootstrap.buildFromCwd(allocator),
-    };
-    defer if (bootstrap_note) |note| allocator.free(note);
-
-    if (config.no_session) {
-        if (bootstrap_note) |note| {
-            try ensureCurrentMetaBootstrap(allocator, &session, note, false);
-        }
-        try reconcileWorkspaceReceipts(allocator, &session);
-        return session;
+/// The settings for the model of this launch. An invalid settings file is
+/// reported on stderr and refused.
+fn loadSettings(
+    allocator: std.mem.Allocator,
+    resolution: ?provider_selection.Resolution,
+) !settings_mod.Settings {
+    const settings_model = if (resolution) |resolved|
+        resolved.model
+    else
+        models_registry.defaultForProvider(models_registry.default_provider);
+    switch (try settings_mod.load(allocator, settings_model)) {
+        .loaded => |value| return value,
+        .invalid => |diagnostic_value| {
+            var diagnostic = diagnostic_value;
+            defer diagnostic.deinit(allocator);
+            if (diagnostic.key) |key| {
+                std.debug.print(
+                    "invalid compaction settings at {s}: {s} ({s})\n",
+                    .{ diagnostic.path, key, @tagName(diagnostic.issue) },
+                );
+            } else {
+                std.debug.print(
+                    "invalid compaction settings at {s}: {s}\n",
+                    .{ diagnostic.path, @tagName(diagnostic.issue) },
+                );
+            }
+            return error.InvalidCompactionSettingsFile;
+        },
     }
+}
 
+/// Check the credential or the local server of the resolved provider, then
+/// build its session. A model-free launch gets a stub.
+fn initBackend(
+    allocator: std.mem.Allocator,
+    registry: ?*const Registry,
+    model_free: bool,
+    resolution: ?provider_selection.Resolution,
+    project_ctx: ?[]const u8,
+) !AgentSession {
+    if (model_free) return AgentSession.initStub();
+    // A null registry is the test-only seam for sessions that exercise
+    // persistence and context loading without issuing model requests.
+    const active_registry = registry orelse return AgentSession.initStub();
+    const resolved = resolution orelse return error.NoActiveProvider;
+    switch (resolved.provider) {
+        .local => {
+            const base_url = local_client.effectiveBaseUrl(project_config.envNonBlank("ZTTP_MLX_BASE_URL"));
+            try local_client.checkReadiness(allocator, base_url, resolved.model.id);
+            const system_prompt = try expert_persona.buildSystemPromptWithContext(allocator, project_ctx);
+            defer allocator.free(system_prompt);
+            const tools_json = try buildLocalToolsJson(allocator, active_registry);
+            defer allocator.free(tools_json);
+            return try AgentSession.initLocal(allocator, system_prompt, tools_json, base_url);
+        },
+        .deepseek => {
+            const api_key = project_config.envNonBlank("DEEPSEEK_API_KEY") orelse return error.MissingDeepSeekCredential;
+            const base_url = deepseek_client.effectiveBaseUrl(project_config.envNonBlank("DEEPSEEK_BASE_URL"));
+            try deepseek_client.validateBaseUrl(base_url);
+            const system_prompt = try expert_persona.buildSystemPromptWithContext(allocator, project_ctx);
+            defer allocator.free(system_prompt);
+            const tools_json = try buildDeepSeekToolsJson(allocator, active_registry);
+            defer allocator.free(tools_json);
+            return try AgentSession.initDeepSeek(
+                allocator,
+                api_key,
+                system_prompt,
+                tools_json,
+                base_url,
+            );
+        },
+    }
+}
+
+/// Create the session directory, claim its journal, bring in the transcript of a
+/// resumed or forked session, and write the metadata.
+fn materializeSession(
+    allocator: std.mem.Allocator,
+    session: *AgentSession,
+    config: SessionConfig,
+    stored: *const StoredSession,
+    resolution: ?provider_selection.Resolution,
+    writer_lease: *?session_events.JournalWriter,
+) !void {
     session.persist_opts = .{ .no_persist_tool_output = config.no_persist_tool_output };
 
     var io_backend = std.Io.Threaded.init(allocator, .{ .environ = .empty });
@@ -371,7 +446,7 @@ pub fn initFromEnvWithPreparedResume(
 
     const sid: []u8 = pick: {
         if (config.session_id) |id| break :pick try allocator.dupe(u8, id);
-        if (resolved_resume_id) |id| break :pick try allocator.dupe(u8, id);
+        if (stored.resume_id) |id| break :pick try allocator.dupe(u8, id);
         break :pick try session_id_mod.generate(allocator);
     };
     session.session_id = sid;
@@ -386,55 +461,50 @@ pub fn initFromEnvWithPreparedResume(
     // Claim the journal before publishing any session files. This prevents two
     // first launches with the same explicit ID from both creating or
     // truncating the journal.
-    if (writer_lease) |writer| {
+    if (writer_lease.*) |writer| {
         session.journal_writer = writer;
-        writer_lease = null;
-    } else if (resumed) {
+        writer_lease.* = null;
+    } else if (stored.resume_id != null) {
         session.journal_writer = try session_events.JournalWriter.openExisting(allocator, events_path);
     } else {
         session.journal_writer = try session_events.JournalWriter.open(allocator, events_path);
     }
     try session_paths.writeWorkspacePointer(allocator, dir, realpath);
 
-    const current_hash = current_policy_hash;
     const persisted_provider = if (resolution) |resolved|
         resolved.provider.publicName()
-    else if (stored_meta) |meta|
+    else if (stored.meta()) |meta|
         meta.provider
     else
         null;
     const persisted_model = if (resolution) |resolved|
         resolved.model.id
-    else if (stored_meta) |meta|
+    else if (stored.meta()) |meta|
         meta.model
     else
         null;
 
-    if (resumed) {
-        var tr = try reconstructor.reconstructTranscript(allocator, events_path, null);
-        session.transcript.deinit(allocator);
-        session.transcript = tr;
-        session.checkpoint_generation = @intFromBool(tr.projection != null);
-        session.last_persisted_len = tr.len();
+    if (stored.resume_id != null) {
+        try adoptJournalTranscript(allocator, session, events_path);
         session.replay_next_turn = true;
 
-        const resume_meta = stored_meta orelse return error.MissingSessionMetadata;
-        restoreStoredApprovalPolicy(&session, resume_meta);
+        const resume_meta = stored.meta() orelse return error.MissingSessionMetadata;
+        restoreStoredApprovalPolicy(session, resume_meta);
         try session_events.writeMeta(allocator, meta_path, .{
             .session_id = resume_meta.session_id,
             .workspace_realpath = resume_meta.workspace_realpath,
             .created_at_unix_ms = resume_meta.created_at_unix_ms,
             .parent_id = resume_meta.parent_id,
-            .policy_hash = current_hash,
-            .protocol_hash = current_protocol_hash,
+            .policy_hash = &stored.policy_hash,
+            .protocol_hash = &stored.protocol_hash,
             .approval_policy = resume_meta.approval_policy,
             .provider = persisted_provider,
             .model = persisted_model,
         });
-        if (bootstrap_note) |note| {
-            try ensureCurrentMetaBootstrap(allocator, &session, note, true);
-        }
-    } else if (config.fork_session_id) |fork_id| {
+        return;
+    }
+
+    if (config.fork_session_id) |fork_id| {
         const src_dir = try session_paths.sessionDir(allocator, fork_id);
         defer allocator.free(src_dir);
         const src_events = try std.fs.path.join(allocator, &.{ src_dir, "events.jsonl" });
@@ -442,43 +512,32 @@ pub fn initFromEnvWithPreparedResume(
         try session_events.copyJournal(allocator, src_events, events_path);
         const destination_writer = if (session.journal_writer) |*writer| writer else return error.MissingJournalWriter;
         try destination_writer.refresh(allocator, events_path);
-        const tr = try reconstructor.reconstructTranscript(allocator, events_path, null);
-        session.transcript.deinit(allocator);
-        session.transcript = tr;
-        session.checkpoint_generation = @intFromBool(tr.projection != null);
-        session.last_persisted_len = session.transcript.len();
-        try session_events.writeMeta(allocator, meta_path, .{
-            .session_id = sid,
-            .workspace_realpath = realpath,
-            .created_at_unix_ms = zts.realtimeNowMs() catch 0,
-            .parent_id = fork_id,
-            .policy_hash = current_hash,
-            .protocol_hash = current_protocol_hash,
-            .approval_policy = config.approval_policy_tag,
-            .provider = persisted_provider,
-            .model = persisted_model,
-        });
-        if (bootstrap_note) |note| {
-            try ensureCurrentMetaBootstrap(allocator, &session, note, true);
-        }
-    } else {
-        try session_events.writeMeta(allocator, meta_path, .{
-            .session_id = sid,
-            .workspace_realpath = realpath,
-            .created_at_unix_ms = zts.realtimeNowMs() catch 0,
-            .policy_hash = current_hash,
-            .protocol_hash = current_protocol_hash,
-            .approval_policy = config.approval_policy_tag,
-            .provider = persisted_provider,
-            .model = persisted_model,
-        });
-        if (bootstrap_note) |note| {
-            try ensureCurrentMetaBootstrap(allocator, &session, note, true);
-        }
+        try adoptJournalTranscript(allocator, session, events_path);
     }
+    try session_events.writeMeta(allocator, meta_path, .{
+        .session_id = sid,
+        .workspace_realpath = realpath,
+        .created_at_unix_ms = zts.realtimeNowMs() catch 0,
+        .parent_id = config.fork_session_id,
+        .policy_hash = &stored.policy_hash,
+        .protocol_hash = &stored.protocol_hash,
+        .approval_policy = config.approval_policy_tag,
+        .provider = persisted_provider,
+        .model = persisted_model,
+    });
+}
 
-    try reconcileWorkspaceReceipts(allocator, &session);
-    return session;
+/// Replace the transcript with the one that the journal at `events_path` holds.
+fn adoptJournalTranscript(
+    allocator: std.mem.Allocator,
+    session: *AgentSession,
+    events_path: []const u8,
+) !void {
+    const transcript = try reconstructor.reconstructTranscript(allocator, events_path, null);
+    session.transcript.deinit(allocator);
+    session.transcript = transcript;
+    session.checkpoint_generation = @intFromBool(transcript.projection != null);
+    session.last_persisted_len = transcript.len();
 }
 
 fn ensureCurrentMetaBootstrap(
