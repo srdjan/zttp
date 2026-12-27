@@ -7,7 +7,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
-| [Simplification, 2026-12-26](2026-12-26-simplification-plan.md) | Done 2026-12-26: units SM-1 to SM-15, last at `c0d62383`; import cycles went from 12 groups to 6, and the unused collector is deleted; three older defects wait for the owner | The owner asked for the work on 2026-12-26; the plan records no other authority |
+| [Simplification, 2026-12-26](2026-12-26-simplification-plan.md) | Done 2026-12-26: units SM-1 to SM-15, last at `c0d62383`; import cycles went from 12 groups to 6, and the unused collector is deleted; three older defects are repaired, last at `81780680`; the six measured performance costs wait for the owner | The owner asked for the work on 2026-12-26; the plan records no other authority |
 | [Path analysis rederivation, 2026-12-25](2026-12-25-path-analysis-rederivation.md) | PA-1, PA-6, and Decision PA-B done 2026-12-25; PA-2 to PA-5 are proposals | [Plan DAG](../plan_dag.md), ring PA; PA-2 to PA-5 have no approval |
 | [Agent packaging, BET-2, 2026-12-25](2026-12-25-agent-packaging-plan.md) | Done 2026-12-25 (Decisions 13 and 14 (a)): `zttp init` writes the agent instructions and an after-edit check; units PK-1 to PK-3 | [Plan DAG](../plan_dag.md), ring PK |
 | [Authentication property, BET-1, 2026-12-25](2026-12-25-authentication-property-design.md) | Done 2026-12-25 (Decisions 7 to 12 (a)): the rule, its probes, and two false `fault_covered` proofs; ring AU ran units AU-1 to AU-15 | [Plan DAG](../plan_dag.md), ring AU |
