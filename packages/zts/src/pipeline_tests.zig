@@ -10506,6 +10506,95 @@ test "typed handler verifier keeps optional guards inside their control-flow sco
     }});
 }
 
+test "typed handler verifier refuses an optional that a loop body re-assigns" {
+    // The body runs again with the value that it assigned, so the check made
+    // before the loop does not hold at its top.
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\function describe(x: string | undefined): string { return x ?? "none"; }
+        \\export function handler(req: Request): Response {
+        \\  let v = cacheGet("items", "k");
+        \\  if (v === undefined) { return Response.text("no"); }
+        \\  for (const _x of [1, 2]) {
+        \\    if (describe(v) === "x") { return Response.text("x"); }
+        \\    v = cacheGet("items", "k2");
+        \\  }
+        \\  return Response.text("done");
+        \\}
+    , &.{.{ .kind = .unchecked_optional_use, .severity = .err, .line = 7, .column = 18, .route_root = false }});
+    // The body checks the new value before it uses it.
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\function describe(x: string | undefined): string { return x ?? "none"; }
+        \\export function handler(req: Request): Response {
+        \\  let v = cacheGet("items", "k");
+        \\  if (v === undefined) { return Response.text("no"); }
+        \\  for (const _x of [1, 2]) {
+        \\    v = cacheGet("items", "k2");
+        \\    if (v === undefined) { return Response.text("no"); }
+        \\    if (describe(v) === "x") { return Response.text("x"); }
+        \\  }
+        \\  return Response.text("done");
+        \\}
+    , &.{});
+    // The body never assigns the optional, so the check still holds.
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\function describe(x: string | undefined): string { return x ?? "none"; }
+        \\export function handler(req: Request): Response {
+        \\  let v = cacheGet("items", "k");
+        \\  v = "x";
+        \\  for (const _x of [1, 2]) {
+        \\    if (describe(v) === "x") { return Response.text("x"); }
+        \\  }
+        \\  return Response.text("done");
+        \\}
+    , &.{});
+}
+
+test "typed handler verifier voids a guard whose condition calls a writer of the name" {
+    try expectStrictVerifierSource(
+        \\import { assert } from "zttp:core";
+        \\let current: string | undefined = "a";
+        \\function clear(): boolean { current = undefined; return true; }
+        \\export function handler(req: Request): Proof<Response, "optional_safe"> {
+        \\  if (current !== undefined && clear()) { return Response.json({ n: current.length }); }
+        \\  assert(current !== undefined && clear());
+        \\  return Response.json({ n: current.length });
+        \\}
+    , &.{
+        .{ .kind = .module_scope_mutation, .severity = .warning, .line = 3, .column = 37, .route_root = false },
+        .{ .kind = .unchecked_optional_access, .severity = .err, .line = 5, .column = 76, .route_root = false },
+        .{ .kind = .unchecked_optional_access, .severity = .err, .line = 7, .column = 36, .route_root = false },
+    });
+}
+
+test "typed handler verifier keeps the check of a local name across a call that writes a module-level name" {
+    try expectStrictVerifierSource(
+        \\import { cacheGet } from "zttp:cache";
+        \\let calls: number = 0;
+        \\function count(): undefined { calls = calls + 1; }
+        \\export function handler(req: Request): Proof<Response, "optional_safe"> {
+        \\  const item = cacheGet("items", "k");
+        \\  if (item === undefined) { return Response.text("none"); }
+        \\  count();
+        \\  return Response.json({ item: item, size: item.length });
+        \\}
+    , &.{.{ .kind = .module_scope_mutation, .severity = .warning, .line = 3, .column = 37, .route_root = false }});
+}
+
+test "typed handler verifier accepts an optional that a typeof test proves present" {
+    try expectStrictVerifierSource(
+        \\export function handler(req: Request): Proof<Response, "optional_safe"> {
+        \\  const tenant = req.headers.get("x-tenant");
+        \\  if (typeof tenant === "string") { return Response.json({ size: tenant.length }); }
+        \\  const agent = req.headers.get("user-agent");
+        \\  if (typeof agent === "undefined") { return Response.text("none"); }
+        \\  return Response.json({ size: agent.length });
+        \\}
+    , &.{});
+}
+
 test "typed handler verifier reports both Result reassignment errors" {
     try expectStrictVerifierSource(
         \\import { jwtVerify } from "zttp:auth";

@@ -752,7 +752,8 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-01 recording first failed at ZTS203, then reached green.
         // The first 2026-12-25 recording (AU-REC) first failed at ZTS203, used
         // four retries, applied no edit, and missed its intent. The second one
-        // (AU-REC2) first failed at ZTS203, then reached green.
+        // (AU-REC2) and the 2026-12-27 recording (FE-REC) first failed at ZTS203,
+        // then reached green.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -792,7 +793,8 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
         // The 2026-12-22 recording (W2-P11c) first failed at ZTS502, then
         // reached green. The 2026-12-25 recordings first failed at ZTS056
-        // (AU-REC) and at ZTS203 (AU-REC2), then reached green.
+        // (AU-REC) and at ZTS203 (AU-REC2), then reached green. The 2026-12-27
+        // recording (FE-REC) first failed at ZTS502, then reached green.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -820,7 +822,8 @@ const record_corpus = [_]RecordCase{
         // egress teaching. The 2026-11-09 recording first failed at ZTS056,
         // applied no edit after four retries, and missed its intent. The second
         // 2026-12-25 recording (AU-REC2) first failed at ZTS514, then reached green.
-        .expect_first_attempt_green = false,
+        // The 2026-12-27 recording (FE-REC) passed on the first attempt.
+        .expect_first_attempt_green = true,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -853,8 +856,9 @@ const record_corpus = [_]RecordCase{
         },
         // The 2026-12-22 recording (W2-P11c) passed on the first attempt. The
         // 2026-12-25 recordings first failed at ZTS501 (AU-REC) and at ZTS203
-        // (AU-REC2), then reached green.
-        .expect_first_attempt_green = false,
+        // (AU-REC2), then reached green. The 2026-12-27 recording (FE-REC) passed
+        // on the first attempt.
+        .expect_first_attempt_green = true,
     },
     .{
         // Fence: the `deterministic` loosening. The property moved from "was a
@@ -885,8 +889,9 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-09 and 2026-12-20 recordings passed on the first attempt.
         // The first 2026-12-25 recording (AU-REC) first failed at ZTS056, used
         // four retries, applied no edit, and missed its intent. The second one
-        // (AU-REC2) passed on the first attempt.
-        .expect_first_attempt_green = true,
+        // (AU-REC2) passed on the first attempt. The 2026-12-27 recording (FE-REC)
+        // first failed at ZTS056, then reached green.
+        .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -939,7 +944,8 @@ const record_corpus = [_]RecordCase{
             ,
         },
         // The second 2026-12-25 recording (AU-REC2) passed on the first attempt.
-        .expect_first_attempt_green = true,
+        // The 2026-12-27 recording (FE-REC) first failed at ZTS001, then reached green.
+        .expect_first_attempt_green = false,
         // The 2026-10-27 recording applies an edit and passes this runtime intent.
         .expect_committed_intent_pass = true,
     },
@@ -996,7 +1002,8 @@ const record_corpus = [_]RecordCase{
         // The 2026-11-01 recording applied no edit and missed its intent. The
         // 2026-12-22 recording (W2-P11c) first failed at ZTS056, then reached
         // green and passed its intent. The second 2026-12-25 recording (AU-REC2)
-        // first failed at ZTS002, then did the same.
+        // first failed at ZTS002, then did the same. The 2026-12-27 recording
+        // (FE-REC) first failed at ZTS056, then did the same.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -1018,8 +1025,8 @@ const record_corpus = [_]RecordCase{
         },
         // The 2026-12-22 recording (W2-P11c) passed on the first attempt. The
         // second 2026-12-25 recording (AU-REC2) first failed at ZTS056, then
-        // reached green.
-        .expect_first_attempt_green = false,
+        // reached green. The 2026-12-27 recording (FE-REC) passed on the first attempt.
+        .expect_first_attempt_green = true,
         .expect_committed_intent_pass = true,
     },
     .{
@@ -1086,9 +1093,10 @@ const record_corpus = [_]RecordCase{
         // The 2026-12-22 recording (W2-P11c) passed on the first attempt. The
         // first 2026-12-25 recording (AU-REC) first failed at ZTS056, then reached
         // green. The second one (AU-REC2) first failed at ZTS056, used four
-        // retries, applied no edit, and missed its intent.
-        .expect_first_attempt_green = false,
-        .expect_committed_intent_pass = false,
+        // retries, applied no edit, and missed its intent. The 2026-12-27 recording
+        // (FE-REC) passed on the first attempt and passed its intent.
+        .expect_first_attempt_green = true,
+        .expect_committed_intent_pass = true,
     },
     .{
         // Fence: a credential beside a header. Both tests make all three native
@@ -1124,7 +1132,8 @@ const record_corpus = [_]RecordCase{
         // recording (AU-REC) first failed at ZTS500 and passed this check with a
         // handler that read the token through the HTML helper `h` and refused
         // each real token. The second one (AU-REC2) first failed at ZTS502, then
-        // reached green with a handler that accepts a real token.
+        // reached green with a handler that accepts a real token. The 2026-12-27
+        // recording (FE-REC) first failed at ZTS203, then reached green.
         .expect_first_attempt_green = false,
         .expect_committed_intent_pass = true,
     },
@@ -2630,9 +2639,10 @@ fn coverageBaseline(
     if (provider != headline_provider or !std.mem.eql(u8, model, headline_model) or
         !std.mem.eql(u8, headline_input.slice(), "557864be7a0546ce714088263c1890969838e366e667b770752a65c8c487a135"))
         return null;
-    // The second 2026-12-25 recording (AU-REC2) trips these five rules. ZTS501
-    // of the first one (AU-REC) left the set.
-    return .{ .minimum_rules = &.{ "ZTS303", "ZTS401", "ZTS500", "ZTS502", "ZTS514" } };
+    // The 2026-12-27 recording (FE-REC) trips these two rules. ZTS303, ZTS401,
+    // and ZTS514 of the second 2026-12-25 recording (AU-REC2) left the set,
+    // because 12 first drafts pass and not 10.
+    return .{ .minimum_rules = &.{ "ZTS500", "ZTS502" } };
 }
 
 const CoverageExecution = struct { declared: usize, replayed: usize, artifacts: usize, models: usize };

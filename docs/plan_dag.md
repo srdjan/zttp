@@ -203,9 +203,9 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   at `33d3f10c`, `FE-R1` at `c9320937`, `FE-R3` at `028319eb`, and `FE-R2c` at `42270281`.
   Fable and Codex Astra reviewed the four commits. Their findings are corrected at `0cf55c10`,
   `839238d7`, and `a5bcba09`.
-- `FE-R2a` is written and not committed. The replay of the recorded case `jwt-auth` fails with
-  it, because the check now accepts an earlier draft of that conversation. Next action, by the
-  owner: record the corpus again (D-012). The lead then publishes the evidence and commits.
+- `FE-R2a` is done. The replay of the recorded case `jwt-auth` failed with it, so the owner
+  recorded all 18 cases again on 2026-12-27 (`FE-REC`). The record has 12 first drafts that
+  pass (10 before), and all 18 cases reach green and pass their intent (17 and 17 before).
 
 ### Queued
 
@@ -330,7 +330,7 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 1 | PA-6 | Done: PA-6 a limit on the walk steps | S | no | PA-1 | `packages/zts/src/path_generator.zig`, `docs/proofs-and-receipts.md` |
 | 0 | FE-R1 | Done: FE-R1 returns and the handler signature | S | no | none | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/repair_plan.zig`, `packages/runtime/src/zruntime_tests.zig`, `docs/verification.md` |
 | 0 | FE-R3 | Done: FE-R3 the deploy verdict on the check card | S | no | none | `packages/zts/src/flow_interp.zig`, `packages/zts/src/contract_types.zig`, `packages/tools/src/precompile_check.zig`, `packages/runtime/src/build_command.zig`, `scripts/test-examples.sh`, `examples/README.md` |
-| 1 | FE-R2a | Blocked [owner recording]: FE-R2a compound guards | S to M | no | FE-R1 | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `docs/typescript.md` |
+| 1 | FE-R2a | Done: FE-R2a compound guards | S to M | no | FE-R1 | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `docs/typescript.md` |
 | 0 | FE-R2b | Done: FE-R2b request values at run time | S | no | none | `packages/runtime/src/runtime_natives.zig`, `packages/runtime/src/handler_instance.zig` |
 | 1 | FE-R2c | Done: FE-R2c request values in the check | M | no | FE-R2b | `packages/zts/src/abi_types.zig`, `packages/zts/src/type_checker.zig`, `docs/user-guide.md`, `docs/proofs-and-receipts.md` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |

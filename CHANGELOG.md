@@ -133,6 +133,27 @@ For releases prior to v0.16 see git tags and
   `?? "none"`, before you use it as a string. A header name with an uppercase letter in
   `req.headers["X-Tenant"]` gets ZTS201, because the runtime stores lowercase names. Write the
   name in lowercase, or call `req.headers.get("X-Tenant")`.
+- One rule reads a compound guard in `if`, `?:`, `assert`, `&&`, and `||`. After
+  `if (a === undefined || b === undefined) { return ...; }` both names are
+  present, `if (x !== undefined && y)` and `!(...)` narrow, and the then branch
+  of `typeof x !== "string"` holds the other members of the union. A `typeof`
+  test also narrows an optional value: after `typeof x === "string"`, a
+  `string | undefined` is a `string`. After `x === "full"`, `x` has the type of
+  that literal. After an `if`, a name is present when it is present at the end of
+  each branch that reaches that point, so
+  `if (x === undefined) { x = "none"; }` and
+  `if (x === undefined) { continue; }` leave `x` present. A call keeps the check
+  of a local name when a function writes a module-level name. The type checker
+  alone now decides where an optional name is present, so ZTS308 follows the same
+  rule.
+- `zttp check` now refuses programs that it accepted before. ZTS308 reports a
+  check on a name annotated `unknown`, a check followed by an assignment of a
+  value that may be `undefined`, and a check followed by an assignment in a loop
+  body. ZTS309 reports a check of a module-level name that a `match` arm then
+  writes. A test with `typeof x === "string"` keeps a type parameter on both
+  sides, because its value can be a string. Check the name again after the
+  assignment, and remove the `unknown` annotation. A `Dict` and a `Bytes` value
+  pass `typeof x === "object"`, so that test no longer excludes them.
 
 ### Added
 
@@ -189,8 +210,8 @@ For releases prior to v0.16 see git tags and
   reported the return type of its function.
 - The codegen corpus has 18 cases. The new cases cover response headers, a
   typed hole, and the policy seeds of the two sibling cases. In
-  `docs/evidence.json`, 10 of 18 first drafts pass unchanged, 17 reach green,
-  and 17 pass their intent tests.
+  `docs/evidence.json`, 12 of 18 first drafts pass unchanged, and all 18 reach green
+  and pass their intent tests.
 - `--watch` no longer reads the directories `.git`, `.zttp`, `.zig-cache`, `zig-out`, and
   `node_modules`, so an edit there does not reload the handler.
 - `zttp check` and `zttp compile` take less time and memory on large inputs,

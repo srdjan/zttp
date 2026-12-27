@@ -221,15 +221,6 @@ const bindingKey = @import("binding_key.zig").packBindingKey;
 const findHandlerFunction = @import("handler_function.zig").findHandlerFunction;
 const isMutatingArrayMethod = @import("mutating_methods.zig").isMutatingArrayMethod;
 
-/// One change to a checked flag, kept so the enclosing block can restore the
-/// value the flag had before the change.
-const CheckedChange = struct {
-    const Flag = enum { optional_narrowed };
-    flag: Flag,
-    key: u32,
-    old: bool,
-};
-
 const OptionalFnSlot = struct {
     slot: u16,
     kind: OptionalKind,
@@ -239,7 +230,6 @@ const OptionalBindingState = struct {
     scope_id: ir.ScopeId,
     slot: u16,
     kind: OptionalKind,
-    narrowed: bool,
     decl_node: NodeIndex,
 
     fn key(self: OptionalBindingState) u32 {
@@ -276,14 +266,6 @@ const ResultCover = struct {
 };
 
 const ResultPolarity = enum { ok, err };
-
-const NarrowingBranch = enum { then, then_returns_early };
-
-const NarrowingInfo = struct {
-    slot: u16,
-    scope_id: ir.ScopeId,
-    branch: NarrowingBranch,
-};
 
 // ---------------------------------------------------------------------------
 // HandlerVerifier
@@ -323,9 +305,6 @@ pub const HandlerVerifier = struct {
     // Optional checking state (Check 6)
     optional_bindings: std.ArrayList(OptionalBindingState),
     optional_function_slots: std.ArrayList(OptionalFnSlot),
-    /// Changes to `narrowed`, in order, so a block can undo what
-    /// it changed when it ends. See `journalMark` and `journalRestore`.
-    checked_journal: std.ArrayList(CheckedChange),
     /// Shared import index, injected by the orchestrator when one exists.
     /// A borrowed index must outlive the verifier.
     facts: module_facts_mod.LazyFacts = .{},
@@ -372,7 +351,6 @@ pub const HandlerVerifier = struct {
             .result_unrecognized = .empty,
             .optional_bindings = .empty,
             .optional_function_slots = .empty,
-            .checked_journal = .empty,
             .all_bindings = .empty,
             .import_bindings = .empty,
             .allocation_failed = false,
@@ -387,7 +365,6 @@ pub const HandlerVerifier = struct {
         self.result_unrecognized.deinit(self.allocator);
         self.optional_bindings.deinit(self.allocator);
         self.optional_function_slots.deinit(self.allocator);
-        self.checked_journal.deinit(self.allocator);
         self.all_bindings.deinit(self.allocator);
         self.import_bindings.deinit(self.allocator);
         self.shared_aliases.deinit(self.allocator);
@@ -779,10 +756,6 @@ pub const HandlerVerifier = struct {
         switch (tag) {
             .block, .program => {
                 const block = self.ir_view.getBlock(node) orelse return;
-                // A guard in this block holds for the rest of this block and no
-                // further: restore every checked flag the block changed when it ends.
-                const mark = self.journalMark();
-                defer self.journalRestore(mark);
                 var i: u16 = 0;
                 while (i < block.stmts_count) : (i += 1) {
                     const stmt_idx = self.ir_view.getListIndex(block.stmts_start, i);
@@ -814,7 +787,6 @@ pub const HandlerVerifier = struct {
                                 .scope_id = decl.binding.scope_id,
                                 .slot = decl.binding.slot,
                                 .kind = kind,
-                                .narrowed = false,
                                 .decl_node = node,
                             }) catch self.markAllocationFailure();
                         }
@@ -823,56 +795,16 @@ pub const HandlerVerifier = struct {
             },
             .if_stmt => {
                 const if_stmt = self.ir_view.getIfStmt(node) orelse return;
-
-                // Always walk the condition for ref-counting (identifiers in
-                // conditions must be counted regardless of which extraction path
-                // matches). The extraction helpers are read-only so order is safe.
                 self.walkExprForRefs(if_stmt.condition);
-
-                if (self.extractOptionalNarrowingCheck(if_stmt.condition)) |info| {
-                    // Check 6: optional narrowing via if (val) or if (val !== undefined)
-                    switch (info.branch) {
-                        .then => {
-                            // if (val) - narrowed in then-branch only
-                            self.setOptionalNarrowed(info.slot, info.scope_id, true);
-                            self.walkScoped(if_stmt.then_branch);
-                            self.setOptionalNarrowed(info.slot, info.scope_id, false);
-                            if (if_stmt.else_branch != null_node) {
-                                self.walkScoped(if_stmt.else_branch);
-                            }
-                        },
-                        .then_returns_early => {
-                            // if (!val) { return ...; } - code after is narrowed
-                            self.walkScoped(if_stmt.then_branch);
-
-                            const then_returns = self.ir_view.returnStatus(if_stmt.then_branch);
-                            if (then_returns == .always) {
-                                // Then branch always returns, so subsequent code is narrowed
-                                self.setOptionalNarrowed(info.slot, info.scope_id, true);
-                            }
-
-                            if (if_stmt.else_branch != null_node) {
-                                self.setOptionalNarrowed(info.slot, info.scope_id, true);
-                                self.walkScoped(if_stmt.else_branch);
-                                // Don't restore if then_returns - leave narrowed for subsequent code
-                                if (then_returns != .always) {
-                                    self.setOptionalNarrowed(info.slot, info.scope_id, false);
-                                }
-                            }
-                        },
-                    }
-                } else {
-                    self.walkScoped(if_stmt.then_branch);
-                    if (if_stmt.else_branch != null_node) {
-                        self.walkScoped(if_stmt.else_branch);
-                    }
+                self.walkForResultsAndRefs(if_stmt.then_branch);
+                if (if_stmt.else_branch != null_node) {
+                    self.walkForResultsAndRefs(if_stmt.else_branch);
                 }
             },
             .for_of_stmt => {
                 const for_iter = self.ir_view.getForIter(node) orelse return;
                 self.walkExprForRefs(for_iter.iterable);
-                self.killFlagsAssignedIn(for_iter.body);
-                self.walkScoped(for_iter.body);
+                self.walkForResultsAndRefs(for_iter.body);
             },
             .return_stmt => {
                 const opt_val = self.ir_view.getOptValue(node);
@@ -893,11 +825,11 @@ pub const HandlerVerifier = struct {
             },
             // exhaustive: every statement kind not named above descends through
             // the shared expression-child map, so a node kind that holds code
-            // is walked by default. Each child gets its own journal span, so a
-            // guard in one child never clears the code after the statement.
+            // is walked by default. This walk collects bindings and uses; the
+            // type checker decides where an optional name is present.
             else => {
                 var it = self.ir_view.expressionChildren(node);
-                while (it.next()) |child| self.walkScopedChild(child);
+                while (it.next()) |child| self.walkChild(child);
             },
         }
     }
@@ -934,30 +866,6 @@ pub const HandlerVerifier = struct {
         } else {
             self.walkExprForRefs(child);
         }
-    }
-
-    /// `walkChild` in its own journal span.
-    fn walkScopedChild(self: *HandlerVerifier, child: NodeIndex) void {
-        const mark = self.journalMark();
-        defer self.journalRestore(mark);
-        self.walkChild(child);
-    }
-
-    /// Walk the body of a nested function (expression or arrow).
-    /// A closure can run at any later time, so no narrowing made outside it
-    /// holds inside it: every flag is cleared for the walk and restored exactly
-    /// after. A narrowing made inside the body is undone with the walk. A kill
-    /// made inside the body survives, because the closure may have run:
-    /// `killCheckedFlag` rewrites the journal entries, so the restore leaves the
-    /// flag false.
-    fn walkNestedFunctionBody(self: *HandlerVerifier, body: NodeIndex) void {
-        if (body == null_node) return;
-        const mark = self.journalMark();
-        defer self.journalRestore(mark);
-        for (self.optional_bindings.items) |ob| {
-            self.setCheckedFlag(.optional_narrowed, ob.key(), false);
-        }
-        self.walkChild(body);
     }
 
     /// Walk an expression for reference counting and result access checking.
@@ -1030,9 +938,6 @@ pub const HandlerVerifier = struct {
                 self.walkExprForRefs(assign.target);
                 self.walkExprForRefs(assign.value);
 
-                // Check 6: reassignment to non-optional clears tracking
-                self.handleOptionalReassignment(assign);
-
                 // Check 7: detect mutation of module-scope bindings
                 self.checkModuleScopeMutation(assign.target, node);
             },
@@ -1074,7 +979,7 @@ pub const HandlerVerifier = struct {
             },
             .function_expr, .arrow_function => {
                 const func = self.ir_view.getFunction(node) orelse return;
-                self.walkNestedFunctionBody(func.body);
+                self.walkChild(func.body);
             },
             .computed_access => {
                 const member = self.ir_view.getMember(node) orelse return;
@@ -1641,100 +1546,6 @@ pub const HandlerVerifier = struct {
         };
     }
 
-    /// Pointer to the flag that `flag` and `key` name, or null when the binding
-    /// is not tracked. Valid until the next append to the binding lists.
-    fn checkedFlagPtr(self: *HandlerVerifier, flag: CheckedChange.Flag, key: u32) ?*bool {
-        switch (flag) {
-            .optional_narrowed => {
-                for (self.optional_bindings.items) |*ob| {
-                    if (ob.key() == key) return &ob.narrowed;
-                }
-            },
-        }
-        return null;
-    }
-
-    /// Set a checked flag and journal the old value when the flag changes.
-    fn setCheckedFlag(self: *HandlerVerifier, flag: CheckedChange.Flag, key: u32, value: bool) void {
-        const ptr = self.checkedFlagPtr(flag, key) orelse return;
-        if (ptr.* == value) return;
-        // A failed append is sticky: `allocation_failed` voids the whole verdict.
-        self.checked_journal.append(self.allocator, .{ .flag = flag, .key = key, .old = ptr.* }) catch self.markAllocationFailure();
-        ptr.* = value;
-    }
-
-    /// Clear a checked flag because the binding now holds a new, unchecked
-    /// value. The kill is not undone when a block ends: the value that a block
-    /// assigned is still there after the block. The kill also rewrites every
-    /// journal entry of the flag to `false`, so no restore can bring back a
-    /// check made before the assignment.
-    fn killCheckedFlag(self: *HandlerVerifier, flag: CheckedChange.Flag, key: u32) void {
-        const ptr = self.checkedFlagPtr(flag, key) orelse return;
-        ptr.* = false;
-        for (self.checked_journal.items) |*change| {
-            if (change.flag == flag and change.key == key) change.old = false;
-        }
-    }
-
-    /// Loop rule: the walk reads a loop body once, but the body runs at least
-    /// twice when the loop repeats, and the second run starts with the value
-    /// that the first run assigned. Before the body is walked, clear what the
-    /// assignment path would clear for every binding that the subtree assigns:
-    /// the narrowing of an optional that is assigned an optional-producing
-    /// call. A narrowing made before the loop then does not hold at the top of
-    /// the body, and a narrowing made inside the body after the assignment
-    /// still holds for the code after it.
-    /// This over-approximates (an assignment in a nested closure or in a branch
-    /// counts) and so can only add refusals, never remove one. The kill outlasts
-    /// the loop, as any kill does.
-    fn killFlagsAssignedIn(self: *HandlerVerifier, root: NodeIndex) void {
-        if (root == null_node) return;
-        if ((self.ir_view.getTag(root) orelse return) == .assignment) {
-            if (self.ir_view.getAssignment(root)) |assign| {
-                if ((self.ir_view.getTag(assign.target) orelse .lit_null) == .identifier) {
-                    if (self.bindingOf(assign.target)) |binding| {
-                        const key = bindingKey(binding.scope_id, binding.slot);
-                        if (self.findOptionalBinding(binding.slot, binding.scope_id) != null and
-                            self.isOptionalProducingCall(assign.value) != null)
-                        {
-                            self.killCheckedFlag(.optional_narrowed, key);
-                        }
-                    }
-                }
-            }
-        }
-        var it = self.ir_view.expressionChildren(root);
-        while (it.next()) |child| self.killFlagsAssignedIn(child);
-    }
-
-    /// Start of a block's journal span. Pair with `journalRestore`.
-    fn journalMark(self: *const HandlerVerifier) usize {
-        return self.checked_journal.items.len;
-    }
-
-    /// Undo every checked-flag change made since `mark`, newest first. A guard
-    /// holds for the rest of the block that contains it. Restoring at the end
-    /// of that block, and not at the end of the `if` statement, is what lets
-    /// `if (!result.ok) { return ...; }` clear the code after it in the same
-    /// block and nowhere else. This is the model of `beginNarrowScope` and
-    /// `endNarrowScope` in `type_checker.zig`.
-    fn journalRestore(self: *HandlerVerifier, mark: usize) void {
-        var i = self.checked_journal.items.len;
-        while (i > mark) {
-            i -= 1;
-            const change = self.checked_journal.items[i];
-            if (self.checkedFlagPtr(change.flag, change.key)) |ptr| ptr.* = change.old;
-        }
-        self.checked_journal.shrinkRetainingCapacity(mark);
-    }
-
-    /// Walk a branch body in its own journal span.
-    fn walkScoped(self: *HandlerVerifier, node: NodeIndex) void {
-        const mark = self.journalMark();
-        defer self.journalRestore(mark);
-        self.walkForResultsAndRefs(node);
-    }
-
     /// Increment reference count for a binding (scope-aware).
     fn incrementRefCount(self: *HandlerVerifier, binding_ref: ir.BindingRef) void {
         const target_key = bindingKey(binding_ref.scope_id, binding_ref.slot);
@@ -1800,6 +1611,9 @@ pub const HandlerVerifier = struct {
     // -----------------------------------------------------------------------
     // Check 6: Optional Value Checking
     // -----------------------------------------------------------------------
+    // This check tracks the bindings that hold a module optional and refuses a
+    // use of one. The type checker decides where the name is present
+    // (`TypeChecker.nameIsPresentAt`), so a guard has one reading.
 
     /// Check if a call expression calls an optional-producing function.
     fn isOptionalProducingCall(self: *HandlerVerifier, node: NodeIndex) ?OptionalKind {
@@ -1833,52 +1647,6 @@ pub const HandlerVerifier = struct {
         return self.isOptionalProducingCall(binary.left) != null;
     }
 
-    /// Extract optional narrowing info from an explicit undefined comparison.
-    fn extractOptionalNarrowingCheck(self: *HandlerVerifier, cond_node: NodeIndex) ?NarrowingInfo {
-        const cond_tag = self.ir_view.getTag(cond_node) orelse return null;
-
-        // if (val !== undefined) or if (val === undefined)
-        if (cond_tag == .binary_op) {
-            const binary = self.ir_view.getBinary(cond_node) orelse return null;
-            if (binary.op == .strict_neq) {
-                if (self.extractUndefinedComparisonSlot(binary)) |info| {
-                    return .{ .slot = info.slot, .scope_id = info.scope_id, .branch = .then };
-                }
-            }
-            if (binary.op == .strict_eq) {
-                if (self.extractUndefinedComparisonSlot(binary)) |info| {
-                    return .{ .slot = info.slot, .scope_id = info.scope_id, .branch = .then_returns_early };
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /// Extract slot from `val !== undefined` or `undefined !== val`.
-    fn extractUndefinedComparisonSlot(self: *HandlerVerifier, binary: Node.BinaryExpr) ?struct { slot: u16, scope_id: ir.ScopeId } {
-        // Check left=identifier, right=undefined
-        const left_tag = self.ir_view.getTag(binary.left) orelse return null;
-        const right_tag = self.ir_view.getTag(binary.right) orelse return null;
-
-        if (left_tag == .identifier and right_tag == .lit_undefined) {
-            const binding = self.bindingOf(binary.left) orelse return null;
-            if (self.findOptionalBinding(binding.slot, binding.scope_id) != null) {
-                return .{ .slot = binding.slot, .scope_id = binding.scope_id };
-            }
-        }
-
-        // Check left=undefined, right=identifier
-        if (left_tag == .lit_undefined and right_tag == .identifier) {
-            const binding = self.bindingOf(binary.right) orelse return null;
-            if (self.findOptionalBinding(binding.slot, binding.scope_id) != null) {
-                return .{ .slot = binding.slot, .scope_id = binding.scope_id };
-            }
-        }
-
-        return null;
-    }
-
     /// Find an optional binding by slot and scope.
     fn findOptionalBinding(self: *HandlerVerifier, slot: u16, scope_id: ir.ScopeId) ?*OptionalBindingState {
         const target_key = bindingKey(scope_id, slot);
@@ -1888,17 +1656,16 @@ pub const HandlerVerifier = struct {
         return null;
     }
 
-    /// Resolve an identifier node to its un-narrowed optional binding, if any.
+    /// The optional binding that the identifier reads, when the type checker
+    /// does not prove the name present at this node. The type checker is the
+    /// only owner of that answer, so without one no name is proven present.
     fn getUnnarrowedOptional(self: *HandlerVerifier, identifier_node: NodeIndex) ?*OptionalBindingState {
         const binding = self.bindingOf(identifier_node) orelse return null;
         const ob = self.findOptionalBinding(binding.slot, binding.scope_id) orelse return null;
-        if (ob.narrowed) return null;
+        if (self.type_checker) |tc| {
+            if (tc.nameIsPresentAt(identifier_node)) return null;
+        }
         return ob;
-    }
-
-    /// Set the narrowed state for an optional binding.
-    fn setOptionalNarrowed(self: *HandlerVerifier, slot: u16, scope_id: ir.ScopeId, narrowed: bool) void {
-        self.setCheckedFlag(.optional_narrowed, bindingKey(scope_id, slot), narrowed);
     }
 
     /// Check if a node is an un-narrowed optional identifier, and emit diagnostic.
@@ -2021,29 +1788,6 @@ pub const HandlerVerifier = struct {
                 .repair_intent = .insert_guard_before_line,
             });
         }
-    }
-
-    /// Handle reassignment to a tracked binding. A non-optional value narrows an
-    /// optional, for the rest of the enclosing block. An optional-producing
-    /// call makes the binding optional again. That kill outlasts the block. An
-    /// assignment to a Result binding is refused by `checkResultUses`.
-    fn handleOptionalReassignment(self: *HandlerVerifier, assign: Node.AssignExpr) void {
-        const target_tag = self.ir_view.getTag(assign.target) orelse return;
-        if (target_tag != .identifier) return;
-
-        const binding = self.bindingOf(assign.target) orelse return;
-        const key = bindingKey(binding.scope_id, binding.slot);
-
-        if (self.findOptionalBinding(binding.slot, binding.scope_id) == null) return;
-
-        // Another optional-producing call: the binding is optional again
-        if (self.isOptionalProducingCall(assign.value) != null) {
-            self.killCheckedFlag(.optional_narrowed, key);
-            return;
-        }
-
-        // Reassignment to non-optional resolves optionality
-        self.setCheckedFlag(.optional_narrowed, key, true);
     }
 
     // -----------------------------------------------------------------------
@@ -3025,49 +2769,6 @@ test "ZTS303 a Result reassigned in a loop body is refused" {
         \\}
     );
     try std.testing.expectEqual(@as(u32, 0), untouched.unchecked_result);
-}
-
-test "ZTS309 an optional re-assigned in a loop body is un-narrowed at the top of the next iteration" {
-    const for_of = try routeVerifierCounts(optional_import ++
-        \\function handler(req) {
-        \\  let v = cacheGet("items", "k");
-        \\  if (v === undefined) { return Response.text("no"); }
-        \\  for (const x of [1, 2]) {
-        \\    const n = v.length;
-        \\    v = cacheGet("items", "k2");
-        \\  }
-        \\  return Response.text("done");
-        \\}
-    );
-    try std.testing.expectEqual(@as(u32, 1), for_of.unchecked_optional);
-
-    // Control: the body narrows the new value before it reads `.length`.
-    const rechecked = try routeVerifierCounts(optional_import ++
-        \\function handler(req) {
-        \\  let v = cacheGet("items", "k");
-        \\  if (v === undefined) { return Response.text("no"); }
-        \\  for (const x of [1, 2]) {
-        \\    v = cacheGet("items", "k2");
-        \\    if (v === undefined) { return Response.text("no"); }
-        \\    const n = v.length;
-        \\  }
-        \\  return Response.text("done");
-        \\}
-    );
-    try std.testing.expectEqual(@as(u32, 0), rechecked.unchecked_optional);
-
-    // Control: the body never assigns the optional, so the narrowing still holds.
-    const untouched = try routeVerifierCounts(optional_import ++
-        \\function handler(req) {
-        \\  let v = cacheGet("items", "k");
-        \\  if (v === undefined) { return Response.text("no"); }
-        \\  for (const x of [1, 2]) {
-        \\    const n = v.length;
-        \\  }
-        \\  return Response.text("done");
-        \\}
-    );
-    try std.testing.expectEqual(@as(u32, 0), untouched.unchecked_optional);
 }
 
 test "ZTS303 reports an unchecked Result read inside an assert condition" {

@@ -188,10 +188,14 @@ At run time, a member read of `undefined` gives `undefined`, so the response dro
 
 **Recognized narrowing patterns:**
 
+The type checker decides where a name is present, so ZTS308 and ZTS309 accept the same guards as the type rules. [Optional Narrowing](typescript.md#optional-narrowing) gives the rule.
+
 - `if (val !== undefined) { ... }` - explicit check narrows in then-branch
 - `if (val === undefined) { return ...; }` - explicit check with early return
+- `if (a === undefined || b === undefined) { return ...; }` - both names are present after the `if`
+- `if (val !== undefined && ready) { ... }`, `!(...)`, and `assert(a !== undefined && b !== undefined)` - compound checks
 - `const x = env("KEY") ?? "default"` - nullish coalesce resolves at declaration
-- `val = "override"` - reassignment to non-optional clears tracking
+- `val = "override"` - an assignment of a value that is never `undefined` makes the name present. After an `if`, the name is present when it is present at the end of each branch that reaches that point. An assignment in a loop body removes the check for the code after the loop
 - `val?.prop` - optional chaining is safe (not flagged)
 
 **What `optionals_safe` does not check.** Each item below passes the property without a check:

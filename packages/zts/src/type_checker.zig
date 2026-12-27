@@ -250,6 +250,10 @@ pub const TypeChecker = struct {
             return false;
         }
 
+        fn isEmpty(self: *const KillSet) bool {
+            return self.len == 0 and !self.overflow;
+        }
+
         fn merge(self: *KillSet, other: KillSet) void {
             if (other.overflow) {
                 self.overflow = true;
@@ -258,6 +262,11 @@ pub const TypeChecker = struct {
             for (other.keys[0..other.len]) |k| self.add(k);
         }
     };
+
+    /// Each binding that a branch changed, with the narrowing at the end of the
+    /// branch, or null where it has none. `killed` says that the branch dropped a
+    /// narrowing at some point, so the binding can hold another value.
+    const BranchEnd = std.AutoArrayHashMapUnmanaged(u64, struct { held: ?TypeIndex, killed: bool });
 
     allocator: std.mem.Allocator,
     ir_view: IrView,
@@ -336,6 +345,10 @@ pub const TypeChecker = struct {
     /// admits undefined at the walk point. Keyed by the read node. The
     /// verifier turns each entry into one ZTS309.
     absent_receivers: std.AutoHashMapUnmanaged(NodeIndex, TypeIndex) = .empty,
+    /// For each identifier the walk visited whose declared type admits
+    /// `undefined`: whether the live narrowing excluded `undefined` at every
+    /// visit. `nameIsPresentAt` reads it.
+    name_presence: std.AutoHashMapUnmanaged(NodeIndex, bool) = .empty,
     /// Coverage of each `match` as measured by the walk, with the narrowing
     /// of that point in scope, keyed by the `match` node. The witness is owned
     /// by `self.allocator`. The strict checker reads it, so ZTS603 and ZTS216
@@ -374,10 +387,10 @@ pub const TypeChecker = struct {
     /// ZTS603, so `check` removes ZTS205 when it found no type error: one
     /// mistake, one diagnostic.
     strict_checker_follows: bool = false,
-    /// Set by `scanClosureWrites` before the walk when a function body at any
-    /// depth assigns a captured or module-level binding. A call may then run
-    /// that closure, so each call kills every narrowing.
-    closure_writes_outer: bool = false,
+    /// The module-level bindings that a function body, at any depth, assigns.
+    /// `scanClosureWrites` fills it before the walk. A call may run such a
+    /// body, so each call kills the narrowing of these bindings.
+    closure_writes: KillSet = .{},
     /// The function nodes that enclose the node under the walk, innermost last,
     /// and the number of enclosing functions. The skip for a parameter of a
     /// function that ZTS601 refuses reads the stack. A function nested deeper
@@ -439,6 +452,7 @@ pub const TypeChecker = struct {
         while (recorded.next()) |coverage| coverage.deinit(self.allocator);
         self.match_coverage.deinit(self.allocator);
         self.absent_receivers.deinit(self.allocator);
+        self.name_presence.deinit(self.allocator);
         self.opaque_pattern_bindings.deinit(self.allocator);
         self.narrow_journal.deinit(self.allocator);
         self.admitted_predicates.deinit(self.allocator);
@@ -823,6 +837,36 @@ pub const TypeChecker = struct {
         const resolved = self.env.pool.unwrapNominal(self.env.resolveRef(t));
         if (self.env.pool.getTag(resolved) == .t_unknown_type and !self.isOpaquePatternBinding(operand)) return;
         self.absent_receivers.put(self.allocator, read, t) catch self.markAllocationFailure();
+    }
+
+    /// Record at `node`, an identifier, whether the live narrowing excludes
+    /// `undefined` from a name whose declared type admits it. A node that the
+    /// walk visits twice is present only when it is present at each visit.
+    fn recordNamePresence(self: *TypeChecker, node: NodeIndex) void {
+        const binding = self.ir_view.getBinding(node) orelse return;
+        const declaration = if (binding.kind == .upvalue) self.captureSource(binding) orelse return else binding;
+        if (!self.admitsUndefined(self.typeOfDeclaration(declaration))) return;
+        const live = self.inferType(node);
+        const present = live != null_type_idx and !self.admitsUndefined(live);
+        const previous = self.name_presence.get(node) orelse true;
+        self.name_presence.put(self.allocator, node, present and previous) catch self.markAllocationFailure();
+    }
+
+    /// Record the names that an assignment target reads: the receiver and the
+    /// index of a member or index write. The walk does not type the target, so
+    /// only the narrowing of the enclosing code counts here.
+    fn recordNamePresenceUnder(self: *TypeChecker, node: NodeIndex) void {
+        if ((self.ir_view.getTag(node) orelse return) == .identifier) self.recordNamePresence(node);
+        var children = self.ir_view.expressionChildren(node);
+        while (children.next()) |child| self.recordNamePresenceUnder(child);
+    }
+
+    /// Whether the identifier at `node` is present: its declared type admits
+    /// `undefined` and the narrowing at that point excludes it. False for a
+    /// node that the walk did not visit, so an unknown answer is "may be
+    /// absent". This is the only owner of that question.
+    pub fn nameIsPresentAt(self: *const TypeChecker, node: NodeIndex) bool {
+        return self.name_presence.get(node) orelse false;
     }
 
     /// Whether the type of `node` is a Result whose `errors` field is not
@@ -1361,6 +1405,70 @@ pub const TypeChecker = struct {
         for (kills.keys[0..kills.len]) |key| self.killNarrowing(key);
     }
 
+    /// Close a branch scope as `endNarrowScope` does, and give the changes that
+    /// `joinBranchEnds` needs.
+    fn takeBranchEnd(self: *TypeChecker, mark: usize) BranchEnd {
+        var end: BranchEnd = .empty;
+        for (self.narrow_journal.items[mark..]) |entry| {
+            const slot = end.getOrPutValue(self.allocator, entry.key, .{ .held = null, .killed = false }) catch {
+                self.markAllocationFailure();
+                break;
+            };
+            slot.value_ptr.held = self.narrowed.get(entry.key);
+            slot.value_ptr.killed = slot.value_ptr.killed or entry.killed;
+        }
+        _ = self.endNarrowScope(mark);
+        return end;
+    }
+
+    /// Continue from the branches that reach the code after an `if`. A binding
+    /// is narrowed there only where it is narrowed at the end of each of them,
+    /// to the union of those types.
+    fn joinBranchEnds(self: *TypeChecker, ends: []const BranchEnd) void {
+        for (ends) |end| {
+            for (end.keys()) |key| {
+                var joined: ?TypeIndex = null;
+                var killed = false;
+                for (ends) |other| {
+                    const change = other.get(key);
+                    if (change) |changed| killed = killed or changed.killed;
+                    // A branch that did not change the binding leaves the
+                    // narrowing that holds before the `if`.
+                    const held = (if (change) |changed| changed.held else self.narrowed.get(key)) orelse {
+                        joined = null;
+                        break;
+                    };
+                    joined = if (joined) |before| self.env.pool.addUnion(self.allocator, &.{ before, held }) else held;
+                }
+                if (killed or joined == null) self.killNarrowing(key);
+                if (joined) |narrowed_type| self.putNarrowed(key, narrowed_type);
+            }
+        }
+    }
+
+    /// False when control never passes the end of `node`: each path returns, or
+    /// goes to the next iteration or the end of the loop.
+    fn controlPasses(self: *const TypeChecker, node: NodeIndex) bool {
+        if (node == null_node) return true;
+        switch (self.ir_view.getTag(node) orelse return true) {
+            .return_stmt, .break_stmt, .continue_stmt => return false,
+            .block => {
+                const block = self.ir_view.getBlock(node) orelse return true;
+                for (0..block.stmts_count) |i| {
+                    if (!self.controlPasses(self.ir_view.getListIndex(block.stmts_start, @intCast(i)))) return false;
+                }
+                return true;
+            },
+            .if_stmt => {
+                const branches = self.ir_view.getIfStmt(node) orelse return true;
+                return self.controlPasses(branches.then_branch) or self.controlPasses(branches.else_branch);
+            },
+            // exhaustive: control passes each other statement. The body of a
+            // loop can run zero times.
+            else => return true,
+        }
+    }
+
     /// Start recording the keys killed from here on, without undoing anything.
     /// `endKillWatch` reports them. A watch is not a branch: its changes stay.
     fn beginKillWatch(self: *TypeChecker) usize {
@@ -1479,25 +1587,25 @@ pub const TypeChecker = struct {
         self.narrowed.clearRetainingCapacity();
     }
 
-    /// Set `closure_writes_outer` when a function body, at any depth, assigns
-    /// an identifier whose binding is a module-level one (`global`). ZTS073
-    /// refuses a write to a binding of an enclosing function. Only an
-    /// assignment to an identifier writes a binding: the profile refuses
-    /// compound assignment, so `asgn.op` is null in an accepted program, and
-    /// a `for...of` loop declares its own binding. The rule is program-wide
-    /// on purpose. A call can run a closure
-    /// that the analyzer cannot name: `route_resolution.zig` resolves some
-    /// immutable identifiers to their function, but not a function value in
-    /// general. A closure that writes an outer binding anywhere therefore
-    /// makes every call suspect, and the call arms kill every narrowing.
+    /// Collect in `closure_writes` each module-level binding (`global`) that a
+    /// function body, at any depth, assigns. No other binding can change during
+    /// a call: ZTS073 refuses a write to a binding of an enclosing function.
+    /// Only an assignment to an identifier writes a binding: the profile
+    /// refuses compound assignment, so `asgn.op` is null in an accepted
+    /// program, and a `for...of` loop declares its own binding. The rule is
+    /// program-wide on purpose. A call can run a closure that the analyzer
+    /// cannot name: `route_resolution.zig` resolves some immutable identifiers
+    /// to their function, but not a function value in general. Each call
+    /// therefore kills the narrowing of every binding in the set.
     ///
     /// The walk descends through `IrView.expressionChildren`, so it reaches
     /// every position that holds code. Past `max_kill_depth` it gives up and
-    /// sets the flag, because a write it did not see is the unsound direction.
+    /// marks every binding as written, because a write it did not see is the
+    /// unsound direction.
     fn scanClosureWrites(self: *TypeChecker, node: NodeIndex, depth: u16, in_closure: bool) void {
-        if (self.closure_writes_outer or node == null_node) return;
+        if (self.closure_writes.overflow or node == null_node) return;
         if (depth > max_kill_depth) {
-            self.closure_writes_outer = true;
+            self.closure_writes.overflow = true;
             return;
         }
         const tag = self.ir_view.getTag(node) orelse return;
@@ -1505,10 +1613,7 @@ pub const TypeChecker = struct {
             const asgn = self.ir_view.getAssignment(node) orelse return;
             if (self.ir_view.getTag(asgn.target) == .identifier) {
                 if (self.ir_view.getBinding(asgn.target)) |binding| {
-                    if (binding.kind == .global) {
-                        self.closure_writes_outer = true;
-                        return;
-                    }
+                    if (binding.kind == .global) self.closure_writes.add(bindingKey(binding));
                 }
             }
         }
@@ -1681,18 +1786,19 @@ pub const TypeChecker = struct {
         _ = self.endNarrowScope(mark);
     }
 
-    /// The call arms' order when `closure_writes_outer` is set. The arguments
-    /// run before the call, so each is walked first and `f(clear(), x)` reads
-    /// `x` after the kill that `clear()` made. The argument check follows. The
-    /// callee has then run and may have written any outer binding, so every
-    /// narrowing dies, journaled for the joins like any other kill.
+    /// The call arms' order when a function writes a module-level binding. The
+    /// arguments run before the call, so each is walked first and
+    /// `f(clear(), x)` reads `x` after the kill that `clear()` made. The
+    /// argument check follows. The callee has then run and may have written the
+    /// bindings in `closure_writes`, so their narrowings die, journaled for the
+    /// joins like any other kill.
     fn walkCallArgsThenKill(self: *TypeChecker, node: NodeIndex, call: Node.CallExpr) void {
         for (0..call.args_count) |i| {
             const arg = self.ir_view.getListIndex(call.args_start, @intCast(i));
             self.walkExpr(arg);
         }
         self.checkCallArgs(node, call);
-        self.killAllNarrowings();
+        self.applyKills(self.closure_writes);
     }
 
     fn walkStmt(self: *TypeChecker, node: NodeIndex) void {
@@ -1812,79 +1918,41 @@ pub const TypeChecker = struct {
                 const if_s = self.ir_view.getIfStmt(node) orelse return;
                 const watch = self.beginKillWatch();
                 self.walkExpr(if_s.condition);
-                const condition_kills = self.endKillWatch(watch);
-                self.recordContextType(if_s.condition);
-
-                // Narrow in both branches when the condition is an admitted
-                // guard: if (x), if (!x), if (x !== undefined), a discriminant
-                // test. The narrowing lives in the flow overlay, never in
-                // `binding_types` - that map is the declared type, and
-                // overwriting it is what made a narrowing impossible to kill
-                // without losing the declaration.
-                var narrow = self.extractNarrowingGuard(if_s.condition);
                 // The guard is read from the condition's syntax, after the
                 // condition ran. A kill inside the condition describes a later
                 // value than the one the test compared, so it voids the guard.
-                if (narrow.key) |key| {
-                    if (condition_kills.contains(key)) narrow = .{};
-                }
+                const condition_kills = self.endKillWatch(watch);
+                self.recordContextType(if_s.condition);
 
-                // Each branch runs inside its own narrow scope, so every
-                // narrowing written while walking it - the guard's own and any
-                // a nested early return installs - is undone on the way out.
-                // Restoring only the guard's key let the nested one escape and
-                // describe the path where this condition was false. A kill is
-                // undone too, so each branch's kills come back at the join: a
-                // branch that returns reaches no code after the `if`, and its
-                // kills are dropped. The else branch is walked after the then
-                // scope is restored, so it does not see the then branch's kills.
-                var join: KillSet = .{};
-                if (narrow.key != null and narrow.narrowed_type != null_type_idx) {
-                    const key = narrow.key.?;
+                // Each branch runs in its own narrow scope and starts from the
+                // state before the `if`. The code after the `if` continues from
+                // the branches that reach it. An `if` with no `else` has an
+                // empty one, so an early return leaves what the false condition
+                // proves.
+                //
+                // The narrowing lives in the flow overlay, never in
+                // `binding_types` - that map is the declared type, and
+                // overwriting it is what made a narrowing impossible to kill
+                // without losing the declaration.
+                const then_mark = self.beginNarrowScope();
+                self.installBranchNarrowing(if_s.condition, true, condition_kills);
+                self.walkStmt(if_s.then_branch);
+                var then_end = self.takeBranchEnd(then_mark);
+                defer then_end.deinit(self.allocator);
+                const else_mark = self.beginNarrowScope();
+                self.installBranchNarrowing(if_s.condition, false, condition_kills);
+                self.walkStmt(if_s.else_branch);
+                var else_end = self.takeBranchEnd(else_mark);
+                defer else_end.deinit(self.allocator);
 
-                    const then_mark = self.beginNarrowScope();
-                    // A negated guard means the then-branch runs when the test
-                    // failed, so the narrowed type belongs to the else branch.
-                    if (!narrow.negated) self.putNarrowed(key, narrow.narrowed_type);
-                    self.walkStmt(if_s.then_branch);
-                    const then_kills = self.endNarrowScope(then_mark);
-                    if (self.ir_view.returnStatus(if_s.then_branch) != .always) join.merge(then_kills);
-
-                    if (if_s.else_branch != null_node) {
-                        const else_mark = self.beginNarrowScope();
-                        const else_narrowed = if (narrow.negated) narrow.narrowed_type else narrow.else_type;
-                        if (else_narrowed != null_type_idx) self.putNarrowed(key, else_narrowed);
-                        self.walkStmt(if_s.else_branch);
-                        const else_kills = self.endNarrowScope(else_mark);
-                        if (self.ir_view.returnStatus(if_s.else_branch) != .always) join.merge(else_kills);
-                    }
-                    self.applyKills(join);
-
-                    // Forward narrowing after early return:
-                    // if (!x) { return; } narrows x to non-null after the block
-                    // if (x.kind === "err") { return; } narrows x to excluded union
-                    if (if_s.else_branch == null_node and self.ir_view.returnStatus(if_s.then_branch) == .always) {
-                        if (narrow.negated) {
-                            self.putNarrowed(key, narrow.narrowed_type);
-                        } else if (narrow.else_type != null_type_idx) {
-                            self.putNarrowed(key, narrow.else_type);
-                        }
-                    }
-                } else {
-                    // A condition that installs no guard still opens a branch:
-                    // a narrowing established inside it is no more valid on the
-                    // way out than one installed by a guard.
-                    const then_mark = self.beginNarrowScope();
-                    self.walkStmt(if_s.then_branch);
-                    const then_kills = self.endNarrowScope(then_mark);
-                    if (self.ir_view.returnStatus(if_s.then_branch) != .always) join.merge(then_kills);
-                    if (if_s.else_branch != null_node) {
-                        const else_mark = self.beginNarrowScope();
-                        self.walkStmt(if_s.else_branch);
-                        const else_kills = self.endNarrowScope(else_mark);
-                        if (self.ir_view.returnStatus(if_s.else_branch) != .always) join.merge(else_kills);
-                    }
-                    self.applyKills(join);
+                const then_reaches = self.controlPasses(if_s.then_branch);
+                const else_reaches = self.controlPasses(if_s.else_branch);
+                if (then_reaches and else_reaches) {
+                    self.joinBranchEnds(&.{ then_end, else_end });
+                } else if (then_reaches) {
+                    self.joinBranchEnds(&.{then_end});
+                } else if (else_reaches) {
+                    self.joinBranchEnds(&.{else_end});
                 }
             },
 
@@ -1904,9 +1972,10 @@ pub const TypeChecker = struct {
             },
 
             .assert_stmt => {
-                // Extract narrowing guard from the assert condition and install
-                // it as permanent forward narrowing (no restore after).
+                // The code after an `assert` runs only where its condition was
+                // true. The narrowing stays until the enclosing scope closes.
                 const assert = self.ir_view.getAssertStmt(node) orelse return;
+                const watch = self.beginKillWatch();
                 self.walkExpr(assert.condition);
                 self.recordContextType(assert.condition);
                 if (assert.error_expr != null_node) {
@@ -1916,12 +1985,11 @@ pub const TypeChecker = struct {
                     // way a `return e` does.
                     self.checkReturnedValue(node, assert.error_expr);
                 }
-                const narrow = self.extractNarrowingGuard(assert.condition);
-                if (narrow.key) |key| {
-                    if (narrow.narrowed_type != null_type_idx and !narrow.negated) {
-                        self.putNarrowed(key, narrow.narrowed_type);
-                    }
-                }
+                // A kill in the condition describes a later value than the one
+                // the test compared. A kill in `e` voids the guard too: it is
+                // the cautious answer.
+                const kills = self.endKillWatch(watch);
+                self.installBranchNarrowing(assert.condition, true, kills);
             },
 
             .expr_stmt => {
@@ -2040,7 +2108,7 @@ pub const TypeChecker = struct {
                 self.reportUnionMemberCall(c.callee);
                 self.bindCallbackElement(c);
                 self.reportArrayCallShape(node, c);
-                if (self.closure_writes_outer) {
+                if (!self.closure_writes.isEmpty()) {
                     self.walkCallArgsThenKill(node, c);
                     return;
                 }
@@ -2130,6 +2198,7 @@ pub const TypeChecker = struct {
                 if (asgn.op == null and (target_tag == .member_access or target_tag == .computed_access)) {
                     self.reportContainerWrite(node, asgn);
                 }
+                if (target_tag != .identifier) self.recordNamePresenceUnder(asgn.target);
                 if (target_tag == .identifier) {
                     const binding = self.ir_view.getBinding(asgn.target) orelse return;
                     const key = bindingKey(binding);
@@ -2194,6 +2263,8 @@ pub const TypeChecker = struct {
                 if (tag != .optional_chain) self.recordAbsentReceiver(node, member.object);
             },
 
+            .identifier => self.recordNamePresence(node),
+
             // The spread operand is payload word `a`, read by `getOptValue`.
             .spread => {
                 if (self.ir_view.getOptValue(node)) |operand| {
@@ -2206,6 +2277,9 @@ pub const TypeChecker = struct {
                 const me = self.ir_view.getMatchExpr(node) orelse return;
                 self.walkExpr(me.discriminant);
                 self.walkMatchWithNarrowing(me);
+                // An arm is a callback that the `match` calls, so it can write
+                // the bindings in `closure_writes`.
+                self.applyKills(self.closure_writes);
                 self.reportMatchCoverage(node, me);
             },
 
@@ -2569,20 +2643,22 @@ pub const TypeChecker = struct {
     // If-guard narrowing helpers
     // -------------------------------------------------------------------
 
+    /// What one test teaches about one binding. Each side is the type to
+    /// install where the test is true or false. `null_type_idx` means that
+    /// side learns nothing.
     const NarrowingGuard = struct {
         /// Absent means the condition installed no guard. A `0` sentinel would
         /// make the binding at scope 0 slot 0 the one binding in the program
         /// that could never narrow.
         key: ?u64 = null,
-        narrowed_type: TypeIndex = null_type_idx,
-        negated: bool = false,
-        /// For discriminated unions: the type to install after the then-branch
-        /// returns (the union with the matched member excluded).
-        else_type: TypeIndex = null_type_idx,
+        when_true: TypeIndex = null_type_idx,
+        when_false: TypeIndex = null_type_idx,
     };
 
-    /// Extract a narrowing guard from an if-condition.
-    /// Handles: if (x), if (!x), if (x !== undefined), if (x === undefined)
+    /// Read one test: `r.ok`, a type predicate, `Array.isArray`, `isDict`,
+    /// `isBytes`, `typeof`, a literal discriminant, or a comparison with
+    /// `undefined`, `null`, or a literal. `proofOf` combines tests with `!`,
+    /// `&&`, and `||`.
     fn extractNarrowingGuard(self: *const TypeChecker, condition: NodeIndex) NarrowingGuard {
         const tag = self.ir_view.getTag(condition) orelse return .{};
 
@@ -2592,8 +2668,6 @@ pub const TypeChecker = struct {
         if (tag == .member_access) {
             // `if (r.ok)` runs its then-branch when the field is true, so the
             // member being selected is the one whose discriminant is `true`.
-            // The `!` form is handled by the negation wrapper below, which
-            // swaps the two sides rather than asking for a different member.
             if (self.extractBooleanDiscriminantGuard(condition, true)) |guard| return guard;
         }
 
@@ -2627,11 +2701,12 @@ pub const TypeChecker = struct {
             if (absent_kind) |kind| {
                 const ident_node = if (lhs_tag == .identifier) bin.left else bin.right;
                 const r = self.resolveAbsentBinding(ident_node, kind) orelse return .{};
-                return .{
-                    .key = r.key,
-                    .narrowed_type = r.inner,
-                    .negated = bin.op == .strict_eq, // === undefined is negated (narrows in else)
-                };
+                // The value is present where `!==` is true and where `===` is
+                // false. The other side learns nothing.
+                return if (bin.op == .strict_neq)
+                    .{ .key = r.key, .when_true = r.inner }
+                else
+                    .{ .key = r.key, .when_false = r.inner };
             }
 
             // Pattern: typeof x === "string". This test lived only in
@@ -2652,65 +2727,130 @@ pub const TypeChecker = struct {
                     return guard;
                 }
             }
-        }
 
-        // `!` of any admitted test. `if (!r.ok) return;` is the shape the
-        // Result idiom depends on, and before this only `!x` on a nullable
-        // binding was recognized.
-        if (tag == .unary_op) {
-            const un = self.ir_view.getUnary(condition) orelse return .{};
-            if (un.op != .not) return .{};
-            var inner = self.extractNarrowingGuard(un.operand);
-            if (inner.key == null) return .{};
-            inner.negated = !inner.negated;
-            // The two sides swap with the sense of the test, so a discriminant
-            // guard keeps describing the branch it actually applies to.
-            const then_type = inner.narrowed_type;
-            if (inner.else_type != null_type_idx) {
-                inner.narrowed_type = inner.else_type;
-                inner.else_type = then_type;
-                inner.negated = !inner.negated;
+            // Pattern: x === "literal". The value is that literal, so it is
+            // also present. The other side learns nothing.
+            if (self.literalEquality(bin)) |equality| {
+                const current = self.currentBindingType(equality.binding) orelse return .{};
+                const defined = self.removeAbsence(current, .undefined_only) orelse current;
+                const present = self.removeAbsence(defined, .null_only) orelse defined;
+                if (self.admitsUndefined(present)) return .{};
+                const proven = if (self.env.isAssignableTo(equality.type_idx, present)) equality.type_idx else present;
+                const key = bindingKey(equality.binding);
+                return if (bin.op == .strict_eq)
+                    .{ .key = key, .when_true = proven }
+                else
+                    .{ .key = key, .when_false = proven };
             }
-            return inner;
         }
 
         return .{};
     }
 
+    /// What a condition proves about one binding.
+    const Fact = struct { key: u64, type_idx: TypeIndex };
+
+    /// What a condition proves where it is true and where it is false. A side
+    /// holds at most one fact for each binding.
+    const Proof = struct {
+        when_true: []const Fact = &.{},
+        when_false: []const Fact = &.{},
+    };
+
     /// Install the narrowing that holds where `condition` evaluated to `sense`.
     /// The caller opens a narrow scope first and closes it after the code the
-    /// narrowing covers, so nothing installed here outlives that code.
+    /// narrowing covers, or calls this for the code that follows an `assert`.
     ///
-    /// A conjunction that is true holds both sides, and a disjunction that is
-    /// false fails both sides. A conjunction that is false, or a disjunction
-    /// that is true, says only that one side did, so it installs nothing. Any
-    /// other condition installs what its guard says for that sense: the
-    /// narrowed type when the guard describes the true branch, the else type
-    /// when it describes the false branch.
-    ///
-    /// The guard is read from the syntax of a condition that already ran. A key
-    /// in `killed` was killed while it ran, so its guard describes a value the
+    /// The proof is read from the syntax of a condition that already ran. A key
+    /// in `killed` was killed while it ran, so its fact describes a value the
     /// binding no longer holds, and nothing is installed for it.
     fn installBranchNarrowing(self: *TypeChecker, condition: NodeIndex, sense: bool, killed: KillSet) void {
-        const tag = self.ir_view.getTag(condition) orelse return;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const proof = self.proofOf(arena.allocator(), condition) catch return self.markAllocationFailure();
+        for (if (sense) proof.when_true else proof.when_false) |fact| {
+            if (!killed.contains(fact.key)) self.putNarrowed(fact.key, fact.type_idx);
+        }
+    }
+
+    /// Read `condition` once, for both of its values. `!` exchanges them. The
+    /// right side of `&&` runs only where the left side was true, and of `||`
+    /// only where it was false, so it is read under that fact. Where the right
+    /// side did not need to run, or where it decided, one of the two sides held:
+    /// a fact stays only when each of them proves one for the binding.
+    fn proofOf(self: *TypeChecker, scratch: std.mem.Allocator, condition: NodeIndex) std.mem.Allocator.Error!Proof {
+        const tag = self.ir_view.getTag(condition) orelse return .{};
+        if (tag == .unary_op) {
+            const un = self.ir_view.getUnary(condition) orelse return .{};
+            if (un.op != .not) return .{};
+            const operand = try self.proofOf(scratch, un.operand);
+            return .{ .when_true = operand.when_false, .when_false = operand.when_true };
+        }
         if (tag == .binary_op) {
-            const bin = self.ir_view.getBinary(condition) orelse return;
-            if ((bin.op == .and_op and sense) or (bin.op == .or_op and !sense)) {
-                self.installBranchNarrowing(bin.left, sense, killed);
-                // The right side is only reached once the left side held.
-                self.installBranchNarrowing(bin.right, sense, killed);
-                return;
+            const bin = self.ir_view.getBinary(condition) orelse return .{};
+            if (bin.op == .and_op or bin.op == .or_op) {
+                const conjunction = bin.op == .and_op;
+                const left = try self.proofOf(scratch, bin.left);
+                const reached = if (conjunction) left.when_true else left.when_false;
+                const decided = if (conjunction) left.when_false else left.when_true;
+
+                const mark = self.beginNarrowScope();
+                for (reached) |fact| self.putNarrowed(fact.key, fact.type_idx);
+                const right = try self.proofOf(scratch, bin.right);
+                _ = self.endNarrowScope(mark);
+
+                const both = try factsAfter(scratch, reached, if (conjunction) right.when_true else right.when_false);
+                const right_decided = try factsAfter(scratch, reached, if (conjunction) right.when_false else right.when_true);
+                const either = try self.factsOfEither(scratch, decided, right_decided);
+                return if (conjunction)
+                    .{ .when_true = both, .when_false = either }
+                else
+                    .{ .when_true = either, .when_false = both };
             }
         }
         const guard = self.extractNarrowingGuard(condition);
-        const key = guard.key orelse return;
-        if (killed.contains(key)) return;
-        const narrowed = if (sense)
-            (if (guard.negated) null_type_idx else guard.narrowed_type)
-        else
-            (if (guard.negated) guard.narrowed_type else guard.else_type);
-        if (narrowed == null_type_idx) return;
-        self.putNarrowed(key, narrowed);
+        const key = guard.key orelse return .{};
+        return .{
+            .when_true = try oneFact(scratch, key, guard.when_true),
+            .when_false = try oneFact(scratch, key, guard.when_false),
+        };
+    }
+
+    fn oneFact(scratch: std.mem.Allocator, key: u64, type_idx: TypeIndex) ![]const Fact {
+        if (type_idx == null_type_idx) return &.{};
+        return scratch.dupe(Fact, &.{.{ .key = key, .type_idx = type_idx }});
+    }
+
+    fn factFor(facts: []const Fact, key: u64) ?TypeIndex {
+        for (facts) |fact| {
+            if (fact.key == key) return fact.type_idx;
+        }
+        return null;
+    }
+
+    /// The facts where both lists hold. `later` was read under `earlier`, so
+    /// its fact for a binding includes the earlier one.
+    fn factsAfter(scratch: std.mem.Allocator, earlier: []const Fact, later: []const Fact) ![]const Fact {
+        if (later.len == 0) return earlier;
+        var facts: std.ArrayListUnmanaged(Fact) = .empty;
+        for (earlier) |fact| {
+            if (factFor(later, fact.key) == null) try facts.append(scratch, fact);
+        }
+        try facts.appendSlice(scratch, later);
+        return facts.items;
+    }
+
+    /// The facts where one of the lists holds, and it is not known which.
+    fn factsOfEither(self: *TypeChecker, scratch: std.mem.Allocator, one: []const Fact, other: []const Fact) ![]const Fact {
+        var facts: std.ArrayListUnmanaged(Fact) = .empty;
+        for (one) |fact| {
+            const alternative = factFor(other, fact.key) orelse continue;
+            try facts.append(scratch, .{
+                .key = fact.key,
+                .type_idx = self.env.pool.addUnion(self.allocator, &.{ fact.type_idx, alternative }),
+            });
+        }
+        return facts.items;
     }
 
     fn inferTernaryBranch(self: *const TypeChecker, condition: NodeIndex, branch: NodeIndex, sense: bool) TypeIndex {
@@ -2738,7 +2878,7 @@ pub const TypeChecker = struct {
     fn mayWriteBinding(self: *const TypeChecker, node: NodeIndex) bool {
         const tag = self.ir_view.getTag(node) orelse return false;
         if (tag == .assignment) return true;
-        if (tag == .call and self.closure_writes_outer) return true;
+        if (tag == .call and !self.closure_writes.isEmpty()) return true;
         var children = self.ir_view.expressionChildren(node);
         while (children.next()) |child| {
             if (self.mayWriteBinding(child)) return true;
@@ -2747,14 +2887,14 @@ pub const TypeChecker = struct {
     }
 
     /// `typeof x === "string"` and its `!==` form, over a binding whose type is
-    /// a union. Members matching the named primitive stay in the then branch,
-    /// the rest go to the else branch.
+    /// a union or admits `undefined`. Members matching the named primitive stay
+    /// in the then branch, the rest go to the else branch.
     fn extractTypeofGuard(self: *const TypeChecker, bin: ir.Node.BinaryExpr) ?NarrowingGuard {
         const comparison = self.ir_view.getTypeofComparison(bin) orelse return null;
         if (self.ir_view.getTag(comparison.operand) != .identifier) return null;
         const binding = self.ir_view.getBinding(comparison.operand) orelse return null;
         const key = bindingKey(binding);
-        const current = self.currentBindingType(binding) orelse return null;
+        const current = self.env.resolveRef(self.currentBindingType(binding) orelse return null);
 
         const wanted = self.ir_view.getStringLiteral(comparison.literal) orelse return null;
         const pool = self.env.pool;
@@ -2763,22 +2903,13 @@ pub const TypeChecker = struct {
         // to the primitive it names in the branch where the test held. The
         // other branch learns nothing: an unknown value that is not a string
         // is still unknown.
+        const named = typeofPrimitive(pool, wanted);
         if (pool.getTag(current) == .t_unknown_type) {
-            const refined = if (std.mem.eql(u8, wanted, "string"))
-                pool.idx_string
-            else if (std.mem.eql(u8, wanted, "number"))
-                pool.idx_number
-            else if (std.mem.eql(u8, wanted, "boolean"))
-                pool.idx_boolean
-            else if (std.mem.eql(u8, wanted, "undefined"))
-                pool.idx_undefined
+            const refined = named orelse return null;
+            return if (bin.op == .strict_eq)
+                .{ .key = key, .when_true = refined }
             else
-                return null;
-            return .{
-                .key = key,
-                .narrowed_type = refined,
-                .negated = bin.op == .strict_neq,
-            };
+                .{ .key = key, .when_false = refined };
         }
 
         // Heap, not a sixteen-slot scratch buffer: a union wider than that is
@@ -2788,33 +2919,57 @@ pub const TypeChecker = struct {
         var rest: std.ArrayListUnmanaged(TypeIndex) = .empty;
         defer rest.deinit(self.allocator);
 
-        const members = if (pool.getTag(current) == .t_union)
-            pool.getUnionMembers(current)
+        // `T | undefined` holds the members of `T` and `undefined`.
+        const nullable = pool.getTag(current) == .t_nullable;
+        const present = if (nullable) pool.getNullableInner(current) else current;
+        const members = if (pool.getTag(present) == .t_union)
+            pool.getUnionMembers(present)
         else
-            &[_]TypeIndex{current};
+            &[_]TypeIndex{present};
 
+        // A member with no single answer, such as a type parameter, can be on
+        // either side. On the matched side it is only known as the primitive
+        // that the test names.
+        var matched_unknown = false;
         for (members) |candidate| {
-            const hit = typeofNameOf(pool, candidate);
-            const is_match = hit != null and std.mem.eql(u8, hit.?, wanted);
-            if (is_match) {
-                matched.append(self.allocator, candidate) catch return null;
-            } else {
+            const answer = typeofNameOf(pool, pool.unwrapNominal(self.env.resolveRef(candidate))) orelse {
                 rest.append(self.allocator, candidate) catch return null;
-            }
+                if (named) |primitive| {
+                    matched.append(self.allocator, primitive) catch return null;
+                } else {
+                    matched_unknown = true;
+                }
+                continue;
+            };
+            const side = if (std.mem.eql(u8, answer, wanted)) &matched else &rest;
+            side.append(self.allocator, candidate) catch return null;
         }
-        if (matched.items.len == 0 or rest.items.len == 0) return null;
+        if (nullable) {
+            const side = if (std.mem.eql(u8, wanted, "undefined")) &matched else &rest;
+            side.append(self.allocator, pool.idx_undefined) catch return null;
+        }
+        if ((matched.items.len == 0 and !matched_unknown) or rest.items.len == 0) return null;
 
-        return .{
-            .key = key,
-            .narrowed_type = pool.addUnion(self.allocator, matched.items),
-            .negated = bin.op == .strict_neq,
-            .else_type = pool.addUnion(self.allocator, rest.items),
-        };
+        const matched_type = if (matched_unknown) null_type_idx else pool.addUnion(self.allocator, matched.items);
+        const rest_type = pool.addUnion(self.allocator, rest.items);
+        return if (bin.op == .strict_eq)
+            .{ .key = key, .when_true = matched_type, .when_false = rest_type }
+        else
+            .{ .key = key, .when_true = rest_type, .when_false = matched_type };
+    }
+
+    /// The type that `typeof` names with `name`, or null for `object` and
+    /// `function`, which name no single type.
+    fn typeofPrimitive(pool: *const TypePool, name: []const u8) ?TypeIndex {
+        if (std.mem.eql(u8, name, "string")) return pool.idx_string;
+        if (std.mem.eql(u8, name, "number")) return pool.idx_number;
+        if (std.mem.eql(u8, name, "boolean")) return pool.idx_boolean;
+        if (std.mem.eql(u8, name, "undefined")) return pool.idx_undefined;
+        return null;
     }
 
     /// What `typeof` answers for a type, or null when the type has no single
-    /// answer. A union member with no answer never matches, which keeps it on
-    /// the else side rather than silently joining the narrowed branch.
+    /// answer.
     fn typeofNameOf(pool: *const TypePool, idx: TypeIndex) ?[]const u8 {
         return switch (pool.getTag(idx) orelse return null) {
             .t_string, .t_literal_string, .t_template_literal => "string",
@@ -2822,12 +2977,11 @@ pub const TypeChecker = struct {
             .t_boolean, .t_literal_bool => "boolean",
             .t_undefined, .t_void => "undefined",
             .t_function => "function",
-            .t_record, .t_array, .t_tuple, .t_null => "object",
+            .t_record, .t_array, .t_tuple, .t_null, .t_dict, .t_bytes => "object",
             // exhaustive: the remaining tags have no single `typeof` answer - a
-            // generic parameter, an unresolved ref, an intersection, and a template
-            // literal each stand for more than one runtime shape. Answering null
-            // keeps such a member on the else side of the test, which is the
-            // direction that cannot claim a narrowing the test did not prove.
+            // generic parameter, an unresolved ref, and an intersection each stand
+            // for more than one runtime shape. `extractTypeofGuard` keeps such a
+            // member on both sides of the test.
             else => null,
         };
     }
@@ -2886,9 +3040,8 @@ pub const TypeChecker = struct {
 
         return .{
             .key = key,
-            .narrowed_type = if (matched_len == 1) matched[0] else pool.addUnion(self.allocator, matched[0..matched_len]),
-            .negated = false,
-            .else_type = if (rest_len == 1) rest[0] else pool.addUnion(self.allocator, rest[0..rest_len]),
+            .when_true = if (matched_len == 1) matched[0] else pool.addUnion(self.allocator, matched[0..matched_len]),
+            .when_false = if (rest_len == 1) rest[0] else pool.addUnion(self.allocator, rest[0..rest_len]),
         };
     }
 
@@ -3095,7 +3248,9 @@ pub const TypeChecker = struct {
             // `p === "a"` proves "a" when true, and `p !== "a"` when false.
             const equal = bin.op == .strict_eq;
             if ((bin.op == .strict_eq or bin.op == .strict_neq) and equal == sense) {
-                if (self.literalEqualityType(bin, param)) |literal| return literal;
+                if (self.literalEquality(bin)) |equality| {
+                    if (bindingKey(equality.binding) == bindingKey(param)) return equality.type_idx;
+                }
             }
         }
 
@@ -3107,9 +3262,9 @@ pub const TypeChecker = struct {
         return if (result == null_type_idx) pool.idx_unknown else result;
     }
 
-    /// For `p === <literal>` (either order): the type of that literal. Only a bare identifier operand is read here; a property
-    /// read off the parameter goes through the guard extractor.
-    fn literalEqualityType(self: *TypeChecker, bin: anytype, param: ir.BindingRef) ?TypeIndex {
+    /// For `x === <literal>` (either order): the name, and the type of that
+    /// literal. A property read goes through `extractDiscriminantGuard`.
+    fn literalEquality(self: *const TypeChecker, bin: Node.BinaryExpr) ?struct { binding: ir.BindingRef, type_idx: TypeIndex } {
         const left_tag = self.ir_view.getTag(bin.left) orelse return null;
         const right_tag = self.ir_view.getTag(bin.right) orelse return null;
         const operand, const literal = if (left_tag == .identifier)
@@ -3119,7 +3274,6 @@ pub const TypeChecker = struct {
         else
             return null;
         const binding = self.ir_view.getBinding(operand) orelse return null;
-        if (bindingKey(binding) != bindingKey(param)) return null;
         const literal_tag = self.ir_view.getTag(literal) orelse return null;
         switch (literal_tag) {
             .lit_string, .lit_int, .lit_bool, .lit_undefined, .lit_null => {},
@@ -3128,7 +3282,7 @@ pub const TypeChecker = struct {
             else => return null,
         }
         const literal_type = self.inferType(literal);
-        return if (literal_type == null_type_idx) null else literal_type;
+        return if (literal_type == null_type_idx) null else .{ .binding = binding, .type_idx = literal_type };
     }
 
     fn predicateTestProves(self: *const TypeChecker, node: NodeIndex, param: ir.BindingRef, depth: u8) bool {
@@ -3257,9 +3411,8 @@ pub const TypeChecker = struct {
 
         return .{
             .key = key,
-            .narrowed_type = predicate.narrowed,
-            .negated = false,
-            .else_type = else_type,
+            .when_true = predicate.narrowed,
+            .when_false = else_type,
         };
     }
 
@@ -3290,7 +3443,7 @@ pub const TypeChecker = struct {
 
         const pool = self.env.pool;
         switch (pool.getTag(current) orelse return null) {
-            .t_array, .t_tuple => return .{ .key = key, .narrowed_type = current, .negated = false },
+            .t_array, .t_tuple => return .{ .key = key, .when_true = current },
             .t_union => {
                 // Heap, for the same reason as the other two guards.
                 var arrays: std.ArrayListUnmanaged(TypeIndex) = .empty;
@@ -3312,9 +3465,8 @@ pub const TypeChecker = struct {
                 if (arrays.items.len == 0) return null;
                 return .{
                     .key = key,
-                    .narrowed_type = pool.addUnion(self.allocator, arrays.items),
-                    .negated = false,
-                    .else_type = if (others.items.len == 0)
+                    .when_true = pool.addUnion(self.allocator, arrays.items),
+                    .when_false = if (others.items.len == 0)
                         null_type_idx
                     else
                         pool.addUnion(self.allocator, others.items),
@@ -3352,7 +3504,7 @@ pub const TypeChecker = struct {
 
         const pool = self.env.pool;
         switch (pool.getTag(current) orelse return null) {
-            .t_dict => return .{ .key = key, .narrowed_type = current, .negated = false },
+            .t_dict => return .{ .key = key, .when_true = current },
             // A guard over `unknown` refines it, which is what an intrinsic
             // type guard is for: after `isDict(x)` is true, `x` is a Dict. The
             // union case below partitions members; there are none here, and
@@ -3360,11 +3512,10 @@ pub const TypeChecker = struct {
             // the site the guard was written for - a parsed JSON document.
             .t_unknown_type => return .{
                 .key = key,
-                .narrowed_type = if (current == pool.idx_json_value)
+                .when_true = if (current == pool.idx_json_value)
                     pool.addDict(self.allocator, pool.idx_string, pool.idx_unknown)
                 else
                     pool.addDict(self.allocator, pool.idx_unknown, pool.idx_unknown),
-                .negated = false,
             },
             .t_union => {
                 var dicts: std.ArrayListUnmanaged(TypeIndex) = .empty;
@@ -3381,9 +3532,8 @@ pub const TypeChecker = struct {
                 if (dicts.items.len == 0) return null;
                 return .{
                     .key = key,
-                    .narrowed_type = pool.addUnion(self.allocator, dicts.items),
-                    .negated = false,
-                    .else_type = if (others.items.len == 0)
+                    .when_true = pool.addUnion(self.allocator, dicts.items),
+                    .when_false = if (others.items.len == 0)
                         null_type_idx
                     else
                         pool.addUnion(self.allocator, others.items),
@@ -3423,11 +3573,10 @@ pub const TypeChecker = struct {
 
         const pool = self.env.pool;
         switch (pool.getTag(current) orelse return null) {
-            .t_bytes => return .{ .key = key, .narrowed_type = current, .negated = false },
+            .t_bytes => return .{ .key = key, .when_true = current },
             .t_unknown_type => return .{
                 .key = key,
-                .narrowed_type = pool.idx_bytes,
-                .negated = false,
+                .when_true = pool.idx_bytes,
             },
             .t_union => {
                 var matched: std.ArrayListUnmanaged(TypeIndex) = .empty;
@@ -3444,9 +3593,8 @@ pub const TypeChecker = struct {
                 if (matched.items.len == 0) return null;
                 return .{
                     .key = key,
-                    .narrowed_type = pool.addUnion(self.allocator, matched.items),
-                    .negated = false,
-                    .else_type = if (others.items.len == 0)
+                    .when_true = pool.addUnion(self.allocator, matched.items),
+                    .when_false = if (others.items.len == 0)
                         null_type_idx
                     else
                         pool.addUnion(self.allocator, others.items),
@@ -3563,7 +3711,7 @@ pub const TypeChecker = struct {
     ///
     /// The union and each member are resolved only to read the field. The
     /// narrowed type keeps the member as written, so a named record stays its
-    /// alias. The caller handles else-branch narrowing via the negated flag.
+    /// alias.
     fn extractDiscriminantGuard(
         self: *const TypeChecker,
         member_node: NodeIndex,
@@ -3650,22 +3798,20 @@ pub const TypeChecker = struct {
             pool.addUnion(self.allocator, else_slots[0..else_len]);
 
         if (op == .strict_eq) {
-            // x.prop === "literal": then-branch narrows to the members that can
-            // hold the literal; else_type is what remains after an early return.
+            // x.prop === "literal": the true side keeps the members that can
+            // hold the literal. The false side keeps the members that can differ.
             return .{
                 .key = key,
-                .narrowed_type = then_type,
-                .negated = false,
-                .else_type = else_type,
+                .when_true = then_type,
+                .when_false = else_type,
             };
         }
         // x.prop !== "literal": narrow to the members that can differ.
         if (else_type == null_type_idx) return null;
         return .{
             .key = key,
-            .narrowed_type = else_type,
-            .negated = false,
-            .else_type = then_type,
+            .when_true = else_type,
+            .when_false = then_type,
         };
     }
 
@@ -11297,6 +11443,236 @@ fn checkTypedSource(source: []const u8, expect_errors: u32, expect_warnings: ?u3
     }
 }
 
+/// One random guard over `a`, `b`, `c` of type `string | undefined` and the
+/// boolean `f`. A name is absent, holds "x", or holds another string, and `f`
+/// has two values, so there are 54 rows. `rows` holds one bit for each row
+/// where the guard is true. `tested[s][name]` says that each way in which the
+/// guard evaluates to `s` has a test that finds the name present.
+const RandomGuard = struct {
+    text: []const u8,
+    rows: u64,
+    tested: [2][3]bool,
+
+    const row_count = 54;
+    const every_row: u64 = (1 << row_count) - 1;
+    const present = [3]u64{ ~rowsWhere(0, 0), ~rowsWhere(1, 0), ~rowsWhere(2, 0) };
+
+    /// The rows where the name holds `value`: 0 is absent and 1 is "x". The
+    /// fourth name is `f`, where 1 is true.
+    fn rowsWhere(name: u8, value: u8) u64 {
+        const stride = [4]u8{ 1, 3, 9, 27 };
+        var rows: u64 = 0;
+        for (0..row_count) |row| {
+            if ((row / stride[name]) % 3 == value) rows |= @as(u64, 1) << @intCast(row);
+        }
+        return rows;
+    }
+
+    fn make(arena: std.mem.Allocator, random: std.Random, depth: u8) !RandomGuard {
+        const none: [3]bool = @splat(false);
+        const shape = if (depth == 0) 0 else random.uintLessThan(u8, 4);
+        switch (shape) {
+            0 => {
+                const leaf = random.uintLessThan(u8, 10);
+                if (leaf == 9) return .{ .text = "f", .rows = rowsWhere(3, 1), .tested = .{ none, none } };
+                const name = leaf / 3;
+                const equal = random.boolean();
+                const letter = "abc"[name];
+                const operator = if (equal) "===" else "!==";
+                var found = none;
+                found[name] = true;
+                // The rows where the test with `===` is true, and the side of
+                // that test that finds the name present.
+                const text, const rows, const present_when_equal = switch (leaf % 3) {
+                    0 => .{ try arena.print("{c} {s} undefined", .{ letter, operator }), rowsWhere(name, 0), false },
+                    1 => .{ try arena.print("{c} {s} \"x\"", .{ letter, operator }), rowsWhere(name, 1), true },
+                    // exhaustive: the remainder is 2.
+                    else => .{ try arena.print("typeof {c} {s} \"string\"", .{ letter, operator }), present[name], true },
+                };
+                return .{
+                    .text = text,
+                    .rows = if (equal) rows else ~rows,
+                    .tested = if (equal == present_when_equal) .{ none, found } else .{ found, none },
+                };
+            },
+            1 => {
+                const inner = try make(arena, random, depth - 1);
+                return .{
+                    .text = try arena.print("!({s})", .{inner.text}),
+                    .rows = ~inner.rows,
+                    .tested = .{ inner.tested[1], inner.tested[0] },
+                };
+            },
+            else => {
+                const left = try make(arena, random, depth - 1);
+                const right = try make(arena, random, depth - 1);
+                const both = shape == 2;
+                // The right side runs where the left one was true (`&&`) or
+                // false (`||`). No claim is made for a way that no row takes.
+                const reached = if (both) left.rows else ~left.rows;
+                const agreed = reached & if (both) right.rows else ~right.rows;
+                const split = reached & every_row & ~agreed;
+                const agree_claims = agreed & every_row != 0;
+                const split_claims = split != 0 and ~reached & every_row != 0;
+                var tested: [2][3]bool = undefined;
+                for (0..3) |name| {
+                    const same = @intFromBool(both);
+                    tested[same][name] = agree_claims and (left.tested[same][name] or right.tested[same][name]);
+                    tested[1 - same][name] = split_claims and left.tested[1 - same][name] and right.tested[1 - same][name];
+                }
+                return .{
+                    .text = try arena.print("({s}) {s} ({s})", .{ left.text, if (both) "&&" else "||", right.text }),
+                    .rows = if (both) left.rows & right.rows else left.rows | right.rows,
+                    .tested = tested,
+                };
+            },
+        }
+    }
+};
+
+/// The six positions that read a name under a guard, and the value the guard
+/// has where each read runs.
+const guard_positions = [6]struct { head: []const u8, middle: []const u8, tail: []const u8, sense: bool }{
+    .{ .head = "if (", .middle = ") { return ", .tail = ".length; } return 0;", .sense = true },
+    .{ .head = "if (", .middle = ") { return 0; } else { return ", .tail = ".length; }", .sense = false },
+    .{ .head = "if (", .middle = ") { return 0; } return ", .tail = ".length;", .sense = false },
+    .{ .head = "assert(", .middle = "); return ", .tail = ".length;", .sense = true },
+    .{ .head = "return (", .middle = ") ? ", .tail = ".length : 0;", .sense = true },
+    .{ .head = "return (", .middle = ") ? 0 : ", .tail = ".length;", .sense = false },
+};
+
+test "a compound guard proves a name only where every row that reaches the read has it present" {
+    const seed: u64 = 0x5eed_2a2a;
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+    errdefer std.debug.print("compound guard property seed: 0x{x}\n", .{seed});
+
+    var completeness_checks: usize = 0;
+    var accepted_reads: usize = 0;
+    var refused_reads: usize = 0;
+    for (0..400) |_| {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const guard = try RandomGuard.make(arena, random, 4);
+        errdefer std.debug.print("guard: {s}\n", .{guard.text});
+
+        // One function on each line, so the line of a read names its case.
+        var source: std.ArrayList(u8) = .empty;
+        try source.appendSlice(arena, "import { assert } from \"zttp:core\";\n");
+        for (0..3) |name| {
+            for (guard_positions, 0..) |position, index| {
+                try source.print(arena, "function p{d}_{d}(a: string | undefined, b: string | undefined, c: string | undefined, f: boolean): number {{ {s}{s}{s}{c}{s} }}\n", .{
+                    name, index, position.head, guard.text, position.middle, "abc"[name], position.tail,
+                });
+            }
+        }
+
+        const allocator = std.testing.allocator;
+        var atoms = @import("zts-engine").atom_table.AtomTable.init(allocator);
+        defer atoms.deinit();
+        var parser = try @import("zts-engine").parser.JsParser.initAdmission(allocator, allocator, source.items, .compile);
+        defer parser.deinit();
+        parser.setAtomTable(&atoms);
+        const root = try parser.parse();
+        var pool = TypePool.init(allocator);
+        defer pool.deinit(allocator);
+        var env = TypeEnv.init(allocator, &pool);
+        defer env.deinit();
+        @import("module_types.zig").populateModuleTypes(&env, &pool, allocator);
+        abi_types.populateHandlerAbiTypes(&env, &pool, allocator);
+        const ir_view = try populateAndLowerTestSource(allocator, &parser, &atoms, &env);
+        var checker = TypeChecker.init(allocator, ir_view, &atoms, &env);
+        checker.scopes = &parser.scopes;
+        defer checker.deinit();
+        try std.testing.expectEqual(@as(u32, 0), try checker.check(root));
+
+        var proved: [3][6]bool = @splat(@splat(true));
+        const reads = try checker.absentReceiverReads(arena);
+        for (reads) |read| {
+            const line = ir_view.getLoc(read).?.line;
+            proved[(line - 2) / 6][(line - 2) % 6] = false;
+        }
+        // Each read has one answer: the name is present at the node exactly
+        // when the read is not recorded as a read of an absent value.
+        for (0..ir_view.nodeCount()) |raw| {
+            const node: NodeIndex = @intCast(raw);
+            if (ir_view.getTag(node) != .member_access) continue;
+            const line = ir_view.getLoc(node).?.line;
+            try std.testing.expectEqual(
+                proved[(line - 2) / 6][(line - 2) % 6],
+                checker.nameIsPresentAt(ir_view.getMember(node).?.object),
+            );
+        }
+
+        for (0..3) |name| {
+            for (guard_positions, 0..) |position, index| {
+                errdefer std.debug.print("name {c}, position {d}\n", .{ "abc"[name], index });
+                const rows = RandomGuard.every_row & if (position.sense) guard.rows else ~guard.rows;
+                const proven = rows & ~RandomGuard.present[name] == 0;
+                // Soundness: an accepted read is present in every row.
+                if (proved[name][index]) try std.testing.expect(proven);
+                // Agreement: one sense, one answer. Position 0 reads under a
+                // true guard and position 1 under a false guard.
+                try std.testing.expectEqual(proved[name][if (position.sense) 0 else 1], proved[name][index]);
+                // Completeness where each way to reach the read tests the name.
+                if (guard.tested[@intFromBool(position.sense)][name]) {
+                    try std.testing.expect(proved[name][index]);
+                    completeness_checks += 1;
+                }
+                if (proved[name][index]) accepted_reads += 1 else refused_reads += 1;
+            }
+        }
+    }
+    // A generator that stopped making provable guards would pass the loop.
+    try std.testing.expect(completeness_checks > 300);
+    try std.testing.expect(accepted_reads > 500);
+    try std.testing.expect(refused_reads > 500);
+}
+
+test "a name is present at a node only when it is present at each visit" {
+    const source =
+        \\function f(v: string | undefined): number { if (v !== undefined) { return v.length; } return 0; }
+    ;
+    const allocator = std.testing.allocator;
+    var atoms = @import("zts-engine").atom_table.AtomTable.init(allocator);
+    defer atoms.deinit();
+    var parser = try @import("zts-engine").parser.JsParser.initAdmission(allocator, allocator, source, .compile);
+    defer parser.deinit();
+    parser.setAtomTable(&atoms);
+    const root = try parser.parse();
+    var pool = TypePool.init(allocator);
+    defer pool.deinit(allocator);
+    var env = TypeEnv.init(allocator, &pool);
+    defer env.deinit();
+    @import("module_types.zig").populateModuleTypes(&env, &pool, allocator);
+    abi_types.populateHandlerAbiTypes(&env, &pool, allocator);
+    const ir_view = try populateAndLowerTestSource(allocator, &parser, &atoms, &env);
+
+    // The then block holds the one `v.length` read, and `name` is its `v`.
+    var then_block: NodeIndex = null_node;
+    var name: NodeIndex = null_node;
+    for (0..ir_view.nodeCount()) |raw| {
+        const node: NodeIndex = @intCast(raw);
+        if (ir_view.getTag(node) == .if_stmt) then_block = ir_view.getIfStmt(node).?.then_branch;
+        if (ir_view.getTag(node) == .member_access) name = ir_view.getMember(node).?.object;
+    }
+
+    var once = TypeChecker.init(allocator, ir_view, &atoms, &env);
+    once.scopes = &parser.scopes;
+    defer once.deinit();
+    _ = try once.check(root);
+    try std.testing.expect(once.nameIsPresentAt(name));
+
+    // The first visit walks the block without the guard of the `if`.
+    var twice = TypeChecker.init(allocator, ir_view, &atoms, &env);
+    twice.scopes = &parser.scopes;
+    defer twice.deinit();
+    _ = try twice.check(then_block);
+    _ = try twice.check(root);
+    try std.testing.expect(!twice.nameIsPresentAt(name));
+}
+
 /// `checkTypedSource` plus the text of the diagnostic it expects. A count alone
 /// is satisfied by any error at all, including one from a different rule, so a
 /// test that means to pin a particular refusal names it.
@@ -15027,10 +15403,87 @@ test "narrowing: a kill in one branch does not reach the other branch" {
     , accepted);
 }
 
-test "narrowing: assigning a string in a branch loses the narrowing (accepted precision cost)" {
-    // p6_assign_string_in_branch. `x` is a `string` on both paths, but the join
-    // keeps no assignment narrowing, so the narrowing is dropped.
-    try expectKindCounts(narrowedThen("  if (c) {\n    x = \"other\";\n  }"), refused_once);
+test "narrowing: a name that is present at the end of each branch is present after the if" {
+    try expectKindCounts(narrowedThen("  if (c) {\n    x = \"other\";\n  }"), accepted);
+    try expectKindCounts(narrowedThen("  if (c) {\n    x = undefined;\n  }"), refused_once);
+    try expectKindCounts(narrowedThen("  if (c) {\n    x = undefined;\n    x = \"other\";\n  } else {\n    n = 1;\n  }"), accepted);
+    try expectKindCounts(narrowedThen("  if (c) {\n    n = 1;\n  } else {\n    x = undefined;\n  }"), refused_once);
+    // The branch that assigns `undefined` does not reach the code after the `if`.
+    try expectKindCounts(narrowedThen("  if (c) {\n    n = 1;\n  } else {\n    x = undefined;\n    return n;\n  }"), accepted);
+}
+
+test "narrowing: continue and break leave the rest of the loop body" {
+    const head =
+        \\function needS(s: string): number {
+        \\  return s.length;
+        \\}
+        \\function run(names: (string | undefined)[], c: boolean): number {
+        \\  let n = 0;
+        \\  for (const name of names) {
+        \\    const found = name;
+    ;
+    const tail =
+        \\    n = n + needS(found);
+        \\  }
+        \\  return n;
+        \\}
+    ;
+    try expectKindCounts(head ++ "\n    if (found === undefined) { continue; }\n" ++ tail, accepted);
+    try expectKindCounts(head ++ "\n    if (found === undefined) { break; }\n" ++ tail, accepted);
+    try expectKindCounts(head ++ "\n    if (found === undefined) { if (c) { continue; } else { return n; } }\n" ++ tail, accepted);
+    try expectKindCounts(head ++ "\n    if (found === undefined) { if (c) { continue; } }\n" ++ tail, refused_once);
+}
+
+test "narrowing: a match arm that writes a module-level name removes its check" {
+    const head =
+        \\import { match } from "zttp:core";
+        \\let current: string | undefined = "a";
+        \\function needS(s: string): number { return s.length; }
+        \\function run(kind: "keep" | "clear"): number {
+        \\  if (current === undefined) { return 0; }
+    ;
+    const tail =
+        \\
+        \\  return needS(current) + n;
+        \\}
+    ;
+    try expectKindCounts(head ++ "\n  const n = match(kind).with(\"keep\", () => 0).with(\"clear\", () => { current = undefined; return 1; }).exhaustive();" ++ tail, refused_once);
+    try expectKindCounts(head ++ "\n  const n = match(kind).with(\"keep\", () => 0).with(\"clear\", () => 1).exhaustive();" ++ tail, accepted);
+}
+
+test "typeof keeps a member with no single answer on both sides" {
+    try expectKindCounts(
+        \\function pick<T>(x: T | "a" | number): "a" | "none" {
+        \\  if (typeof x === "string") { return x; }
+        \\  return "none";
+        \\}
+    , .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 });
+    try expectKindCounts(
+        \\function rest<T>(x: T | string | number): number {
+        \\  if (typeof x === "string") { return 0; }
+        \\  return x;
+        \\}
+    , .{ .arg_type = 0, .return_type = 1, .ambiguous = 0 });
+    try expectKindCounts(
+        \\type Id = string | number;
+        \\function size(x: Id): number {
+        \\  if (typeof x === "string") { return x.length; }
+        \\  return x + 1;
+        \\}
+    , accepted);
+}
+
+test "a comparison with a literal gives the name the type of the literal" {
+    const head =
+        \\function run(kind: "full" | "short"): number { return kind.length; }
+        \\function pick(mode: string | undefined): number {
+    ;
+    const tail =
+        \\  return run(mode);
+        \\}
+    ;
+    try expectKindCounts(head ++ "\n  if (mode !== \"full\" && mode !== \"short\") { return 0; }\n" ++ tail, accepted);
+    try expectKindCounts(head ++ "\n  if (mode !== \"full\" && mode !== \"other\") { return 0; }\n" ++ tail, refused_once);
 }
 
 test "narrowing: a narrowing installed inside a branch is undone after it" {
@@ -15128,16 +15581,44 @@ fn manyKills(comptime count: usize, comptime kill_x: bool) []const u8 {
     ;
 }
 
-test "narrowing: more kills than the join buffer holds still kill every narrowing" {
-    // `x` is killed after forty other bindings, so a join that kept only the
-    // first keys would lose it. Overflow stands for every key.
+test "narrowing: a branch that assigns many names drops only their narrowings" {
     try expectKindCounts(manyKills(40, true), refused_once);
-    // Overflow drops every narrowing, so `x` goes too although this branch
-    // never assigns it. That is the accepted cost of a bounded buffer.
-    try expectKindCounts(manyKills(40, false), refused_once);
-    // Control: a few kills fit the buffer, and `x` keeps its narrowing.
-    try expectKindCounts(manyKills(3, false), accepted);
-    try expectKindCounts(manyKills(3, true), refused_once);
+    try expectKindCounts(manyKills(40, false), accepted);
+}
+
+/// A function that writes each of `count` module-level names, and then `x` when
+/// `write_x`. `run` calls it after it found `x` present.
+fn manyWrites(comptime count: usize, comptime write_x: bool) []const u8 {
+    @setEvalBranchQuota(100_000);
+    comptime var decls: []const u8 = "let x: string | undefined = \"a\";\n";
+    comptime var writes: []const u8 = "";
+    inline for (0..count) |i| {
+        const name = std.fmt.comptimePrint("v{d}", .{i});
+        decls = decls ++ "let " ++ name ++ ": number = 0;\n";
+        writes = writes ++ "  " ++ name ++ " = 1;\n";
+    }
+    if (write_x) writes = writes ++ "  x = undefined;\n";
+    return decls ++ "function clear(): number {\n" ++ writes ++ "  return 1;\n}\n" ++
+        \\function needS(s: string): number {
+        \\  return s.length;
+        \\}
+        \\function run(): number {
+        \\  if (x === undefined) { return 0; }
+        \\  const n = clear();
+        \\  return needS(x) + n;
+        \\}
+    ;
+}
+
+test "narrowing: more written names than the buffer holds kill every narrowing" {
+    // `x` is written after forty other names, so a set that kept only the first
+    // names would lose it. Overflow stands for every name.
+    try expectKindCounts(manyWrites(40, true), refused_once);
+    // Overflow drops every narrowing, so `x` goes too although `clear` never
+    // writes it. That is the accepted cost of a bounded buffer.
+    try expectKindCounts(manyWrites(40, false), refused_once);
+    try expectKindCounts(manyWrites(3, false), accepted);
+    try expectKindCounts(manyWrites(3, true), refused_once);
 }
 
 /// The `type_mismatch` diagnostics (ZTS200) `source` produces.

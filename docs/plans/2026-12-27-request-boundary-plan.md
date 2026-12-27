@@ -92,7 +92,7 @@ union that holds both `T` and `undefined`, such as `string | undefined` into `st
 | Review 2 | `839238d7` | A dispatch `found.handler()` with no `Request` is refused (ZTS202, ZTS203). A callback `return` counts at any depth |
 | Review 3 | `a5bcba09` | The example gate compares the line and the cause of a deploy refusal. The documentation names three refusals that only the build reports |
 | Gate corrections | `37e5e94c`, `c64d7a38` | The example gate reads a long refusal without a broken pipe. Three mutant rows prove what they name |
-| FE-R2a | not committed | Waits for the recording of the model corpus. All other checks pass |
+| FE-R2a | this commit | One rule reads a compound guard in each position. A default by assignment, `continue`, and a literal comparison also prove a name. The owner recorded the model corpus again |
 
 A mutant row proves nothing when the mutant does not compile. Two rows of these commits had that defect, and
 one row had a stale text. `scripts/verify.sh` does not run the rows. Run a new row before its commit.

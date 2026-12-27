@@ -246,6 +246,35 @@ if (val === undefined) {
 // val is string here (early return pattern)
 ```
 
+One rule combines the tests in `if`, `?:`, `assert`, and the right side of `&&` and `||`:
+
+- `!` asks for the other result of its operand.
+- `a && b` that is true proves both tests. `a || b` that is false disproves both.
+- `a && b` that is false, and `a || b` that is true, prove a name only when each of the two ways to that result proves it.
+
+```typescript
+if (a === undefined || b === undefined) {
+    return Response.text("missing");
+}
+// a and b are both strings here
+```
+
+`typeof x === "string"` narrows `x` to `string` where the test is true, and to the other members of its type where the test is false. It also narrows `string | undefined`. An array, a tuple, a record, a `Dict`, a `Bytes` value, and `null` pass `typeof x === "object"`.
+
+`x === "full"` narrows `x` to that literal where the test is true. So `if (mode !== "full" && mode !== "short") { return ...; }` leaves `mode` with the type `"full" | "short"`.
+
+After an `if`, a name is present when it is present at the end of each branch that reaches that point. A branch that ends with `return`, `continue`, or `break` does not reach it:
+
+```typescript
+let label = item.label;
+if (label === undefined) {
+    label = "none";
+}
+// label is a string here
+```
+
+A loop body that assigns the name removes the check for the code after the loop. When a function writes a module-level name, each call and each `match` removes the earlier checks of that name.
+
 ### Discriminated Union Narrowing
 
 Discriminated unions narrow through `if` conditions on tag fields:
@@ -668,11 +697,12 @@ if (count) { ... }                 // ERROR: number is not boolean
 ### Narrowing
 
 Optional narrowing requires an explicit `=== undefined` or `!== undefined`
-comparison. Narrowing applies in `if` and `?:` branches, after an early-return
-guard, and to the right side of an admitted boolean `&&` or `||` test. `typeof`,
-literal discriminants, and validated type predicates keep their specified
-narrowing behavior. Outside the narrowed branch, a value reverts to its optional
-type. [Optional Narrowing](#optional-narrowing) shows the guard patterns with
+comparison. Narrowing applies in `if` and `?:` branches, after an early return,
+after `assert`, and to the right side of an admitted boolean `&&` or `||` test.
+Tests combine with `!`, `&&`, and `||`. `typeof`, literal discriminants, and
+validated type predicates keep their specified narrowing behavior. Outside the
+narrowed branch, a value reverts to its optional type.
+[Optional Narrowing](#optional-narrowing) shows the guard patterns with
 examples.
 
 ### Nullish coalescing ?? warnings

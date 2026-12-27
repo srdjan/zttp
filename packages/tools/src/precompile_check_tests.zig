@@ -11711,12 +11711,12 @@ const absent_read_refused = [_]AbsentReadCase{
     \\  return Response.json({ a: p?.q.age });
     \\}
     },
-    .{ .name = "p38_both_branches_assign", .expect = "ZTS309@6,ZTS500@2", .source =
+    .{ .name = "p38_one_branch_assigns_absent", .expect = "ZTS309@6,ZTS500@2", .source =
     \\type P = { age: number };
     \\function handler(req: Request): Response {
     \\  const ps: P[] = [];
     \\  let p: P | undefined = ps[0];
-    \\  if (p === undefined) { p = { age: 0 }; } else { p = { age: 1 }; }
+    \\  if (p === undefined) { p = { age: 0 }; } else { p = ps[1]; }
     \\  return Response.json({ a: p.age });
     \\}
     },
@@ -12058,6 +12058,15 @@ const absent_read_refused = [_]AbsentReadCase{
 };
 
 const absent_read_accepted = [_]AbsentReadCase{
+    .{ .name = "p38_both_branches_assign", .expect = "clean", .source =
+    \\type P = { age: number };
+    \\function handler(req: Request): Response {
+    \\  const ps: P[] = [];
+    \\  let p: P | undefined = ps[0];
+    \\  if (p === undefined) { p = { age: 0 }; } else { p = { age: 1 }; }
+    \\  return Response.json({ a: p.age });
+    \\}
+    },
     .{ .name = "union_annotation_present_initializer_narrows", .expect = "clean", .source =
     \\type P = { age: number };
     \\type Q = { age: number; n: number };

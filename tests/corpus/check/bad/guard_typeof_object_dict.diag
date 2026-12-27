@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS201","severity":"error","message":"a member or index read on a Dict yields undefined","file":"check/bad/guard_typeof_object_dict.ts","line":6,"column":17,"suggestion":"read a Dict entry with dictGet(d, key)","repair_intent":null}

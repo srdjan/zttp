@@ -97,7 +97,7 @@ packages/zts/src/contract_builder.zig appendQueryParamsFromSchema catch-block
 packages/zts/src/fault_coverage.zig getOrPutEntry catch-block
 
 # HandlerVerifier checks allocation_failed before it returns a verdict. Its
-# fact, import, walk, checked-flag journal, shared-alias, Result-binding, Result-cover,
+# fact, import, walk, shared-alias, Result-binding, Result-cover,
 # and diagnostic catches only defer that failure. A Result binding or cover that fails
 # to append sets allocation_failed, and verify returns error.OutOfMemory instead of a
 # verdict, so the missing binding or cover never reaches a proof. The note of an
@@ -110,7 +110,6 @@ packages/zts/src/handler_verifier.zig pushResultCover catch-poison
 packages/zts/src/handler_verifier.zig recordSharedAlias catch-poison
 packages/zts/src/handler_verifier.zig resolveFacts catch-block
 packages/zts/src/handler_verifier.zig scanImports catch-poison
-packages/zts/src/handler_verifier.zig setCheckedFlag catch-poison
 packages/zts/src/handler_verifier.zig walkForResultsAndRefs catch-poison
 
 # The typed absent-read phase reads the type checker's record of reads. An
@@ -142,6 +141,9 @@ packages/zts/src/type_checker.zig materializeFileImport catch-poison@3
 packages/zts/src/type_checker.zig endNarrowScope catch-poison
 packages/zts/src/type_checker.zig inferObjectLiteralType catch-block
 packages/zts/src/type_checker.zig putNarrowed catch-poison
+# A failed insert marks the allocation failure, which voids the whole check. A
+# name with no entry reads as absent, so the verifier refuses the use.
+packages/zts/src/type_checker.zig recordNamePresence catch-poison
 packages/zts/src/type_checker.zig recordContextType catch-poison
 packages/zts/src/type_checker.zig recordNarrowChange catch-poison
 packages/zts/src/type_checker.zig registerParamTypes catch-poison
@@ -249,12 +251,19 @@ packages/zts/src/contract_builder.zig currentPolicyHashRaw catch-trap
 # The extra verifier catches record poison; verify checks it before it returns.
 packages/zts/src/handler_verifier.zig walkForResultsAndRefs catch-poison@2
 
-# Each second narrowing allocation failure returns null. The un-narrowed type
+# Each later narrowing allocation failure returns null. The un-narrowed type
 # is wider, so these sites cannot remove a required diagnostic.
 packages/zts/src/type_checker.zig extractIsArrayGuard catch-return@2
 packages/zts/src/type_checker.zig extractIsBytesGuard catch-return@2
 packages/zts/src/type_checker.zig extractIsDictGuard catch-return@2
 packages/zts/src/type_checker.zig extractTypeofGuard catch-return@2
+packages/zts/src/type_checker.zig extractTypeofGuard catch-return@3
+packages/zts/src/type_checker.zig extractTypeofGuard catch-return@4
+
+# Both catches set allocation_failed. TypeChecker.ensureHealthy reports OutOfMemory
+# before a missing narrowing or a partial branch end can support a verdict.
+packages/zts/src/type_checker.zig installBranchNarrowing catch-return
+packages/zts/src/type_checker.zig takeBranchEnd catch-block
 
 # These extra type-checker catches retain diagnostic kind or set the poison
 # that ensureHealthy checks before the result can support a build.
