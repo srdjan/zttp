@@ -18,9 +18,9 @@ const debugPrint = stderr_mod.debugPrint;
 const sql_mod = @import("precompile_sql.zig");
 const validateSqlContract = sql_mod.validateSqlContract;
 const imports_mod = @import("precompile_imports.zig");
-const check_run_mod = @import("precompile_check_run.zig");
+const facts_mod = @import("precompile_facts.zig");
 const refreshContractSpecDiagnostics = check_mod.refreshContractSpecDiagnostics;
-const applyContractFacts = check_run_mod.applyContractFacts;
+const applyContractFacts = facts_mod.applyContractFacts;
 
 /// The route patterns of the handler, or null when the handler has none.
 pub fn analyzeRoutes(
@@ -135,7 +135,7 @@ pub const MultiModuleBuild = struct {
     shares_state: bool,
     /// Each ZTS310 finding that the verifier made in a dependency module, by
     /// flow module id, so a flow finding at the same node is not reported twice.
-    reported_writes: []const check_run_mod.WriteSite = &.{},
+    reported_writes: []const facts_mod.WriteSite = &.{},
     /// Abort on a policy violation in a dependency. A check clears this, because
     /// it reports a violation on the merged contract and does not abort.
     enforce_policy: bool = true,
@@ -420,7 +420,7 @@ pub fn dischargeDependencyCapsules(
     exports: *const zts.ExportedSignatures,
     loaded_effects: []const zts.pipeline.LoadedModuleEffects,
     persistent_writes: []const zts.pipeline.PersistentWrite,
-    reported_writes: []const check_run_mod.WriteSite,
+    reported_writes: []const facts_mod.WriteSite,
     inputs: MultiModuleBuild,
     contract: *HandlerContract,
 ) !void {
@@ -638,19 +638,19 @@ pub fn buildMultiModuleContract(
     if (handler_fn != null) {
         const completed = try analysis.completedFlow();
         try reportCompletedFlow(allocator, completed, analysis.flowErrorCount(), true, null, entry_view);
-        const flow_shares_state = check_run_mod.flowSharesState(completed);
+        const flow_shares_state = facts_mod.flowSharesState(completed);
         if (flow_shares_state) shares_state = true;
         if (inputs.emit_verify and shares_state) {
             const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
-            const unreported: []const check_run_mod.WriteSite = if (flow_shares_state)
-                try check_run_mod.unreportedWrites(allocator, completed, checked.verifierDiagnostics(), inputs.reported_writes)
+            const unreported: []const facts_mod.WriteSite = if (flow_shares_state)
+                try facts_mod.unreportedWrites(allocator, completed, checked.verifierDiagnostics(), inputs.reported_writes)
             else
                 &.{};
             defer if (flow_shares_state) allocator.free(unreported);
             // The cause is the write of the entry, or else the write of the
             // dependency that runs first. A dependency write has the path of
             // its file, which the graph keeps.
-            state_write = check_run_mod.firstWriteCause(
+            state_write = facts_mod.firstWriteCause(
                 entry_view,
                 checked.verifierDiagnostics(),
                 unreported,
@@ -710,7 +710,7 @@ fn printFlowWrite(
     allocator: std.mem.Allocator,
     graph: *const zts.modules.ModuleGraph,
     compile_result: *const zts.modules.CompileResult,
-    site: check_run_mod.WriteSite,
+    site: facts_mod.WriteSite,
 ) !void {
     if (builtin.is_test) return;
     const runtime_position: usize = if (site.module == 0) graph.execution_order.len - 1 else site.module - 1;
@@ -726,7 +726,7 @@ fn printFlowWrite(
     diag_view.normalize_positions = true;
     var output_writer: std.Io.Writer.Allocating = .init(allocator);
     defer output_writer.deinit();
-    const single = [_]zts.VerifierDiagnostic{check_run_mod.flowWriteDiagnostic(site)};
+    const single = [_]zts.VerifierDiagnostic{facts_mod.flowWriteDiagnostic(site)};
     try zts.DiagnosticProjection.writeAll(.verifier, diag_view, &single, view, &output_writer.writer);
     const written = output_writer.written();
     if (written.len > 0) debugPrint("{s}", .{written});
@@ -813,7 +813,7 @@ fn applyGraphPaths(
 ) !void {
     var path_module_facts = try zts.pipeline.buildModuleFacts(allocator, parsed, null);
     defer path_module_facts.deinit();
-    var summary = try check_run_mod.analyzeHandlerPaths(allocator, allocator, parsed.ir_view, atoms, &path_module_facts, analysis, handler_fn, filename, true, null);
+    var summary = try facts_mod.analyzeHandlerPaths(allocator, allocator, parsed.ir_view, atoms, &path_module_facts, analysis, handler_fn, filename, true, null);
     defer summary.deinit(allocator);
     try applyContractFacts(allocator, contract, .{ .paths = &summary });
 }

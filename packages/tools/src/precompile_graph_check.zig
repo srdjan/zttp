@@ -26,6 +26,7 @@ const ImportReader = imports_mod.ImportReader;
 const FlowModuleGraph = imports_mod.FlowModuleGraph;
 const contract_mod = @import("precompile_contract.zig");
 const check_run_mod = @import("precompile_check_run.zig");
+const facts_mod = @import("precompile_facts.zig");
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
 
@@ -189,7 +190,7 @@ pub const GraphCheck = struct {
     shares_state: bool = false,
     /// Each ZTS310 finding that the verifier made in a dependency, by flow module
     /// id, so a flow finding at the same node is not reported twice.
-    reported_writes: std.ArrayList(check_run_mod.WriteSite) = .empty,
+    reported_writes: std.ArrayList(facts_mod.WriteSite) = .empty,
     deps: ?contract_mod.DependencyContracts = null,
     /// The inputs that `collectDependencies` used, kept for the capsule discharge.
     dependency_inputs: ?contract_mod.MultiModuleBuild = null,
@@ -354,7 +355,7 @@ pub const GraphCheck = struct {
 
     /// The compiled modules, to find the file of a flow module id. Null before
     /// the graph is compiled.
-    pub fn modules(self: *const GraphCheck) ?check_run_mod.GraphModules {
+    pub fn modules(self: *const GraphCheck) ?facts_mod.GraphModules {
         if (self.compile_result) |*compile_result| {
             return .{ .graph = &self.graph, .compile_result = compile_result };
         }
@@ -364,14 +365,14 @@ pub const GraphCheck = struct {
     /// Report a persistent write in a dependency as a ZTS310 warning at the
     /// write, in the file of the dependency. `site.module` is a flow module id:
     /// the position of the dependency in execution order plus one.
-    pub fn appendDependencyWrite(self: *GraphCheck, result: *CheckResult, json_mode: bool, site: check_run_mod.WriteSite) !void {
+    pub fn appendDependencyWrite(self: *GraphCheck, result: *CheckResult, json_mode: bool, site: facts_mod.WriteSite) !void {
         if (site.module == 0) return error.AnalysisPassIncomplete;
         const resolved = (self.modules() orelse return error.AnalysisPassIncomplete).resolve(site.module) orelse
             return error.AnalysisPassIncomplete;
         const module = resolved.module;
         const view = resolved.view;
         if (view.getLoc(site.node) == null) return;
-        const diagnostic = check_run_mod.flowWriteDiagnostic(site);
+        const diagnostic = facts_mod.flowWriteDiagnostic(site);
         result.verify_warnings += 1;
         if (json_mode) {
             var sink: precompile.GraphSink = .{

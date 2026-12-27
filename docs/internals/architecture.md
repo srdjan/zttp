@@ -34,7 +34,7 @@ No row is deferred. The roadmap lists the open items, such as the `zttp:fetch` s
 |---|---|
 | Source acceptance | `JsParser.initAdmission` in `packages/zts/src/parser/parse.zig`, for every source file and every `-e` source (D-016) |
 | Single-module analysis | `ModuleAnalysisSession` in `packages/zts/src/pipeline.zig` |
-| Contract completion | `applyContractFacts` in `packages/tools/src/precompile_check_run.zig`. `compileHandler` and the CHECK run both call it |
+| Contract completion | `applyContractFacts` in `packages/tools/src/precompile_facts.zig`. `compileHandler` and the CHECK run both call it |
 | Test entry | The production parse mode (`initAdmission` with `.compile`) and the production profiles of `ModuleAnalysisSession` |
 | Artifact identity | `identityFromRuntimeContract` in `packages/runtime/src/artifact_graph.zig` |
 | Activation order | `activate` in `packages/runtime/src/server_activation.zig` |
@@ -54,7 +54,8 @@ re-exports every public name, so a caller imports the same file as before.
 - `packages/tools/src/precompile.zig` keeps the compile pipeline and the shared types.
   `precompile_cli.zig` holds the `-Dhandler` command line and the generated Zig writers.
   `precompile_check_run.zig` is the CHECK facade, and `precompile_contract.zig` builds the
-  contract and policy. `precompile_sql.zig`, `precompile_reports.zig`,
+  contract and policy. `precompile_facts.zig` holds the facts that both drivers write on a
+  contract. `precompile_sql.zig`, `precompile_reports.zig`,
   `precompile_virtual_imports.zig`, and `precompile_stderr.zig` hold the smaller parts.
 - `packages/tools/src/agent_protocol.zig` re-exports the protocol. One file owns each operation:
   `agent_protocol_envelope.zig` (operation table, schema hash, envelope), `_request`, `_dispatch`,
@@ -314,7 +315,7 @@ The session builds these facts after late context and the type check are complet
 The contract builder borrows completed module and effect facts.
 Contract analysis failures stop extraction and do not become unavailable path facts.
 
-After extraction, `applyContractFacts` in `precompile_check_run.zig` writes the 12 contract
+After extraction, `applyContractFacts` in `precompile_facts.zig` writes the 12 contract
 fields that come from the verifier and path analyses. Each driver fills `ContractFacts` from
 its own analysis. The compile driver and the CHECK driver call it twice, once for the
 verifier facts and once for the path facts.

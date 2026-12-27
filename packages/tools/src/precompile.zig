@@ -88,6 +88,7 @@ const collectImportedCalls = imports_mod.collectImportedCalls;
 
 const precompile_virtual_imports_mod = @import("precompile_virtual_imports.zig");
 const precompile_check_run_mod = @import("precompile_check_run.zig");
+const precompile_facts_mod = @import("precompile_facts.zig");
 const precompile_stderr_mod = @import("precompile_stderr.zig");
 const precompile_contract_mod = @import("precompile_contract.zig");
 const precompile_gen_tests_mod = @import("precompile_gen_tests.zig");
@@ -105,10 +106,10 @@ pub const CheckedObserver = precompile_check_run_mod.CheckedObserver;
 pub const CheckedView = precompile_check_run_mod.CheckedView;
 pub const readFailureReason = precompile_stderr_mod.readFailureReason;
 pub const runCheckOnlyWithOptions = precompile_check_run_mod.runCheckOnlyWithOptions;
-const stampFaultCoverage = precompile_check_run_mod.stampFaultCoverage;
-const summarizeGeneratedPaths = precompile_check_run_mod.summarizeGeneratedPaths;
-const PathAnalysis = precompile_check_run_mod.PathAnalysis;
-const applyContractFacts = precompile_check_run_mod.applyContractFacts;
+const stampFaultCoverage = precompile_facts_mod.stampFaultCoverage;
+const summarizeGeneratedPaths = precompile_facts_mod.summarizeGeneratedPaths;
+const PathAnalysis = precompile_facts_mod.PathAnalysis;
+const applyContractFacts = precompile_facts_mod.applyContractFacts;
 pub const runCheckOnlyFromSourceWithOptions = precompile_check_run_mod.runCheckOnlyFromSourceWithOptions;
 pub const runGenTests = precompile_gen_tests_mod.runGenTests;
 const validateVirtualModuleImports = precompile_virtual_imports_mod.validateVirtualModuleImports;
@@ -731,24 +732,24 @@ fn compileResolvedHandler(
             // The verifier names the writes that it can read. The flow
             // evaluation joins the ones that it follows through a parameter, a
             // call result, or an element read, and a handler it cannot follow.
-            const flow_shares_state = precompile_check_run_mod.flowSharesState(completed);
+            const flow_shares_state = precompile_facts_mod.flowSharesState(completed);
             if (emit_verify and flow_shares_state) {
                 shares_state = true;
                 state_isolated = false;
             }
             if (emit_verify and shares_state) {
                 const checked = analysis.checkedModule() orelse return error.AnalysisPassIncomplete;
-                const unreported: []const precompile_check_run_mod.WriteSite = if (flow_shares_state)
-                    try precompile_check_run_mod.unreportedWrites(allocator, completed, checked.verifierDiagnostics(), &.{})
+                const unreported: []const precompile_facts_mod.WriteSite = if (flow_shares_state)
+                    try precompile_facts_mod.unreportedWrites(allocator, completed, checked.verifierDiagnostics(), &.{})
                 else
                     &.{};
                 defer if (flow_shares_state) allocator.free(unreported);
-                state_write = precompile_check_run_mod.firstWriteCause(ir_view_check, checked.verifierDiagnostics(), unreported, &.{}, null);
+                state_write = precompile_facts_mod.firstWriteCause(ir_view_check, checked.verifierDiagnostics(), unreported, &.{}, null);
                 for (unreported) |site| {
                     if (builtin.is_test) continue;
                     var output_writer: std.Io.Writer.Allocating = .init(allocator);
                     defer output_writer.deinit();
-                    const flow_write = [_]zts.VerifierDiagnostic{precompile_check_run_mod.flowWriteDiagnostic(site)};
+                    const flow_write = [_]zts.VerifierDiagnostic{precompile_facts_mod.flowWriteDiagnostic(site)};
                     zts.DiagnosticProjection.writeAll(.verifier, diag_view, &flow_write, ir_view_check, &output_writer.writer) catch {};
                     if (output_writer.written().len > 0) debugPrint("{s}", .{output_writer.written()});
                 }
@@ -1017,7 +1018,7 @@ fn compileMultiModule(
     var shares_state = false;
     // The ZTS310 findings of the dependency verifier, by flow module id: the
     // position in execution order plus one, because the entry is module 0.
-    var reported_writes: std.ArrayList(precompile_check_run_mod.WriteSite) = .empty;
+    var reported_writes: std.ArrayList(precompile_facts_mod.WriteSite) = .empty;
     defer reported_writes.deinit(allocator);
     const runtime_module_count = graph.execution_order.len;
     const evidence_by_runtime = try allocator.alloc(?zts.ProofEvidence, runtime_module_count);

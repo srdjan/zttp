@@ -18,6 +18,7 @@ const ImportedFile = imports_mod.ImportedFile;
 const collectImportedCalls = imports_mod.collectImportedCalls;
 const resolveCheckImportPath = imports_mod.resolveCheckImportPath;
 const check_run_mod = @import("precompile_check_run.zig");
+const facts_mod = @import("precompile_facts.zig");
 const runCheckOnlyFromSourceWithOptions = check_run_mod.runCheckOnlyFromSourceWithOptions;
 const runCheckOnlyFromSourceWithPathAllocator = check_run_mod.runCheckOnlyFromSourceWithPathAllocator;
 const runCheckOnlyWithOptions = check_run_mod.runCheckOnlyWithOptions;
@@ -741,7 +742,7 @@ test "formatFailureSections: a cause with no file keeps the line-only suffix" {
     ) != null);
 }
 
-fn stateWriteVerifierFacts(file: ?[]const u8) check_run_mod.ContractFacts {
+fn stateWriteVerifierFacts(file: ?[]const u8) facts_mod.ContractFacts {
     return .{ .verifier = .{
         .state_isolated = false,
         .shares_state = true,
@@ -766,20 +767,20 @@ test "applyContractFacts owns the file of a state-write cause and frees the one 
         .state_isolated = true,
     };
 
-    try check_run_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("first.ts"));
+    try facts_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("first.ts"));
     try std.testing.expectEqualStrings("first.ts", contract.property_provenance.state_write.?.file orelse return error.TestUnexpectedResult);
 
     // A second application replaces the cause, and the first file is freed.
-    try check_run_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("second.ts"));
+    try facts_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("second.ts"));
     try std.testing.expectEqualStrings("second.ts", contract.property_provenance.state_write.?.file orelse return error.TestUnexpectedResult);
     try std.testing.expectEqualStrings("second.ts", contract.owned_state_write_file orelse return error.TestUnexpectedResult);
 
     // A cause with no file leaves nothing owned.
-    try check_run_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts(null));
+    try facts_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts(null));
     try std.testing.expect(contract.property_provenance.state_write.?.file == null);
     try std.testing.expect(contract.owned_state_write_file == null);
 
-    try check_run_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("third.ts"));
+    try facts_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("third.ts"));
     try std.testing.expectEqualStrings("third.ts", contract.property_provenance.state_write.?.file orelse return error.TestUnexpectedResult);
 }
 
@@ -796,8 +797,8 @@ fn applyStateWriteTwice(allocator: std.mem.Allocator) !void {
         .idempotent = true,
         .state_isolated = true,
     };
-    try check_run_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("first.ts"));
-    try check_run_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("second.ts"));
+    try facts_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("first.ts"));
+    try facts_mod.applyContractFacts(allocator, &contract, stateWriteVerifierFacts("second.ts"));
 }
 
 test "a failed allocation while recording a state-write file leaks nothing" {
