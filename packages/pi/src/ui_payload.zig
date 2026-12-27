@@ -485,6 +485,7 @@ pub const SessionTreePayload = struct {
     }
 };
 
+/// Each tag name is also the `kind` string of its stored JSON.
 pub const UiPayload = union(enum) {
     session_tree: SessionTreePayload,
     diagnostics: DiagnosticsPayload,
@@ -533,223 +534,237 @@ pub fn writeJson(writer: *std.Io.Writer, payload: UiPayload) !void {
             try writer.writeAll("\"kind\":\"plain_text\",\"text\":");
             try json_writer.writeString(writer, text);
         },
-        .session_tree => |tree| {
-            try writer.writeAll("\"kind\":\"session_tree\",\"nodes\":[");
-            for (tree.nodes, 0..) |node, i| {
-                if (i > 0) try writer.writeByte(',');
-                try writer.writeByte('{');
-                try writer.writeAll("\"session_id\":");
-                try json_writer.writeString(writer, node.session_id);
-                try writer.writeAll(",\"parent_id\":");
-                if (node.parent_id) |parent_id| {
-                    try json_writer.writeString(writer, parent_id);
-                } else {
-                    try writer.writeAll("null");
-                }
-                try writer.writeAll(",\"created_at_unix_ms\":");
-                try writer.print("{d}", .{node.created_at_unix_ms});
-                try writer.writeAll(",\"depth\":");
-                try writer.print("{d}", .{node.depth});
-                try writer.writeAll(",\"is_current\":");
-                try writer.writeAll(if (node.is_current) "true" else "false");
-                try writer.writeAll(",\"is_orphan_root\":");
-                try writer.writeAll(if (node.is_orphan_root) "true" else "false");
-                try writer.writeByte('}');
-            }
-            try writer.writeByte(']');
-        },
-        .diagnostics => |diagnostics| {
-            try writer.writeAll("\"kind\":\"diagnostics\",\"summary\":");
-            try json_writer.writeString(writer, diagnostics.summary);
-            try writer.writeAll(",\"items\":[");
-            for (diagnostics.items, 0..) |item, i| {
-                if (i > 0) try writer.writeByte(',');
-                try writer.writeByte('{');
-                try writer.writeAll("\"code\":");
-                try json_writer.writeString(writer, item.code);
-                try writer.writeAll(",\"severity\":");
-                try json_writer.writeString(writer, item.severity);
-                try writer.writeAll(",\"path\":");
-                try json_writer.writeString(writer, item.path);
-                try writer.writeAll(",\"line\":");
-                try writer.print("{d}", .{item.line});
-                try writer.writeAll(",\"column\":");
-                try writer.print("{d}", .{item.column});
-                try writer.writeAll(",\"message\":");
-                try json_writer.writeString(writer, item.message);
-                if (item.introduced_by_patch) |introduced_by_patch| {
-                    try writer.writeAll(",\"introduced_by_patch\":");
-                    try writer.writeAll(if (introduced_by_patch) "true" else "false");
-                }
-                if (item.help) |help| {
-                    try writer.writeAll(",\"suggestion\":");
-                    try json_writer.writeString(writer, help);
-                }
-                try writer.writeByte('}');
-            }
-            try writer.writeByte(']');
-        },
-        .proof_card => |proof| {
-            try writer.writeAll("\"kind\":\"proof_card\",\"title\":");
-            try json_writer.writeString(writer, proof.title);
-            try writer.writeAll(",\"summary\":");
-            try json_writer.writeString(writer, proof.summary);
-            try writer.writeAll(",\"stats\":{\"total\":");
-            try writer.print("{d}", .{proof.stats.total});
-            try writer.writeAll(",\"new\":");
-            try writer.print("{d}", .{proof.stats.new});
-            if (proof.stats.preexisting) |preexisting| {
-                try writer.writeAll(",\"preexisting\":");
-                try writer.print("{d}", .{preexisting});
-            }
-            try writer.writeAll("},\"highlights\":[");
-            for (proof.highlights, 0..) |highlight, i| {
-                if (i > 0) try writer.writeByte(',');
-                try json_writer.writeString(writer, highlight);
-            }
-            try writer.writeByte(']');
-        },
-        .command_outcome => |command| {
-            try writer.writeAll("\"kind\":\"command_outcome\",\"title\":");
-            try json_writer.writeString(writer, command.title);
-            try writer.writeAll(",\"exit_code\":");
-            if (command.exit_code) |exit_code| {
-                try writer.print("{d}", .{exit_code});
-            } else {
-                try writer.writeAll("null");
-            }
-            try writer.writeAll(",\"stdout\":");
-            try json_writer.writeString(writer, command.stdout);
-            try writer.writeAll(",\"stderr\":");
-            try json_writer.writeString(writer, command.stderr);
-            try writer.writeAll(",\"command\":");
-            try json_writer.writeString(writer, command.command);
-        },
-        .repair_candidate => |candidate| {
-            try writer.writeAll("\"kind\":\"repair_candidate\",\"path\":");
-            try json_writer.writeString(writer, candidate.path);
-            try writer.writeAll(",\"plan_id\":");
-            try json_writer.writeString(writer, candidate.plan_id);
-            try writer.writeAll(",\"intent_kind\":");
-            try json_writer.writeString(writer, candidate.intent_kind);
-            try writer.writeAll(",\"proposed_content\":");
-            try json_writer.writeString(writer, candidate.proposed_content);
-            try writer.writeAll(",\"verification_ok\":");
-            try writer.writeAll(if (candidate.verification_ok) "true" else "false");
-            try writer.writeAll(",\"verification_summary\":");
-            try json_writer.writeString(writer, candidate.verification_summary);
-            try writer.writeAll(",\"stats\":{\"total\":");
-            try writer.print("{d}", .{candidate.stats.total});
-            try writer.writeAll(",\"new\":");
-            try writer.print("{d}", .{candidate.stats.new});
-            if (candidate.stats.preexisting) |preexisting| {
-                try writer.writeAll(",\"preexisting\":");
-                try writer.print("{d}", .{preexisting});
-            }
-            try writer.writeByte('}');
-        },
-        .protocol_repair => |repair| {
-            try writer.writeAll("\"kind\":\"protocol_repair\",\"path\":");
-            try json_writer.writeString(writer, repair.path);
-            try writer.writeAll(",\"proposed_content\":");
-            try json_writer.writeString(writer, repair.proposed_content);
-            try writer.writeAll(",\"repairs\":");
-            try writer.writeAll(repair.repairs_json);
-            try writer.writeAll(",\"source_digest\":");
-            try json_writer.writeString(writer, repair.source_digest);
-            try writer.writeAll(",\"profile_id\":");
-            try json_writer.writeString(writer, repair.profile_id);
-            try writer.writeAll(",\"policy_hash\":");
-            try json_writer.writeString(writer, repair.policy_hash);
-            try writer.writeAll(",\"module_graph_hash\":");
-            try json_writer.writeString(writer, repair.module_graph_hash);
-            try writer.writeAll(",\"verification_summary\":");
-            try json_writer.writeString(writer, repair.verification_summary);
-            try writer.writeAll(",\"stats\":{\"total\":");
-            try writer.print("{d}", .{repair.stats.total});
-            try writer.writeAll(",\"new\":");
-            try writer.print("{d}", .{repair.stats.new});
-            if (repair.stats.preexisting) |preexisting| {
-                try writer.writeAll(",\"preexisting\":");
-                try writer.print("{d}", .{preexisting});
-            }
-            try writer.writeByte('}');
-        },
-        .verified_change_set => |receipt| {
-            try writer.writeAll("\"kind\":\"verified_change_set\",\"proof_schema_version\":");
-            try json_writer.writeString(writer, receipt.proof_schema_version);
-            try writer.writeAll(",\"transaction_id\":");
-            try json_writer.writeString(writer, receipt.transaction_id);
-            try writer.writeAll(",\"compiler_version\":");
-            try json_writer.writeString(writer, receipt.compiler_version);
-            try writer.writeAll(",\"profile_id\":");
-            try json_writer.writeString(writer, receipt.profile_id);
-            try writer.writeAll(",\"policy_hash\":");
-            try json_writer.writeString(writer, receipt.policy_hash);
-            try writer.writeAll(",\"grammar_hash\":");
-            try json_writer.writeString(writer, receipt.grammar_hash);
-            try writer.writeAll(",\"semantics_hash\":");
-            try json_writer.writeString(writer, receipt.semantics_hash);
-            try writer.writeAll(",\"diagnostic_catalog_hash\":");
-            try json_writer.writeString(writer, receipt.diagnostic_catalog_hash);
-            try writer.writeAll(",\"read_set_digest\":");
-            try json_writer.writeString(writer, receipt.read_set_digest);
-            try writer.writeAll(",\"applied_at_unix_ms\":");
-            try writer.print("{d}", .{receipt.applied_at_unix_ms});
-            try writer.writeAll(",\"system_proven\":");
-            try writer.writeAll(if (receipt.system_proven) "true" else "false");
-            try writer.writeAll(",\"baseline_primary_properties\":");
-            try writePropertiesSnapshot(writer, receipt.baseline_primary_properties);
-            try writer.writeAll(",\"primary_properties\":");
-            try writePropertiesSnapshot(writer, receipt.primary_properties);
-            try writer.writeAll(",\"proof_roots\":[");
-            for (receipt.proof_roots, 0..) |root, index| {
-                if (index > 0) try writer.writeByte(',');
-                try json_writer.writeString(writer, root);
-            }
-            try writer.writeAll("],\"changes\":[");
-            for (receipt.changes, 0..) |change, index| {
-                if (index > 0) try writer.writeByte(',');
-                try writer.writeAll("{\"file\":");
-                try json_writer.writeString(writer, change.file);
-                try writer.writeAll(",\"baseline_state\":");
-                try json_writer.writeString(writer, change.baseline_state);
-                try writer.writeAll(",\"baseline_sha256\":");
-                try json_writer.writeString(writer, change.baseline_sha256);
-                try writer.writeAll(",\"candidate_sha256\":");
-                try json_writer.writeString(writer, change.candidate_sha256);
-                try writer.writeAll(",\"before\":");
-                if (change.before) |before| try json_writer.writeString(writer, before) else try writer.writeAll("null");
-                try writer.writeAll(",\"after\":");
-                try json_writer.writeString(writer, change.after);
-                try writer.writeAll(",\"unified_diff\":");
-                try json_writer.writeString(writer, change.unified_diff);
-                try writer.writeAll(",\"rewrite_trace\":[");
-                for (change.rewrite_trace, 0..) |rewrite, rewrite_index| {
-                    if (rewrite_index > 0) try writer.writeByte(',');
-                    try json_writer.writeString(writer, rewrite);
-                }
-                try writer.writeAll("]}");
-            }
-            try writer.writeAll("],\"proof_inputs\":[");
-            for (receipt.proof_inputs, 0..) |input, index| {
-                if (index > 0) try writer.writeByte(',');
-                try writer.writeAll("{\"path\":");
-                try json_writer.writeString(writer, input.path);
-                try writer.writeAll(",\"state\":");
-                try json_writer.writeString(writer, input.state);
-                try writer.writeAll(",\"sha256\":");
-                try json_writer.writeString(writer, input.sha256);
-                try writer.writeByte('}');
-            }
-            try writer.writeByte(']');
-            try writeOptionalStringArray(writer, "repair_plan_ids", receipt.repair_plan_ids);
-            try writeOptionalStringArray(writer, "goal_context", receipt.goal_context);
-            try writeOptionalWitnessBodyArray(writer, "witnesses_defeated", receipt.witnesses_defeated);
-            try writeOptionalWitnessBodyArray(writer, "witnesses_new", receipt.witnesses_new);
-        },
+        .session_tree => |tree| try writeSessionTree(writer, tree),
+        .diagnostics => |diagnostics| try writeDiagnostics(writer, diagnostics),
+        .proof_card => |proof| try writeProofCard(writer, proof),
+        .command_outcome => |command| try writeCommandOutcome(writer, command),
+        .repair_candidate => |candidate| try writeRepairCandidate(writer, candidate),
+        .protocol_repair => |repair| try writeProtocolRepair(writer, repair),
+        .verified_change_set => |receipt| try writeVerifiedChangeSet(writer, receipt),
     }
     try writer.writeByte('}');
+}
+
+fn writeSessionTree(writer: *std.Io.Writer, tree: SessionTreePayload) !void {
+    try writer.writeAll("\"kind\":\"session_tree\",\"nodes\":[");
+    for (tree.nodes, 0..) |node, i| {
+        if (i > 0) try writer.writeByte(',');
+        try writer.writeByte('{');
+        try writer.writeAll("\"session_id\":");
+        try json_writer.writeString(writer, node.session_id);
+        try writer.writeAll(",\"parent_id\":");
+        if (node.parent_id) |parent_id| {
+            try json_writer.writeString(writer, parent_id);
+        } else {
+            try writer.writeAll("null");
+        }
+        try writer.writeAll(",\"created_at_unix_ms\":");
+        try writer.print("{d}", .{node.created_at_unix_ms});
+        try writer.writeAll(",\"depth\":");
+        try writer.print("{d}", .{node.depth});
+        try writer.writeAll(",\"is_current\":");
+        try writer.writeAll(if (node.is_current) "true" else "false");
+        try writer.writeAll(",\"is_orphan_root\":");
+        try writer.writeAll(if (node.is_orphan_root) "true" else "false");
+        try writer.writeByte('}');
+    }
+    try writer.writeByte(']');
+}
+
+fn writeDiagnostics(writer: *std.Io.Writer, diagnostics: DiagnosticsPayload) !void {
+    try writer.writeAll("\"kind\":\"diagnostics\",\"summary\":");
+    try json_writer.writeString(writer, diagnostics.summary);
+    try writer.writeAll(",\"items\":[");
+    for (diagnostics.items, 0..) |item, i| {
+        if (i > 0) try writer.writeByte(',');
+        try writer.writeByte('{');
+        try writer.writeAll("\"code\":");
+        try json_writer.writeString(writer, item.code);
+        try writer.writeAll(",\"severity\":");
+        try json_writer.writeString(writer, item.severity);
+        try writer.writeAll(",\"path\":");
+        try json_writer.writeString(writer, item.path);
+        try writer.writeAll(",\"line\":");
+        try writer.print("{d}", .{item.line});
+        try writer.writeAll(",\"column\":");
+        try writer.print("{d}", .{item.column});
+        try writer.writeAll(",\"message\":");
+        try json_writer.writeString(writer, item.message);
+        if (item.introduced_by_patch) |introduced_by_patch| {
+            try writer.writeAll(",\"introduced_by_patch\":");
+            try writer.writeAll(if (introduced_by_patch) "true" else "false");
+        }
+        if (item.help) |help| {
+            try writer.writeAll(",\"suggestion\":");
+            try json_writer.writeString(writer, help);
+        }
+        try writer.writeByte('}');
+    }
+    try writer.writeByte(']');
+}
+
+fn writeProofCard(writer: *std.Io.Writer, proof: ProofCardPayload) !void {
+    try writer.writeAll("\"kind\":\"proof_card\",\"title\":");
+    try json_writer.writeString(writer, proof.title);
+    try writer.writeAll(",\"summary\":");
+    try json_writer.writeString(writer, proof.summary);
+    try writeStats(writer, proof.stats);
+    try writer.writeAll(",\"highlights\":");
+    try writeStringArray(writer, proof.highlights);
+}
+
+fn writeCommandOutcome(writer: *std.Io.Writer, command: CommandOutcomePayload) !void {
+    try writer.writeAll("\"kind\":\"command_outcome\",\"title\":");
+    try json_writer.writeString(writer, command.title);
+    try writer.writeAll(",\"exit_code\":");
+    if (command.exit_code) |exit_code| {
+        try writer.print("{d}", .{exit_code});
+    } else {
+        try writer.writeAll("null");
+    }
+    try writer.writeAll(",\"stdout\":");
+    try json_writer.writeString(writer, command.stdout);
+    try writer.writeAll(",\"stderr\":");
+    try json_writer.writeString(writer, command.stderr);
+    try writer.writeAll(",\"command\":");
+    try json_writer.writeString(writer, command.command);
+}
+
+fn writeRepairCandidate(writer: *std.Io.Writer, candidate: RepairCandidatePayload) !void {
+    try writer.writeAll("\"kind\":\"repair_candidate\",\"path\":");
+    try json_writer.writeString(writer, candidate.path);
+    try writer.writeAll(",\"plan_id\":");
+    try json_writer.writeString(writer, candidate.plan_id);
+    try writer.writeAll(",\"intent_kind\":");
+    try json_writer.writeString(writer, candidate.intent_kind);
+    try writer.writeAll(",\"proposed_content\":");
+    try json_writer.writeString(writer, candidate.proposed_content);
+    try writer.writeAll(",\"verification_ok\":");
+    try writer.writeAll(if (candidate.verification_ok) "true" else "false");
+    try writer.writeAll(",\"verification_summary\":");
+    try json_writer.writeString(writer, candidate.verification_summary);
+    try writeStats(writer, candidate.stats);
+}
+
+fn writeProtocolRepair(writer: *std.Io.Writer, repair: ProtocolRepairPayload) !void {
+    try writer.writeAll("\"kind\":\"protocol_repair\",\"path\":");
+    try json_writer.writeString(writer, repair.path);
+    try writer.writeAll(",\"proposed_content\":");
+    try json_writer.writeString(writer, repair.proposed_content);
+    try writer.writeAll(",\"repairs\":");
+    try writer.writeAll(repair.repairs_json);
+    try writer.writeAll(",\"source_digest\":");
+    try json_writer.writeString(writer, repair.source_digest);
+    try writer.writeAll(",\"profile_id\":");
+    try json_writer.writeString(writer, repair.profile_id);
+    try writer.writeAll(",\"policy_hash\":");
+    try json_writer.writeString(writer, repair.policy_hash);
+    try writer.writeAll(",\"module_graph_hash\":");
+    try json_writer.writeString(writer, repair.module_graph_hash);
+    try writer.writeAll(",\"verification_summary\":");
+    try json_writer.writeString(writer, repair.verification_summary);
+    try writeStats(writer, repair.stats);
+}
+
+fn writeVerifiedChangeSet(writer: *std.Io.Writer, receipt: VerifiedChangeSetPayload) !void {
+    try writer.writeAll("\"kind\":\"verified_change_set\",\"proof_schema_version\":");
+    try json_writer.writeString(writer, receipt.proof_schema_version);
+    try writer.writeAll(",\"transaction_id\":");
+    try json_writer.writeString(writer, receipt.transaction_id);
+    try writer.writeAll(",\"compiler_version\":");
+    try json_writer.writeString(writer, receipt.compiler_version);
+    try writer.writeAll(",\"profile_id\":");
+    try json_writer.writeString(writer, receipt.profile_id);
+    try writer.writeAll(",\"policy_hash\":");
+    try json_writer.writeString(writer, receipt.policy_hash);
+    try writer.writeAll(",\"grammar_hash\":");
+    try json_writer.writeString(writer, receipt.grammar_hash);
+    try writer.writeAll(",\"semantics_hash\":");
+    try json_writer.writeString(writer, receipt.semantics_hash);
+    try writer.writeAll(",\"diagnostic_catalog_hash\":");
+    try json_writer.writeString(writer, receipt.diagnostic_catalog_hash);
+    try writer.writeAll(",\"read_set_digest\":");
+    try json_writer.writeString(writer, receipt.read_set_digest);
+    try writer.writeAll(",\"applied_at_unix_ms\":");
+    try writer.print("{d}", .{receipt.applied_at_unix_ms});
+    try writer.writeAll(",\"system_proven\":");
+    try writer.writeAll(if (receipt.system_proven) "true" else "false");
+    try writer.writeAll(",\"baseline_primary_properties\":");
+    try writePropertiesSnapshot(writer, receipt.baseline_primary_properties);
+    try writer.writeAll(",\"primary_properties\":");
+    try writePropertiesSnapshot(writer, receipt.primary_properties);
+    try writer.writeAll(",\"proof_roots\":");
+    try writeStringArray(writer, receipt.proof_roots);
+    try writer.writeAll(",\"changes\":");
+    try writeVerifiedChanges(writer, receipt.changes);
+    try writer.writeAll(",\"proof_inputs\":");
+    try writeVerifiedProofInputs(writer, receipt.proof_inputs);
+    try writeOptionalStringArray(writer, "repair_plan_ids", receipt.repair_plan_ids);
+    try writeOptionalStringArray(writer, "goal_context", receipt.goal_context);
+    try writeOptionalWitnessBodyArray(writer, "witnesses_defeated", receipt.witnesses_defeated);
+    try writeOptionalWitnessBodyArray(writer, "witnesses_new", receipt.witnesses_new);
+}
+
+fn writeVerifiedChanges(writer: *std.Io.Writer, changes: []const VerifiedChange) !void {
+    try writer.writeByte('[');
+    for (changes, 0..) |change, index| {
+        if (index > 0) try writer.writeByte(',');
+        try writer.writeAll("{\"file\":");
+        try json_writer.writeString(writer, change.file);
+        try writer.writeAll(",\"baseline_state\":");
+        try json_writer.writeString(writer, change.baseline_state);
+        try writer.writeAll(",\"baseline_sha256\":");
+        try json_writer.writeString(writer, change.baseline_sha256);
+        try writer.writeAll(",\"candidate_sha256\":");
+        try json_writer.writeString(writer, change.candidate_sha256);
+        try writer.writeAll(",\"before\":");
+        if (change.before) |before| try json_writer.writeString(writer, before) else try writer.writeAll("null");
+        try writer.writeAll(",\"after\":");
+        try json_writer.writeString(writer, change.after);
+        try writer.writeAll(",\"unified_diff\":");
+        try json_writer.writeString(writer, change.unified_diff);
+        try writer.writeAll(",\"rewrite_trace\":");
+        try writeStringArray(writer, change.rewrite_trace);
+        try writer.writeByte('}');
+    }
+    try writer.writeByte(']');
+}
+
+fn writeVerifiedProofInputs(writer: *std.Io.Writer, inputs: []const VerifiedProofInput) !void {
+    try writer.writeByte('[');
+    for (inputs, 0..) |input, index| {
+        if (index > 0) try writer.writeByte(',');
+        try writer.writeAll("{\"path\":");
+        try json_writer.writeString(writer, input.path);
+        try writer.writeAll(",\"state\":");
+        try json_writer.writeString(writer, input.state);
+        try writer.writeAll(",\"sha256\":");
+        try json_writer.writeString(writer, input.sha256);
+        try writer.writeByte('}');
+    }
+    try writer.writeByte(']');
+}
+
+/// The `stats` member of a proof card and of the two repair payloads.
+fn writeStats(writer: *std.Io.Writer, stats: ProofStats) !void {
+    try writer.writeAll(",\"stats\":{\"total\":");
+    try writer.print("{d}", .{stats.total});
+    try writer.writeAll(",\"new\":");
+    try writer.print("{d}", .{stats.new});
+    if (stats.preexisting) |preexisting| {
+        try writer.writeAll(",\"preexisting\":");
+        try writer.print("{d}", .{preexisting});
+    }
+    try writer.writeByte('}');
+}
+
+fn writeStringArray(writer: *std.Io.Writer, items: []const []u8) !void {
+    try writer.writeByte('[');
+    for (items, 0..) |item, i| {
+        if (i > 0) try writer.writeByte(',');
+        try json_writer.writeString(writer, item);
+    }
+    try writer.writeByte(']');
 }
 
 /// Render a payload as legible human lines for the REPL and `expert --print`.
@@ -816,264 +831,279 @@ pub fn parse(allocator: std.mem.Allocator, value: std.json.Value) !UiPayload {
     const obj = value.object;
     const kind_val = obj.get("kind") orelse return error.InvalidUiPayload;
     if (kind_val != .string) return error.InvalidUiPayload;
+    const kind = std.meta.stringToEnum(std.meta.Tag(UiPayload), kind_val.string) orelse
+        return .{ .plain_text = try allocator.print("Unsupported UI payload kind: {s}", .{kind_val.string}) };
 
-    if (std.mem.eql(u8, kind_val.string, "plain_text")) {
-        const text_val = obj.get("text") orelse return error.InvalidUiPayload;
-        if (text_val != .string) return error.InvalidUiPayload;
-        return .{ .plain_text = try allocator.dupe(u8, text_val.string) };
-    }
-    if (std.mem.eql(u8, kind_val.string, "session_tree")) {
-        const nodes_val = obj.get("nodes") orelse return error.InvalidUiPayload;
-        if (nodes_val != .array) return error.InvalidUiPayload;
-        const nodes = try allocator.alloc(SessionTreeNode, nodes_val.array.items.len);
-        for (nodes) |*node| node.* = undefined;
-        var i: usize = 0;
-        errdefer {
-            while (i > 0) {
-                i -= 1;
-                nodes[i].deinit(allocator);
-            }
-            allocator.free(nodes);
+    return switch (kind) {
+        .plain_text => {
+            const text = getString(obj, "text") orelse return error.InvalidUiPayload;
+            return .{ .plain_text = try allocator.dupe(u8, text) };
+        },
+        .session_tree => .{ .session_tree = try parseSessionTree(allocator, obj) },
+        .diagnostics => .{ .diagnostics = try parseDiagnostics(allocator, obj) },
+        .proof_card => .{ .proof_card = try parseProofCard(allocator, obj) },
+        .command_outcome => .{ .command_outcome = try parseCommandOutcome(allocator, obj) },
+        .repair_candidate => .{ .repair_candidate = try parseRepairCandidate(allocator, obj) },
+        .protocol_repair => .{ .protocol_repair = try parseProtocolRepair(allocator, obj) },
+        .verified_change_set => .{ .verified_change_set = try parseVerifiedChangeSet(allocator, obj) },
+    };
+}
+
+fn parseSessionTree(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !SessionTreePayload {
+    const nodes_val = obj.get("nodes") orelse return error.InvalidUiPayload;
+    if (nodes_val != .array) return error.InvalidUiPayload;
+    const nodes = try allocator.alloc(SessionTreeNode, nodes_val.array.items.len);
+    for (nodes) |*node| node.* = undefined;
+    var i: usize = 0;
+    errdefer {
+        while (i > 0) {
+            i -= 1;
+            nodes[i].deinit(allocator);
         }
-        while (i < nodes_val.array.items.len) : (i += 1) {
-            const item = nodes_val.array.items[i];
-            if (item != .object) return error.InvalidUiPayload;
-            const item_obj = item.object;
-            const session_id = getString(item_obj, "session_id") orelse return error.InvalidUiPayload;
-            const parent_id = getOptionalString(item_obj, "parent_id") catch return error.InvalidUiPayload;
-            const created_at_unix_ms = getInteger(item_obj, "created_at_unix_ms") orelse return error.InvalidUiPayload;
-            const depth = getUnsigned(item_obj, "depth") orelse return error.InvalidUiPayload;
-            const is_current = getBool(item_obj, "is_current") orelse return error.InvalidUiPayload;
-            const is_orphan_root = getBool(item_obj, "is_orphan_root") orelse return error.InvalidUiPayload;
-            const session_id_copy = try allocator.dupe(u8, session_id);
-            errdefer allocator.free(session_id_copy);
-            nodes[i] = .{
-                .session_id = session_id_copy,
-                .parent_id = if (parent_id) |pid| try allocator.dupe(u8, pid) else null,
-                .created_at_unix_ms = created_at_unix_ms,
-                .depth = depth,
-                .is_current = is_current,
-                .is_orphan_root = is_orphan_root,
-            };
-        }
-        return .{ .session_tree = .{ .nodes = nodes } };
+        allocator.free(nodes);
     }
-    if (std.mem.eql(u8, kind_val.string, "diagnostics")) {
-        const summary = getString(obj, "summary") orelse return error.InvalidUiPayload;
-        const items_val = obj.get("items") orelse return error.InvalidUiPayload;
-        if (items_val != .array) return error.InvalidUiPayload;
-        const items = try allocator.alloc(DiagnosticItem, items_val.array.items.len);
-        for (items) |*item| item.* = undefined;
-        var i: usize = 0;
-        errdefer {
-            while (i > 0) {
-                i -= 1;
-                items[i].deinit(allocator);
-            }
-            allocator.free(items);
-        }
-        while (i < items_val.array.items.len) : (i += 1) {
-            const item_val = items_val.array.items[i];
-            if (item_val != .object) return error.InvalidUiPayload;
-            const item_obj = item_val.object;
-            var diagnostic = try DiagnosticItem.init(
-                allocator,
-                getString(item_obj, "code") orelse return error.InvalidUiPayload,
-                getString(item_obj, "severity") orelse return error.InvalidUiPayload,
-                getString(item_obj, "path") orelse return error.InvalidUiPayload,
-                try requireU32(item_obj, "line"),
-                try requireU32(item_obj, "column"),
-                getString(item_obj, "message") orelse return error.InvalidUiPayload,
-                getBool(item_obj, "introduced_by_patch"),
-            );
-            errdefer diagnostic.deinit(allocator);
-            try diagnostic.setHelp(allocator, getString(item_obj, "suggestion"));
-            items[i] = diagnostic;
-        }
-        return .{ .diagnostics = .{
-            .summary = try allocator.dupe(u8, summary),
-            .items = items,
-        } };
-    }
-    if (std.mem.eql(u8, kind_val.string, "proof_card")) {
-        const title = getString(obj, "title") orelse return error.InvalidUiPayload;
-        const summary = getString(obj, "summary") orelse return error.InvalidUiPayload;
-        const stats_val = obj.get("stats") orelse return error.InvalidUiPayload;
-        if (stats_val != .object) return error.InvalidUiPayload;
-        const stats_obj = stats_val.object;
-        const highlights_val = obj.get("highlights") orelse return error.InvalidUiPayload;
-        if (highlights_val != .array) return error.InvalidUiPayload;
-        const highlights = try allocator.alloc([]u8, highlights_val.array.items.len);
-        var i: usize = 0;
-        errdefer {
-            while (i > 0) {
-                i -= 1;
-                allocator.free(highlights[i]);
-            }
-            allocator.free(highlights);
-        }
-        while (i < highlights_val.array.items.len) : (i += 1) {
-            const highlight = highlights_val.array.items[i];
-            if (highlight != .string) return error.InvalidUiPayload;
-            highlights[i] = try allocator.dupe(u8, highlight.string);
-        }
-        const stats = try parseProofStats(stats_obj);
-        const title_copy = try allocator.dupe(u8, title);
-        errdefer allocator.free(title_copy);
-        return .{ .proof_card = .{
-            .title = title_copy,
-            .summary = try allocator.dupe(u8, summary),
-            .stats = stats,
-            .highlights = highlights,
-        } };
-    }
-    if (std.mem.eql(u8, kind_val.string, "command_outcome")) {
-        const title = getString(obj, "title") orelse return error.InvalidUiPayload;
-        const stdout = getString(obj, "stdout") orelse return error.InvalidUiPayload;
-        const stderr = getString(obj, "stderr") orelse return error.InvalidUiPayload;
-        const command = getString(obj, "command") orelse return error.InvalidUiPayload;
-        const title_copy = try allocator.dupe(u8, title);
-        errdefer allocator.free(title_copy);
-        const stdout_copy = try allocator.dupe(u8, stdout);
-        errdefer allocator.free(stdout_copy);
-        const stderr_copy = try allocator.dupe(u8, stderr);
-        errdefer allocator.free(stderr_copy);
-        return .{ .command_outcome = .{
-            .title = title_copy,
-            .exit_code = try getOptionalUnsigned(u8, obj.get("exit_code")),
-            .stdout = stdout_copy,
-            .stderr = stderr_copy,
-            .command = try allocator.dupe(u8, command),
-        } };
-    }
-    if (std.mem.eql(u8, kind_val.string, "repair_candidate")) {
-        const stats_val = obj.get("stats") orelse return error.InvalidUiPayload;
-        if (stats_val != .object) return error.InvalidUiPayload;
-        const stats_obj = stats_val.object;
-        return .{ .repair_candidate = try RepairCandidatePayload.init(
-            allocator,
-            getString(obj, "path") orelse return error.InvalidUiPayload,
-            getString(obj, "plan_id") orelse return error.InvalidUiPayload,
-            getString(obj, "intent_kind") orelse return error.InvalidUiPayload,
-            getString(obj, "proposed_content") orelse return error.InvalidUiPayload,
-            getBool(obj, "verification_ok") orelse return error.InvalidUiPayload,
-            getString(obj, "verification_summary") orelse return error.InvalidUiPayload,
-            try parseProofStats(stats_obj),
-        ) };
-    }
-    if (std.mem.eql(u8, kind_val.string, "protocol_repair")) {
-        const stats_val = obj.get("stats") orelse return error.InvalidUiPayload;
-        const repairs_val = obj.get("repairs") orelse return error.InvalidUiPayload;
-        if (stats_val != .object or repairs_val != .array) return error.InvalidUiPayload;
-        var repairs_buf = TextBuffer.init(allocator);
-        defer repairs_buf.deinit();
-        // The buffer writes to memory, so its one failure is a failed allocation.
-        std.json.Stringify.value(repairs_val, .{}, repairs_buf.writer()) catch return error.OutOfMemory;
-        const stats_obj = stats_val.object;
-        return .{ .protocol_repair = try ProtocolRepairPayload.init(
-            allocator,
-            getString(obj, "path") orelse return error.InvalidUiPayload,
-            getString(obj, "proposed_content") orelse return error.InvalidUiPayload,
-            repairs_buf.written(),
-            getString(obj, "source_digest") orelse return error.InvalidUiPayload,
-            getString(obj, "profile_id") orelse return error.InvalidUiPayload,
-            getString(obj, "policy_hash") orelse return error.InvalidUiPayload,
-            getString(obj, "module_graph_hash") orelse return error.InvalidUiPayload,
-            getString(obj, "verification_summary") orelse return error.InvalidUiPayload,
-            try parseProofStats(stats_obj),
-        ) };
-    }
-    if (std.mem.eql(u8, kind_val.string, "verified_change_set")) {
-        const changes_value = obj.get("changes") orelse return error.InvalidUiPayload;
-        const inputs_value = obj.get("proof_inputs") orelse return error.InvalidUiPayload;
-        const roots_value = obj.get("proof_roots") orelse return error.InvalidUiPayload;
-        if (changes_value != .array or changes_value.array.items.len == 0 or
-            inputs_value != .array or inputs_value.array.items.len == 0 or
-            roots_value != .array or roots_value.array.items.len == 0)
-        {
-            return error.InvalidUiPayload;
-        }
-        const transaction_id = getString(obj, "transaction_id") orelse return error.InvalidUiPayload;
-        const policy_hash = getString(obj, "policy_hash") orelse return error.InvalidUiPayload;
-        const grammar_hash = getString(obj, "grammar_hash") orelse return error.InvalidUiPayload;
-        const semantics_hash = getString(obj, "semantics_hash") orelse return error.InvalidUiPayload;
-        const diagnostic_hash = getString(obj, "diagnostic_catalog_hash") orelse return error.InvalidUiPayload;
-        const read_set_digest = getString(obj, "read_set_digest") orelse return error.InvalidUiPayload;
-        const hashes = [_][]const u8{
-            transaction_id,
-            policy_hash,
-            grammar_hash,
-            semantics_hash,
-            diagnostic_hash,
-            read_set_digest,
+    while (i < nodes_val.array.items.len) : (i += 1) {
+        const item = nodes_val.array.items[i];
+        if (item != .object) return error.InvalidUiPayload;
+        const item_obj = item.object;
+        const session_id = getString(item_obj, "session_id") orelse return error.InvalidUiPayload;
+        const parent_id = getOptionalString(item_obj, "parent_id") catch return error.InvalidUiPayload;
+        const created_at_unix_ms = getInteger(item_obj, "created_at_unix_ms") orelse return error.InvalidUiPayload;
+        const depth = getUnsigned(item_obj, "depth") orelse return error.InvalidUiPayload;
+        const is_current = getBool(item_obj, "is_current") orelse return error.InvalidUiPayload;
+        const is_orphan_root = getBool(item_obj, "is_orphan_root") orelse return error.InvalidUiPayload;
+        const session_id_copy = try allocator.dupe(u8, session_id);
+        errdefer allocator.free(session_id_copy);
+        nodes[i] = .{
+            .session_id = session_id_copy,
+            .parent_id = if (parent_id) |pid| try allocator.dupe(u8, pid) else null,
+            .created_at_unix_ms = created_at_unix_ms,
+            .depth = depth,
+            .is_current = is_current,
+            .is_orphan_root = is_orphan_root,
         };
-        for (hashes) |hash| if (!sha256_hex.isLower(hash)) return error.InvalidUiPayload;
-
-        const changes = try parseVerifiedChanges(allocator, changes_value.array.items);
-        errdefer {
-            for (changes) |*change| change.deinit(allocator);
-            allocator.free(changes);
-        }
-        const proof_inputs = try parseVerifiedProofInputs(allocator, inputs_value.array.items);
-        errdefer {
-            for (proof_inputs) |*input| input.deinit(allocator);
-            allocator.free(proof_inputs);
-        }
-        const proof_roots = try parseStringArrayField(allocator, roots_value);
-        errdefer freeStringSlice(allocator, proof_roots);
-        const repair_plan_ids = try parseStringArrayField(allocator, obj.get("repair_plan_ids"));
-        errdefer freeStringSlice(allocator, repair_plan_ids);
-        const goal_context = try parseStringArrayField(allocator, obj.get("goal_context"));
-        errdefer freeStringSlice(allocator, goal_context);
-        const witnesses_defeated = try parseWitnessBodyArray(allocator, obj.get("witnesses_defeated"));
-        errdefer freeWitnessBodySlice(allocator, witnesses_defeated);
-        const witnesses_new = try parseWitnessBodyArray(allocator, obj.get("witnesses_new"));
-        errdefer freeWitnessBodySlice(allocator, witnesses_new);
-
-        const proof_schema_copy = try allocator.dupe(u8, getString(obj, "proof_schema_version") orelse return error.InvalidUiPayload);
-        errdefer allocator.free(proof_schema_copy);
-        const transaction_copy = try allocator.dupe(u8, transaction_id);
-        errdefer allocator.free(transaction_copy);
-        const compiler_copy = try allocator.dupe(u8, getString(obj, "compiler_version") orelse return error.InvalidUiPayload);
-        errdefer allocator.free(compiler_copy);
-        const profile_copy = try allocator.dupe(u8, getString(obj, "profile_id") orelse return error.InvalidUiPayload);
-        errdefer allocator.free(profile_copy);
-        const policy_copy = try allocator.dupe(u8, policy_hash);
-        errdefer allocator.free(policy_copy);
-        const grammar_copy = try allocator.dupe(u8, grammar_hash);
-        errdefer allocator.free(grammar_copy);
-        const semantics_copy = try allocator.dupe(u8, semantics_hash);
-        errdefer allocator.free(semantics_copy);
-        const diagnostic_copy = try allocator.dupe(u8, diagnostic_hash);
-        errdefer allocator.free(diagnostic_copy);
-        const read_set_copy = try allocator.dupe(u8, read_set_digest);
-        errdefer allocator.free(read_set_copy);
-
-        return .{ .verified_change_set = .{
-            .proof_schema_version = proof_schema_copy,
-            .transaction_id = transaction_copy,
-            .compiler_version = compiler_copy,
-            .profile_id = profile_copy,
-            .policy_hash = policy_copy,
-            .grammar_hash = grammar_copy,
-            .semantics_hash = semantics_copy,
-            .diagnostic_catalog_hash = diagnostic_copy,
-            .read_set_digest = read_set_copy,
-            .applied_at_unix_ms = getInteger(obj, "applied_at_unix_ms") orelse return error.InvalidUiPayload,
-            .system_proven = getBool(obj, "system_proven") orelse return error.InvalidUiPayload,
-            .baseline_primary_properties = try parsePropertiesSnapshot(obj.get("baseline_primary_properties")),
-            .primary_properties = try parsePropertiesSnapshot(obj.get("primary_properties")),
-            .proof_roots = proof_roots,
-            .changes = changes,
-            .proof_inputs = proof_inputs,
-            .repair_plan_ids = repair_plan_ids,
-            .goal_context = goal_context,
-            .witnesses_defeated = witnesses_defeated,
-            .witnesses_new = witnesses_new,
-        } };
     }
+    return .{ .nodes = nodes };
+}
 
-    return .{ .plain_text = try allocator.print("Unsupported UI payload kind: {s}", .{kind_val.string}) };
+fn parseDiagnostics(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !DiagnosticsPayload {
+    const summary = getString(obj, "summary") orelse return error.InvalidUiPayload;
+    const items_val = obj.get("items") orelse return error.InvalidUiPayload;
+    if (items_val != .array) return error.InvalidUiPayload;
+    const items = try allocator.alloc(DiagnosticItem, items_val.array.items.len);
+    for (items) |*item| item.* = undefined;
+    var i: usize = 0;
+    errdefer {
+        while (i > 0) {
+            i -= 1;
+            items[i].deinit(allocator);
+        }
+        allocator.free(items);
+    }
+    while (i < items_val.array.items.len) : (i += 1) {
+        const item_val = items_val.array.items[i];
+        if (item_val != .object) return error.InvalidUiPayload;
+        const item_obj = item_val.object;
+        var diagnostic = try DiagnosticItem.init(
+            allocator,
+            getString(item_obj, "code") orelse return error.InvalidUiPayload,
+            getString(item_obj, "severity") orelse return error.InvalidUiPayload,
+            getString(item_obj, "path") orelse return error.InvalidUiPayload,
+            try requireU32(item_obj, "line"),
+            try requireU32(item_obj, "column"),
+            getString(item_obj, "message") orelse return error.InvalidUiPayload,
+            getBool(item_obj, "introduced_by_patch"),
+        );
+        errdefer diagnostic.deinit(allocator);
+        try diagnostic.setHelp(allocator, getString(item_obj, "suggestion"));
+        items[i] = diagnostic;
+    }
+    return .{
+        .summary = try allocator.dupe(u8, summary),
+        .items = items,
+    };
+}
+
+fn parseProofCard(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !ProofCardPayload {
+    const title = getString(obj, "title") orelse return error.InvalidUiPayload;
+    const summary = getString(obj, "summary") orelse return error.InvalidUiPayload;
+    const stats_val = obj.get("stats") orelse return error.InvalidUiPayload;
+    if (stats_val != .object) return error.InvalidUiPayload;
+    const stats_obj = stats_val.object;
+    const highlights_val = obj.get("highlights") orelse return error.InvalidUiPayload;
+    if (highlights_val != .array) return error.InvalidUiPayload;
+    const highlights = try allocator.alloc([]u8, highlights_val.array.items.len);
+    var i: usize = 0;
+    errdefer {
+        while (i > 0) {
+            i -= 1;
+            allocator.free(highlights[i]);
+        }
+        allocator.free(highlights);
+    }
+    while (i < highlights_val.array.items.len) : (i += 1) {
+        const highlight = highlights_val.array.items[i];
+        if (highlight != .string) return error.InvalidUiPayload;
+        highlights[i] = try allocator.dupe(u8, highlight.string);
+    }
+    const stats = try parseProofStats(stats_obj);
+    const title_copy = try allocator.dupe(u8, title);
+    errdefer allocator.free(title_copy);
+    return .{
+        .title = title_copy,
+        .summary = try allocator.dupe(u8, summary),
+        .stats = stats,
+        .highlights = highlights,
+    };
+}
+
+fn parseCommandOutcome(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !CommandOutcomePayload {
+    const title = getString(obj, "title") orelse return error.InvalidUiPayload;
+    const stdout = getString(obj, "stdout") orelse return error.InvalidUiPayload;
+    const stderr = getString(obj, "stderr") orelse return error.InvalidUiPayload;
+    const command = getString(obj, "command") orelse return error.InvalidUiPayload;
+    const title_copy = try allocator.dupe(u8, title);
+    errdefer allocator.free(title_copy);
+    const stdout_copy = try allocator.dupe(u8, stdout);
+    errdefer allocator.free(stdout_copy);
+    const stderr_copy = try allocator.dupe(u8, stderr);
+    errdefer allocator.free(stderr_copy);
+    return .{
+        .title = title_copy,
+        .exit_code = try getOptionalUnsigned(u8, obj.get("exit_code")),
+        .stdout = stdout_copy,
+        .stderr = stderr_copy,
+        .command = try allocator.dupe(u8, command),
+    };
+}
+
+fn parseRepairCandidate(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !RepairCandidatePayload {
+    const stats_val = obj.get("stats") orelse return error.InvalidUiPayload;
+    if (stats_val != .object) return error.InvalidUiPayload;
+    const stats_obj = stats_val.object;
+    return RepairCandidatePayload.init(
+        allocator,
+        getString(obj, "path") orelse return error.InvalidUiPayload,
+        getString(obj, "plan_id") orelse return error.InvalidUiPayload,
+        getString(obj, "intent_kind") orelse return error.InvalidUiPayload,
+        getString(obj, "proposed_content") orelse return error.InvalidUiPayload,
+        getBool(obj, "verification_ok") orelse return error.InvalidUiPayload,
+        getString(obj, "verification_summary") orelse return error.InvalidUiPayload,
+        try parseProofStats(stats_obj),
+    );
+}
+
+fn parseProtocolRepair(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !ProtocolRepairPayload {
+    const stats_val = obj.get("stats") orelse return error.InvalidUiPayload;
+    const repairs_val = obj.get("repairs") orelse return error.InvalidUiPayload;
+    if (stats_val != .object or repairs_val != .array) return error.InvalidUiPayload;
+    var repairs_buf = TextBuffer.init(allocator);
+    defer repairs_buf.deinit();
+    // The buffer writes to memory, so its one failure is a failed allocation.
+    std.json.Stringify.value(repairs_val, .{}, repairs_buf.writer()) catch return error.OutOfMemory;
+    const stats_obj = stats_val.object;
+    return ProtocolRepairPayload.init(
+        allocator,
+        getString(obj, "path") orelse return error.InvalidUiPayload,
+        getString(obj, "proposed_content") orelse return error.InvalidUiPayload,
+        repairs_buf.written(),
+        getString(obj, "source_digest") orelse return error.InvalidUiPayload,
+        getString(obj, "profile_id") orelse return error.InvalidUiPayload,
+        getString(obj, "policy_hash") orelse return error.InvalidUiPayload,
+        getString(obj, "module_graph_hash") orelse return error.InvalidUiPayload,
+        getString(obj, "verification_summary") orelse return error.InvalidUiPayload,
+        try parseProofStats(stats_obj),
+    );
+}
+
+fn parseVerifiedChangeSet(allocator: std.mem.Allocator, obj: std.json.ObjectMap) !VerifiedChangeSetPayload {
+    const changes_value = obj.get("changes") orelse return error.InvalidUiPayload;
+    const inputs_value = obj.get("proof_inputs") orelse return error.InvalidUiPayload;
+    const roots_value = obj.get("proof_roots") orelse return error.InvalidUiPayload;
+    if (changes_value != .array or changes_value.array.items.len == 0 or
+        inputs_value != .array or inputs_value.array.items.len == 0 or
+        roots_value != .array or roots_value.array.items.len == 0)
+    {
+        return error.InvalidUiPayload;
+    }
+    const transaction_id = getString(obj, "transaction_id") orelse return error.InvalidUiPayload;
+    const policy_hash = getString(obj, "policy_hash") orelse return error.InvalidUiPayload;
+    const grammar_hash = getString(obj, "grammar_hash") orelse return error.InvalidUiPayload;
+    const semantics_hash = getString(obj, "semantics_hash") orelse return error.InvalidUiPayload;
+    const diagnostic_hash = getString(obj, "diagnostic_catalog_hash") orelse return error.InvalidUiPayload;
+    const read_set_digest = getString(obj, "read_set_digest") orelse return error.InvalidUiPayload;
+    const hashes = [_][]const u8{
+        transaction_id,
+        policy_hash,
+        grammar_hash,
+        semantics_hash,
+        diagnostic_hash,
+        read_set_digest,
+    };
+    for (hashes) |hash| if (!sha256_hex.isLower(hash)) return error.InvalidUiPayload;
+
+    const changes = try parseVerifiedChanges(allocator, changes_value.array.items);
+    errdefer {
+        for (changes) |*change| change.deinit(allocator);
+        allocator.free(changes);
+    }
+    const proof_inputs = try parseVerifiedProofInputs(allocator, inputs_value.array.items);
+    errdefer {
+        for (proof_inputs) |*input| input.deinit(allocator);
+        allocator.free(proof_inputs);
+    }
+    const proof_roots = try parseStringArrayField(allocator, roots_value);
+    errdefer freeStringSlice(allocator, proof_roots);
+    const repair_plan_ids = try parseStringArrayField(allocator, obj.get("repair_plan_ids"));
+    errdefer freeStringSlice(allocator, repair_plan_ids);
+    const goal_context = try parseStringArrayField(allocator, obj.get("goal_context"));
+    errdefer freeStringSlice(allocator, goal_context);
+    const witnesses_defeated = try parseWitnessBodyArray(allocator, obj.get("witnesses_defeated"));
+    errdefer freeWitnessBodySlice(allocator, witnesses_defeated);
+    const witnesses_new = try parseWitnessBodyArray(allocator, obj.get("witnesses_new"));
+    errdefer freeWitnessBodySlice(allocator, witnesses_new);
+
+    const proof_schema_copy = try allocator.dupe(u8, getString(obj, "proof_schema_version") orelse return error.InvalidUiPayload);
+    errdefer allocator.free(proof_schema_copy);
+    const transaction_copy = try allocator.dupe(u8, transaction_id);
+    errdefer allocator.free(transaction_copy);
+    const compiler_copy = try allocator.dupe(u8, getString(obj, "compiler_version") orelse return error.InvalidUiPayload);
+    errdefer allocator.free(compiler_copy);
+    const profile_copy = try allocator.dupe(u8, getString(obj, "profile_id") orelse return error.InvalidUiPayload);
+    errdefer allocator.free(profile_copy);
+    const policy_copy = try allocator.dupe(u8, policy_hash);
+    errdefer allocator.free(policy_copy);
+    const grammar_copy = try allocator.dupe(u8, grammar_hash);
+    errdefer allocator.free(grammar_copy);
+    const semantics_copy = try allocator.dupe(u8, semantics_hash);
+    errdefer allocator.free(semantics_copy);
+    const diagnostic_copy = try allocator.dupe(u8, diagnostic_hash);
+    errdefer allocator.free(diagnostic_copy);
+    const read_set_copy = try allocator.dupe(u8, read_set_digest);
+    errdefer allocator.free(read_set_copy);
+
+    return .{
+        .proof_schema_version = proof_schema_copy,
+        .transaction_id = transaction_copy,
+        .compiler_version = compiler_copy,
+        .profile_id = profile_copy,
+        .policy_hash = policy_copy,
+        .grammar_hash = grammar_copy,
+        .semantics_hash = semantics_copy,
+        .diagnostic_catalog_hash = diagnostic_copy,
+        .read_set_digest = read_set_copy,
+        .applied_at_unix_ms = getInteger(obj, "applied_at_unix_ms") orelse return error.InvalidUiPayload,
+        .system_proven = getBool(obj, "system_proven") orelse return error.InvalidUiPayload,
+        .baseline_primary_properties = try parsePropertiesSnapshot(obj.get("baseline_primary_properties")),
+        .primary_properties = try parsePropertiesSnapshot(obj.get("primary_properties")),
+        .proof_roots = proof_roots,
+        .changes = changes,
+        .proof_inputs = proof_inputs,
+        .repair_plan_ids = repair_plan_ids,
+        .goal_context = goal_context,
+        .witnesses_defeated = witnesses_defeated,
+        .witnesses_new = witnesses_new,
+    };
 }
 
 fn parseVerifiedChanges(allocator: std.mem.Allocator, values: []const std.json.Value) ![]VerifiedChange {
@@ -1171,12 +1201,8 @@ fn writeOptionalStringArray(
     if (items.len == 0) return;
     try writer.writeAll(",\"");
     try writer.writeAll(field_name);
-    try writer.writeAll("\":[");
-    for (items, 0..) |item, i| {
-        if (i > 0) try writer.writeByte(',');
-        try json_writer.writeString(writer, item);
-    }
-    try writer.writeByte(']');
+    try writer.writeAll("\":");
+    try writeStringArray(writer, items);
 }
 
 fn writeOptionalWitnessBodyArray(
@@ -2153,4 +2179,71 @@ test "session tree payload round-trips" {
         },
         else => return error.TestFailed,
     }
+}
+
+/// Documents whose optional fields are absent or null. A writer must leave an
+/// absent field out and keep a null one.
+const documents_without_optional_fields = [_][]const u8{
+    \\{"kind":"diagnostics","summary":"1 violation","items":[
+    \\{"code":"ZTS001","severity":"error","path":"handler.ts","line":3,"column":7,
+    \\"message":"unsupported feature"}]}
+    ,
+    \\{"kind":"proof_card","title":"Compiler verification","summary":"No new violations",
+    \\"stats":{"total":3,"new":1},"highlights":[]}
+    ,
+    \\{"kind":"command_outcome","title":"zig test","exit_code":null,"stdout":"",
+    \\"stderr":"","command":"zig build test-zts"}
+    ,
+    \\{"kind":"repair_candidate","path":"handler.ts","plan_id":"rp_001",
+    \\"intent_kind":"insert_guard_before_line","proposed_content":"const a = 1;",
+    \\"verification_ok":false,"verification_summary":"1 new",
+    \\"stats":{"total":3,"new":1}}
+    ,
+    \\{"kind":"protocol_repair","path":"handler.ts","proposed_content":"const a = 1;",
+    \\"repairs":[],"source_digest":"source","profile_id":"zts-model-1",
+    \\"policy_hash":"policy","module_graph_hash":"graph","verification_summary":"0 new",
+    \\"stats":{"total":0,"new":0}}
+    ,
+    \\{"kind":"verified_change_set","proof_schema_version":"zttp-aggregate-source-proof-v1",
+    \\"transaction_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"compiler_version":"0.1.0","profile_id":"zttp-public-v1",
+    \\"policy_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"grammar_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"semantics_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"diagnostic_catalog_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"read_set_digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"applied_at_unix_ms":42,"system_proven":false,
+    \\"baseline_primary_properties":null,"primary_properties":null,
+    \\"proof_roots":["src/a.ts","src/b.ts"],
+    \\"changes":[{"file":"src/a.ts","baseline_state":"absent",
+    \\"baseline_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"candidate_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    \\"before":null,"after":"new","unified_diff":"","rewrite_trace":[]}],
+    \\"proof_inputs":[{"path":"src/a.ts","state":"absent",
+    \\"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}
+    ,
+};
+
+test "writeJson leaves an absent optional field out and keeps a null one" {
+    for (documents_without_optional_fields) |document| {
+        var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, document, .{});
+        defer parsed.deinit();
+        var payload = try parse(testing.allocator, parsed.value);
+        defer payload.deinit(testing.allocator);
+        var written = TextBuffer.init(testing.allocator);
+        defer written.deinit();
+        try writeJson(written.writer(), payload);
+
+        const expected = try std.mem.replaceOwned(u8, testing.allocator, document, "\n", "");
+        defer testing.allocator.free(expected);
+        try testing.expectEqualStrings(expected, written.written());
+    }
+}
+
+test "parse reads a payload of an unknown kind as text that names the kind" {
+    var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, "{\"kind\":\"diff_view\",\"files\":[]}", .{});
+    defer parsed.deinit();
+    var payload = try parse(testing.allocator, parsed.value);
+    defer payload.deinit(testing.allocator);
+    try testing.expectEqualStrings("Unsupported UI payload kind: diff_view", payload.plain_text);
 }
