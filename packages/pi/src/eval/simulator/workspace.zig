@@ -1,6 +1,7 @@
 //! Private, short-lived filesystem boundary for production flow simulation.
 
 const std = @import("std");
+const artifact = @import("artifact.zig");
 
 const name_prefix = "zttp-flow-simulator-";
 const creation_attempts = 16;
@@ -108,7 +109,7 @@ pub const Workspace = struct {
 
     /// Restores one initial fixture beneath the exclusively-created root.
     pub fn restoreFile(self: *const Workspace, relative_path: []const u8, bytes: []const u8) !void {
-        if (!isSafeRelativePath(relative_path)) return error.UnsafeWorkspacePath;
+        if (!artifact.isSafeRelativePath(relative_path)) return error.UnsafeWorkspacePath;
         if (std.fs.path.dirname(relative_path)) |parent_path| {
             _ = try self.root.createDirPathStatus(self.io, parent_path, privateDirPermissions());
         }
@@ -121,19 +122,6 @@ pub const Workspace = struct {
         try file.writeStreamingAll(self.io, bytes);
     }
 };
-
-fn isSafeRelativePath(path: []const u8) bool {
-    if (path.len == 0 or std.fs.path.isAbsolute(path) or path[0] == '/' or path[0] == '\\') return false;
-    if (path.len >= 2 and std.ascii.isAlphabetic(path[0]) and path[1] == ':') return false;
-    for (path) |byte| if (byte == 0 or byte == '\\') return false;
-    var components = std.mem.splitScalar(u8, path, '/');
-    while (components.next()) |component| {
-        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) {
-            return false;
-        }
-    }
-    return true;
-}
 
 fn privateFilePermissions() std.Io.File.Permissions {
     return @fromBackingInt(@intCast(0o600));

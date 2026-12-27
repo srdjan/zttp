@@ -1,4 +1,5 @@
 const std = @import("std");
+const local_cassette_support = @import("../../test_support/local_cassette.zig");
 const testing = std.testing;
 
 const artifact = @import("artifact.zig");
@@ -12,31 +13,6 @@ const model_request = @import("../../providers/model_request.zig");
 const models = @import("../../providers/models.zig");
 const transcript_mod = @import("../../transcript.zig");
 const turn = @import("../../turn.zig");
-
-/// A synthetic non-streaming Chat Completions cassette. The local replay
-/// requires a `request_sha256` in the header, which `bindLocalCassette` adds.
-const local_cassette =
-    "{\"v\":1,\"provider\":\"local\",\"scenario\":\"chat_completion\",\"stream\":false," ++
-    "\"recorded_at\":\"2026-05-28T00:00:00Z\",\"synthetic\":true}\n" ++
-    "{\"body\":\"{\\\"choices\\\":[{\\\"finish_reason\\\":\\\"stop\\\"," ++
-    "\\\"message\\\":{\\\"content\\\":\\\"hello world\\\"}}]," ++
-    "\\\"usage\\\":{\\\"prompt_tokens\\\":12,\\\"completion_tokens\\\":3}}\"}\n";
-
-fn bindLocalCassette(
-    allocator: std.mem.Allocator,
-    request_sha256: model_request.Sha256Hex,
-) ![]u8 {
-    const newline = std.mem.findScalar(u8, local_cassette, '\n') orelse
-        return error.MalformedTestCassette;
-    if (newline == 0 or local_cassette[newline - 1] != '}') {
-        return error.MalformedTestCassette;
-    }
-    return allocator.print("{s},\"request_sha256\":\"{s}\"{s}", .{
-        local_cassette[0 .. newline - 1],
-        request_sha256.slice(),
-        local_cassette[newline - 1 ..],
-    });
-}
 
 test "canonical request snapshot covers every model-visible input" {
     var transcript: transcript_mod.Transcript = .{};
@@ -290,7 +266,7 @@ test "simulator client rejects a semantic mismatch without consuming the respons
     var checkpoint = checkpointFromSnapshot(&expected);
     checkpoint.normalized_input_tokens = 12;
     const checkpoints = [_]artifact.ModelCheckpoint{checkpoint};
-    const bound_cassette = try bindLocalCassette(arena.allocator(), expected.wire_request_sha256.?);
+    const bound_cassette = try local_cassette_support.bind(arena.allocator(), expected.wire_request_sha256.?);
     const responses = [_]artifact.ResponseFixture{.{
         .index = 0,
         .turn_index = 0,
@@ -381,7 +357,7 @@ test "simulator summarizer consumes a purpose-specific request checkpoint" {
     var checkpoint = checkpointFromSnapshot(&snapshot);
     checkpoint.normalized_input_tokens = 12;
     const checkpoints = [_]artifact.ModelCheckpoint{checkpoint};
-    const bound_cassette = try bindLocalCassette(allocator, snapshot.wire_request_sha256.?);
+    const bound_cassette = try local_cassette_support.bind(allocator, snapshot.wire_request_sha256.?);
     const responses = [_]artifact.ResponseFixture{.{
         .index = 0,
         .turn_index = 0,
@@ -736,7 +712,7 @@ test "replay refuses a checkpoint with no request budget" {
     checkpoint.normalized_input_tokens = 12;
     checkpoint.request_budget = null;
     const checkpoints = [_]artifact.ModelCheckpoint{checkpoint};
-    const bound_cassette = try bindLocalCassette(arena.allocator(), expected.wire_request_sha256.?);
+    const bound_cassette = try local_cassette_support.bind(arena.allocator(), expected.wire_request_sha256.?);
     const responses = [_]artifact.ResponseFixture{.{
         .index = 0,
         .turn_index = 0,
@@ -787,7 +763,7 @@ test "replay refuses a checkpoint with no normalized input tokens" {
     var checkpoint = checkpointFromSnapshot(&expected);
     checkpoint.normalized_input_tokens = null;
     const checkpoints = [_]artifact.ModelCheckpoint{checkpoint};
-    const bound_cassette = try bindLocalCassette(arena.allocator(), expected.wire_request_sha256.?);
+    const bound_cassette = try local_cassette_support.bind(arena.allocator(), expected.wire_request_sha256.?);
     const responses = [_]artifact.ResponseFixture{.{
         .index = 0,
         .turn_index = 0,
@@ -847,12 +823,12 @@ test "adversarial request mutations fail before releasing a response" {
         .turn_index = 0,
         .call_index = 0,
         .path = "responses/0.jsonl",
-        .sha256 = artifact.Sha256Hex.fromBytes(local_cassette),
+        .sha256 = artifact.Sha256Hex.fromBytes(local_cassette_support.bytes),
     }};
     const fixtures = [_]artifact.LoadedFixture{.{
         .role = .response,
         .path = "responses/0.jsonl",
-        .bytes = local_cassette,
+        .bytes = local_cassette_support.bytes,
     }};
 
     const transcript_mutations = [_]struct {

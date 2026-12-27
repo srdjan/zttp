@@ -1,4 +1,5 @@
 const std = @import("std");
+const local_cassette_support = @import("../../test_support/local_cassette.zig");
 const testing = std.testing;
 
 const artifact = @import("artifact.zig");
@@ -7,31 +8,6 @@ const model_request = @import("../../providers/model_request.zig");
 const registry_mod = @import("../../registry/registry.zig");
 const runner = @import("runner.zig");
 const transcript_mod = @import("../../transcript.zig");
-
-/// A synthetic non-streaming Chat Completions cassette. The local replay
-/// requires a `request_sha256` in the header, which `bindLocalCassette` adds.
-const local_cassette =
-    "{\"v\":1,\"provider\":\"local\",\"scenario\":\"chat_completion\",\"stream\":false," ++
-    "\"recorded_at\":\"2026-05-28T00:00:00Z\",\"synthetic\":true}\n" ++
-    "{\"body\":\"{\\\"choices\\\":[{\\\"finish_reason\\\":\\\"stop\\\"," ++
-    "\\\"message\\\":{\\\"content\\\":\\\"hello world\\\"}}]," ++
-    "\\\"usage\\\":{\\\"prompt_tokens\\\":12,\\\"completion_tokens\\\":3}}\"}\n";
-
-fn bindLocalCassette(
-    allocator: std.mem.Allocator,
-    request_sha256: model_request.Sha256Hex,
-) ![]u8 {
-    const newline = std.mem.findScalar(u8, local_cassette, '\n') orelse
-        return error.MalformedTestCassette;
-    if (newline == 0 or local_cassette[newline - 1] != '}') {
-        return error.MalformedTestCassette;
-    }
-    return allocator.print("{s},\"request_sha256\":\"{s}\"{s}", .{
-        local_cassette[0 .. newline - 1],
-        request_sha256.slice(),
-        local_cassette[newline - 1 ..],
-    });
-}
 
 fn zeroDigest() artifact.Sha256Hex {
     return .{ .bytes = @as([64]u8, @splat('0')) };
@@ -62,11 +38,11 @@ test "flow runner continues a real multi-Turn transcript and preserves exact wor
         .transcript = &expected_transcript,
     });
     _ = try model_client.prepareSnapshot(snapshot_arena.allocator(), &second_snapshot);
-    const first_cassette = try bindLocalCassette(
+    const first_cassette = try local_cassette_support.bind(
         snapshot_arena.allocator(),
         first_snapshot.wire_request_sha256.?,
     );
-    const second_cassette = try bindLocalCassette(
+    const second_cassette = try local_cassette_support.bind(
         snapshot_arena.allocator(),
         second_snapshot.wire_request_sha256.?,
     );
