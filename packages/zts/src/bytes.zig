@@ -262,7 +262,6 @@ const testing = std.testing;
 const gc_mod = @import("gc.zig");
 
 const engine_harness = @import("tests/engine_harness.zig");
-const Harness = engine_harness.Harness;
 const harness = engine_harness.harness;
 const releaseHarness = engine_harness.releaseHarness;
 

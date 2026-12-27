@@ -179,7 +179,6 @@ fn canonicalNumberBits(n: f64) u64 {
 const testing = std.testing;
 
 const engine_harness = @import("tests/engine_harness.zig");
-const Harness = engine_harness.Harness;
 const harness = engine_harness.harness;
 const releaseHarness = engine_harness.releaseHarness;
 
