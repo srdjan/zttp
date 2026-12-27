@@ -40,6 +40,14 @@ pub fn zttpHomePath(allocator: std.mem.Allocator, sub_path: []const u8) error{ H
 /// nothing names one.
 pub const default_port: u16 = 3000;
 
+/// Version control, tool output, and dependency names that a walk of a project
+/// tree skips: the proof read set of the expert and the watcher of `--watch`.
+pub fn isExcludedName(name: []const u8) bool {
+    const excluded = [_][]const u8{ ".git", ".zttp", ".zig-cache", "zig-out", "node_modules", "dist", "coverage" };
+    for (excluded) |value| if (std.mem.eql(u8, name, value)) return true;
+    return false;
+}
+
 pub const ProjectConfig = struct {
     root_dir: []const u8,
     manifest_path: []const u8,

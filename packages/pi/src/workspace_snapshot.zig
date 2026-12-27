@@ -276,7 +276,7 @@ fn collectInputs(
     defer dir.close(io);
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
-        if (isExcludedName(entry.name)) continue;
+        if (project_config.isExcludedName(entry.name)) continue;
         // The tools refuse these paths, so recheck could not reopen them and
         // their bytes must not reach a proof scratch directory.
         if (common.isSecretBasename(entry.name)) continue;
@@ -299,12 +299,6 @@ fn collectInputs(
             else => {},
         }
     }
-}
-
-fn isExcludedName(name: []const u8) bool {
-    const excluded = [_][]const u8{ ".git", ".zttp", ".zig-cache", "zig-out", "node_modules", "dist", "coverage" };
-    for (excluded) |value| if (std.mem.eql(u8, name, value)) return true;
-    return false;
 }
 
 /// A database is a proof input only when `zttp.json` names it, and

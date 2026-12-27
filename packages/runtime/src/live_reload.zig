@@ -16,6 +16,7 @@ const Server = @import("server.zig").Server;
 const shared = @import("cli_shared.zig");
 const contract_runtime = @import("contract_runtime.zig");
 const zts = @import("zts");
+const project_config = @import("project_config");
 const compat = zts.compat;
 const zts_cli = @import("zts_cli");
 const precompile = zts_cli.precompile;
@@ -746,7 +747,8 @@ fn buildSpecStates(
 }
 
 /// Compute a hash over all watched paths (files and directory contents) and
-/// over the compile inputs of each source directory.
+/// over the compile inputs of each source directory. No walk enters a directory
+/// that `project_config.isExcludedName` names.
 fn computeStamp(io: std.Io, paths: []const []const u8, source_dirs: []const []const u8) !u64 {
     var hash = std.hash.Wyhash.init(0);
     for (paths) |path| {
@@ -756,6 +758,19 @@ fn computeStamp(io: std.Io, paths: []const []const u8, source_dirs: []const []co
         foldSourceDirIntoHash(io, &hash, dir);
     }
     return hash.final();
+}
+
+/// The next entry of a watched tree. The walk passes over an excluded directory
+/// and enters each other one. A directory that does not open ends the walk, as
+/// a read error does.
+fn nextWatched(walker: *std.Io.Dir.SelectiveWalker, io: std.Io) ?std.Io.Dir.Walker.Entry {
+    while (walker.next(io) catch null) |entry| {
+        if (entry.kind != .directory) return entry;
+        if (project_config.isExcludedName(entry.basename)) continue;
+        walker.enter(io, entry) catch return null;
+        return entry;
+    }
+    return null;
 }
 
 fn foldPathIntoHash(io: std.Io, hash: *std.hash.Wyhash, path: []const u8) !void {
@@ -773,10 +788,10 @@ fn foldPathIntoHash(io: std.Io, hash: *std.hash.Wyhash, path: []const u8) !void 
     var dir = std.Io.Dir.openDir(std.Io.Dir.cwd(), io, path, .{ .iterate = true }) catch return;
     defer dir.close(io);
 
-    var walker = dir.walk(std.heap.smp_allocator) catch return;
+    var walker = dir.walkSelectively(std.heap.smp_allocator) catch return;
     defer walker.deinit();
 
-    while (walker.next(io) catch null) |entry| {
+    while (nextWatched(&walker, io)) |entry| {
         const entry_stat = std.Io.Dir.statFile(entry.dir, io, entry.basename, .{}) catch continue;
         hash.update(entry.path);
         hash.update(std.mem.asBytes(&entry_stat.mtime.nanoseconds));
@@ -792,10 +807,10 @@ fn foldSourceDirIntoHash(io: std.Io, hash: *std.hash.Wyhash, path: []const u8) v
     var dir = std.Io.Dir.openDir(std.Io.Dir.cwd(), io, path, .{ .iterate = true }) catch return;
     defer dir.close(io);
 
-    var walker = dir.walk(std.heap.smp_allocator) catch return;
+    var walker = dir.walkSelectively(std.heap.smp_allocator) catch return;
     defer walker.deinit();
 
-    while (walker.next(io) catch null) |entry| {
+    while (nextWatched(&walker, io)) |entry| {
         if (entry.kind != .file or !shared.isCompileInput(entry.basename)) continue;
         const entry_stat = std.Io.Dir.statFile(entry.dir, io, entry.basename, .{}) catch continue;
         hash.update(entry.path);
@@ -1212,6 +1227,58 @@ test "stamp of a lone handler directory changes when an imported module changes"
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "utils.ts", .data = "export const a = 12345;" });
     const after = try computeStamp(std.testing.io, &.{}, &.{dir});
     try std.testing.expect(before != after);
+}
+
+test "a lone handler watch ignores dependency and output directories" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "node_modules/pkg");
+    try tmp.dir.createDirPath(std.testing.io, "lib/dist");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "import { a } from \"./lib/utils.ts\";" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/utils.ts", .data = "export const a = 1;" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "node_modules/pkg/index.ts", .data = "export const b = 1;" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/dist/out.ts", .data = "export const c = 1;" });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
+    defer allocator.free(handler_path);
+    var watch = try shared.buildWatchSet(allocator, &.{handler_path});
+    defer watch.deinit(allocator);
+
+    const before = try computeStamp(std.testing.io, watch.paths, watch.source_dirs);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "node_modules/pkg/index.ts", .data = "export const b = 12345;" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/dist/out.ts", .data = "export const c = 12345;" });
+    try std.testing.expectEqual(before, try computeStamp(std.testing.io, watch.paths, watch.source_dirs));
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "lib/utils.ts", .data = "export const a = 12345;" });
+    const after_import = try computeStamp(std.testing.io, watch.paths, watch.source_dirs);
+    try std.testing.expect(before != after_import);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "handler.ts", .data = "export const a = 1;" });
+    try std.testing.expect(after_import != try computeStamp(std.testing.io, watch.paths, watch.source_dirs));
+}
+
+test "a watched tree ignores writes under .git and node_modules" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "src/.git");
+    try tmp.dir.createDirPath(std.testing.io, "src/node_modules");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "zttp.json", .data = "{\"entry\":\"src/handler.ts\"}" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/handler.ts", .data = "export const a = 1;" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/.git/index", .data = "1" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/node_modules/index.js", .data = "1" });
+    const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "src/handler.ts", allocator);
+    defer allocator.free(handler_path);
+    var watch = try shared.buildWatchSet(allocator, &.{handler_path});
+    defer watch.deinit(allocator);
+
+    const before = try computeStamp(std.testing.io, watch.paths, watch.source_dirs);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/.git/index", .data = "12345" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/.git/index.lock", .data = "1" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/node_modules/index.js", .data = "12345" });
+    try std.testing.expectEqual(before, try computeStamp(std.testing.io, watch.paths, watch.source_dirs));
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/handler.ts", .data = "export const a = 12345;" });
+    try std.testing.expect(before != try computeStamp(std.testing.io, watch.paths, watch.source_dirs));
 }
 
 test "stamp of a lone handler directory ignores database and log files" {
