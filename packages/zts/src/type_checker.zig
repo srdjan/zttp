@@ -2127,7 +2127,13 @@ pub const TypeChecker = struct {
         const schema_name_node = self.ir_view.getListIndex(call.args_start, 0);
         const schema_name = self.ir_view.getStringLiteral(schema_name_node) orelse return;
         const schema_json_node = self.ir_view.getListIndex(call.args_start, 1);
-        const schema_json = (try self.extractSchemaJson(schema_json_node)) orelse return;
+        const schema_json = (try ir_json_literal.extractSchemaJson(
+            self.allocator,
+            self.ir_view,
+            schema_json_node,
+            jsonLiteralAtomResolver,
+            self,
+        )) orelse return;
         defer self.allocator.free(schema_json);
 
         const type_idx = try self.schemaJsonToType(schema_json);
@@ -2254,50 +2260,6 @@ pub const TypeChecker = struct {
         }
 
         return pool.idx_unknown;
-    }
-
-    fn getJsonStringifyArg(self: *const TypeChecker, node_idx: NodeIndex) ?NodeIndex {
-        const call = self.ir_view.getCall(node_idx) orelse return null;
-        if (call.args_count != 1) return null;
-
-        const callee_tag = self.ir_view.getTag(call.callee) orelse return null;
-        if (callee_tag != .member_access) return null;
-
-        const member = self.ir_view.getMember(call.callee) orelse return null;
-        if (member.property != @backingInt(object.Atom.stringify)) return null;
-
-        const obj_tag = self.ir_view.getTag(member.object) orelse return null;
-        if (obj_tag != .identifier) return null;
-
-        const binding = self.ir_view.getBinding(member.object) orelse return null;
-        if (binding.kind != .global and binding.kind != .undeclared_global) return null;
-        if (binding.name_atom != @backingInt(object.Atom.JSON)) return null;
-
-        return self.ir_view.getListIndex(call.args_start, 0);
-    }
-
-    fn extractSchemaJson(self: *TypeChecker, node_idx: NodeIndex) !?[]u8 {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        return switch (tag) {
-            .lit_string => blk: {
-                const raw = self.ir_view.getStringLiteral(node_idx) orelse break :blk null;
-                break :blk try self.allocator.dupe(u8, raw);
-            },
-            .call => blk: {
-                const json_arg = self.getJsonStringifyArg(node_idx) orelse break :blk null;
-                break :blk try ir_json_literal.serialize(
-                    self.allocator,
-                    self.ir_view,
-                    json_arg,
-                    jsonLiteralAtomResolver,
-                    self,
-                );
-            },
-            // exhaustive: null means "not a literal the compiler can read", and
-            // the caller treats an unreadable schema as dynamic rather than as
-            // an absent one.
-            else => null,
-        };
     }
 
     fn schemaTypeByName(self: *const TypeChecker, name: []const u8) ?TypeIndex {

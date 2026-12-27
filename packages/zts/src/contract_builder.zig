@@ -1675,49 +1675,14 @@ pub const ContractBuilder = struct {
     }
 
     fn extractSchemaJson(self: *ContractBuilder, node_idx: NodeIndex) !?[]u8 {
-        const tag = self.ir_view.getTag(node_idx) orelse return null;
-        switch (tag) {
-            .lit_string => {
-                const raw = self.ir_view.getStringLiteral(node_idx) orelse return null;
-                var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, raw, .{}) catch return null;
-                defer parsed.deinit();
-                return try self.allocator.dupe(u8, raw);
-            },
-            .call => {
-                const json_arg = self.getJsonStringifyArg(node_idx) orelse return null;
-                return try ir_json_literal.serialize(
-                    self.allocator,
-                    self.ir_view,
-                    json_arg,
-                    jsonLiteralAtomResolver,
-                    self,
-                );
-            },
-            // exhaustive: null is how a non-literal schema argument is spelled, and
-            // the caller answers it by setting `api_schemas_dynamic`. Reporting
-            // an unreadable schema as unanalyzable is the conservative outcome.
-            else => return null,
+        // This contract lists only JSON, so a string literal that does not
+        // parse counts as unreadable.
+        if (self.ir_view.getTag(node_idx) == .lit_string) {
+            const raw = self.ir_view.getStringLiteral(node_idx) orelse return null;
+            var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, raw, .{}) catch return null;
+            parsed.deinit();
         }
-    }
-
-    fn getJsonStringifyArg(self: *const ContractBuilder, node_idx: NodeIndex) ?NodeIndex {
-        const call = self.ir_view.getCall(node_idx) orelse return null;
-        if (call.args_count != 1) return null;
-
-        const callee_tag = self.ir_view.getTag(call.callee) orelse return null;
-        if (callee_tag != .member_access) return null;
-
-        const member = self.ir_view.getMember(call.callee) orelse return null;
-        if (member.property != @backingInt(object.Atom.stringify)) return null;
-
-        const obj_tag = self.ir_view.getTag(member.object) orelse return null;
-        if (obj_tag != .identifier) return null;
-
-        const binding = self.ir_view.getBinding(member.object) orelse return null;
-        if (binding.kind != .global and binding.kind != .undeclared_global) return null;
-        if (binding.name_atom != @backingInt(object.Atom.JSON)) return null;
-
-        return self.ir_view.getListIndex(call.args_start, 0);
+        return ir_json_literal.extractSchemaJson(self.allocator, self.ir_view, node_idx, jsonLiteralAtomResolver, self);
     }
 
     fn jsonLiteralAtomResolver(atom_idx: u16, ctx: *const anyopaque) ?[]const u8 {

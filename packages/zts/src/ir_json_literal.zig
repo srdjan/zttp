@@ -1,10 +1,13 @@
 //! JSON serialization for the closed set of static IR literals used by
-//! compiler schema extraction. Callers keep responsibility for recognizing
-//! `JSON.stringify`, parsing raw schema strings, and interpreting the result.
+//! compiler schema extraction, and the read of a schema argument: a string
+//! literal or `JSON.stringify` of a static literal. A string literal comes back
+//! as written: callers keep responsibility for parsing it and for interpreting
+//! the result.
 
 const std = @import("std");
 const ir = @import("zts-engine").parser.ir;
 const json_utils = @import("zts-base").json_utils;
+const Atom = @import("zts-engine").object.Atom;
 
 const IrView = ir.IrView;
 const NodeIndex = ir.NodeIndex;
@@ -38,6 +41,53 @@ pub fn serialize(
         return null;
     }
     return try output.toOwnedSlice();
+}
+
+/// The text of a schema argument: the raw text of a string literal, or the
+/// serialized argument of `JSON.stringify`.
+///
+/// A non-null result is allocated by `allocator` and owned by the caller.
+pub fn extractSchemaJson(
+    allocator: std.mem.Allocator,
+    ir_view: IrView,
+    node_idx: NodeIndex,
+    resolve_atom: AtomResolver,
+    resolver_ctx: *const anyopaque,
+) Error!?[]u8 {
+    const tag = ir_view.getTag(node_idx) orelse return null;
+    switch (tag) {
+        .lit_string => {
+            const raw = ir_view.getStringLiteral(node_idx) orelse return null;
+            return try allocator.dupe(u8, raw);
+        },
+        .call => {
+            const json_arg = getJsonStringifyArg(ir_view, node_idx) orelse return null;
+            return try serialize(allocator, ir_view, json_arg, resolve_atom, resolver_ctx);
+        },
+        // exhaustive: null means "not a literal the compiler can read", and
+        // each caller treats an unreadable schema as dynamic, not as absent.
+        else => return null,
+    }
+}
+
+fn getJsonStringifyArg(ir_view: IrView, node_idx: NodeIndex) ?NodeIndex {
+    const call = ir_view.getCall(node_idx) orelse return null;
+    if (call.args_count != 1) return null;
+
+    const callee_tag = ir_view.getTag(call.callee) orelse return null;
+    if (callee_tag != .member_access) return null;
+
+    const member = ir_view.getMember(call.callee) orelse return null;
+    if (member.property != @backingInt(Atom.stringify)) return null;
+
+    const obj_tag = ir_view.getTag(member.object) orelse return null;
+    if (obj_tag != .identifier) return null;
+
+    const binding = ir_view.getBinding(member.object) orelse return null;
+    if (binding.kind != .global and binding.kind != .undeclared_global) return null;
+    if (binding.name_atom != @backingInt(Atom.JSON)) return null;
+
+    return ir_view.getListIndex(call.args_start, 0);
 }
 
 fn writeNode(
