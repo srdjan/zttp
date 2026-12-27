@@ -181,7 +181,8 @@ pub const JSString = extern struct {
 
 /// SliceString - a zero-copy view into a parent string
 /// Instead of allocating and copying data, this references the parent string
-/// with an offset and length. The parent is kept alive via GC tracing.
+/// with an offset and length. The slice does not own the parent, which must live
+/// as long as the slice.
 ///
 /// Use for substrings >= 16 bytes where the copy overhead exceeds the
 /// indirection cost. For smaller slices, direct copy is more efficient.
@@ -190,7 +191,7 @@ pub const SliceString = extern struct {
     flags: JSString.Flags, // Inherited from parent (especially is_ascii)
     len: u32, // Slice length in bytes
     hash: u64, // Computed on demand (0 = not computed)
-    parent: *JSString, // Keeps parent alive via GC
+    parent: *JSString, // Borrowed
     offset: u32, // Byte offset into parent's data
     _pad: u32 = 0, // Padding for alignment
 

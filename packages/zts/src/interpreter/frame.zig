@@ -45,13 +45,16 @@ fn popStateEx(self: *Interpreter, preserve_exception: bool) void {
 
 /// An upvalue box for a closure that this call creates. Inside a request the
 /// box lives in the request arena, like the closure that owns it. Elsewhere it
-/// comes from the arena of the context.
+/// lives until the context ends.
 pub fn acquireUpvalue(self: *Interpreter) !*object.Upvalue {
     if (self.ctx.inRequest()) {
         const h = self.ctx.hybrid orelse return error.OutOfMemory;
         return h.arena.create(object.Upvalue) orelse error.OutOfMemory;
     }
-    return self.ctx.upvalues.allocator().create(object.Upvalue);
+    const uv = try self.ctx.allocator.create(object.Upvalue);
+    errdefer self.ctx.allocator.destroy(uv);
+    try self.ctx.upvalues.append(self.ctx.allocator, uv);
+    return uv;
 }
 
 pub fn captureUpvalue(self: *Interpreter, local_idx: u8) !*object.Upvalue {

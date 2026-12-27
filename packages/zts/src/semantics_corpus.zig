@@ -30,7 +30,7 @@
 //!   - `call` is the oracle boundary and is not differentially tested.
 //!
 //! This module decodes bytecode only; it does not run the interpreter, so it
-//! needs no GC/Context and stays cheap.
+//! needs no Context and stays cheap.
 
 const std = @import("std");
 const compiler = @import("compiler.zig");

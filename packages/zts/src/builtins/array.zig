@@ -673,7 +673,7 @@ test "arrayToSorted sorts non-string elements without an allocator mismatch" {
     // `allocator.destroy`, which releases only `@sizeOf(JSString)` instead of the
     // `@sizeOf(JSString) + len` block -- a size-mismatched free.
     // A self-managed DebugAllocator catches that mismatch at the point of the bad
-    // free. It is deliberately not deinit'd: GC-managed JSObjects are not freed
+    // free. It is deliberately not deinit'd: JSObjects are not freed
     // individually in tests, and the resulting leak report is irrelevant here.
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();

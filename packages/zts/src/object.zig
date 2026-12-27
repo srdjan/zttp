@@ -1386,18 +1386,12 @@ pub const JSObject = extern struct {
         /// Dict objects: entry count as integer
         pub const DICT_COUNT: usize = 0;
         /// Dict objects: entries start at slot 1, interleaved key, value, key,
-        /// value. Storing them in the object's own slots means the GC traces
-        /// them through the same walk it already runs over every object, with
-        /// no new tracing path to keep in step (arrays store elements the same
-        /// way, at slot index + 1).
+        /// value. Arrays store elements the same way, at slot index + 1.
         pub const DICT_ENTRIES_START: usize = 1;
 
         /// Bytes objects: the octet buffer, a `bytes.ByteBuffer` block. One
         /// slot and one edge, because a Bytes is written once at construction
-        /// and never mutated: the buffer is tagged `MemTag.byte_array`, which
-        /// the GC already scans as holding no pointers, so the trace
-        /// terminates there. A Dict needs two slots per entry because its
-        /// entries are values that can point onward; octets cannot.
+        /// and never mutated.
         pub const BYTES_BUFFER: usize = 0;
     };
 
@@ -1405,7 +1399,7 @@ pub const JSObject = extern struct {
         extensible: bool = true,
         is_callable: bool = false,
         is_generator: bool = false, // Generator function (function*)
-        is_async: bool = false, // Never set; the bit keeps the flag layout stable
+        is_async: bool = false, // Never set; the trace output prints it
         is_arena: bool = false, // Allocated from request arena (ephemeral)
         // `new` is rejected at parse time, so there is no is_constructor bit.
         _reserved: u3 = 0,
@@ -1591,7 +1585,7 @@ pub const JSObject = extern struct {
     }
 
     /// Destroy object including internal data (e.g., NativeFunctionData, BytecodeFunctionData)
-    /// Use this for builtin objects that won't be GC'd
+    /// Use this for builtin objects, which live as long as the context
     pub fn destroyFull(self: *JSObject, allocator: std.mem.Allocator) void {
         self.destroyFullTracked(allocator, null);
     }

@@ -19,7 +19,7 @@ pub fn extractString(val: JSValue) ?[]const u8 {
     return ptr[0..len];
 }
 
-/// Allocate a new JS string owned by the runtime GC.
+/// Allocate a new JS string owned by the runtime.
 pub fn createString(handle: *ModuleHandle, data: []const u8) RuntimeError!JSValue {
     var out: JSValue = undefined;
     if (!zttpSdkCreateString(handle, data.ptr, data.len, &out)) return error.OutOfMemory;

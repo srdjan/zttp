@@ -76,34 +76,6 @@ pub const AtomTable = struct {
         }
     }
 
-    /// Prune unused atoms during major GC
-    /// Takes a set of atoms that are still in use (referenced by live objects)
-    pub fn pruneUnused(self: *AtomTable, used_atoms: *const std.AutoHashMap(object.Atom, void)) void {
-        // Build list of atoms to remove (can't mutate maps during iteration).
-        var atoms_to_remove: std.ArrayList(object.Atom) = .empty;
-        defer atoms_to_remove.deinit(self.allocator);
-
-        var it = self.reverse.iterator();
-        while (it.next()) |entry| {
-            const atom = entry.key_ptr.*;
-            // Keep predefined atoms (they're always in use)
-            if (atom.isPredefined()) continue;
-
-            // Check if this dynamic atom is still referenced
-            if (!used_atoms.contains(atom)) {
-                atoms_to_remove.append(self.allocator, atom) catch continue;
-            }
-        }
-
-        // Remove unreferenced atoms from both maps
-        for (atoms_to_remove.items) |atom| {
-            const key = self.reverse.get(atom) orelse continue;
-            _ = self.strings.remove(key);
-            _ = self.reverse.remove(atom);
-            self.allocator.free(key);
-        }
-    }
-
     /// Get current atom count (for monitoring)
     pub fn count(self: *AtomTable) usize {
         return self.strings.count();

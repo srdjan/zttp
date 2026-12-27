@@ -11,7 +11,7 @@ extern fn zttpSdkObjectGet(handle: *ModuleHandle, obj: JSValue, key_ptr: [*]cons
 extern fn zttpSdkObjectKeys(handle: *ModuleHandle, obj: JSValue, out: *JSValue) bool;
 extern fn zttpSdkIsObject(val: JSValue) bool;
 
-/// Allocate a new empty JS object owned by the runtime GC.
+/// Allocate a new empty JS object owned by the runtime.
 pub fn createObject(handle: *ModuleHandle) RuntimeError!JSValue {
     var out: JSValue = undefined;
     if (!zttpSdkCreateObject(handle, &out)) return error.OutOfMemory;

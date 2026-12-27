@@ -383,7 +383,7 @@ test "opcode corpus: interpreter returns the expected value for every case" {
     defer ctx.deinit();
 
     // The property cases run `new_object`, which in non-hybrid mode allocates
-    // GC-managed objects from the raw allocator that this corpus never collects.
+    // objects from the raw allocator that this corpus never frees.
     // A request-scoped arena (the production allocation path) reclaims every such
     // object at deinit, so `testing.allocator` still flags genuine leaks.
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 8192 });

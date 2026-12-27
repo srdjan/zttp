@@ -1041,7 +1041,7 @@ test "stringConstructor converts scalars to strings ENG-String" {
     // The global String(x) must convert numbers and booleans to their text
     // forms.
     // A self-managed DebugAllocator that is intentionally not deinit'd: the
-    // ctx-created JSStrings are GC-managed and not freed individually in tests.
+    // ctx-created JSStrings are not freed individually in tests.
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
 

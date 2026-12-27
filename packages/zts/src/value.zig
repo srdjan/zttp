@@ -24,10 +24,10 @@ pub const JSValue = packed struct(u64) {
     // ========================================================================
 
     /// Per-type prefixes (upper 16 bits of raw u64)
-    pub const PTR_PREFIX: u64 = 0xFFFC_0000_0000_0000; // GC-managed pointer
+    pub const PTR_PREFIX: u64 = 0xFFFC_0000_0000_0000; // Pointer to an engine heap block
     pub const INT_PREFIX: u64 = 0xFFFD_0000_0000_0000; // 32-bit signed integer
     const SPECIAL_PREFIX: u64 = 0xFFFE_0000_0000_0000; // null/undefined/bool/exception
-    const EXTERN_PREFIX: u64 = 0xFFFF_0000_0000_0000; // Non-GC external pointer
+    const EXTERN_PREFIX: u64 = 0xFFFF_0000_0000_0000; // External pointer
 
     /// Mask for extracting upper 16-bit prefix
     pub const PREFIX_MASK: u64 = 0xFFFF_0000_0000_0000;
@@ -87,7 +87,7 @@ pub const JSValue = packed struct(u64) {
     // Pointer operations
     // ========================================================================
 
-    /// Check if value is a GC-managed pointer
+    /// Check if value is a pointer to an engine heap block
     pub inline fn isPtr(self: JSValue) bool {
         return (self.raw & PREFIX_MASK) == PTR_PREFIX;
     }
@@ -115,7 +115,7 @@ pub const JSValue = packed struct(u64) {
         return self.raw & PAYLOAD_MASK;
     }
 
-    /// Check if value is a non-GC external pointer
+    /// Check if value is an external pointer
     pub inline fn isExternPtr(self: JSValue) bool {
         return (self.raw & PREFIX_MASK) == EXTERN_PREFIX;
     }

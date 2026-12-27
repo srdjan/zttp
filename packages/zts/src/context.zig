@@ -121,9 +121,10 @@ pub const SdkPathAllowList = struct {
 pub const Context = struct {
     /// Allocator for context-owned memory
     allocator: std.mem.Allocator,
-    /// Owns the upvalues that a closure captures outside a request. Closures can
-    /// share an upvalue, so no closure can free one alone.
-    upvalues: std.heap.ArenaAllocator,
+    /// Every upvalue that a closure captured outside a request. Closures can
+    /// share an upvalue, so no closure can free one alone. Each one is its own
+    /// allocation, so the lifetime guard counts it.
+    upvalues: std.ArrayList(*object.Upvalue),
     /// Value stack
     stack: []value.JSValue,
     /// Stack pointer (grows up)
@@ -268,7 +269,7 @@ pub const Context = struct {
             .allocator = allocator,
             .state_allocator = allocator,
             .sdk_request_allocator = allocator,
-            .upvalues = std.heap.ArenaAllocator.init(allocator),
+            .upvalues = .empty,
             .stack = stack,
             .sp = 0,
             .fp = 0,
@@ -468,8 +469,7 @@ pub const Context = struct {
 
     /// Create a Dict, using arena when hybrid mode is enabled. A Dict built
     /// straight from `self.allocator` inside a request leaks: the request
-    /// arena is what reclaims per-request values, and nothing else frees an
-    /// object the GC never rooted.
+    /// arena is what reclaims per-request values, and nothing else frees it.
     pub fn createDict(self: *Context) !*object.JSObject {
         if (self.hybrid) |h| {
             return object.JSObject.createDictWithArena(h.arena, self.root_class_idx) orelse
@@ -667,7 +667,8 @@ pub const Context = struct {
         self.atoms.deinit();
         self.json_writer.deinit();
         self.render_writer.deinit();
-        self.upvalues.deinit();
+        for (self.upvalues.items) |uv| self.allocator.destroy(uv);
+        self.upvalues.deinit(self.allocator);
         self.allocator.free(self.call_stack);
         self.allocator.free(self.stack);
         self.allocator.destroy(self);

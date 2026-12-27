@@ -839,7 +839,7 @@ pub const HandlerPool = struct {
 
     /// Panic path only: destroy the whole base slot without running release-time
     /// audits or prepareForPoolRelease - the runtime heap may be mid-mutation.
-    /// LockFreePool.dropRuntime destroys the slot's GC/arena; the next acquire
+    /// LockFreePool.dropRuntime destroys the slot's context and arena; the next acquire
     /// builds a fresh runtime via ensureRuntime.
     fn quarantineSlot(self: *Self, base_rt: *zq.LockFreePool.Runtime) void {
         _ = self.panics.fetchAdd(1, .monotonic);
@@ -3151,7 +3151,7 @@ test "a guarded pool owns one index and refuses an unchecked reload" {
     );
 }
 // Probe HandlerPool.init under FailingAllocator at every allocation site.
-// The pool init walks LockFreePool slot allocation, GC arenas per slot,
+// The pool init walks LockFreePool slot allocation, one arena per slot,
 // handler-source parse/compile during prewarm, bytecode cache state, and
 // (when configured) trace mutex creation — a long errdefer chain.
 //

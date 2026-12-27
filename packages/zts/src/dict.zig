@@ -6,11 +6,9 @@
 //! Dict a caller can still see, which is what lets a Dict be shared across a
 //! request without a copy at the boundary.
 //!
-//! Storage lives in the object's own slots (see `JSObject.Slots.DICT_COUNT`),
-//! so the GC traces a Dict's keys and values through the same walk it already
-//! runs over every object. Lookup is a linear scan of that order. That is the
-//! honest first implementation: an index would need a side allocation the GC
-//! does not trace today, and no measurement yet says the scan is the cost.
+//! Storage lives in the object's own slots (see `JSObject.Slots.DICT_COUNT`).
+//! Lookup is a linear scan of that order. An index would need a side
+//! allocation, and no measurement yet says the scan is the cost.
 
 const std = @import("std");
 const object = @import("object.zig");

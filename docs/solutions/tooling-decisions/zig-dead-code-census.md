@@ -179,7 +179,7 @@ naming the set; three never imported it.
 | Wire or on-disk format | `BytecodeHeader.version_minor`, `BytecodeFlags.has_source_map` | keep, removal breaks the format |
 | Packed-struct bit | any field in a `packed struct(u8)` | keep or replace with `_reserved`, never just delete |
 | Public config field | a declared, settable field no code reads | report, removal is an API change |
-| Documented deferral | `AtomTable.pruneUnused` | keep, a written decision parked it |
+| Documented deferral | `AtomTable.pruneUnused`, until the collector that it served was deleted | keep while the written decision holds |
 
 ## Examples
 

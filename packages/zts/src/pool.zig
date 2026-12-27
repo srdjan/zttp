@@ -226,7 +226,7 @@ pub const LockFreePool = struct {
         pub fn destroy(self: *Runtime) void {
             // Higher-level wrappers may hold borrowed pointers into this
             // context. Let them clear their state before the engine-owned
-            // context, heap, and string table are destroyed.
+            // context and string table are destroyed.
             if (self.user_deinit) |deinit_fn| {
                 deinit_fn(self, self.backing);
             }
