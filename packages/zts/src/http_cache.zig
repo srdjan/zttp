@@ -133,7 +133,8 @@ pub const HttpCache = struct {
         // This enables direct slot writes in runtime request object creation.
         var req_headers_class = pool.getEmptyClass();
         const req_auth_slot = try addProp(pool, &req_headers_class, .authorization);
-        const req_content_type_slot = try addProp(pool, &req_headers_class, content_type_atom);
+        // Request header names are lowercase. Response headers keep "Content-Type".
+        const req_content_type_slot = try addProp(pool, &req_headers_class, .@"content-type");
         const req_accept_slot = try addProp(pool, &req_headers_class, .accept);
         const req_host_slot = try addProp(pool, &req_headers_class, .host);
         const req_user_agent_slot = try addProp(pool, &req_headers_class, .@"user-agent");

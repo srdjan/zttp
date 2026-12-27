@@ -45,7 +45,7 @@ sql("createTodo", "INSERT INTO todos (title, done) VALUES (:title, 0)");
 
 function handler(req: Request): CrudGuarantees<Response> {
   if (req.method === "GET") {
-    const rawAfter: string | number | undefined = req.query.after;
+    const rawAfter: string | undefined = req.query.after;
     if (rawAfter === undefined) {
       return Response.json({ items: sqlMany("listTodos") });
     }

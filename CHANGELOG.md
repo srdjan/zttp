@@ -16,6 +16,14 @@ For releases prior to v0.16 see git tags and
 
 ### Breaking changes
 
+- A query value is always a string, and each name in `req.headers` is lowercase.
+  Before, the runtime gave `?a=42` to the handler as a number, changed `007` to
+  `7`, and a handler that called a string method on the value got `500`. To get a
+  number, use `decodeQuery` with a `number` field, or call `Number()`. Read a
+  header with a lowercase name, such as `req.headers["content-type"]`, or with
+  `req.headers.get()`. The runtime no longer stores a request header named `get`,
+  `set`, `append`, `has`, or `delete`. Before, such a header hid the method, and
+  the handler got `500`.
 - `zttp check` refuses three more forms. An object literal that names one key
   twice gets ZTS033. A route key that an earlier key of the same route table
   always matches first gets ZTS311. A literal Response status outside 100 to

@@ -12,42 +12,6 @@ const http_types = @import("http_types.zig");
 const QueryParam = http_types.QueryParam;
 const http_parser = @import("http_parser.zig");
 
-/// Try to parse a query parameter value as a 32-bit signed integer.
-/// Returns null if the value is not a valid integer (empty, has non-digit chars, overflow).
-/// Supports optional leading minus sign for negative numbers.
-pub fn parseQueryInt(value: []const u8) ?i32 {
-    if (value.len == 0) return null;
-    if (value.len > 11) return null; // -2147483648 is 11 chars max
-
-    var i: usize = 0;
-    var negative = false;
-
-    // Check for leading minus
-    if (value[0] == '-') {
-        negative = true;
-        i = 1;
-        if (value.len == 1) return null; // Just "-" is not valid
-    }
-
-    // Must have at least one digit
-    if (i >= value.len) return null;
-
-    var result: i64 = 0;
-    while (i < value.len) : (i += 1) {
-        const c = value[i];
-        if (c < '0' or c > '9') return null; // Non-digit character
-        result = result * 10 + (c - '0');
-        // Check for overflow (using i64 to detect i32 overflow)
-        if (result > 2147483647 and !negative) return null;
-        if (result > 2147483648 and negative) return null;
-    }
-
-    if (negative) {
-        return @intCast(-result);
-    }
-    return @intCast(result);
-}
-
 pub fn headerKeyToAtom(key: []const u8) ?zq.Atom {
     if (ascii.eqlIgnoreCase(key, "accept")) return .accept;
     if (ascii.eqlIgnoreCase(key, "host")) return .host;
@@ -57,6 +21,23 @@ pub fn headerKeyToAtom(key: []const u8) ?zq.Atom {
     if (ascii.eqlIgnoreCase(key, "accept-encoding")) return .@"accept-encoding";
     if (ascii.eqlIgnoreCase(key, "authorization")) return .authorization;
     return null;
+}
+
+/// The property atom that holds an inbound request header: the lowercase name.
+/// Returns null when the headers prototype has a property of that name, so that
+/// a client header cannot hide a method such as `get`.
+pub fn requestHeaderAtom(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, name: []const u8) !?zq.Atom {
+    var small: [64]u8 = undefined;
+    const ra = ctx.requestAllocator();
+    const buffer: []u8 = if (name.len <= small.len) &small else try ra.alloc(u8, name.len);
+    defer if (name.len > small.len) ra.free(buffer);
+    const atom = try ctx.atoms.intern(ascii.lowerString(buffer, name));
+
+    if (headers_prototype) |prototype| {
+        const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
+        if (prototype.getOwnProperty(pool, atom) != null) return null;
+    }
+    return atom;
 }
 
 const getStringDataCtx = zq.builtins.helpers.getStringDataCtx;
@@ -260,10 +241,7 @@ pub fn buildQueryObject(ctx: *zq.Context, query_params: []const QueryParam) !*zq
     const query_obj = try ctx.createObject(null);
     for (query_params) |param| {
         const key_atom = try ctx.atoms.intern(param.key);
-        const param_val = if (parseQueryInt(param.value)) |int_val|
-            zq.JSValue.fromInt(int_val)
-        else
-            try ctx.createString(param.value);
+        const param_val = try ctx.createString(param.value);
         try ctx.setPropertyChecked(query_obj, key_atom, param_val);
     }
     return query_obj;

@@ -102,6 +102,12 @@ Request fields used by examples:
 | `req.body` | Decoded request body, typed `string \| undefined`: the runtime writes `undefined` when the request carries none, so narrow it (`req.body ?? ""`) before passing it where a `string` is wanted. `Content-Length` and HTTP/1.1 chunked request bodies are accepted. |
 | `req.params` | Route parameters, when a router has assigned them. |
 
+Each value in `req.query` is a string. To get a number, decode the query with
+`decodeQuery` from `zttp:decode`. Each name in `req.headers` is lowercase, and
+`req.headers.get()` accepts a name in any case. The runtime does not store a
+request header that has the name of a method of `req.headers`: `get`, `set`,
+`append`, `has`, or `delete`.
+
 Response helpers:
 
 ```ts

@@ -52,5 +52,25 @@
             },
             .equivalent = null,
         },
+        .{
+            .id = "request-header-hides-method",
+            .file = "packages/runtime/src/runtime_natives.zig",
+            .old = "        if (prototype.getOwnProperty(pool, atom) != null) return null;\n",
+            .new = "        if (prototype.getOwnProperty(pool, atom) != null and name.len == 0) return null;\n",
+            .killed_by = .{
+                "zruntime_tests.test.a request header with the name of a headers method does not hide the method",
+            },
+            .equivalent = null,
+        },
+        .{
+            .id = "request-header-name-keeps-case",
+            .file = "packages/runtime/src/runtime_natives.zig",
+            .old = "    const atom = try ctx.atoms.intern(ascii.lowerString(buffer, name));\n",
+            .new = "    _ = ascii.lowerString(buffer, name);\n    const atom = try ctx.atoms.intern(name);\n",
+            .killed_by = .{
+                "zruntime_tests.test.a request header is stored under its lowercase name",
+            },
+            .equivalent = null,
+        },
     },
 }

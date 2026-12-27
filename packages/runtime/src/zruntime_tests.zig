@@ -52,6 +52,7 @@ const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").Runtime
 const handler_instance = @import("handler_instance.zig");
 const unchecked = @import("unchecked_bytecode.zig");
 const HandlerInstance = handler_instance.HandlerInstance;
+const natives = @import("runtime_natives.zig");
 const HandlerPool = @import("runtime_pool.zig").HandlerPool;
 const OutboundIo = @import("outbound_io.zig").OutboundIo;
 // ============================================================================
@@ -788,6 +789,127 @@ test "built-in module import runs under capability wrapper context" {
     var response = try rt.executeHandler(request.asView());
     defer response.deinit();
     try std.testing.expectEqualStrings("{\"uuidLen\":36,\"nanoLen\":4}", response.body);
+}
+
+/// Send one GET request to `handler_code` and compare the answer. The path and
+/// the query come from `url` in the same way as in the server.
+fn expectGetAnswer(
+    handler_code: []const u8,
+    url: []const u8,
+    headers: []const http_types.HttpHeader,
+    expected_body: []const u8,
+) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const rt = try HandlerInstance.init(allocator, .{});
+    defer rt.deinit();
+    try rt.loadCode(handler_code, "<request-boundary>");
+
+    const target = natives.parseRequestTarget(allocator, url);
+    var header_list: std.ArrayListUnmanaged(http_types.HttpHeader) = .empty;
+    try header_list.appendSlice(allocator, headers);
+
+    var response = try rt.executeHandler(.{
+        .method = "GET",
+        .url = url,
+        .path = target.path,
+        .query_params = target.params,
+        .headers = header_list,
+        .body = null,
+    });
+    defer response.deinit();
+    try std.testing.expectEqual(@as(u16, 200), response.status);
+    try std.testing.expectEqualStrings(expected_body, response.body);
+}
+
+test "a query value reaches the handler as the string that the client sent" {
+    const handler_code =
+        \\function handler(req: Request): Response {
+        \\  const a: string | undefined = req.query.a;
+        \\  if (a === undefined) {
+        \\    return Response.text("missing", { status: 400 });
+        \\  }
+        \\  return Response.text([typeof a, a].join(":"));
+        \\}
+    ;
+    try expectGetAnswer(handler_code, "/?a=42", &.{}, "string:42");
+    try expectGetAnswer(handler_code, "/?a=007", &.{}, "string:007");
+    try expectGetAnswer(handler_code, "/?a=1.5", &.{}, "string:1.5");
+    try expectGetAnswer(handler_code, "/?a=", &.{}, "string:");
+    try expectGetAnswer(handler_code, "/?a=-0", &.{}, "string:-0");
+}
+
+test "decodeQuery gives each query string the type of its schema field" {
+    const handler_code =
+        \\import { schemaCompile } from "zttp:validate";
+        \\import { decodeQuery } from "zttp:decode";
+        \\
+        \\schemaCompile("q", "{\"type\":\"object\",\"required\":[\"n\",\"code\"],\"properties\":{\"n\":{\"type\":\"number\"},\"code\":{\"type\":\"string\"}}}");
+        \\
+        \\function handler(req: Request): Response {
+        \\  const q = decodeQuery("q", req.query);
+        \\  if (!q.ok) {
+        \\    return Response.text("invalid", { status: 400 });
+        \\  }
+        \\  return Response.json({ n: q.value.n, code: q.value.code });
+        \\}
+    ;
+    try expectGetAnswer(handler_code, "/?n=42&code=007", &.{}, "{\"n\":42,\"code\":\"007\"}");
+}
+
+test "a request header with the name of a headers method does not hide the method" {
+    const handler_code =
+        \\function handler(req: Request): Response {
+        \\  req.headers.set("x-b", "two");
+        \\  req.headers.append("x-b", "three");
+        \\  const before = req.headers.has("x-a");
+        \\  const value = req.headers.get("x-a") ?? "none";
+        \\  req.headers.delete("x-a");
+        \\  return Response.json({
+        \\    value: value,
+        \\    before: before,
+        \\    after: req.headers.has("x-a"),
+        \\    appended: req.headers.get("x-b") ?? "none",
+        \\    named: req.headers.get("get") ?? "none",
+        \\  });
+        \\}
+    ;
+    try expectGetAnswer(handler_code, "/", &.{
+        .{ .key = "get", .value = "x" },
+        .{ .key = "Set", .value = "x" },
+        .{ .key = "APPEND", .value = "x" },
+        .{ .key = "has", .value = "x" },
+        .{ .key = "Delete", .value = "x" },
+        .{ .key = "x-a", .value = "one" },
+    }, "{\"value\":\"one\",\"before\":true,\"after\":false,\"appended\":\"two, three\",\"named\":\"none\"}");
+}
+
+test "a request header is stored under its lowercase name" {
+    const handler_code =
+        \\function handler(req: Request): Response {
+        \\  const color: string | undefined = req.headers["x-color"];
+        \\  const content: string | undefined = req.headers["content-type"];
+        \\  const long: string | undefined = req.headers["x-a-header-name-that-is-longer-than-the-small-buffer-of-the-runtime-0123456789"];
+        \\  const twice: string | undefined = req.headers["x-twice"];
+        \\  return Response.json({
+        \\    color: color ?? "none",
+        \\    upper: req.headers.get("X-Color") ?? "none",
+        \\    lower: req.headers.get("x-color") ?? "none",
+        \\    content: content ?? "none",
+        \\    long: long ?? "none",
+        \\    twice: twice ?? "none",
+        \\    twiceGet: req.headers.get("X-Twice") ?? "none",
+        \\  });
+        \\}
+    ;
+    try expectGetAnswer(handler_code, "/", &.{
+        .{ .key = "X-Color", .value = "red" },
+        .{ .key = "Content-Type", .value = "text/plain" },
+        .{ .key = "X-A-Header-Name-That-Is-Longer-Than-The-Small-Buffer-Of-The-Runtime-0123456789", .value = "long" },
+        .{ .key = "X-Twice", .value = "first" },
+        .{ .key = "x-twice", .value = "second" },
+    }, "{\"color\":\"red\",\"upper\":\"red\",\"lower\":\"red\",\"content\":\"text/plain\",\"long\":\"long\",\"twice\":\"second\",\"twiceGet\":\"second\"}");
 }
 
 test "a second handler parameter reads undefined" {
@@ -1576,7 +1698,7 @@ test "Request and Response factories share the HTTP model" {
     try std.testing.expectEqual(false, obj.get("afterDelete").?.bool);
     try std.testing.expectEqualStrings("POST", obj.get("requestMethod").?.string);
     try std.testing.expectEqualStrings("/items", obj.get("requestPath").?.string);
-    try std.testing.expectEqual(@as(i64, 41), obj.get("requestId").?.integer);
+    try std.testing.expectEqualStrings("41", obj.get("requestId").?.string);
     try std.testing.expectEqualStrings("zttp", obj.get("requestName").?.string);
     try std.testing.expectEqualStrings("application/json", obj.get("requestType").?.string);
     try std.testing.expectEqual(true, obj.get("requestOk").?.bool);

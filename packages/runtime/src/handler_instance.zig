@@ -21,6 +21,7 @@ const runtime_builtins = @import("runtime_builtins.zig");
 const http = @import("runtime_http.zig");
 const natives = @import("runtime_natives.zig");
 const buildQueryObject = natives.buildQueryObject;
+const requestHeaderAtom = natives.requestHeaderAtom;
 const getStringDataCtx = zq.builtins.helpers.getStringDataCtx;
 
 // Context-only HTTP callbacks need no host adapter.
@@ -1344,7 +1345,6 @@ pub const HandlerInstance = struct {
     }
 
     // Retained for embedding callers; the helper implementation has one owner.
-    pub const parseQueryInt = natives.parseQueryInt;
     pub const headerKeyToAtom = natives.headerKeyToAtom;
 
     /// pub for the request-object tests in zruntime_tests.zig.
@@ -1390,8 +1390,7 @@ pub const HandlerInstance = struct {
         // Copy request headers into the handler request object.
         const headers_obj = try self.ctx.createObjectWithClass(shapes.request_headers.class_idx, self.http_state.headers_prototype);
         for (request.headers.items) |header| {
-            const key_atom = headerKeyToAtom(header.key) orelse
-                try self.ctx.atoms.intern(header.key);
+            const key_atom = (try requestHeaderAtom(self.ctx, self.http_state.headers_prototype, header.key)) orelse continue;
             const value_str = try self.ctx.createString(header.value);
             switch (key_atom) {
                 .authorization => headers_obj.setSlot(shapes.request_headers.authorization_slot, value_str),
@@ -1440,8 +1439,7 @@ pub const HandlerInstance = struct {
 
         const headers_obj = try self.ctx.createObject(self.http_state.headers_prototype);
         for (request.headers.items) |header| {
-            const key_atom = headerKeyToAtom(header.key) orelse
-                try self.ctx.atoms.intern(header.key);
+            const key_atom = (try requestHeaderAtom(self.ctx, self.http_state.headers_prototype, header.key)) orelse continue;
             const value_str = try self.ctx.createString(header.value);
             try self.ctx.setPropertyChecked(headers_obj, key_atom, value_str);
         }

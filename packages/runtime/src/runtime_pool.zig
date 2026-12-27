@@ -1849,21 +1849,21 @@ const lifetime_guard_cases = [_]LifetimeGuardCase{
     },
     .{
         .name = "Request constructor parses a query string in a loop",
-        .unchecked_codes = &.{ "ZTS106", "ZTS214" },
+        .unchecked_codes = &.{"ZTS214"},
         .handler =
         \\function handler(req: Request): Response {
-        \\  let n = 0;
+        \\  let last = "";
         \\  for (const i of range(200)) {
         \\    const r = Request("/x?a=1&b=two&c=three%20four");
-        \\    n = n + r.query.a;
+        \\    last = [typeof r.query.a, String(r.query.a)].join(":");
         \\  }
-        \\  return Response.text(String(n));
+        \\  return Response.text(last);
         \\}
         ,
         .arena_size = 4 * 1024 * 1024,
         .method = "GET",
         .url = "/",
-        .expected_body = "200",
+        .expected_body = "string:1",
     },
     .{
         .name = "request header lookup by an unknown name in a loop",
