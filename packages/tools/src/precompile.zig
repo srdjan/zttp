@@ -366,7 +366,7 @@ fn compileWithBuildCheck(
     );
 
     // Check for file imports before proceeding with single-module compilation
-    const has_file_imports = hasFileImports(
+    const has_file_imports = zts.pipeline.hasFileImports(
         zts.IrView.fromIRStore(&js_parser.nodes, &js_parser.constants),
         &js_parser.type_store,
     );
@@ -918,15 +918,6 @@ fn compileResolvedHandler(
     };
 }
 
-/// True when the parsed IR has a file import declaration. The build and the
-/// check share this predicate, so that both read the same graph.
-pub fn hasFileImports(
-    view: zts.IrView,
-    type_store: ?*const zts.parser.type_syntax.Store,
-) bool {
-    return zts.pipeline.hasFileImports(view, type_store);
-}
-
 /// Compile a handler with file imports as a multi-module bundle
 pub fn discoverModulePaths(
     allocator: std.mem.Allocator,
@@ -1217,10 +1208,6 @@ fn writeVerifierDiagnostics(verifier: *const zts.HandlerVerifier, view: zts.Sour
     try zts.DiagnosticProjection.writeAll(.verifier, view, verifier.getDiagnostics(), verifier.ir_view, writer);
 }
 
-/// The format of the refusal of a file import that has no type across modules.
-/// It takes the imported name.
-pub const untyped_import_format = "import '{s}' has no type that can cross modules. Export a non-generic function or a value with a declared type.";
-
 /// The reason that `foldProofEvidence` refused a graph, in the words of the build.
 pub fn foldRefusalMessage(buffer: []u8, err: error{ ModuleNotClassified, GraphResultLimit, OutOfMemory, ProgramTooDeep }) []const u8 {
     return std.fmt.bufPrint(buffer, "the proof evidence of the module graph does not fold: {s}", .{switch (err) {
@@ -1429,10 +1416,10 @@ pub fn checkGraphModule(
     const untyped_checker = if (resolved.type_checker) |*checker| checker else return error.AnalysisPassIncomplete;
     if (untyped_checker.firstUntypedFileImport()) |name| {
         if (sink) |s| {
-            const message = try allocator.print(untyped_import_format, .{name});
+            const message = try allocator.print(imports_mod.untyped_import_format, .{name});
             defer allocator.free(message);
             try s.appendLink(.file_import_untyped, module.path, message);
-        } else if (!builtin.is_test) debugPrint("{s}: " ++ untyped_import_format ++ "\n", .{ module.path, name });
+        } else if (!builtin.is_test) debugPrint("{s}: " ++ imports_mod.untyped_import_format ++ "\n", .{ module.path, name });
         analysis.refuseResolution();
         return error.FileImportUntyped;
     }

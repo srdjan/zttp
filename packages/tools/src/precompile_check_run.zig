@@ -37,7 +37,6 @@ const flowWriteDiagnostic = facts_mod.flowWriteDiagnostic;
 const unreportedWrites = facts_mod.unreportedWrites;
 const graph_check_mod = @import("precompile_graph_check.zig");
 const GraphCheck = graph_check_mod.GraphCheck;
-const precompile_mod = @import("precompile.zig");
 const project_config_mod = @import("project_config");
 const extractContractFromAnalysis = contract_mod.extractContractFromAnalysis;
 const validateContractPolicyInputs = contract_mod.validateContractPolicyInputs;
@@ -521,7 +520,7 @@ fn runCheckOnParsedSource(
     var entry_imports: ?*const zts.FileImportSignatures = null;
     var analysis_path = handler_path;
     const has_file_imports = (builtin.target.os.tag != .freestanding or resolved_analysis != null) and
-        precompile_mod.hasFileImports(ir_view, &js_parser.type_store);
+        zts.pipeline.hasFileImports(ir_view, &js_parser.type_store);
     if (comptime builtin.target.os.tag != .freestanding) {
         if (has_file_imports) {
             const graph = try GraphCheck.create(allocator);
@@ -649,7 +648,7 @@ fn runCheckOnParsedSource(
     if (graph_check != null) {
         const untyped_checker = if (resolved.type_checker) |*checker| checker else return error.AnalysisPassIncomplete;
         if (untyped_checker.firstUntypedFileImport()) |name| {
-            const message = try allocator.print(precompile_mod.untyped_import_format, .{name});
+            const message = try allocator.print(imports_mod.untyped_import_format, .{name});
             defer allocator.free(message);
             try graph_check_mod.appendLinkRefusal(allocator, &result, json_mode, .file_import_untyped, handler_path, message);
             analysis.refuseResolution();

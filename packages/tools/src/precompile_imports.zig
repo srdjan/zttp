@@ -11,6 +11,10 @@ const ir = zts.parser;
 
 const readFilePosix = zts.file_io.readFile;
 
+/// The format of the refusal of a file import that has no type across modules.
+/// It takes the imported name.
+pub const untyped_import_format = "import '{s}' has no type that can cross modules. Export a non-generic function or a value with a declared type.";
+
 /// Deepest chain of imports that the cross-file walk follows: the handler's
 /// helper, the helper's own helper, and so on. A chain past this stays
 /// unresolved, which fails closed.
