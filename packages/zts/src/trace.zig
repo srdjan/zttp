@@ -292,11 +292,6 @@ pub const TraceRecorder = struct {
     }
 };
 
-fn atomToString(atom: object.Atom, ctx: *context.Context) ?[]const u8 {
-    if (atom.isPredefined()) return atom.toPredefinedName();
-    return ctx.atoms.getName(atom);
-}
-
 // ============================================================================
 // Comptime NativeFn Wrapper Generator
 // ============================================================================
@@ -1263,7 +1258,7 @@ fn appendJSValueBuf(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, ctx: 
             if (!payload.isUndefined()) {
                 const field: object.Atom = if (ok) .value else obj.resultErrorFieldAtom() orelse .@"error";
                 appendSlice(buf, allocator, ",\"") orelse return null;
-                appendSlice(buf, allocator, atomToString(field, ctx) orelse return null) orelse return null;
+                appendSlice(buf, allocator, ctx.atoms.getName(field) orelse return null) orelse return null;
                 appendSlice(buf, allocator, "\":") orelse return null;
                 appendJSValueBuf(buf, allocator, ctx, payload, depth + 1) orelse return null;
             }
@@ -1293,7 +1288,7 @@ fn appendJSValueBuf(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, ctx: 
                                 if (!first) appendByte(buf, allocator, ',') orelse return null;
                                 first = false;
                                 appendByte(buf, allocator, '"') orelse return null;
-                                const name = atomToString(atom, ctx) orelse "?";
+                                const name = ctx.atoms.getName(atom) orelse "?";
                                 appendEscapedSlice(buf, allocator, name) orelse return null;
                                 appendSlice(buf, allocator, "\":") orelse return null;
                                 appendJSValueBuf(buf, allocator, ctx, prop_val, depth + 1) orelse return null;

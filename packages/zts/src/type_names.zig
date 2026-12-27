@@ -114,12 +114,6 @@ fn isKeyword(name: []const u8) bool {
     return parser.keywords.has(name);
 }
 
-fn atomName(atoms: *atom_table.AtomTable, atom_value: u32) ?[]const u8 {
-    const atom: object.Atom = @fromBackingInt(@intCast(atom_value));
-    if (atom.isPredefined()) return atom.toPredefinedName();
-    return atoms.getName(atom);
-}
-
 fn lessThan(_: void, a: Refusal, b: Refusal) bool {
     return a.offset < b.offset;
 }
@@ -143,7 +137,7 @@ pub fn undeclared(
             for (0..decl.specifiers_count) |j| {
                 const spec_node = view.getListIndex(decl.specifiers_start, @intCast(j));
                 const spec = view.getImportSpec(spec_node) orelse continue;
-                const local = atomName(atoms, spec.local_binding.name_atom) orelse continue;
+                const local = atom_table.AtomTable.nameOf(atoms, spec.local_binding.name_atom) orelse continue;
                 try imported.append(allocator, local);
             }
         }

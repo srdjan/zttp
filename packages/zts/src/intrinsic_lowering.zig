@@ -37,11 +37,6 @@ const PendingMatchArm = struct {
     receiver: NodeIndex,
 };
 
-fn atomName(atoms: *engine.atom_table.AtomTable, atom: u16) ?[]const u8 {
-    const value: engine.object.Atom = @fromBackingInt(@intCast(atom));
-    return value.toPredefinedName() orelse atoms.getName(value);
-}
-
 fn importedIntrinsicKind(
     view: IrView,
     facts: *const ModuleFacts,
@@ -129,7 +124,7 @@ fn descriptorAt(
     if (view.getTag(member.object) != .identifier) return null;
     if (importedIntrinsicKind(view, facts, member.object) != .pattern_namespace) return null;
     if (member.object < handled.len) handled[member.object] = true;
-    const name = atomName(atoms, member.property) orelse return null;
+    const name = engine.atom_table.AtomTable.nameOf(atoms, member.property) orelse return null;
     inline for (std.enums.values(Descriptor)) |descriptor| {
         const source_name = switch (descriptor) {
             .dict => "Dict",
@@ -470,7 +465,7 @@ fn validateAndLowerNominalConstructorsInternal(
         const terminal_call = view.getCall(owner) orelse continue;
         if (view.getTag(terminal_call.callee) != .member_access) continue;
         const terminal_member = view.getMember(terminal_call.callee) orelse continue;
-        const terminal_name = atomName(atoms, terminal_member.property) orelse continue;
+        const terminal_name = engine.atom_table.AtomTable.nameOf(atoms, terminal_member.property) orelse continue;
         const is_exhaustive = std.mem.eql(u8, terminal_name, "exhaustive");
         const is_otherwise = std.mem.eql(u8, terminal_name, "otherwise");
         if (!is_exhaustive and !is_otherwise) continue;
@@ -489,7 +484,7 @@ fn validateAndLowerNominalConstructorsInternal(
                 chain_shape_valid = false;
                 break;
             };
-            const with_name = atomName(atoms, with_member.property) orelse break;
+            const with_name = engine.atom_table.AtomTable.nameOf(atoms, with_member.property) orelse break;
             if (!std.mem.eql(u8, with_name, "with")) break;
             if (arm_count == reversed.len) {
                 chain_shape_valid = false;

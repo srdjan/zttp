@@ -5,7 +5,6 @@ const object = h.object;
 const context = h.context;
 
 const getObject = h.getObject;
-const atomName = h.atomName;
 const createArrayWithPrototype = h.createArrayWithPrototype;
 
 const IndexedKey = struct {
@@ -80,7 +79,7 @@ fn getOwnEnumerableKeysForBuiltins(ctx: *context.Context, obj: *object.JSObject,
     const own_keys = try obj.getOwnEnumerableKeys(ra, pool);
     defer ra.free(own_keys);
     for (own_keys) |key| {
-        const name = atomName(key, ctx) orelse continue;
+        const name = ctx.atoms.getName(key) orelse continue;
         if (canonicalArrayIndex(name)) |index| {
             if (obj.isArray() and obj.getIndex(index) != null) continue;
             try index_keys.append(ra, .{ .atom = key, .index = index });
@@ -106,7 +105,7 @@ fn getOwnEnumerableKeysForBuiltins(ctx: *context.Context, obj: *object.JSObject,
 
 fn getEnumerableValue(ctx: *context.Context, obj: *object.JSObject, pool: *const object.HiddenClassPool, key: object.Atom) value.JSValue {
     if (obj.isArray()) {
-        if (atomName(key, ctx)) |name| {
+        if (ctx.atoms.getName(key)) |name| {
             if (canonicalArrayIndex(name)) |index| {
                 if (obj.getIndex(index)) |val| return val;
             }
@@ -128,7 +127,7 @@ pub fn objectKeys(ctx: *context.Context, this: value.JSValue, args: []const valu
 
     const result = createArrayWithPrototype(ctx) orelse return value.JSValue.undefined_val;
     for (keys) |key| {
-        const name = atomName(key, ctx) orelse continue;
+        const name = ctx.atoms.getName(key) orelse continue;
         const str_val = ctx.createString(name) catch continue;
         result.arrayPush(ctx.allocator, str_val) catch continue;
     }
@@ -167,7 +166,7 @@ pub fn objectEntries(ctx: *context.Context, this: value.JSValue, args: []const v
 
     const result = createArrayWithPrototype(ctx) orelse return value.JSValue.undefined_val;
     for (keys) |key| {
-        const name = atomName(key, ctx) orelse continue;
+        const name = ctx.atoms.getName(key) orelse continue;
         const pair = createArrayWithPrototype(ctx) orelse continue;
         const str_val = ctx.createString(name) catch continue;
         pair.arrayPush(ctx.allocator, str_val) catch continue;

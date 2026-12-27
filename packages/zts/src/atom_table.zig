@@ -109,8 +109,16 @@ pub const AtomTable = struct {
         return self.strings.count();
     }
 
+    /// The name behind an atom index: a predefined name, then the name that
+    /// `table` interned, then null.
+    pub fn nameOf(table: ?*const AtomTable, atom_index: u32) ?[]const u8 {
+        const atom: object.Atom = @fromBackingInt(@intCast(atom_index));
+        const known = table orelse return atom.toPredefinedName();
+        return known.getName(atom);
+    }
+
     /// Get string name for an atom - O(1) using reverse lookup map
-    pub fn getName(self: *AtomTable, atom: object.Atom) ?[]const u8 {
+    pub fn getName(self: *const AtomTable, atom: object.Atom) ?[]const u8 {
         // Check predefined atoms first (already O(1) via switch)
         if (atom.isPredefined()) {
             return atom.toPredefinedName();

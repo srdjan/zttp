@@ -682,7 +682,7 @@ const ImmutabilityHarness = struct {
                     try out.print(allocator, "obj:{d}:{{", .{atoms.len});
                     for (atoms, 0..) |atom, i| {
                         if (i > 0) try out.append(allocator, ',');
-                        const key_name = util_mod.atomToString(atom, &self.ctx.atoms) orelse "<atom>";
+                        const key_name = self.ctx.atoms.getName(atom) orelse "<atom>";
                         try out.print(allocator, "{s}=", .{key_name});
                         const prop_val = obj.getProperty(pool, atom) orelse JSValue.undefined_val;
                         try self.writeSnapshot(allocator, out, prop_val, depth + 1);

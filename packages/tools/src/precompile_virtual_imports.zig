@@ -9,16 +9,6 @@ const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
 const json_diag = @import("json_diagnostics.zig");
 
-fn resolveImportedAtomName(
-    atom_value: u32,
-    atoms: ?*zts.AtomTable,
-) ?[]const u8 {
-    const atom: zts.Atom = @fromBackingInt(@intCast(atom_value));
-    if (atom.isPredefined()) return atom.toPredefinedName();
-    if (atoms) |table| return table.getName(atom);
-    return null;
-}
-
 pub const VirtualImportDiagnostic = struct {
     kind: diagnostic_catalog.VirtualImportKind,
     module: []const u8,
@@ -76,7 +66,7 @@ pub fn validateVirtualModuleImports(
         for (0..import_decl.specifiers_count) |j| {
             const spec_idx = view.getListIndex(import_decl.specifiers_start, @intCast(j));
             const spec = view.getImportSpec(spec_idx) orelse continue;
-            const imported_name = resolveImportedAtomName(spec.imported_atom, atoms) orelse continue;
+            const imported_name = zts.AtomTable.nameOf(atoms, spec.imported_atom) orelse continue;
             if (zts.modules.validateImports(binding, &.{imported_name})) |missing| {
                 if (diagnostic_out) |out| out.* = .{
                     .kind = .missing_export,

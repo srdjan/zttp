@@ -857,7 +857,7 @@ pub const TypeEnv = struct {
             if (!accumulator.publish_name) continue;
             const function = input.ir_view.getFunction(owner) orelse
                 return error.InvalidFunctionSignatureOwner;
-            const name = runtimeAtomName(input.atoms, function.name_atom) orelse continue;
+            const name = AtomTable.nameOf(input.atoms, function.name_atom) orelse continue;
             const owned_name = self.internName(name);
             try self.ensureHealthy();
             try self.source_fn_sigs_by_name.put(self.allocator, owned_name, accumulator.signature);
@@ -1189,7 +1189,7 @@ pub const TypeEnv = struct {
     ) ?u8 {
         const parameters = store.parameterAnnotationSlice(signature.parameters) orelse return null;
         for (parameters[0..@min(parameters.len, 16)], 0..) |parameter, index| {
-            const name = runtimeAtomName(atoms, parameter.owner.binding.name_atom) orelse continue;
+            const name = AtomTable.nameOf(atoms, parameter.owner.binding.name_atom) orelse continue;
             if (std.mem.eql(u8, name, target)) return @intCast(index);
         }
         return null;
@@ -1216,7 +1216,7 @@ pub const TypeEnv = struct {
             .type_idx = type_idx,
         });
 
-        const name = runtimeAtomName(input.atoms, annotation.binding.name_atom) orelse return;
+        const name = AtomTable.nameOf(input.atoms, annotation.binding.name_atom) orelse return;
         const owned_name = self.internName(name);
         try self.ensureHealthy();
         try self.var_types_by_name.put(self.allocator, owned_name, type_idx);
@@ -1731,12 +1731,6 @@ pub const TypeEnv = struct {
             .parameter => cursor.parameter_index += 1,
             .return_value => cursor.return_consumed = true,
         }
-    }
-
-    fn runtimeAtomName(atoms: *AtomTable, value: u16) ?[]const u8 {
-        const atom: Atom = @fromBackingInt(@intCast(value));
-        if (atom.toPredefinedName()) |name| return name;
-        return atoms.getName(atom);
     }
 
     // -------------------------------------------------------------------
@@ -4944,7 +4938,7 @@ fn growthExpectTraceSignatures(
         try std.testing.expectEqual(event_keys[event_index], view.signatureOffset(record.owner).?);
         try std.testing.expectEqual(engine.parser.NodeTag.function_expr, view.getTag(record.owner).?);
         const function = view.getFunction(record.owner) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqualStrings(name, TypeEnv.runtimeAtomName(atoms, function.name_atom).?);
+        try std.testing.expectEqualStrings(name, AtomTable.nameOf(atoms, function.name_atom).?);
         const reference = env.functionTypeRef(view, record.owner) orelse return error.TestUnexpectedResult;
         const actual = env.getFunctionSignature(reference) orelse return error.TestUnexpectedResult;
         const text_signature = if (case == .reordered) index < 2 else index == 10 or index == 11;

@@ -255,9 +255,7 @@ pub const Parser = struct {
             for (0..import_decl.specifiers_count) |si| {
                 const spec_idx = view.getListIndex(import_decl.specifiers_start, @intCast(si));
                 const spec = view.getImportSpec(spec_idx) orelse continue;
-                // Resolve atom to string name (handles both predefined and dynamic atoms)
-                const atom: object.Atom = @fromBackingInt(@intCast(spec.imported_atom));
-                const imported_name = resolveAtomName(atom, self.atoms) orelse continue;
+                const imported_name = atom_table_mod.AtomTable.nameOf(self.atoms, spec.imported_atom) orelse continue;
                 try names.append(self.allocator, imported_name);
             }
 
@@ -268,19 +266,6 @@ pub const Parser = struct {
         }
 
         return imports.toOwnedSlice(self.allocator);
-    }
-
-    /// Resolve an atom index back to a string name
-    fn resolveAtomName(atom: object.Atom, atoms: ?*atom_table_mod.AtomTable) ?[]const u8 {
-        // Check predefined atoms first
-        if (atom.isPredefined()) {
-            return atom.toPredefinedName();
-        }
-        // Check dynamic atoms from atom table
-        if (atoms) |at| {
-            return at.getName(atom);
-        }
-        return null;
     }
 
     /// Free import info returned by getImports

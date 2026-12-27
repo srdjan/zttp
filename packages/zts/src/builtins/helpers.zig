@@ -45,12 +45,6 @@ pub fn getObject(val: value.JSValue) ?*object.JSObject {
     return val.toPtr(object.JSObject);
 }
 
-/// Helper to get atom name as string
-pub fn atomName(atom: object.Atom, ctx: *context.Context) ?[]const u8 {
-    if (atom.isPredefined()) return atom.toPredefinedName();
-    return ctx.atoms.getName(atom);
-}
-
 /// Helper to create Result.ok(value)
 pub fn createResultOk(ctx: *context.Context, val: value.JSValue) value.JSValue {
     return createResult(ctx, true, val, null);

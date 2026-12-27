@@ -2021,10 +2021,7 @@ pub const StrictChecker = struct {
     }
 
     fn resolveAtomName(self: *const StrictChecker, atom_value: u32) ?[]const u8 {
-        const atom: object.Atom = @fromBackingInt(@intCast(atom_value));
-        if (atom.isPredefined()) return atom.toPredefinedName();
-        if (self.atoms) |table| return table.getName(atom);
-        return null;
+        return context.AtomTable.nameOf(self.atoms, atom_value);
     }
 };
 

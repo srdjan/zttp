@@ -1725,17 +1725,8 @@ pub const HandlerVerifier = struct {
         }
     }
 
-    /// Resolve an atom index to its string name.
-    /// Uses predefined atom names or the atom table for dynamic atoms.
     fn resolveAtomName(self: *const HandlerVerifier, atom_idx: u16) ?[]const u8 {
-        const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-        if (atom.isPredefined()) {
-            return atom.toPredefinedName();
-        }
-        if (self.atoms) |at| {
-            return at.getName(atom);
-        }
-        return null;
+        return context.AtomTable.nameOf(self.atoms, atom_idx);
     }
 
     // -----------------------------------------------------------------------

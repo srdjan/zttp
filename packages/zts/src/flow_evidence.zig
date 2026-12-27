@@ -332,15 +332,10 @@ const Harness = struct {
         self.atoms.deinit();
     }
 
-    fn name(self: *Harness, atom: u16) ?[]const u8 {
-        const value: engine.object.Atom = @fromBackingInt(@intCast(atom));
-        return value.toPredefinedName() orelse self.atoms.getName(value);
-    }
-
     fn identifier(self: *Harness, node: ir.NodeIndex, expected: []const u8) bool {
         if (self.view.getTag(node) != .identifier) return false;
         const binding = self.view.getBinding(node) orelse return false;
-        return std.mem.eql(u8, self.name(binding.name_atom) orelse return false, expected);
+        return std.mem.eql(u8, engine.atom_table.AtomTable.nameOf(&self.atoms, binding.name_atom) orelse return false, expected);
     }
 
     fn field(raw: *anyopaque, node: ir.NodeIndex) ?RequestField {
@@ -348,7 +343,7 @@ const Harness = struct {
         if (self.view.getTag(node) != .member_access) return null;
         const member = self.view.getMember(node) orelse return null;
         if (!self.identifier(member.object, "req")) return null;
-        const property = self.name(member.property) orelse return null;
+        const property = engine.atom_table.AtomTable.nameOf(&self.atoms, member.property) orelse return null;
         inline for (@typeInfo(RequestField).@"enum".field_names) |entry| {
             if (std.mem.eql(u8, property, entry)) return @fromBackingInt(@intCast(@backingInt(@field(RequestField, entry))));
         }

@@ -1560,15 +1560,7 @@ pub const ContractBuilder = struct {
     }
 
     fn resolveAtomName(self: *const ContractBuilder, atom_idx: u16) ?[]const u8 {
-        // Try predefined atoms first
-        const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-        if (atom.toPredefinedName()) |name| return name;
-
-        // Try dynamic atom table
-        if (self.atoms) |table| {
-            return table.getName(atom);
-        }
-        return null;
+        return atom_table.AtomTable.nameOf(self.atoms, atom_idx);
     }
 
     const SchemaRead = struct {
@@ -2758,7 +2750,7 @@ fn findTestFunctionNode(view: IrView, atoms: *atom_table.AtomTable, name: []cons
         switch (tag) {
             .function_decl, .var_decl => {
                 const decl = view.getVarDecl(idx) orelse continue;
-                const binding_name = resolveTestAtomName(atoms, decl.binding.name_atom) orelse continue;
+                const binding_name = atom_table.AtomTable.nameOf(atoms, decl.binding.name_atom) orelse continue;
                 if (!std.mem.eql(u8, binding_name, name)) continue;
                 if (decl.init == null_node) return null;
                 const init_tag = view.getTag(decl.init) orelse return null;
@@ -2771,12 +2763,6 @@ fn findTestFunctionNode(view: IrView, atoms: *atom_table.AtomTable, name: []cons
         }
     }
     return null;
-}
-
-fn resolveTestAtomName(atoms: *atom_table.AtomTable, atom_idx: u16) ?[]const u8 {
-    const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-    if (atom.isPredefined()) return atom.toPredefinedName();
-    return atoms.getName(atom);
 }
 
 test "computeProperties pure handler stays pure" {

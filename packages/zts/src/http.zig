@@ -212,7 +212,7 @@ fn withInitHeaders(ctx: *context.Context, response: value.JSValue, args: []const
     const keys = try source.getOwnEnumerableKeys(ra, pool);
     defer ra.free(keys);
     for (keys) |key| {
-        const name = util.atomToString(key, &ctx.atoms) orelse continue;
+        const name = ctx.atoms.getName(key) orelse continue;
         const member = source.getOwnProperty(pool, key) orelse continue;
         if (member.isUndefined() or member.isNull()) continue;
         const text = helpers.getStringDataCtx(member, ctx) orelse

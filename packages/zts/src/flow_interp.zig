@@ -1583,12 +1583,8 @@ pub const FlowInterp = struct {
 
     // --- builtin globals and operations (P5a) ---
 
-    /// The name behind an atom: a predefined one, or one the table interned.
     fn nameOfAtom(self: *const FlowInterp, atom: u16) ?[]const u8 {
-        const named: object.Atom = @fromBackingInt(@intCast(atom));
-        if (named.toPredefinedName()) |name| return name;
-        const table = self.atoms orelse return null;
-        return table.getName(named);
+        return atom_table.AtomTable.nameOf(self.atoms, atom);
     }
 
     /// A standalone parser uses string-pool indexes for dynamic names. The
@@ -4421,9 +4417,7 @@ const Harness = struct {
     }
 
     fn nameOf(h: *Harness, atom_idx: u16) ?[]const u8 {
-        const atom: object.Atom = @fromBackingInt(@intCast(atom_idx));
-        if (atom.toPredefinedName()) |name| return name;
-        return h.atoms.getName(atom);
+        return atom_table.AtomTable.nameOf(&h.atoms, atom_idx);
     }
 
     /// The first function declaration called `name`, at any depth.

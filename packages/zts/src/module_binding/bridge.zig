@@ -322,7 +322,7 @@ pub const sdk_bridge = struct {
 
         const arr = ctx.createArray() catch return false;
         for (atoms, 0..) |atom, i| {
-            const name = util_mod.atomToString(atom, &ctx.atoms) orelse continue;
+            const name = ctx.atoms.getName(atom) orelse continue;
             const name_val = ctx.createString(name) catch return false;
             ctx.setIndexChecked(arr, @intCast(i), name_val) catch return false;
         }

@@ -724,12 +724,6 @@ const Owner = struct {
     path: []const u8,
 };
 
-fn atomName(atom_index: u16, atoms: *atom_table_mod.AtomTable) ?[]const u8 {
-    const atom: object.Atom = @fromBackingInt(@intCast(atom_index));
-    if (atom.isPredefined()) return atom.toPredefinedName();
-    return atoms.getName(atom);
-}
-
 /// Every named import of a module, with strings copied into `arena`.
 fn collectImports(
     arena: std.mem.Allocator,
@@ -745,8 +739,8 @@ fn collectImports(
         for (0..decl.specifiers_count) |position| {
             const spec_index = view.getListIndex(decl.specifiers_start, @intCast(position));
             const spec = view.getImportSpec(spec_index) orelse continue;
-            const imported = atomName(spec.imported_atom, atoms) orelse continue;
-            const local = atomName(spec.local_binding.name_atom, atoms) orelse continue;
+            const imported = atom_table_mod.AtomTable.nameOf(atoms, spec.imported_atom) orelse continue;
+            const local = atom_table_mod.AtomTable.nameOf(atoms, spec.local_binding.name_atom) orelse continue;
             try entries.append(arena, .{
                 .local = try arena.dupe(u8, local),
                 .imported = try arena.dupe(u8, imported),
@@ -775,7 +769,7 @@ fn collectExports(
             else => continue,
         }
         const var_decl = view.getVarDecl(decl.declaration) orelse continue;
-        const name = atomName(var_decl.binding.name_atom, atoms) orelse continue;
+        const name = atom_table_mod.AtomTable.nameOf(atoms, var_decl.binding.name_atom) orelse continue;
         try names.put(arena, try arena.dupe(u8, name), {});
     }
     return names;
