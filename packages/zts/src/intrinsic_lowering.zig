@@ -389,32 +389,30 @@ pub fn validateAndLowerNominalConstructorsForAnalysis(
     );
 }
 
-fn validateAndLowerNominalConstructorsInternal(
+/// Record `issue`. With no issue list, the first problem is the error `fail`.
+fn report(
+    allocator: std.mem.Allocator,
+    issues: ?*ValidationIssues,
+    issue: ValidationIssue,
+    fail: anytype,
+) !void {
+    const out = issues orelse return fail;
+    try out.append(allocator, issue);
+}
+
+// Each pass below reads the nodes that existed before the lowering, one for each
+// entry of `handled`. It marks in `handled` each intrinsic reference that it
+// accepts or reports, and `refuseUnsupportedReferences` refuses the rest.
+
+fn lowerAssertCalls(
     allocator: std.mem.Allocator,
     parser: *JsParser,
-    atoms: *engine.atom_table.AtomTable,
     env: *TypeEnv,
     facts: *const ModuleFacts,
-    file_imports: ?*const import_signatures_mod.FileImportSignatures,
+    handled: []bool,
     issues: ?*ValidationIssues,
 ) !void {
-    if (parser.type_store.intrinsics_validated) return;
-    const original_node_count = parser.nodes.tags.items.len;
-    const initial_issue_count = if (issues) |out| out.items.len else 0;
-    const checkpoint = parser.type_store.checkpoint();
-    errdefer parser.type_store.rollback(checkpoint);
-    const handled = try allocator.alloc(bool, original_node_count);
-    defer allocator.free(handled);
-    @memset(handled, false);
-    var checker = type_checker_mod.TypeChecker.init(
-        allocator,
-        IrView.fromIRStore(&parser.nodes, &parser.constants),
-        atoms,
-        env,
-    );
-    defer checker.deinit();
-    if (file_imports) |imports| try checker.prepareFileImports(imports);
-
+    const original_node_count = handled.len;
     for (0..original_node_count) |raw_statement| {
         const statement: engine.parser.NodeIndex = @intCast(raw_statement);
         const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
@@ -432,32 +430,37 @@ fn validateAndLowerNominalConstructorsInternal(
         if (intrinsic.kind != .assert) continue;
         handled[call.callee] = true;
         if (call.args_count != 1) {
-            if (issues) |out| {
-                try out.append(allocator, .{ .value_argument_count = .{
-                    .node = owner,
-                    .got = call.args_count,
-                } });
-                continue;
-            }
-            return error.InvalidAssertionCall;
+            try report(allocator, issues, .{ .value_argument_count = .{
+                .node = owner,
+                .got = call.args_count,
+            } }, error.InvalidAssertionCall);
+            continue;
         }
         if (env.getCallTypeArgsForCall(view, owner)) |type_arguments| {
             if (type_arguments.count != 0) {
-                if (issues) |out| {
-                    try out.append(allocator, .{ .type_argument_count = .{
-                        .node = owner,
-                        .expected = 0,
-                        .got = type_arguments.count,
-                    } });
-                    continue;
-                }
-                return error.InvalidAssertionCall;
+                try report(allocator, issues, .{ .type_argument_count = .{
+                    .node = owner,
+                    .expected = 0,
+                    .got = type_arguments.count,
+                } }, error.InvalidAssertionCall);
+                continue;
             }
         }
         const condition = view.getListIndex(call.args_start, 0);
         try parser.nodes.lowerCallStatementToAssert(statement, owner, condition);
     }
+}
 
+fn lowerMatchChains(
+    allocator: std.mem.Allocator,
+    parser: *JsParser,
+    atoms: *engine.atom_table.AtomTable,
+    env: *TypeEnv,
+    facts: *const ModuleFacts,
+    handled: []bool,
+    issues: ?*ValidationIssues,
+) !void {
+    const original_node_count = handled.len;
     for (0..original_node_count) |raw_owner| {
         const owner: NodeIndex = @intCast(raw_owner);
         const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
@@ -541,15 +544,12 @@ fn validateAndLowerNominalConstructorsInternal(
             valid = valid and (if (env.getCallTypeArgsForCall(view, pending.call)) |args| args.count == 0 else true);
         }
         if (!valid) {
-            if (issues) |out| {
-                for (reversed[0..arm_count]) |pending| {
-                    markIntrinsicReferences(view, facts, handled, pending.pattern, 0);
-                }
-                try out.append(allocator, .{ .unsupported_reference = .{ .node = owner } });
-                try retireMatchChainForDiagnostics(parser, view, owner, cursor, base_call, reversed[0..arm_count]);
-                continue;
+            try report(allocator, issues, .{ .unsupported_reference = .{ .node = owner } }, error.InvalidMatchIntrinsic);
+            for (reversed[0..arm_count]) |pending| {
+                markIntrinsicReferences(view, facts, handled, pending.pattern, 0);
             }
-            return error.InvalidMatchIntrinsic;
+            try retireMatchChainForDiagnostics(parser, view, owner, cursor, base_call, reversed[0..arm_count]);
+            continue;
         }
 
         const subject = view.getListIndex(base_call.args_start, 0);
@@ -568,12 +568,9 @@ fn validateAndLowerNominalConstructorsInternal(
                 0,
             ) catch |err| switch (err) {
                 error.InvalidMatchPattern => {
-                    if (issues) |out| {
-                        try out.append(allocator, .{ .unsupported_reference = .{ .node = pending.pattern } });
-                        valid = false;
-                        break;
-                    }
-                    return error.InvalidMatchPattern;
+                    try report(allocator, issues, .{ .unsupported_reference = .{ .node = pending.pattern } }, error.InvalidMatchPattern);
+                    valid = false;
+                    break;
                 },
                 else => return err,
             };
@@ -608,7 +605,18 @@ fn validateAndLowerNominalConstructorsInternal(
             .arms_count = @intCast(lowered_count),
         });
     }
+}
 
+fn lowerNominalConstructors(
+    allocator: std.mem.Allocator,
+    parser: *JsParser,
+    env: *TypeEnv,
+    facts: *const ModuleFacts,
+    checker: *type_checker_mod.TypeChecker,
+    handled: []bool,
+    issues: ?*ValidationIssues,
+) !void {
+    const original_node_count = handled.len;
     for (0..original_node_count) |raw_owner| {
         const owner: engine.parser.NodeIndex = @intCast(raw_owner);
         const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
@@ -623,67 +631,52 @@ fn validateAndLowerNominalConstructorsInternal(
         ) orelse continue;
         if (intrinsic.kind != .nominal) continue;
         if (call.args_count != 1) {
-            if (issues) |out| {
-                try out.append(allocator, .{ .value_argument_count = .{
-                    .node = owner,
-                    .got = call.args_count,
-                } });
-                handled[call.callee] = true;
-                continue;
-            }
-            return error.InvalidNominalConstructor;
+            try report(allocator, issues, .{ .value_argument_count = .{
+                .node = owner,
+                .got = call.args_count,
+            } }, error.InvalidNominalConstructor);
+            handled[call.callee] = true;
+            continue;
         }
         const type_arguments = env.getCallTypeArgsForCall(view, owner) orelse {
-            if (issues) |out| {
-                try out.append(allocator, .{ .type_argument_count = .{
-                    .node = owner,
-                    .expected = 1,
-                    .got = 0,
-                } });
-                handled[call.callee] = true;
-                continue;
-            }
-            return error.InvalidNominalConstructor;
+            try report(allocator, issues, .{ .type_argument_count = .{
+                .node = owner,
+                .expected = 1,
+                .got = 0,
+            } }, error.InvalidNominalConstructor);
+            handled[call.callee] = true;
+            continue;
         };
         if (type_arguments.count != 1) {
-            if (issues) |out| {
-                try out.append(allocator, .{ .type_argument_count = .{
-                    .node = owner,
-                    .expected = 1,
-                    .got = type_arguments.count,
-                } });
-                handled[call.callee] = true;
-                continue;
-            }
-            return error.InvalidNominalConstructor;
+            try report(allocator, issues, .{ .type_argument_count = .{
+                .node = owner,
+                .expected = 1,
+                .got = type_arguments.count,
+            } }, error.InvalidNominalConstructor);
+            handled[call.callee] = true;
+            continue;
         }
         const nominal = env.resolveRef(type_arguments.args[0]);
         if (!env.pool.isNominal(nominal) or
             env.pool.nominalConstruction(nominal) != .explicit_only)
         {
-            if (issues) |out| {
-                try out.append(allocator, .{ .target_constraint = .{
-                    .node = owner,
-                    .target = nominal,
-                } });
-                handled[call.callee] = true;
-                continue;
-            }
-            return error.InvalidNominalConstructor;
+            try report(allocator, issues, .{ .target_constraint = .{
+                .node = owner,
+                .target = nominal,
+            } }, error.InvalidNominalConstructor);
+            handled[call.callee] = true;
+            continue;
         }
         const operand = view.getListIndex(call.args_start, 0);
         const inferred = checker.inferTypeWithoutDiagnostics(operand);
         const base = env.pool.unwrapNominal(nominal);
         if (base == nominal or env.pool.isNominal(inferred) or !env.isAssignableTo(inferred, base)) {
-            if (issues) |out| {
-                try out.append(allocator, .{ .base_mismatch = .{
-                    .node = owner,
-                    .operand = operand,
-                    .nominal = nominal,
-                } });
-            } else {
-                return error.InvalidNominalConstructorBase;
-            }
+            // With an issue list, the call is still recorded and lowered.
+            try report(allocator, issues, .{ .base_mismatch = .{
+                .node = owner,
+                .operand = operand,
+                .nominal = nominal,
+            } }, error.InvalidNominalConstructorBase);
         }
         try env.recordNominalConstructor(owner, nominal);
         try parser.type_store.nominal_constructors.append(
@@ -693,6 +686,16 @@ fn validateAndLowerNominalConstructorsInternal(
         handled[call.callee] = true;
         try parser.nodes.lowerCallToTransparent(owner, operand);
     }
+}
+
+fn refuseUnsupportedReferences(
+    allocator: std.mem.Allocator,
+    parser: *JsParser,
+    facts: *const ModuleFacts,
+    handled: []const bool,
+    issues: ?*ValidationIssues,
+) !void {
+    const original_node_count = handled.len;
     const view = IrView.fromIRStore(&parser.nodes, &parser.constants);
     for (0..original_node_count) |raw| {
         const node: engine.parser.NodeIndex = @intCast(raw);
@@ -701,12 +704,40 @@ fn validateAndLowerNominalConstructorsInternal(
         const imported = facts.importForReference(binding, .module_reference, .builtin) orelse continue;
         if (builtin_modules.findIntrinsic(imported.module_specifier, imported.imported_name) == null) continue;
         if (handled[node]) continue;
-        if (issues) |out| {
-            try out.append(allocator, .{ .unsupported_reference = .{ .node = node } });
-            continue;
-        }
-        return error.UnsupportedIntrinsicReference;
+        try report(allocator, issues, .{ .unsupported_reference = .{ .node = node } }, error.UnsupportedIntrinsicReference);
     }
+}
+
+fn validateAndLowerNominalConstructorsInternal(
+    allocator: std.mem.Allocator,
+    parser: *JsParser,
+    atoms: *engine.atom_table.AtomTable,
+    env: *TypeEnv,
+    facts: *const ModuleFacts,
+    file_imports: ?*const import_signatures_mod.FileImportSignatures,
+    issues: ?*ValidationIssues,
+) !void {
+    if (parser.type_store.intrinsics_validated) return;
+    const original_node_count = parser.nodes.tags.items.len;
+    const initial_issue_count = if (issues) |out| out.items.len else 0;
+    const checkpoint = parser.type_store.checkpoint();
+    errdefer parser.type_store.rollback(checkpoint);
+    const handled = try allocator.alloc(bool, original_node_count);
+    defer allocator.free(handled);
+    @memset(handled, false);
+    var checker = type_checker_mod.TypeChecker.init(
+        allocator,
+        IrView.fromIRStore(&parser.nodes, &parser.constants),
+        atoms,
+        env,
+    );
+    defer checker.deinit();
+    if (file_imports) |imports| try checker.prepareFileImports(imports);
+
+    try lowerAssertCalls(allocator, parser, env, facts, handled, issues);
+    try lowerMatchChains(allocator, parser, atoms, env, facts, handled, issues);
+    try lowerNominalConstructors(allocator, parser, env, facts, &checker, handled, issues);
+    try refuseUnsupportedReferences(allocator, parser, facts, handled, issues);
     parser.type_store.intrinsics_validated = if (issues) |out|
         out.items.len == initial_issue_count
     else
