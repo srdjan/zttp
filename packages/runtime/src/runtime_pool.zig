@@ -951,8 +951,8 @@ pub const HandlerPool = struct {
 
         // Inject shared trace file/mutex from pool
         if (self.trace_file != null and self.trace_mutex != null) {
-            rt.trace_file = self.trace_file;
-            rt.trace_mutex = self.trace_mutex;
+            rt.request_trace.trace_file = self.trace_file;
+            rt.request_trace.trace_mutex = self.trace_mutex;
         }
 
         try self.loadHandlerCached(rt);

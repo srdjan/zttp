@@ -1197,7 +1197,7 @@ test "TraceRecorder stays owned by HandlerInstance across panic teardown" {
         var req = try makeTestRequest(allocator, "GET", "/panic-standalone", null);
         defer req.deinit(allocator);
 
-        _ = trace_request_recorder.setupRequestRecorder(rt, req.asView());
+        _ = trace_request_recorder.setupRequestRecorder(&rt.request_trace, rt.ctx, rt.response_allocator, req.asView());
         try std.testing.expect(rt.ctx.module_state[zq.TRACE_STATE_SLOT] != null);
     }
 
@@ -1218,13 +1218,13 @@ test "TraceRecorder stays owned by HandlerInstance across panic teardown" {
         defer generation.release();
 
         const rt = try HandlerInstance.initFromPool(base, .{ .trace_file_path = trace_path }, generation);
-        rt.trace_file = fd;
-        rt.trace_mutex = &trace_mutex;
+        rt.request_trace.trace_file = fd;
+        rt.request_trace.trace_mutex = &trace_mutex;
 
         var req = try makeTestRequest(allocator, "GET", "/panic-pooled", null);
         defer req.deinit(allocator);
 
-        _ = trace_request_recorder.setupRequestRecorder(rt, req.asView());
+        _ = trace_request_recorder.setupRequestRecorder(&rt.request_trace, rt.ctx, rt.response_allocator, req.asView());
         try std.testing.expect(base.ctx.module_state[zq.TRACE_STATE_SLOT] != null);
 
         rt.deinit();

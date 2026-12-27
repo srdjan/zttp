@@ -114,7 +114,6 @@ const cost_meter = zq.CostMeter;
 
 const RuntimeConfig = runtime_config_mod.RuntimeConfig;
 
-const openTraceFile = runtime_config_mod.openTraceFile;
 const applyRuntimeConfig = runtime_config_mod.applyRuntimeConfig;
 const applyEmbeddedCapabilityPolicy = runtime_config_mod.applyEmbeddedCapabilityPolicy;
 
@@ -179,10 +178,7 @@ pub const HandlerInstance = struct {
     thrown_error_buf: [192]u8 = undefined,
     thrown_error_len: usize = 0,
     http_state: http.HttpState,
-    // Trace recording support
-    trace_file: ?std.c.fd_t,
-    trace_mutex: ?*zq.trace.TraceMutex,
-    trace_recorder: ?*zq.TraceRecorder,
+    request_trace: trace_request_recorder.RequestTrace,
     active_request: ?HttpRequestView,
     // Hybrid allocation support
     arena_state: ?*zq.arena.Arena,
@@ -309,9 +305,7 @@ pub const HandlerInstance = struct {
             .last_request_body_len = 0,
             .last_fault_location = null,
             .http_state = .{},
-            .trace_file = null,
-            .trace_mutex = null,
-            .trace_recorder = null,
+            .request_trace = .{},
             .active_request = null,
             .arena_state = arena_state,
             .hybrid_state = hybrid_state,
@@ -329,15 +323,8 @@ pub const HandlerInstance = struct {
         // for the runtime's whole life; `deinit` clears the slot.
         self.ctx.host = self;
 
-        // Open trace file if configured
         if (config.trace_file_path) |trace_path| {
-            self.trace_file = openTraceFile(allocator, trace_path) catch |err| {
-                std.log.err("Failed to open trace file '{s}': {}", .{ trace_path, err });
-                return err;
-            };
-            const mutex = try allocator.create(zq.trace.TraceMutex);
-            mutex.* = .{};
-            self.trace_mutex = mutex;
+            try self.request_trace.openFile(allocator, trace_path);
         }
 
         // Install built-in bindings
@@ -385,9 +372,7 @@ pub const HandlerInstance = struct {
             .last_request_body_len = 0,
             .last_fault_location = null,
             .http_state = .{},
-            .trace_file = null,
-            .trace_mutex = null,
-            .trace_recorder = null,
+            .request_trace = .{},
             .active_request = null,
             // Pool runtimes manage their own hybrid allocation
             .arena_state = null,
@@ -444,18 +429,13 @@ pub const HandlerInstance = struct {
             }
             self.allocator.destroy(self.gc_state);
             self.allocator.destroy(self.heap);
-            if (self.trace_file) |fd| std.Io.Threaded.closeFd(fd);
-            if (self.trace_mutex) |m| self.allocator.destroy(m);
+            self.request_trace.closeFile(self.allocator);
         }
         self.http_state.deinit(self.allocator);
         if (self.outbound_io_backend) |*io_backend| {
             io_backend.deinit();
         }
-        if (self.trace_recorder) |rec| {
-            rec.deinit();
-            self.response_allocator.destroy(rec);
-            self.trace_recorder = null;
-        }
+        self.request_trace.destroyRecorder(self.response_allocator);
         if (self.owned_strings) |*owned_strings| {
             owned_strings.deinit();
         }
@@ -1346,8 +1326,8 @@ pub const HandlerInstance = struct {
         defer self.recordCostFuseIncidents();
 
         // === TRACE RECORDING: Set up per-request recorder ===
-        const trace_timer = trace_request_recorder.setupRequestRecorder(self, request);
-        defer trace_request_recorder.finishRequestRecorder(self, trace_timer);
+        const trace_timer = trace_request_recorder.setupRequestRecorder(&self.request_trace, self.ctx, self.response_allocator, request);
+        defer trace_request_recorder.finishRequestRecorder(&self.request_trace, self.ctx, self.config.trace_file_path, trace_timer);
 
         // Create Request object from HttpRequest
         const request_obj = try self.createRequestObject(request);
@@ -1422,7 +1402,7 @@ pub const HandlerInstance = struct {
             if (diag.verdict == .soundness_incident) {
                 self.recordSoundnessIncident(diag.namedChips(), exc_msg);
             }
-            trace_request_recorder.recordResponse(self, &err_response);
+            trace_request_recorder.recordResponse(&self.request_trace, &err_response);
             return err_response;
         }
 
@@ -1432,7 +1412,7 @@ pub const HandlerInstance = struct {
             reset_after = false;
         }
 
-        trace_request_recorder.recordResponse(self, &response);
+        trace_request_recorder.recordResponse(&self.request_trace, &response);
         return response;
     }
 
