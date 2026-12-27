@@ -163,3 +163,13 @@ added on purpose. The one-file handler has no deployed number: `zttp compile` re
 An older defect remains. With 8 busy connections, `zttp serve --watch` took more than 12 s to
 serve a saved change, before and after the fix. An idle server took 0.2 s. Each request holds
 `contract_lock` as a reader, and a waiting reload does not stop new readers.
+
+## The other follow-up changes
+
+The contract lists the body of `decodeFormMultipart` as `multipart/form-data` (`f6bf6140`).
+`HybridAllocator` is deleted, and `Context.request_arena` points at the arena (`5ac794f5`).
+
+`benchmarks/perf-baseline.json` is recorded again at `5ac794f5` on macOS 27.3.0. In 151
+interleaved rounds, that commit and the commit of the old baseline (`43f946a4`) have the same mean
+speed: the difference is 0.1 %, and two copies of one binary differ by 0.2 %. `objectCreate` is
+3.9 % slower than at `43f946a4`. The other 7 % of its miss in `bench-check` comes from the host.
