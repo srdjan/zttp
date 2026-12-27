@@ -93,10 +93,6 @@ pub const writeContractJson = contract_json_writer.writeContractJson;
 pub const writeContractJsonV2 = contract_json_writer.writeContractJsonV2;
 pub const writeBoundJson = contract_json_writer.writeBoundJson;
 
-pub fn dupeOptionalString(allocator: std.mem.Allocator, s: ?[]const u8) !?[]const u8 {
-    return if (s) |v| try allocator.dupe(u8, v) else null;
-}
-
 pub const writeJsonStringContent = json_utils.writeJsonStringContent;
 pub const writeJsonString = json_utils.writeJsonString;
 

@@ -6,7 +6,6 @@
 
 const std = @import("std");
 const contract_types = @import("contract_types.zig");
-const handler_contract = @import("handler_contract.zig");
 const contract_schema = @import("contract_schema.zig");
 const json_wire = @import("zts-base").json_wire;
 // The capability vocabulary from the leaf file that defines it, not through
@@ -15,20 +14,20 @@ const json_wire = @import("zts-base").json_wire;
 const module_binding = @import("zts-base").module_authorization;
 const json_utils = @import("zts-base").json_utils;
 
-const HandlerContract = handler_contract.HandlerContract;
-const RouteInfo = handler_contract.RouteInfo;
-const ApiRouteInfo = handler_contract.ApiRouteInfo;
-const ApiParamInfo = handler_contract.ApiParamInfo;
-const ApiBodyInfo = handler_contract.ApiBodyInfo;
-const ApiResponseInfo = handler_contract.ApiResponseInfo;
-const SchemaSpec = handler_contract.SchemaSpec;
+const HandlerContract = contract_types.HandlerContract;
+const RouteInfo = contract_types.RouteInfo;
+const ApiRouteInfo = contract_types.ApiRouteInfo;
+const ApiParamInfo = contract_types.ApiParamInfo;
+const ApiBodyInfo = contract_types.ApiBodyInfo;
+const ApiResponseInfo = contract_types.ApiResponseInfo;
+const SchemaSpec = contract_types.SchemaSpec;
 const SpecDiagnostic = contract_types.SpecDiagnostic;
-const PathCondition = handler_contract.PathCondition;
-const PathIoCall = handler_contract.PathIoCall;
-const Bound = handler_contract.Bound;
-const BoundProvenance = handler_contract.BoundProvenance;
-const CostEnvelope = handler_contract.CostEnvelope;
-const CapabilityMatrix = handler_contract.CapabilityMatrix;
+const PathCondition = contract_types.PathCondition;
+const PathIoCall = contract_types.PathIoCall;
+const Bound = contract_types.Bound;
+const BoundProvenance = contract_types.BoundProvenance;
+const CostEnvelope = contract_types.CostEnvelope;
+const CapabilityMatrix = contract_types.CapabilityMatrix;
 const ModuleCapability = module_binding.ModuleCapability;
 const capability_count = module_binding.capability_count;
 
@@ -749,7 +748,7 @@ fn projectContract(
     wire: *const ContractWire,
 ) !HandlerContract {
     try rejectRetiredFields(wire);
-    var contract = handler_contract.emptyContract(try dupeWireString(allocator, wire.handler.path));
+    var contract = contract_types.emptyContract(try dupeWireString(allocator, wire.handler.path));
     contract.handler.line = wire.handler.line.value orelse 0;
     contract.handler.column = wire.handler.column.value orelse 0;
     contract.version = wire.version.value orelse contract.version;
@@ -860,7 +859,7 @@ fn dupeOptionalWireString(
     allocator: std.mem.Allocator,
     wire: ?WireString,
 ) !?[]const u8 {
-    return handler_contract.dupeOptionalString(
+    return contract_types.dupeOptionalString(
         allocator,
         if (wire) |value| value.bytes else null,
     );

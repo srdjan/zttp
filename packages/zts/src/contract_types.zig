@@ -15,7 +15,7 @@ const module_binding = @import("zts-base").module_authorization;
 const profile_identity = @import("zts-base").profile_identity;
 const known_globals = @import("zts-base").known_globals;
 
-fn dupeOptionalString(allocator: std.mem.Allocator, s: ?[]const u8) !?[]const u8 {
+pub fn dupeOptionalString(allocator: std.mem.Allocator, s: ?[]const u8) !?[]const u8 {
     return if (s) |v| try allocator.dupe(u8, v) else null;
 }
 

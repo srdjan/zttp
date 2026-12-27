@@ -1,17 +1,17 @@
 //! JSON serializer for `HandlerContract`. Wire-format owner — any change here
-//! must round-trip through `parseFromJson` (handler_contract.zig). Extracted
+//! must round-trip through `parseFromJson` (contract_json_parser.zig). Extracted
 //! from handler_contract.zig as the first step of splitting that 7k-line file
 //! along its natural seams.
 
 const std = @import("std");
 const json_utils = @import("zts-base").json_utils;
-const handler_contract = @import("handler_contract.zig");
 const contract_types = @import("contract_types.zig");
+const contract_json_parser = @import("contract_json_parser.zig");
 
-const HandlerContract = handler_contract.HandlerContract;
-const ApiParamInfo = handler_contract.ApiParamInfo;
-const ApiBodyInfo = handler_contract.ApiBodyInfo;
-const ApiResponseInfo = handler_contract.ApiResponseInfo;
+const HandlerContract = contract_types.HandlerContract;
+const ApiParamInfo = contract_types.ApiParamInfo;
+const ApiBodyInfo = contract_types.ApiBodyInfo;
+const ApiResponseInfo = contract_types.ApiResponseInfo;
 const CapabilityMatrix = contract_types.CapabilityMatrix;
 
 const writeJsonString = json_utils.writeJsonString;
@@ -1103,7 +1103,7 @@ fn populateVersionTwoTestContract(
 
 test "version 2 writes only snake_case keys" {
     const allocator = std.testing.allocator;
-    var contract = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var contract = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer contract.deinit(allocator);
     try populateVersionTwoTestContract(allocator, &contract);
 
@@ -1127,7 +1127,7 @@ test "version 2 writes only snake_case keys" {
 
 test "version 1 keeps its version and camelCase keys" {
     const allocator = std.testing.allocator;
-    var contract = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var contract = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer contract.deinit(allocator);
     contract.version = 1;
 
@@ -1180,7 +1180,7 @@ test "version 1 never emits a snake_case key" {
     // contract populated across every section, which is what an accidental
     // `contractKey(.v1, ...)` typo would break first.
     const allocator = std.testing.allocator;
-    var contract = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var contract = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer contract.deinit(allocator);
     try populateVersionTwoTestContract(allocator, &contract);
     contract.version = 1;
@@ -1206,7 +1206,7 @@ test "version 2's key set is exactly the snake_case image of version 1's" {
     // other, or mapped to a name the reverse mapping does not produce, fails
     // here rather than reaching a client as a field it cannot find.
     const allocator = std.testing.allocator;
-    var contract = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var contract = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer contract.deinit(allocator);
     try populateVersionTwoTestContract(allocator, &contract);
 
@@ -1251,7 +1251,7 @@ test "version 2's key set is exactly the snake_case image of version 1's" {
 
 test "version 2 round-trips a populated contract field for field" {
     const allocator = std.testing.allocator;
-    var original = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var original = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer original.deinit(allocator);
     try populateVersionTwoTestContract(allocator, &original);
 
@@ -1260,13 +1260,13 @@ test "version 2 round-trips a populated contract field for field" {
     const version_two = try writeTestContractJson(allocator, &original, .v2);
     defer allocator.free(version_two);
 
-    var parsed = try handler_contract.parseFromJson(allocator, version_two);
+    var parsed = try contract_json_parser.parseFromJson(allocator, version_two);
     defer parsed.deinit(allocator);
     const version_one_after = try writeTestContractJson(allocator, &parsed, .v1);
     defer allocator.free(version_one_after);
 
     try std.testing.expectEqualStrings(version_one_before, version_one_after);
-    try std.testing.expectEqual(handler_contract.CoreProfile.model_1, parsed.source_identity.core_profile);
+    try std.testing.expectEqual(contract_types.CoreProfile.model_1, parsed.source_identity.core_profile);
     try std.testing.expectEqualSlices(u8, &original.source_identity.core_grammar_hash, &parsed.source_identity.core_grammar_hash);
     try std.testing.expectEqualSlices(u8, &original.source_identity.semantics_hash, &parsed.source_identity.semantics_hash);
     try std.testing.expectEqualStrings("orders", parsed.cache.namespaces.items[0]);
@@ -1285,13 +1285,13 @@ test "version 2 round-trips a populated contract field for field" {
 
 test "env.public is written only when it is non-empty and survives a round trip" {
     const allocator = std.testing.allocator;
-    var empty = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var empty = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer empty.deinit(allocator);
     const without = try writeTestContractJson(allocator, &empty, .v2);
     defer allocator.free(without);
     try std.testing.expect(std.mem.find(u8, without, "\"public\"") == null);
 
-    var original = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var original = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer original.deinit(allocator);
     try appendTestString(allocator, &original.env.literal, "APP_NAME");
     try appendTestString(allocator, &original.env.public, "APP_NAME");
@@ -1305,7 +1305,7 @@ test "env.public is written only when it is non-empty and survives a round trip"
             "    \"public\": [\"APP_NAME\", \"PORT\"]\n  },\n";
         try std.testing.expect(std.mem.find(u8, written, env_object) != null);
 
-        var parsed = try handler_contract.parseFromJson(allocator, written);
+        var parsed = try contract_json_parser.parseFromJson(allocator, written);
         defer parsed.deinit(allocator);
         try std.testing.expectEqual(@as(usize, 2), parsed.env.public.items.len);
         try std.testing.expectEqualStrings("APP_NAME", parsed.env.public.items[0]);
@@ -1327,7 +1327,7 @@ test "a fault coverage record with unseen calls round-trips to the same isCovere
     const allocator = std.testing.allocator;
     const versions = [_]JsonVersion{ .v1, .v2 };
     inline for (versions) |json_version| {
-        var original = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+        var original = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
         defer original.deinit(allocator);
         // Every counted site is covered, yet one failable call sits on no path.
         original.fault_coverage = .{
@@ -1341,7 +1341,7 @@ test "a fault coverage record with unseen calls round-trips to the same isCovere
         defer allocator.free(written);
         try std.testing.expect(std.mem.find(u8, written, ": false\n  },\n") != null);
 
-        var parsed = try handler_contract.parseFromJson(allocator, written);
+        var parsed = try contract_json_parser.parseFromJson(allocator, written);
         defer parsed.deinit(allocator);
         try std.testing.expect(!parsed.fault_coverage.?.isCovered());
 
@@ -1353,7 +1353,7 @@ test "a fault coverage record with unseen calls round-trips to the same isCovere
 
 test "a fault coverage record with an incomplete analysis writes isCovered false" {
     const allocator = std.testing.allocator;
-    var original = handler_contract.emptyContract(try allocator.dupe(u8, "handler.ts"));
+    var original = contract_types.emptyContract(try allocator.dupe(u8, "handler.ts"));
     defer original.deinit(allocator);
     original.fault_coverage = .{
         .total_failable = 1,
@@ -1365,7 +1365,7 @@ test "a fault coverage record with an incomplete analysis writes isCovered false
     defer allocator.free(written);
     try std.testing.expect(std.mem.find(u8, written, "\"is_covered\": false") != null);
 
-    var parsed = try handler_contract.parseFromJson(allocator, written);
+    var parsed = try contract_json_parser.parseFromJson(allocator, written);
     defer parsed.deinit(allocator);
     const rewritten = try writeTestContractJson(allocator, &parsed, .v2);
     defer allocator.free(rewritten);
@@ -1378,7 +1378,7 @@ test "a decoded fault coverage record without isCovered counts as complete" {
         \\{ "version": 1, "handler": { "path": "h.ts", "line": 1, "column": 1 },
         \\  "faultCoverage": { "totalFailable": 1, "covered": 1, "warnings": 0 } }
     ;
-    var parsed = try handler_contract.parseFromJson(allocator, json);
+    var parsed = try contract_json_parser.parseFromJson(allocator, json);
     defer parsed.deinit(allocator);
     try std.testing.expect(parsed.fault_coverage.?.analysis_complete);
     try std.testing.expect(parsed.fault_coverage.?.isCovered());
@@ -1390,7 +1390,7 @@ test "a decoded zero-site fault coverage record keeps the verdict the writer sta
         \\{ "version": 1, "handler": { "path": "h.ts", "line": 1, "column": 1 },
         \\  "faultCoverage": { "totalFailable": 0, "covered": 0, "warnings": 0, "isCovered": true } }
     ;
-    var parsed_holds = try handler_contract.parseFromJson(allocator, holds);
+    var parsed_holds = try contract_json_parser.parseFromJson(allocator, holds);
     defer parsed_holds.deinit(allocator);
     try std.testing.expect(parsed_holds.fault_coverage.?.isCovered());
 
@@ -1400,7 +1400,7 @@ test "a decoded zero-site fault coverage record keeps the verdict the writer sta
         \\{ "version": 1, "handler": { "path": "h.ts", "line": 1, "column": 1 },
         \\  "faultCoverage": { "totalFailable": 0, "covered": 0, "warnings": 0, "isCovered": false } }
     ;
-    var parsed_false = try handler_contract.parseFromJson(allocator, stamped_false);
+    var parsed_false = try contract_json_parser.parseFromJson(allocator, stamped_false);
     defer parsed_false.deinit(allocator);
     try std.testing.expect(!parsed_false.fault_coverage.?.isCovered());
 }
@@ -1410,10 +1410,10 @@ test "source identity rejects unknown profiles and malformed hashes" {
     const unknown_profile =
         \\{"version":2,"handler":{"path":"handler.ts","line":1,"column":0},"source_identity":{"core_profile_id":"zts-advanced-1","core_grammar_hash":"1111111111111111111111111111111111111111111111111111111111111111","semantics_hash":"2222222222222222222222222222222222222222222222222222222222222222","frontend":null}}
     ;
-    try std.testing.expectError(error.InvalidJson, handler_contract.parseFromJson(allocator, unknown_profile));
+    try std.testing.expectError(error.InvalidJson, contract_json_parser.parseFromJson(allocator, unknown_profile));
 
     const malformed_hash =
         \\{"version":2,"handler":{"path":"handler.ts","line":1,"column":0},"source_identity":{"core_profile_id":"zts-model-1","core_grammar_hash":"not-a-hash","semantics_hash":"2222222222222222222222222222222222222222222222222222222222222222","frontend":null}}
     ;
-    try std.testing.expectError(error.InvalidJson, handler_contract.parseFromJson(allocator, malformed_hash));
+    try std.testing.expectError(error.InvalidJson, contract_json_parser.parseFromJson(allocator, malformed_hash));
 }
