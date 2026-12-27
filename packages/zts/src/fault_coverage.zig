@@ -464,8 +464,10 @@ const SourceFaultCoverage = struct {
     warning_count: u32,
 };
 
+const path_fixture = @import("tests/path_fixture.zig");
+
 const TypedFaultCoverageFixture = struct {
-    paths: path_gen.TypedPathGeneratorFixture = .{},
+    paths: path_fixture.TypedPathGeneratorFixture = .{},
     checker: FaultCoverageChecker = undefined,
 
     fn init(self: *TypedFaultCoverageFixture, allocator: std.mem.Allocator, source: []const u8) !void {

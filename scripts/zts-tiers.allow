@@ -205,6 +205,7 @@ zts-compiler status_check.zig
 zts-compiler sql_analysis.zig
 zts-compiler strict_checker.zig
 zts-compiler tests/import_corpus.zig
+zts-compiler tests/path_fixture.zig
 zts-compiler type_checker.zig
 zts-compiler type_env.zig
 zts-compiler type_key.zig
