@@ -1020,6 +1020,49 @@ test "reconstructTranscript is read-only and recovery requires the journal lock"
     try testing.expectEqual(@as(usize, 1), tr.len());
 }
 
+test "reopening a journal resumes its entry sequence" {
+    const allocator = testing.allocator;
+    var tmp = try initTmp(allocator);
+    defer tmp.cleanup(allocator);
+    const path = try tmp.childPath(allocator, "resume-sequence.events");
+    defer allocator.free(path);
+    try writeRawSchema4Frame(allocator, path, "{\"v\":4,\"entry_id\":1,\"k\":\"user_text\",\"d\":\"first\"}");
+    try appendRawSchema4Frame(allocator, path, "{\"v\":4,\"entry_id\":2,\"k\":\"model_text\",\"d\":\"second\"}");
+
+    var writer = try events.JournalWriter.openExisting(allocator, path);
+    defer writer.deinit();
+    try testing.expectError(
+        error.CorruptEventsLog,
+        writer.appendEntryEvent(allocator, 2, .{ .user_text = "repeated" }),
+    );
+    try testing.expectError(
+        error.CorruptEventsLog,
+        writer.appendEntryEvent(allocator, 4, .{ .user_text = "skipped" }),
+    );
+    try writer.appendEntryEvent(allocator, 3, .{ .user_text = "third" });
+}
+
+test "a journal with an out-of-order entry is refused on open, after its torn tail is cut" {
+    const allocator = testing.allocator;
+    var tmp = try initTmp(allocator);
+    defer tmp.cleanup(allocator);
+    const path = try tmp.childPath(allocator, "out-of-order.events");
+    defer allocator.free(path);
+    try writeRawSchema4Frame(allocator, path, "{\"v\":4,\"entry_id\":2,\"k\":\"user_text\",\"d\":\"skipped one\"}");
+    const complete = try zts.file_io.readFile(allocator, path, 4096);
+    defer allocator.free(complete);
+    {
+        const fd = try zts.file_io.openAppend(allocator, path);
+        defer std.Io.Threaded.closeFd(fd);
+        try zts.file_io.writeAllFd(fd, "ZTE4partial");
+    }
+
+    try testing.expectError(error.CorruptEventsLog, recoverIncompleteTail(allocator, path));
+    const recovered = try zts.file_io.readFile(allocator, path, 4096);
+    defer allocator.free(recovered);
+    try testing.expectEqualStrings(complete, recovered);
+}
+
 test "reconstructTranscript reports a damaged display payload as a corrupt record" {
     const allocator = testing.allocator;
     var tmp = try initTmp(allocator);

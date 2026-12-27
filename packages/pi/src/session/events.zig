@@ -412,7 +412,7 @@ pub const JournalWriter = struct {
         try lockExclusiveNonBlocking(lock_fd);
         errdefer _ = std.c.flock(lock_fd, std.posix.LOCK.UN);
 
-        try recoverTail(allocator, events_path);
+        const sequence = try recoverTail(allocator, events_path);
         const events_path_z = try allocator.dupeSentinel(u8, events_path, 0);
         defer allocator.free(events_path_z);
         const events_fd = if (create)
@@ -431,7 +431,6 @@ pub const JournalWriter = struct {
             );
         errdefer std.Io.Threaded.closeFd(events_fd);
         const size = (try zts.file_io.fstatFd(events_fd)).size;
-        const sequence = try deriveJournalSequence(allocator, events_fd, size);
         return .{
             .lock_fd = lock_fd,
             .events_fd = events_fd,
@@ -474,9 +473,9 @@ pub const JournalWriter = struct {
         allocator: std.mem.Allocator,
         events_path: []const u8,
     ) !void {
-        try recoverTail(allocator, events_path);
+        const sequence = try recoverTail(allocator, events_path);
         self.validated_size = (try zts.file_io.fstatFd(self.events_fd)).size;
-        self.sequence = try deriveJournalSequence(allocator, self.events_fd, self.validated_size);
+        self.sequence = sequence;
         self.poisoned = false;
     }
 
@@ -660,23 +659,28 @@ fn preadExact(fd: std.c.fd_t, bytes: []u8, offset: u64) !void {
     }
 }
 
+/// Check each frame, cut a torn tail, and return the entry sequence that the
+/// complete frames leave.
 fn recoverTail(
     allocator: std.mem.Allocator,
     events_path: []const u8,
-) !void {
-    if (!zts.file_io.fileExists(allocator, events_path)) return;
+) !JournalSequence {
+    var sequence: JournalSequence = .{};
+    if (!zts.file_io.fileExists(allocator, events_path)) return sequence;
     const path_z = try allocator.dupeSentinel(u8, events_path, 0);
     defer allocator.free(path_z);
     const fd = try std.posix.openatZ(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDWR }, 0);
     defer std.Io.Threaded.closeFd(fd);
     const size = (try zts.file_io.fstatFd(fd)).size;
-    if (size == 0) return;
+    if (size == 0) return sequence;
 
     var first: [1]u8 = undefined;
     try preadExact(fd, &first, 0);
     if (first[0] == '{') return error.SchemaVersionUnsupported;
 
     var offset: u64 = 0;
+    // Returned after the cut, so that a damaged later frame is reported first.
+    var sequence_error: ?SequenceError = null;
     while (offset < size) {
         if (size - offset < frame_header_len + frame_footer_len + 1) break;
         var header: [frame_header_len]u8 = undefined;
@@ -711,34 +715,25 @@ fn recoverTail(
             return error.CorruptEventsLog;
         }
         var decoded = try decodeEnvelope(allocator, payload, .journal);
-        decoded.deinit();
+        defer decoded.deinit();
+        applySequenceTransition(&sequence, &decoded) catch |err| {
+            sequence_error = sequence_error orelse err;
+        };
         offset += frame_len;
     }
     if (offset != size) {
         if (std.c.ftruncate(fd, @intCast(offset)) != 0) return error.TruncateFailure;
         if (std.c.fsync(fd) != 0) return error.SyncFailure;
     }
+    if (sequence_error) |err| return err;
+    return sequence;
 }
+
+const SequenceError = error{ CorruptEventsLog, EventIdentityOverflow };
 
 const JournalSequence = struct {
     next_entry_id: EntryId = 1,
 };
-
-fn deriveJournalSequence(
-    allocator: std.mem.Allocator,
-    fd: std.c.fd_t,
-    size: u64,
-) !JournalSequence {
-    var sequence: JournalSequence = .{};
-    var reader: Reader = .{ .allocator = allocator, .fd = fd, .size = size };
-    while (try reader.next()) |payload| {
-        defer allocator.free(payload);
-        var decoded = try decodeEnvelope(allocator, payload, .journal);
-        defer decoded.deinit();
-        try applySequenceTransition(&sequence, &decoded);
-    }
-    return sequence;
-}
 
 /// Decode one JSON envelope into borrowed typed views. The returned value owns
 /// the parse arena; callers must finish consuming every view before `deinit`.
@@ -862,7 +857,7 @@ fn decodeDisplayValue(value: std.json.Value) !std.json.ObjectMap {
     return value.object;
 }
 
-fn applySequenceTransition(sequence: *JournalSequence, decoded: *const DecodedEnvelope) !void {
+fn applySequenceTransition(sequence: *JournalSequence, decoded: *const DecodedEnvelope) SequenceError!void {
     switch (decoded.record) {
         .user_text,
         .model_text,
@@ -900,7 +895,7 @@ fn applySequenceTransition(sequence: *JournalSequence, decoded: *const DecodedEn
     }
 }
 
-fn applyOrdinaryEntry(sequence: *JournalSequence, entry_id: EntryId) !void {
+fn applyOrdinaryEntry(sequence: *JournalSequence, entry_id: EntryId) SequenceError!void {
     if (entry_id != sequence.next_entry_id) return error.CorruptEventsLog;
     sequence.next_entry_id = std.math.add(EntryId, sequence.next_entry_id, 1) catch
         return error.EventIdentityOverflow;
