@@ -168,17 +168,7 @@ pub fn writeJson(ctx: *context.Context, val: value.JSValue, writer: *std.Io.Writ
         } else {
             try writer.print("{d}", .{f});
         }
-    } else if (val.isAnyString()) {
-        // Handle all string types: flat strings and slices
-        const data = blk: {
-            if (val.isString()) {
-                break :blk val.toPtr(string.JSString).data();
-            } else {
-                // String slice
-                const slice = val.toPtr(string.SliceString);
-                break :blk slice.data();
-            }
-        };
+    } else if (val.stringBytes()) |data| {
         try json_utils.writeJsonString(writer, data);
     } else if (val.isObject()) {
         const obj = object.JSObject.fromValue(val);

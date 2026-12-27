@@ -226,7 +226,9 @@ fn withInitHeaders(ctx: *context.Context, response: value.JSValue, args: []const
     return response;
 }
 
-fn normalizeStatus(default_status: u16, status_val: value.JSValue) u16 {
+/// The status of a response: 500 for an integer that is not an HTTP status, and
+/// `default_status` for a value that is not an integer.
+pub fn normalizeStatus(default_status: u16, status_val: value.JSValue) u16 {
     if (!status_val.isInt()) return default_status;
     const raw = status_val.getInt();
     if (raw < 100 or raw > 599) return 500;
@@ -770,10 +772,6 @@ fn renderRawChildren(ctx: *context.Context, children: value.JSValue, writer: any
         }
     }
 }
-
-// ============================================================================
-// Helpers
-// ============================================================================
 
 // ============================================================================
 // Tests
