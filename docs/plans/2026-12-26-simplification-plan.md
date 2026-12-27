@@ -163,6 +163,8 @@ added on purpose. The one-file handler has no deployed number: `zttp compile` re
 An older defect remains. With 8 busy connections, `zttp serve --watch` took more than 12 s to
 serve a saved change, before and after the fix. An idle server took 0.2 s. Each request holds
 `contract_lock` as a reader, and a waiting reload does not stop new readers.
+The owner decided on 2026-12-27 to leave it. `--watch` is a development mode, and a fix would make
+new requests wait for the slowest request in flight.
 
 ## The other follow-up changes
 
