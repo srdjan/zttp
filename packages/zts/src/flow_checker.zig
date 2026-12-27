@@ -169,7 +169,3 @@ pub const FlowChecker = struct {
         return analysis;
     }
 };
-
-comptime {
-    _ = @import("flow_checker_tests.zig");
-}

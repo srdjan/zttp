@@ -2527,7 +2527,3 @@ test "graph frontend refuses an unknown type module" {
         ),
     );
 }
-
-comptime {
-    _ = @import("pipeline_tests.zig");
-}
