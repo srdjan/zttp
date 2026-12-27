@@ -59,7 +59,7 @@ Wave D splits the long functions. Units of one wave change different files.
   independent derivation.
 - The performance findings that change a mechanism wait for the owner: the bytecode cache for a
   handler with imports, one compilation for each `zttp test` run, the access log, the shutdown
-  poll, the prewarm lock, and the request body copies.
+  poll, the prewarm lock, and the request body copies. The last section gives their cost.
 
 ## Results
 
@@ -120,3 +120,23 @@ after the plan closed:
   contract listed its schema as a JSON request body. Repaired: the exported name decides.
 - `req.headers.get("x-client-id")` added a second header parameter with the name `get`.
   Repaired: a method call on the headers adds only the header that it reads.
+
+## Measurements of the performance findings
+
+These numbers come from a ReleaseFast build of `81780680` on an 18-core macOS 27.3.0 host, and
+no code changed. `hey` made the load. The large handler has 30 files and 5,250 lines. The one-file
+handler holds the same code in one file. A server that holds no accepted proof recycles each
+runtime after about 63 requests (`--lifecycle bounded`), and `--lifecycle ttl` shows the same
+server without the recycle.
+
+| Finding | Measured cost |
+| --- | --- |
+| No bytecode cache for a handler with imports | One rebuild takes 15.4 ms for the large handler, 2.3 ms for the one-file handler, and 0.1 ms for a 3-line handler. With 8 connections, `zttp serve` answers 4.5k requests per second with the recycle and 95.9k without it. A two-file, 8-line handler shows no loss. |
+| One lock for all runtime rebuilds | With 8 connections, the one-file handler falls from 101.2k to 28.0k requests per second, and the deployed binary of the large handler from about 80k to 28k. 2.3 ms for each 63 requests gives a limit of 27k, so the lock explains the loss. The two prewarm threads save no time at start: the second runtime adds 15 ms for the large handler. |
+| `zttp test` compiles the handler for each case | Each case after the first takes 0.09 ms for the 3-line handler, 6.7 ms for the one-file handler, and 13.1 ms for the large handler. |
+| Request body copies | A 1 MiB body that the handler does not read costs 410 us of server CPU, and a GET costs 8 us. Copies take 44 % of the time, `read` 33 %, and `munmap` 15 %. Reading the headers again takes 1 %. |
+| Access log | Each request costs 5 to 7 us more CPU. Throughput falls by 2 % to `/dev/null`, 8 % to a pipe, and 15 % to a file. The first review said 40 %, and this run does not confirm that number. |
+| Shutdown poll | An idle server wakes 820 times per second and uses 0.45 % of one core. |
+
+The first review also said that deployed binaries do not have the rebuild cost. They do: they load
+bytecode, but the rebuilds wait for the same lock.
