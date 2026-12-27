@@ -48,34 +48,105 @@ fn writeContractJsonVersion(
     contract: *const HandlerContract,
     writer: anytype,
 ) !void {
-    @setEvalBranchQuota(10_000);
     try writer.writeAll("{\n");
 
     // version
     try writer.print("  \"version\": {d},\n", .{if (json_version == .v1) contract.version else 2});
 
-    // handler
+    try writeHandlerJson(writer, &contract.handler);
+    try writeSourceIdentityJson(json_version, writer, &contract.source_identity);
+    try writeRoutesJson(json_version, writer, contract);
+
+    // modules
+    try writer.writeAll("  \"modules\": ");
+    try writeStringList(writer, contract.modules.items);
+    try writer.writeAll(",\n");
+
+    try writeSandboxJson(json_version, writer, contract);
+    try writeFunctionsJson(writer, contract);
+    try writeEnvJson(writer, &contract.env);
+    try writeEgressJson(writer, &contract.egress);
+    try writeCacheJson(writer, &contract.cache);
+    try writeSqlJson(writer, &contract.sql);
+    try writeApiJson(json_version, writer, &contract.api);
+    try writeVerificationJson(json_version, writer, contract.verification);
+    try writeFaultCoverageJson(json_version, writer, contract.fault_coverage);
+    try writeRateLimitingJson(json_version, writer, contract.rate_limiting);
+    try writePropertiesJson(json_version, writer, contract.properties);
+    try writeIntentJson(json_version, writer, contract);
+    try writeBehaviorsJson(json_version, writer, contract);
+
+    // declaredSpecs: effective active spec names. Source `Proof<T, P>`
+    // narrows this set; without one it contains each v1 spec that is not opt-in.
+    try writer.writeAll("  \"" ++ comptime contractKey(json_version, "declaredSpecs") ++ "\": ");
+    try writeStringList(writer, contract.declared_specs.items);
+    try writer.writeAll(",\n");
+
+    try writeSpecDiagnosticsJson(json_version, writer, contract);
+
+    // costEnvelope (optional)
+    if (contract.cost_envelope) |*envelope| {
+        try writeCostEnvelopeJson(json_version, writer, envelope);
+    } else {
+        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "costEnvelope") ++ "\": null,\n");
+    }
+
+    try writeExtensionsJson(json_version, writer, contract);
+    try writePartnerContractSections(json_version, writer, contract);
+
+    try writer.writeAll("\n}\n");
+}
+
+/// `items` as a JSON array of strings on one line.
+fn writeStringList(writer: anytype, items: []const []const u8) !void {
+    try writer.writeByte('[');
+    for (items, 0..) |item, i| {
+        if (i > 0) try writer.writeAll(", ");
+        try writeJsonString(writer, item);
+    }
+    try writer.writeByte(']');
+}
+
+/// A boolean between the text before it and the text after it.
+fn writeBoolField(writer: anytype, head: []const u8, value: bool, tail: []const u8) !void {
+    try writer.writeAll(head);
+    try writer.writeAll(if (value) "true" else "false");
+    try writer.writeAll(tail);
+}
+
+fn writeHandlerJson(writer: anytype, handler: *const contract_types.HandlerLoc) !void {
     try writer.writeAll("  \"handler\": {\n");
     try writer.writeAll("    \"path\": ");
-    try writeJsonString(writer, contract.handler.path);
+    try writeJsonString(writer, handler.path);
     try writer.writeAll(",\n");
-    try writer.print("    \"line\": {d},\n", .{contract.handler.line});
-    try writer.print("    \"column\": {d}\n", .{contract.handler.column});
+    try writer.print("    \"line\": {d},\n", .{handler.line});
+    try writer.print("    \"column\": {d}\n", .{handler.column});
     try writer.writeAll("  },\n");
+}
 
-    // Source-profile identity binds the core grammar and executable semantics.
+/// Source-profile identity binds the core grammar and executable semantics.
+fn writeSourceIdentityJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    identity: *const contract_types.SourceIdentity,
+) !void {
     try writer.writeAll("  \"" ++ comptime contractKey(json_version, "sourceIdentity") ++ "\": {\n");
     try writer.writeAll("    \"" ++ comptime contractKey(json_version, "coreProfileId") ++ "\": ");
-    try writeJsonString(writer, contract.source_identity.core_profile.id());
+    try writeJsonString(writer, identity.core_profile.id());
     try writer.writeAll(",\n");
     try writer.writeAll("    \"" ++ comptime contractKey(json_version, "coreGrammarHash") ++ "\": ");
-    try json_utils.writeJsonHex(writer, contract.source_identity.core_grammar_hash);
+    try json_utils.writeJsonHex(writer, identity.core_grammar_hash);
     try writer.writeAll(",\n");
     try writer.writeAll("    \"" ++ comptime contractKey(json_version, "semanticsHash") ++ "\": ");
-    try json_utils.writeJsonHex(writer, contract.source_identity.semantics_hash);
+    try json_utils.writeJsonHex(writer, identity.semantics_hash);
     try writer.writeAll("\n  },\n");
+}
 
-    // routes
+fn writeRoutesJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    contract: *const HandlerContract,
+) !void {
     try writer.writeAll("  \"routes\": [");
     for (contract.routes.items, 0..) |route, i| {
         if (i > 0) try writer.writeAll(",");
@@ -98,15 +169,13 @@ fn writeContractJsonVersion(
         try writer.writeAll("\n  ");
     }
     try writer.writeAll("],\n");
+}
 
-    // modules
-    try writer.writeAll("  \"modules\": [");
-    for (contract.modules.items, 0..) |mod, i| {
-        if (i > 0) try writer.writeAll(", ");
-        try writeJsonString(writer, mod);
-    }
-    try writer.writeAll("],\n");
-
+fn writeSandboxJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    contract: *const HandlerContract,
+) !void {
     try writer.writeAll("  \"sandbox\": {\n");
     // Every producer sets `capabilities` before writing, so the null case here
     // only arises for a contract parsed from a pre-sandbox document and then
@@ -140,80 +209,66 @@ fn writeContractJsonVersion(
     try json_utils.writeJsonHex(writer, contract.artifact_sha256);
     try writer.writeAll("\n");
     try writer.writeAll("  },\n");
+}
 
-    // functions
+fn writeFunctionsJson(writer: anytype, contract: *const HandlerContract) !void {
     try writer.writeAll("  \"functions\": {");
     for (contract.functions.items, 0..) |entry, i| {
         if (i > 0) try writer.writeAll(",");
         try writer.writeAll("\n    ");
         try writeJsonString(writer, entry.module);
-        try writer.writeAll(": [");
-        for (entry.names.items, 0..) |name, j| {
-            if (j > 0) try writer.writeAll(", ");
-            try writeJsonString(writer, name);
-        }
-        try writer.writeAll("]");
+        try writer.writeAll(": ");
+        try writeStringList(writer, entry.names.items);
     }
     if (contract.functions.items.len > 0) {
         try writer.writeAll("\n  ");
     }
     try writer.writeAll("},\n");
+}
 
-    // env
+fn writeEnvJson(writer: anytype, env: *const contract_types.EnvInfo) !void {
     try writer.writeAll("  \"env\": {\n");
-    try writer.writeAll("    \"literal\": [");
-    for (contract.env.literal.items, 0..) |name, i| {
-        if (i > 0) try writer.writeAll(", ");
-        try writeJsonString(writer, name);
-    }
-    try writer.writeAll("],\n");
-    const has_public = contract.env.public.items.len > 0;
-    try writer.print("    \"dynamic\": {s}{s}\n", .{ if (contract.env.dynamic) "true" else "false", if (has_public) "," else "" });
+    try writer.writeAll("    \"literal\": ");
+    try writeStringList(writer, env.literal.items);
+    try writer.writeAll(",\n");
+    const has_public = env.public.items.len > 0;
+    try writeBoolField(writer, "    \"dynamic\": ", env.dynamic, if (has_public) ",\n" else "\n");
     if (has_public) {
-        try writer.writeAll("    \"public\": [");
-        for (contract.env.public.items, 0..) |name, i| {
-            if (i > 0) try writer.writeAll(", ");
-            try writeJsonString(writer, name);
-        }
-        try writer.writeAll("]\n");
+        try writer.writeAll("    \"public\": ");
+        try writeStringList(writer, env.public.items);
+        try writer.writeAll("\n");
     }
     try writer.writeAll("  },\n");
+}
 
-    // egress
+fn writeEgressJson(writer: anytype, egress: *const contract_types.EgressInfo) !void {
     try writer.writeAll("  \"egress\": {\n");
-    try writer.writeAll("    \"endpoints\": [");
-    for (contract.egress.endpoints.items, 0..) |host, i| {
-        if (i > 0) try writer.writeAll(", ");
-        try writeJsonString(writer, host);
+    try writer.writeAll("    \"endpoints\": ");
+    try writeStringList(writer, egress.endpoints.items);
+    try writer.writeAll(",\n");
+    if (egress.urls.items.len > 0) {
+        try writer.writeAll("    \"urls\": ");
+        try writeStringList(writer, egress.urls.items);
+        try writer.writeAll(",\n");
     }
-    try writer.writeAll("],\n");
-    if (contract.egress.urls.items.len > 0) {
-        try writer.writeAll("    \"urls\": [");
-        for (contract.egress.urls.items, 0..) |url, i| {
-            if (i > 0) try writer.writeAll(", ");
-            try writeJsonString(writer, url);
-        }
-        try writer.writeAll("],\n");
-    }
-    try writer.print("    \"dynamic\": {s}\n", .{if (contract.egress.dynamic) "true" else "false"});
+    try writeBoolField(writer, "    \"dynamic\": ", egress.dynamic, "\n");
     try writer.writeAll("  },\n");
+}
 
-    // cache
+fn writeCacheJson(writer: anytype, cache: *const contract_types.CacheInfo) !void {
     try writer.writeAll("  \"cache\": {\n");
-    try writer.writeAll("    \"namespaces\": [");
-    for (contract.cache.namespaces.items, 0..) |ns, i| {
-        if (i > 0) try writer.writeAll(", ");
-        try writeJsonString(writer, ns);
-    }
-    try writer.writeAll("],\n");
-    try writer.print("    \"dynamic\": {s}\n", .{if (contract.cache.dynamic) "true" else "false"});
+    try writer.writeAll("    \"namespaces\": ");
+    try writeStringList(writer, cache.namespaces.items);
+    try writer.writeAll(",\n");
+    try writeBoolField(writer, "    \"dynamic\": ", cache.dynamic, "\n");
     try writer.writeAll("  },\n");
+}
 
-    // sql
+fn writeSqlJson(writer: anytype, sql: *const contract_types.SqlInfo) !void {
     try writer.writeAll("  \"sql\": {\n");
     try writer.writeAll("    \"backend\": \"sqlite\",\n");
     try writer.writeAll("    \"queries\": [");
-    for (contract.sql.queries.items, 0..) |query, i| {
+    for (sql.queries.items, 0..) |query, i| {
         if (i > 0) try writer.writeAll(",");
         try writer.writeAll("\n      {\n");
         try writer.writeAll("        \"name\": ");
@@ -227,26 +282,28 @@ fn writeContractJsonVersion(
         try writer.writeAll("        \"operation\": ");
         try writeJsonString(writer, query.operation);
         try writer.writeAll(",\n");
-        try writer.writeAll("        \"tables\": [");
-        for (query.tables.items, 0..) |table, j| {
-            if (j > 0) try writer.writeAll(", ");
-            try writeJsonString(writer, table);
-        }
-        try writer.writeAll("]\n");
+        try writer.writeAll("        \"tables\": ");
+        try writeStringList(writer, query.tables.items);
+        try writer.writeAll("\n");
         try writer.writeAll("      }");
     }
-    if (contract.sql.queries.items.len > 0) {
+    if (sql.queries.items.len > 0) {
         try writer.writeAll("\n    ");
     }
     try writer.writeAll("],\n");
-    try writer.print("    \"dynamic\": {s}\n", .{if (contract.sql.dynamic) "true" else "false"});
+    try writeBoolField(writer, "    \"dynamic\": ", sql.dynamic, "\n");
     try writer.writeAll("  },\n");
+}
 
-    // api
+fn writeApiJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    api: *const contract_types.ApiInfo,
+) !void {
     try writer.writeAll("  \"api\": {\n");
 
     try writer.writeAll("    \"schemas\": [");
-    for (contract.api.schemas.items, 0..) |schema, i| {
+    for (api.schemas.items, 0..) |schema, i| {
         if (i > 0) try writer.writeAll(",");
         try writer.writeAll("\n      {\n");
         try writer.writeAll("        \"name\": ");
@@ -256,217 +313,244 @@ fn writeContractJsonVersion(
         try writer.writeAll(schema.schema_json);
         try writer.writeAll("\n      }");
     }
-    if (contract.api.schemas.items.len > 0) {
+    if (api.schemas.items.len > 0) {
         try writer.writeAll("\n    ");
     }
     try writer.writeAll("],\n");
 
     try writer.writeAll("    \"requests\": {\n");
-    try writer.writeAll("      \"" ++ comptime contractKey(json_version, "schemaRefs") ++ "\": [");
-    for (contract.api.requests.schema_refs.items, 0..) |schema_ref, i| {
-        if (i > 0) try writer.writeAll(", ");
-        try writeJsonString(writer, schema_ref);
-    }
-    try writer.writeAll("],\n");
-    try writer.print("      \"dynamic\": {s}\n", .{if (contract.api.requests.dynamic) "true" else "false"});
+    try writer.writeAll("      \"" ++ comptime contractKey(json_version, "schemaRefs") ++ "\": ");
+    try writeStringList(writer, api.requests.schema_refs.items);
+    try writer.writeAll(",\n");
+    try writeBoolField(writer, "      \"dynamic\": ", api.requests.dynamic, "\n");
     try writer.writeAll("    },\n");
 
     try writer.writeAll("    \"auth\": {\n");
-    try writer.print("      \"bearer\": {s},\n", .{if (contract.api.auth.bearer) "true" else "false"});
-    try writer.print("      \"jwt\": {s}\n", .{if (contract.api.auth.jwt) "true" else "false"});
+    try writeBoolField(writer, "      \"bearer\": ", api.auth.bearer, ",\n");
+    try writeBoolField(writer, "      \"jwt\": ", api.auth.jwt, "\n");
     try writer.writeAll("    },\n");
 
     try writer.writeAll("    \"routes\": [");
-    for (contract.api.routes.items, 0..) |route, i| {
+    for (api.routes.items, 0..) |*route, i| {
         if (i > 0) try writer.writeAll(",");
-        try writer.writeAll("\n      {\n");
-        try writer.writeAll("        \"method\": ");
-        try writeJsonString(writer, route.method);
-        try writer.writeAll(",\n");
-        try writer.writeAll("        \"path\": ");
-        try writeJsonString(writer, route.path);
-        try writer.writeAll(",\n");
-        try writer.writeAll("        \"" ++ comptime contractKey(json_version, "requestSchemaRefs") ++ "\": [");
-        for (route.request_schema_refs.items, 0..) |schema_ref, j| {
-            if (j > 0) try writer.writeAll(", ");
-            try writeJsonString(writer, schema_ref);
-        }
-        try writer.writeAll("],\n");
-        try writer.print("        \"" ++ comptime contractKey(json_version, "requestSchemaDynamic") ++ "\": {s},\n", .{if (route.request_schema_dynamic) "true" else "false"});
-        try writer.print("        \"" ++ comptime contractKey(json_version, "requiresBearer") ++ "\": {s},\n", .{if (route.requires_bearer) "true" else "false"});
-        try writer.print("        \"" ++ comptime contractKey(json_version, "requiresJwt") ++ "\": {s},\n", .{if (route.requires_jwt) "true" else "false"});
-        try writer.writeAll("        \"" ++ comptime contractKey(json_version, "pathParams") ++ "\": [");
-        for (route.path_params.items, 0..) |param, j| {
-            if (j > 0) try writer.writeAll(",");
-            try writeApiParamJson(writer, &param);
-        }
-        if (route.path_params.items.len > 0) {
-            try writer.writeAll("\n        ");
-        }
-        try writer.writeAll("],\n");
-        try writer.writeAll("        \"" ++ comptime contractKey(json_version, "queryParams") ++ "\": [");
-        for (route.query_params.items, 0..) |param, j| {
-            if (j > 0) try writer.writeAll(",");
-            try writeApiParamJson(writer, &param);
-        }
-        if (route.query_params.items.len > 0) {
-            try writer.writeAll("\n        ");
-        }
-        try writer.writeAll("],\n");
-        try writer.writeAll("        \"" ++ comptime contractKey(json_version, "headerParams") ++ "\": [");
-        for (route.header_params.items, 0..) |param, j| {
-            if (j > 0) try writer.writeAll(",");
-            try writeApiParamJson(writer, &param);
-        }
-        if (route.header_params.items.len > 0) {
-            try writer.writeAll("\n        ");
-        }
-        try writer.writeAll("],\n");
-        try writer.print("        \"" ++ comptime contractKey(json_version, "queryParamsDynamic") ++ "\": {s},\n", .{if (route.query_params_dynamic) "true" else "false"});
-        try writer.print("        \"" ++ comptime contractKey(json_version, "headerParamsDynamic") ++ "\": {s},\n", .{if (route.header_params_dynamic) "true" else "false"});
-        try writer.writeAll("        \"" ++ comptime contractKey(json_version, "requestBodies") ++ "\": [");
-        for (route.request_bodies.items, 0..) |body, j| {
-            if (j > 0) try writer.writeAll(",");
-            try writeApiBodyJson(json_version, writer, &body);
-        }
-        if (route.request_bodies.items.len > 0) {
-            try writer.writeAll("\n        ");
-        }
-        try writer.writeAll("],\n");
-        try writer.print("        \"" ++ comptime contractKey(json_version, "requestBodiesDynamic") ++ "\": {s},\n", .{if (route.request_bodies_dynamic) "true" else "false"});
-        try writer.writeAll("        \"responses\": [");
-        for (route.responses.items, 0..) |response, j| {
-            if (j > 0) try writer.writeAll(",");
-            try writeApiResponseJson(json_version, writer, &response);
-        }
-        if (route.responses.items.len > 0) {
-            try writer.writeAll("\n        ");
-        }
-        try writer.writeAll("],\n");
-        try writer.print("        \"" ++ comptime contractKey(json_version, "responsesDynamic") ++ "\": {s}\n", .{if (route.responses_dynamic) "true" else "false"});
-        try writer.writeAll("      }");
+        try writeApiRouteJson(json_version, writer, route);
     }
-    if (contract.api.routes.items.len > 0) {
+    if (api.routes.items.len > 0) {
         try writer.writeAll("\n    ");
     }
     try writer.writeAll("],\n");
-    try writer.print("    \"" ++ comptime contractKey(json_version, "schemasDynamic") ++ "\": {s},\n", .{if (contract.api.schemas_dynamic) "true" else "false"});
-    try writer.print("    \"" ++ comptime contractKey(json_version, "routesDynamic") ++ "\": {s}\n", .{if (contract.api.routes_dynamic) "true" else "false"});
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "schemasDynamic") ++ "\": ", api.schemas_dynamic, ",\n");
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "routesDynamic") ++ "\": ", api.routes_dynamic, "\n");
     try writer.writeAll("  },\n");
+}
 
-    // verification (optional)
-    if (contract.verification) |v| {
-        try writer.writeAll("  \"verification\": {\n");
-        try writer.print("    \"" ++ comptime contractKey(json_version, "exhaustiveReturns") ++ "\": {s},\n", .{if (v.exhaustive_returns) "true" else "false"});
-        try writer.print("    \"" ++ comptime contractKey(json_version, "resultsSafe") ++ "\": {s},\n", .{if (v.results_safe) "true" else "false"});
-        try writer.print("    \"" ++ comptime contractKey(json_version, "unreachableCode") ++ "\": {s},\n", .{if (v.unreachable_code) "true" else "false"});
-        try writer.print("    \"" ++ comptime contractKey(json_version, "bytecodeVerified") ++ "\": {s}\n", .{if (v.bytecode_verified) "true" else "false"});
-        try writer.writeAll("  },\n");
-    } else {
-        try writer.writeAll("  \"verification\": null,\n");
+fn writeApiRouteJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    route: *const contract_types.ApiRouteInfo,
+) !void {
+    try writer.writeAll("\n      {\n");
+    try writer.writeAll("        \"method\": ");
+    try writeJsonString(writer, route.method);
+    try writer.writeAll(",\n");
+    try writer.writeAll("        \"path\": ");
+    try writeJsonString(writer, route.path);
+    try writer.writeAll(",\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "requestSchemaRefs") ++ "\": ");
+    try writeStringList(writer, route.request_schema_refs.items);
+    try writer.writeAll(",\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requestSchemaDynamic") ++ "\": ", route.request_schema_dynamic, ",\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requiresBearer") ++ "\": ", route.requires_bearer, ",\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requiresJwt") ++ "\": ", route.requires_jwt, ",\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "pathParams") ++ "\": [");
+    for (route.path_params.items, 0..) |param, j| {
+        if (j > 0) try writer.writeAll(",");
+        try writeApiParamJson(writer, &param);
     }
-
-    // faultCoverage (optional)
-    if (contract.fault_coverage) |fc| {
-        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "faultCoverage") ++ "\": {\n");
-        try writer.print("    \"" ++ comptime contractKey(json_version, "totalFailable") ++ "\": {d},\n", .{fc.total_failable});
-        try writer.print("    \"covered\": {d},\n", .{fc.covered});
-        try writer.print("    \"warnings\": {d},\n", .{fc.warnings});
-        try writer.print("    \"" ++ comptime contractKey(json_version, "isCovered") ++ "\": {s}\n", .{if (fc.isCovered()) "true" else "false"});
-        try writer.writeAll("  },\n");
-    } else {
-        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "faultCoverage") ++ "\": null,\n");
+    if (route.path_params.items.len > 0) {
+        try writer.writeAll("\n        ");
     }
-
-    // rateLimiting (optional)
-    if (contract.rate_limiting) |rl| {
-        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "rateLimiting") ++ "\": {\n");
-        try writer.writeAll("    \"namespace\": ");
-        try writeJsonString(writer, rl.namespace);
-        try writer.print(",\n    \"dynamic\": {s}\n", .{if (rl.dynamic) "true" else "false"});
-        try writer.writeAll("  },\n");
-    } else {
-        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "rateLimiting") ++ "\": null,\n");
+    try writer.writeAll("],\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "queryParams") ++ "\": [");
+    for (route.query_params.items, 0..) |param, j| {
+        if (j > 0) try writer.writeAll(",");
+        try writeApiParamJson(writer, &param);
     }
+    if (route.query_params.items.len > 0) {
+        try writer.writeAll("\n        ");
+    }
+    try writer.writeAll("],\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "headerParams") ++ "\": [");
+    for (route.header_params.items, 0..) |param, j| {
+        if (j > 0) try writer.writeAll(",");
+        try writeApiParamJson(writer, &param);
+    }
+    if (route.header_params.items.len > 0) {
+        try writer.writeAll("\n        ");
+    }
+    try writer.writeAll("],\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "queryParamsDynamic") ++ "\": ", route.query_params_dynamic, ",\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "headerParamsDynamic") ++ "\": ", route.header_params_dynamic, ",\n");
+    try writer.writeAll("        \"" ++ comptime contractKey(json_version, "requestBodies") ++ "\": [");
+    for (route.request_bodies.items, 0..) |body, j| {
+        if (j > 0) try writer.writeAll(",");
+        try writeApiBodyJson(json_version, writer, &body);
+    }
+    if (route.request_bodies.items.len > 0) {
+        try writer.writeAll("\n        ");
+    }
+    try writer.writeAll("],\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "requestBodiesDynamic") ++ "\": ", route.request_bodies_dynamic, ",\n");
+    try writer.writeAll("        \"responses\": [");
+    for (route.responses.items, 0..) |response, j| {
+        if (j > 0) try writer.writeAll(",");
+        try writeApiResponseJson(json_version, writer, &response);
+    }
+    if (route.responses.items.len > 0) {
+        try writer.writeAll("\n        ");
+    }
+    try writer.writeAll("],\n");
+    try writeBoolField(writer, "        \"" ++ comptime contractKey(json_version, "responsesDynamic") ++ "\": ", route.responses_dynamic, "\n");
+    try writer.writeAll("      }");
+}
 
-    // properties (optional)
-    if (contract.properties) |p| {
-        try writer.writeAll("  \"properties\": {\n");
-        try writeBooleanProperties(json_version, p, writer);
-        if (p.max_io_depth) |depth| {
-            try writer.print("    \"" ++ comptime contractKey(json_version, "maxIoDepth") ++ "\": {d}\n", .{depth});
-        } else {
-            try writer.writeAll("    \"" ++ comptime contractKey(json_version, "maxIoDepth") ++ "\": null\n");
-        }
-        try writer.writeAll("  },\n");
+/// Optional: `null` when the contract carries no verification record.
+fn writeVerificationJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    verification: ?contract_types.VerificationInfo,
+) !void {
+    const v = verification orelse return writer.writeAll("  \"verification\": null,\n");
+    try writer.writeAll("  \"verification\": {\n");
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "exhaustiveReturns") ++ "\": ", v.exhaustive_returns, ",\n");
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "resultsSafe") ++ "\": ", v.results_safe, ",\n");
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "unreachableCode") ++ "\": ", v.unreachable_code, ",\n");
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "bytecodeVerified") ++ "\": ", v.bytecode_verified, "\n");
+    try writer.writeAll("  },\n");
+}
 
-        // proven_specs: canonical, ordered list of property names the
-        // compiler currently proves true. This is the field cross-build
-        // ratchet checks diff against; the unsorted properties object above
-        // stays for consumers that read the object form.
-        var spec_buf: [contract_types.HandlerProperties.max_proven_specs]?[]const u8 = undefined;
-        const proven_count = p.provenSpecNames(&spec_buf);
-        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "provenSpecs") ++ "\": [");
-        for (spec_buf[0..proven_count], 0..) |name_opt, i| {
-            if (name_opt) |nm| {
-                if (i > 0) try writer.writeAll(", ");
-                try writer.print("\"{s}\"", .{nm});
-            }
-        }
-        try writer.writeAll("],\n");
-    } else {
+fn writeFaultCoverageJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    fault_coverage: ?contract_types.FaultCoverageInfo,
+) !void {
+    const fc = fault_coverage orelse
+        return writer.writeAll("  \"" ++ comptime contractKey(json_version, "faultCoverage") ++ "\": null,\n");
+    try writer.writeAll("  \"" ++ comptime contractKey(json_version, "faultCoverage") ++ "\": {\n");
+    try writer.print("    \"" ++ comptime contractKey(json_version, "totalFailable") ++ "\": {d},\n", .{fc.total_failable});
+    try writer.print("    \"covered\": {d},\n", .{fc.covered});
+    try writer.print("    \"warnings\": {d},\n", .{fc.warnings});
+    try writeBoolField(writer, "    \"" ++ comptime contractKey(json_version, "isCovered") ++ "\": ", fc.isCovered(), "\n");
+    try writer.writeAll("  },\n");
+}
+
+fn writeRateLimitingJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    rate_limiting: ?contract_types.RateLimitInfo,
+) !void {
+    const rl = rate_limiting orelse
+        return writer.writeAll("  \"" ++ comptime contractKey(json_version, "rateLimiting") ++ "\": null,\n");
+    try writer.writeAll("  \"" ++ comptime contractKey(json_version, "rateLimiting") ++ "\": {\n");
+    try writer.writeAll("    \"namespace\": ");
+    try writeJsonString(writer, rl.namespace);
+    try writeBoolField(writer, ",\n    \"dynamic\": ", rl.dynamic, "\n");
+    try writer.writeAll("  },\n");
+}
+
+/// The `properties` object and its `provenSpecs` list. Without properties the
+/// object is `null` and the list is empty.
+fn writePropertiesJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    properties: ?contract_types.HandlerProperties,
+) !void {
+    const p = properties orelse {
         try writer.writeAll("  \"properties\": null,\n");
         try writer.writeAll("  \"" ++ comptime contractKey(json_version, "provenSpecs") ++ "\": [],\n");
-    }
-
-    // intent (optional) - author-declared assertions outside the proof boundary
-    if (contract.intent) |intent| {
-        try writer.writeAll("  \"intent\": {\n");
-        try writer.print("    \"dynamic\": {s},\n", .{if (intent.dynamic) "true" else "false"});
-        try writer.writeAll("    \"assertions\": [");
-        for (intent.assertions.items, 0..) |assertion, i| {
-            if (i > 0) try writer.writeAll(", ");
-            try writer.writeAll("\n      {");
-            try writer.writeAll("\n        \"name\": ");
-            try writeJsonString(writer, assertion.name);
-            try writer.writeAll(",\n        \"method\": ");
-            try writeJsonString(writer, assertion.method);
-            try writer.writeAll(",\n        \"path\": ");
-            try writeJsonString(writer, assertion.path);
-            try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "requestBodyJson") ++ "\": ");
-            if (assertion.request_body_json) |b| {
-                try writeJsonString(writer, b);
-            } else try writer.writeAll("null");
-            try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "expectedStatus") ++ "\": ");
-            if (assertion.expected_status) |s| {
-                try writer.print("{d}", .{s});
-            } else try writer.writeAll("null");
-            try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "expectedBodyJson") ++ "\": ");
-            if (assertion.expected_body_json) |b| {
-                try writeJsonString(writer, b);
-            } else try writer.writeAll("null");
-            try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "expectedHeaders") ++ "\": [");
-            for (assertion.expected_headers.items, 0..) |h, j| {
-                if (j > 0) try writer.writeAll(", ");
-                try writer.writeAll("{\"name\": ");
-                try writeJsonString(writer, h.name);
-                try writer.writeAll(", \"value\": ");
-                try writeJsonString(writer, h.value);
-                try writer.writeByte('}');
-            }
-            try writer.writeAll("],");
-            try writer.print("\n        \"" ++ comptime contractKey(json_version, "sourceLine") ++ "\": {d},", .{assertion.source_line});
-            try writer.print("\n        \"" ++ comptime contractKey(json_version, "sourceColumn") ++ "\": {d}", .{assertion.source_column});
-            try writer.writeAll("\n      }");
-        }
-        if (intent.assertions.items.len > 0) try writer.writeByte('\n');
-        try writer.writeAll("    ]\n");
-        try writer.writeAll("  },\n");
+        return;
+    };
+    try writer.writeAll("  \"properties\": {\n");
+    try writeBooleanProperties(json_version, p, writer);
+    if (p.max_io_depth) |depth| {
+        try writer.print("    \"" ++ comptime contractKey(json_version, "maxIoDepth") ++ "\": {d}\n", .{depth});
     } else {
-        try writer.writeAll("  \"intent\": null,\n");
+        try writer.writeAll("    \"" ++ comptime contractKey(json_version, "maxIoDepth") ++ "\": null\n");
     }
+    try writer.writeAll("  },\n");
 
-    // behaviors (optional)
+    // proven_specs: canonical, ordered list of property names the
+    // compiler currently proves true. This is the field cross-build
+    // ratchet checks diff against; the unsorted properties object above
+    // stays for consumers that read the object form.
+    var spec_buf: [contract_types.HandlerProperties.max_proven_specs]?[]const u8 = undefined;
+    const proven_count = p.provenSpecNames(&spec_buf);
+    try writer.writeAll("  \"" ++ comptime contractKey(json_version, "provenSpecs") ++ "\": [");
+    for (spec_buf[0..proven_count], 0..) |name_opt, i| {
+        if (name_opt) |nm| {
+            if (i > 0) try writer.writeAll(", ");
+            try writer.print("\"{s}\"", .{nm});
+        }
+    }
+    try writer.writeAll("],\n");
+}
+
+/// Author-declared assertions outside the proof boundary. Optional.
+fn writeIntentJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    contract: *const HandlerContract,
+) !void {
+    const intent = contract.intent orelse return writer.writeAll("  \"intent\": null,\n");
+    try writer.writeAll("  \"intent\": {\n");
+    try writeBoolField(writer, "    \"dynamic\": ", intent.dynamic, ",\n");
+    try writer.writeAll("    \"assertions\": [");
+    for (intent.assertions.items, 0..) |assertion, i| {
+        if (i > 0) try writer.writeAll(", ");
+        try writer.writeAll("\n      {");
+        try writer.writeAll("\n        \"name\": ");
+        try writeJsonString(writer, assertion.name);
+        try writer.writeAll(",\n        \"method\": ");
+        try writeJsonString(writer, assertion.method);
+        try writer.writeAll(",\n        \"path\": ");
+        try writeJsonString(writer, assertion.path);
+        try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "requestBodyJson") ++ "\": ");
+        if (assertion.request_body_json) |b| {
+            try writeJsonString(writer, b);
+        } else try writer.writeAll("null");
+        try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "expectedStatus") ++ "\": ");
+        if (assertion.expected_status) |s| {
+            try writer.print("{d}", .{s});
+        } else try writer.writeAll("null");
+        try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "expectedBodyJson") ++ "\": ");
+        if (assertion.expected_body_json) |b| {
+            try writeJsonString(writer, b);
+        } else try writer.writeAll("null");
+        try writer.writeAll(",\n        \"" ++ comptime contractKey(json_version, "expectedHeaders") ++ "\": [");
+        for (assertion.expected_headers.items, 0..) |h, j| {
+            if (j > 0) try writer.writeAll(", ");
+            try writer.writeAll("{\"name\": ");
+            try writeJsonString(writer, h.name);
+            try writer.writeAll(", \"value\": ");
+            try writeJsonString(writer, h.value);
+            try writer.writeByte('}');
+        }
+        try writer.writeAll("],");
+        try writer.print("\n        \"" ++ comptime contractKey(json_version, "sourceLine") ++ "\": {d},", .{assertion.source_line});
+        try writer.print("\n        \"" ++ comptime contractKey(json_version, "sourceColumn") ++ "\": {d}", .{assertion.source_column});
+        try writer.writeAll("\n      }");
+    }
+    if (intent.assertions.items.len > 0) try writer.writeByte('\n');
+    try writer.writeAll("    ]\n");
+    try writer.writeAll("  },\n");
+}
+
+/// The `behaviors` list and its `behaviorsExhaustive` flag.
+fn writeBehaviorsJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    contract: *const HandlerContract,
+) !void {
     if (contract.behaviors.items.len > 0) {
         try writer.writeAll("  \"behaviors\": [\n");
         for (contract.behaviors.items, 0..) |path, i| {
@@ -484,7 +568,7 @@ fn writeContractJsonVersion(
                 .unknown => try writer.writeAll("      \"status\": null,\n"),
             }
             try writer.print("      \"" ++ comptime contractKey(json_version, "ioDepth") ++ "\": {d},\n", .{path.io_depth});
-            try writer.print("      \"" ++ comptime contractKey(json_version, "failurePath") ++ "\": {s},\n", .{if (path.is_failure_path) "true" else "false"});
+            try writeBoolField(writer, "      \"" ++ comptime contractKey(json_version, "failurePath") ++ "\": ", path.is_failure_path, ",\n");
 
             // conditions
             try writer.writeAll("      \"conditions\": [");
@@ -526,24 +610,19 @@ fn writeContractJsonVersion(
             try writer.writeAll("    }");
         }
         try writer.writeAll("\n  ],\n");
-        try writer.print("  \"" ++ comptime contractKey(json_version, "behaviorsExhaustive") ++ "\": {s},\n", .{if (contract.behaviors_exhaustive) "true" else "false"});
     } else {
         try writer.writeAll("  \"behaviors\": [],\n");
-        try writer.print("  \"" ++ comptime contractKey(json_version, "behaviorsExhaustive") ++ "\": {s},\n", .{if (contract.behaviors_exhaustive) "true" else "false"});
     }
+    try writeBoolField(writer, "  \"" ++ comptime contractKey(json_version, "behaviorsExhaustive") ++ "\": ", contract.behaviors_exhaustive, ",\n");
+}
 
-    // declaredSpecs: effective active spec names. Source `Proof<T, P>`
-    // narrows this set; without one it contains each v1 spec that is not opt-in.
-    try writer.writeAll("  \"" ++ comptime contractKey(json_version, "declaredSpecs") ++ "\": [");
-    for (contract.declared_specs.items, 0..) |s, i| {
-        if (i > 0) try writer.writeAll(", ");
-        try writeJsonString(writer, s);
-    }
-    try writer.writeAll("],\n");
-
-    // specDiagnostics: per-spec discharge results emitted by the
-    // verifier (ZTS500/501/502). Empty when every declared spec is
-    // satisfied.
+/// Per-spec discharge results emitted by the verifier (ZTS500/501/502). Empty
+/// when every declared spec is satisfied.
+fn writeSpecDiagnosticsJson(
+    comptime json_version: JsonVersion,
+    writer: anytype,
+    contract: *const HandlerContract,
+) !void {
     try writer.writeAll("  \"" ++ comptime contractKey(json_version, "specDiagnostics") ++ "\": [");
     for (contract.spec_diagnostics.items, 0..) |d, i| {
         if (i > 0) try writer.writeAll(", ");
@@ -570,18 +649,6 @@ fn writeContractJsonVersion(
     }
     if (contract.spec_diagnostics.items.len > 0) try writer.writeAll("\n  ");
     try writer.writeAll("],\n");
-
-    // costEnvelope (optional)
-    if (contract.cost_envelope) |*envelope| {
-        try writeCostEnvelopeJson(json_version, writer, envelope);
-    } else {
-        try writer.writeAll("  \"" ++ comptime contractKey(json_version, "costEnvelope") ++ "\": null,\n");
-    }
-
-    try writeExtensionsJson(json_version, writer, contract);
-    try writePartnerContractSections(json_version, writer, contract);
-
-    try writer.writeAll("\n}\n");
 }
 
 fn writeCostEnvelopeJson(
@@ -656,13 +723,10 @@ fn writeExtensionsJson(
         if (i > 0) try writer.writeAll(",");
         try writer.writeAll("\n    ");
         try writeJsonString(writer, spec);
-        try writer.writeAll(": {\n      \"" ++ comptime contractKey(json_version, "egressEndpoints") ++ "\": [");
-        for (ext.egress_endpoints.items, 0..) |host, j| {
-            if (j > 0) try writer.writeAll(", ");
-            try writeJsonString(writer, host);
-        }
-        try writer.writeAll("],\n");
-        try writer.print("      \"" ++ comptime contractKey(json_version, "egressDynamic") ++ "\": {s},\n", .{if (ext.egress_dynamic) "true" else "false"});
+        try writer.writeAll(": {\n      \"" ++ comptime contractKey(json_version, "egressEndpoints") ++ "\": ");
+        try writeStringList(writer, ext.egress_endpoints.items);
+        try writer.writeAll(",\n");
+        try writeBoolField(writer, "      \"" ++ comptime contractKey(json_version, "egressDynamic") ++ "\": ", ext.egress_dynamic, ",\n");
         try writer.writeAll("      \"categories\": {");
 
         var tag_prev: ?[]const u8 = null;
@@ -675,12 +739,9 @@ fn writeExtensionsJson(
             if (j > 0) try writer.writeAll(",");
             try writer.writeAll("\n        ");
             try writeJsonString(writer, tag);
-            try writer.writeAll(": { \"literals\": [");
-            for (bucket.literals.items, 0..) |lit, k| {
-                if (k > 0) try writer.writeAll(", ");
-                try writeJsonString(writer, lit);
-            }
-            try writer.print("], \"dynamic\": {s} }}", .{if (bucket.dynamic) "true" else "false"});
+            try writer.writeAll(": { \"literals\": ");
+            try writeStringList(writer, bucket.literals.items);
+            try writeBoolField(writer, ", \"dynamic\": ", bucket.dynamic, " }");
         }
 
         if (j > 0) try writer.writeAll("\n      ");
@@ -729,12 +790,9 @@ fn writePartnerContractSections(
             if (j > 0) try writer.writeAll(",");
             try writer.writeAll("\n      ");
             try writeJsonString(writer, tag);
-            try writer.writeAll(": { \"literals\": [");
-            for (bucket.literals.items, 0..) |lit, k| {
-                if (k > 0) try writer.writeAll(", ");
-                try writeJsonString(writer, lit);
-            }
-            try writer.print("], \"dynamic\": {s} }}", .{if (bucket.dynamic) "true" else "false"});
+            try writer.writeAll(": { \"literals\": ");
+            try writeStringList(writer, bucket.literals.items);
+            try writeBoolField(writer, ", \"dynamic\": ", bucket.dynamic, " }");
         }
 
         if (j > 0) try writer.writeAll("\n    ");
@@ -770,7 +828,7 @@ fn writeApiParamJson(writer: anytype, param: *const ApiParamInfo) !void {
     try writer.writeAll("            \"location\": ");
     try writeJsonString(writer, param.location);
     try writer.writeAll(",\n");
-    try writer.print("            \"required\": {s},\n", .{if (param.required) "true" else "false"});
+    try writeBoolField(writer, "            \"required\": ", param.required, ",\n");
     try writer.writeAll("            \"schema\": ");
     try writer.writeAll(param.schema_json);
     try writer.writeAll("\n          }");
@@ -799,7 +857,7 @@ fn writeApiBodyJson(comptime json_version: JsonVersion, writer: anytype, body: *
         try writer.writeAll("null");
     }
     try writer.writeAll(",\n");
-    try writer.print("            \"dynamic\": {s}\n", .{if (body.schema.isDynamic()) "true" else "false"});
+    try writeBoolField(writer, "            \"dynamic\": ", body.schema.isDynamic(), "\n");
     try writer.writeAll("          }");
 }
 
@@ -833,7 +891,7 @@ fn writeApiResponseJson(comptime json_version: JsonVersion, writer: anytype, res
         try writer.writeAll("null");
     }
     try writer.writeAll(",\n");
-    try writer.print("            \"dynamic\": {s}\n", .{if (response.schema.isDynamic()) "true" else "false"});
+    try writeBoolField(writer, "            \"dynamic\": ", response.schema.isDynamic(), "\n");
     try writer.writeAll("          }");
 }
 
@@ -852,8 +910,7 @@ fn writeBooleanProperties(
                     @compileError("missing HandlerProperties camel-case key: " ++ field),
                 .v2 => field,
             };
-            const value = @field(p, field);
-            try writer.print("    \"{s}\": {s},\n", .{ key, if (value) "true" else "false" });
+            try writeBoolField(writer, "    \"" ++ key ++ "\": ", @field(p, field), ",\n");
         }
     }
 }
