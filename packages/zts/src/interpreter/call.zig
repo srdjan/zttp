@@ -60,9 +60,6 @@ pub fn doCall(self: *Interpreter, argc: u8, is_method: bool) InterpreterError!vo
         // requireActiveCapability, so any builtin that consults a capability
         // (clock, crypto, random, env, filesystem, network, stderr, etc.) must
         // stay on the .none branch which calls the wrapped native_data.func.
-        // The JIT slow path (jit/baseline.zig emitCall, jit/optimized.zig
-        // emitCall) routes through this same dispatch via jitCall, so the
-        // invariant holds for both interpreter and JIT execution.
         const result: value.JSValue = switch (native_data.builtin_id) {
             .json_parse => builtins.jsonParse(self.ctx, this_val, args[0..argc]),
             .json_stringify => builtins.jsonStringify(self.ctx, this_val, args[0..argc]),

@@ -1509,8 +1509,8 @@ pub const HandlerInstance = struct {
     }
 
     /// Set a response body from any JS string value. A genuine flat JSString can
-    /// be borrowed (pinned via its pointer); a slice is flattened (into the
-    /// request arena) and copied, since there is no JSString handle to borrow.
+    /// be borrowed (pinned via its pointer); a slice is copied, since there is no
+    /// JSString handle to borrow.
     fn setResponseBody(self: *Self, response: *HttpResponse, val: zq.JSValue, borrow_body: bool) !void {
         if (val.isString()) {
             const str = val.toPtr(zq.JSString);
@@ -1525,7 +1525,7 @@ pub const HandlerInstance = struct {
     }
 
     /// Put a response header whose value is any JS string. Flat strings keep the
-    /// borrow fast path; slice values are flattened and copied.
+    /// borrow fast path; slice values are copied.
     fn putResponseHeader(self: *Self, response: *HttpResponse, name: []const u8, val: zq.JSValue, borrow_body: bool) !void {
         if (val.isString()) {
             const str = val.toPtr(zq.JSString);

@@ -57,12 +57,11 @@ fn op(comptime o: O) u8 {
 const add_code = [_]u8{ op(.push_i8), 5, op(.push_i8), 3, op(.add), op(.ret) };
 const sub_code = [_]u8{ op(.push_i8), 10, op(.push_i8), 4, op(.sub), op(.ret) };
 const mul_code = [_]u8{ op(.push_i8), 6, op(.push_i8), 7, op(.mul), op(.ret) };
-// 2 ** 3 = 8 (basic pow); guards jitPow against tier divergence in any future
-// VM-loop dedupe that points the JIT helper at a shared numeric core.
+// 2 ** 3 = 8 (basic pow).
 const pow_code = [_]u8{ op(.push_i8), 2, op(.push_i8), 3, op(.pow), op(.ret) };
 // 2 ** 31 = 2_147_483_648: a large-magnitude pow whose float result exceeds i32.
-// pow has no integer fast path on any tier (toNumber -> std.math.pow -> fromFloat),
-// so this just checks all tiers agree on a big float-boxed result.
+// pow has no integer fast path (toNumber -> std.math.pow -> fromFloat), so this
+// checks a big float-boxed result.
 const pow_overflow_code = [_]u8{ op(.push_i8), 2, op(.push_i8), 31, op(.pow), op(.ret) };
 const lt_true_code = [_]u8{ op(.push_i8), 3, op(.push_i8), 5, op(.lt), op(.ret) };
 const lt_false_code = [_]u8{ op(.push_i8), 5, op(.push_i8), 3, op(.lt), op(.ret) };
@@ -145,8 +144,8 @@ const neg_float_consts = [_]JSValue{JSValue.fromFloat(2.5)};
 // word, so inc on an even int landed on payload bit 1 (4 -> 6), dec on
 // INT_MIN and inc on a float produced garbage doubles, and only odd-LSB
 // values escaped to the (correct) helper. No codegen site emits inc/dec
-// today (the language bans ++/--), but the opcodes are interpreter- and
-// JIT-implemented, so the corpus pins them at the bytecode level.
+// today (the language bans ++/--), but the interpreter implements the
+// opcodes, so the corpus pins them at the bytecode level.
 const inc_even_int_code = [_]u8{ op(.push_i8), 4, op(.inc), op(.ret) };
 const inc_odd_int_code = [_]u8{ op(.push_i8), 3, op(.inc), op(.ret) };
 const dec_even_int_code = [_]u8{ op(.push_i8), 4, op(.dec), op(.ret) };
@@ -170,9 +169,8 @@ const nan_float_consts = [_]JSValue{ JSValue.fromFloat(std.math.nan(f64)), JSVal
 const nan_lt_float_code = [_]u8{ op(.push_const), 0, 0, op(.push_const), 1, 0, op(.lt), op(.ret) };
 const nan_eq_float_code = [_]u8{ op(.push_const), 0, 0, op(.push_const), 1, 0, op(.eq), op(.ret) };
 const float_gte_nan_code = [_]u8{ op(.push_const), 1, 0, op(.push_const), 0, 0, op(.gte), op(.ret) };
-// Identical-bit NaN equality: all tiers now correctly return false for
-// `NaN === NaN` (IEEE 754 / JS spec). The interpreter's strictEquals/looseEquals
-// fast paths and the baseline JIT raw-compare fast path all guard against NaN.
+// Identical-bit NaN equality: `NaN === NaN` is false (IEEE 754 / JS spec). The
+// interpreter's strictEquals/looseEquals fast paths guard against NaN.
 const nan_strict_eq_self_code = [_]u8{ op(.push_const), 0, 0, op(.push_const), 0, 0, op(.strict_eq), op(.ret) };
 const nan_eq_self_code = [_]u8{ op(.push_const), 0, 0, op(.push_const), 0, 0, op(.eq), op(.ret) };
 // Different-bit NaNs (canonical vs sign-flipped) dodge the raw fast path and
@@ -339,11 +337,10 @@ const FaultCase = struct {
     expect_err: Interpreter.InterpreterError,
 };
 
-// add of two undefineds: addValuesSlow returns error.TypeError (interpreter) /
-// jitAdd's toNumber() orelse jitThrow() returns the sentinel (JIT).
+// add of two undefineds: addValuesSlow returns error.TypeError.
 const fault_type_error_code = [_]u8{ op(.push_undefined), op(.push_undefined), op(.add), op(.ret) };
 // call on a non-callable (the integer 1): doCall's !isCallable() returns
-// error.NotCallable (interpreter) / jitCall's catch returns the sentinel (JIT).
+// error.NotCallable.
 const fault_not_callable_code = [_]u8{ op(.push_i8), 1, op(.call), 0, op(.ret) };
 
 const fault_cases = [_]FaultCase{
@@ -366,8 +363,7 @@ fn faultFunc(case: FaultCase) bytecode.FunctionBytecode {
     };
 }
 
-/// A JIT run faulted iff it returned the sentinel or left ctx.exception set.
-/// run() that returned a Zig error faulted; run() that returned ANY value did not.
+/// A run that returned a Zig error faulted. A run that returned any value did not.
 fn runReturnedError(interp: *Interpreter, func: *bytecode.FunctionBytecode) bool {
     if (interp.run(func)) |_| {
         return false;

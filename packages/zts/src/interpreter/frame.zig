@@ -195,8 +195,7 @@ pub fn callBytecodeFunction(
 
 /// Top-level execution entry. Unlike `callBytecodeFunction`, this is the
 /// outermost frame: no pushState/popStateEx, no errdefer-popFrame, locals
-/// seeded with `undefined` rather than caller-supplied args, JIT-compiled
-/// path returns directly without re-entering upvalue cleanup.
+/// seeded with `undefined` rather than caller-supplied args.
 pub fn run(self: *Interpreter, func: *const bytecode.FunctionBytecode) InterpreterError!value.JSValue {
     if (self.ctx.deadline_ns != 0 and self.ctx.interrupt_requested.load(.monotonic)) return error.RequestTimeout;
 

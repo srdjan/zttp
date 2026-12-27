@@ -139,8 +139,8 @@ pub const LockFreePool = struct {
             // Every allocation below draws from `lifetime_arena`, so a failed
             // create unwinds by dropping the arena and a successful one is
             // released in a single unmap by `destroy`. The per-step errdefers
-            // are kept because they release non-memory resources (JIT code
-            // pages, file descriptors) that an arena does not know about.
+            // are kept because they release non-memory resources (file
+            // descriptors) that an arena does not know about.
             const arena_owner = try backing.create(LifetimeAllocator);
             errdefer backing.destroy(arena_owner);
             arena_owner.* = LifetimeAllocator.init(backing);
@@ -231,9 +231,9 @@ pub const LockFreePool = struct {
                 deinit_fn(self, self.backing);
             }
 
-            // These deinits still run: they release JIT code pages, file
-            // descriptors, and other non-arena resources. Their internal frees
-            // land in the arena and are no-ops, which is the point.
+            // These deinits still run: they release file descriptors and other
+            // non-arena resources. Their internal frees land in the arena and
+            // are no-ops, which is the point.
             // Builtin and bytecode teardown may still walk persistent strings
             // owned by this pooled runtime.
             self.ctx.deinit();

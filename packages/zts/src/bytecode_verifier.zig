@@ -209,8 +209,8 @@ pub fn verify(func: *const FunctionBytecode) VerifyResult {
                 }
             },
             // Inline-cache index validation. get_field_ic/put_field_ic index
-            // Interpreter.pic_cache[cache_idx] directly (and the JIT intrinsics
-            // do too), so an out-of-range index is a hard OOB read/write. The
+            // Interpreter.pic_cache[cache_idx] directly, so an out-of-range
+            // index is a hard OOB read/write. The
             // compiler never emits one, but corrupted/crafted bytecode could.
             // Layout: opcode + u16 atom + u16 cache_idx, so cache_idx is at pc+3.
             .get_field_ic, .put_field_ic => {

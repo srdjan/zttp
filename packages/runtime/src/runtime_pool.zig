@@ -3232,7 +3232,6 @@ test "HandlerPool concurrent stress" {
 
     const allocator = std.heap.c_allocator;
 
-    // Allow disabling JIT for this test via env var during debugging.
     const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 8, 0);
     defer pool.deinit();
@@ -3295,7 +3294,6 @@ test "HandlerPool concurrent stress" {
 test "HandlerPool high contention stress" {
     const allocator = std.heap.c_allocator;
 
-    // Allow disabling JIT for this test via env var during debugging.
     const handler_code = "function handler(req: Request): Response { return Response.text('ok'); }";
     // Use larger pool (8 slots) with reasonable timeout for contention
     var pool = try HandlerPool.init(allocator, .{}, handler_code, "<handler>", 8, 0);

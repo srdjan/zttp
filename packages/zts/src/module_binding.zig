@@ -453,7 +453,7 @@ test "validateBindings accepts idempotent_call on write-effect function" {
 
 // Sandbox invariant: when a NativeFn produced by wrapModuleFnWithCapabilities
 // is invoked through its function pointer (the same path used by both the
-// interpreter's doCall .none branch and the JIT slow-path jitCall), the
+// interpreter's doCall .none branch and native callbacks), the
 // wrapper's Context-owned active-module-scope push must fire before the inner
 // user_fn observes the capability set. The interpreter's hot-builtin bypass
 // in interpreter/call.zig only fires for pure-function BuiltinIds (Math.*,
