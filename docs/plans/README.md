@@ -7,6 +7,7 @@ index when a plan starts, closes, or moves to the archive.
 
 | Document | Role and status | Work authority |
 |---|---|---|
+| [Request boundary, 2026-12-27](2026-12-27-request-boundary-plan.md) | Active: units R1, R3, R2a, R2b, and R2c of plan DAG ring `FE` | The owner approved the five units on 2026-12-27 |
 | [Simplification, 2026-12-26](2026-12-26-simplification-plan.md) | Done 2026-12-26: units SM-1 to SM-15, last at `c0d62383`; import cycles went from 12 groups to 6, and the unused collector is deleted; four older contract and memory defects are repaired, and runtime builds run in parallel (`61c5464c`); the other five measured performance costs wait for the owner | The owner asked for the work on 2026-12-26; the plan records no other authority |
 | [Path analysis rederivation, 2026-12-25](2026-12-25-path-analysis-rederivation.md) | PA-1, PA-6, and Decision PA-B done 2026-12-25; PA-2 to PA-5 are proposals | [Plan DAG](../plan_dag.md), ring PA; PA-2 to PA-5 have no approval |
 | [Agent packaging, BET-2, 2026-12-25](2026-12-25-agent-packaging-plan.md) | Done 2026-12-25 (Decisions 13 and 14 (a)): `zttp init` writes the agent instructions and an after-edit check; units PK-1 to PK-3 | [Plan DAG](../plan_dag.md), ring PK |
