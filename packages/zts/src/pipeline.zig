@@ -61,7 +61,6 @@ const source_frontend_mod = @import("zts-engine").source_frontend;
 const string_mod = @import("zts-engine").string;
 const effect_inference = @import("effect_inference.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
-const diagnostic_projection = @import("diagnostic_projection.zig");
 
 pub const validateSourceIntrinsics = intrinsic_lowering.validateSource;
 
