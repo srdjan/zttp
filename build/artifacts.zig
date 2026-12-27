@@ -21,7 +21,7 @@ pub fn add(ctx: Context, gates: repo_gates.Result) Binaries {
     const precompile_exe = b.addExecutable(.{
         .name = "precompile",
         .root_module = b.createModule(.{
-            .root_source_file = ctx.tools_dep.path("src/precompile.zig"),
+            .root_source_file = ctx.tools_dep.path("src/precompile_cli.zig"),
             .target = b.graph.host,
             .optimize = ctx.optimize,
         }),

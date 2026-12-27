@@ -1,4 +1,6 @@
 //! The `-Dhandler` code generation CLI: argument handling and the generated Zig file writers.
+//!
+//! Usage: precompile [--verify] [--contract] [--sql-schema path] [--policy policy.json] <handler.ts> <output.zig>
 
 const std = @import("std");
 const builtin = @import("builtin");

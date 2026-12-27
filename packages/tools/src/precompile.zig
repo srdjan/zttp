@@ -3,8 +3,6 @@
 //! Compiles handler files to bytecode at build time for embedding in the binary.
 //! This eliminates runtime parsing overhead and removes the need for source files
 //! in deployment.
-//!
-//! Usage: precompile [--verify] [--contract] [--sql-schema path] [--policy policy.json] <handler.ts> <output.zig>
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -92,13 +90,10 @@ const precompile_facts_mod = @import("precompile_facts.zig");
 const precompile_stderr_mod = @import("precompile_stderr.zig");
 const precompile_contract_mod = @import("precompile_contract.zig");
 const precompile_gen_tests_mod = @import("precompile_gen_tests.zig");
-const precompile_cli_mod = @import("precompile_cli.zig");
 const debugPrint = precompile_stderr_mod.debugPrint;
 const printParseErrors = precompile_stderr_mod.printParseErrors;
 const debugPrintStripError = precompile_stderr_mod.debugPrintStripError;
 pub const reportSpecErrors = precompile_contract_mod.reportSpecErrors;
-pub const main = precompile_cli_mod.main;
-pub const runCompileWithArgs = precompile_cli_mod.runCompileWithArgs;
 pub const CheckOptions = precompile_check_run_mod.CheckOptions;
 pub const AnalysisView = precompile_check_run_mod.AnalysisView;
 pub const AnalysisObserver = precompile_check_run_mod.AnalysisObserver;
