@@ -2,7 +2,8 @@
 //! (`handler_verifier.zig`, ZTS303) and the proof lowerer (`proof_ir.zig`,
 //! `results_proved`) share. Each caller keeps its own walk and its own
 //! coverage decision. Only the classification of a member, a reference, a
-//! guard condition, and a declaration lives here.
+//! guard condition, and a declaration lives here, with the shape names of a
+//! refused use.
 
 const std = @import("std");
 const ir = @import("zts-engine").parser.ir;
