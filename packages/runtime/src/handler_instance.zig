@@ -60,7 +60,7 @@ fn fetchCredentialOuter(
     }
     return inner;
 }
-pub const HttpRequestView = http_types.HttpRequestView;
+const HttpRequestView = http_types.HttpRequestView;
 const HttpResponse = http_types.HttpResponse;
 
 fn fetchModuleCallback(runtime_ptr: *anyopaque, _: *zq.Context, args: []const zq.JSValue) anyerror!zq.JSValue {
@@ -112,16 +112,7 @@ const runtime_config_mod = @import("runtime_config.zig");
 const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").RuntimePolicyGeneration;
 const cost_meter = zq.CostMeter;
 
-/// Public because `HandlerInstance.init` takes one, and the benchmark harness
-/// in `packages/runtime/bench/` reaches this file as a module rather than by
-/// relative path. Re-exporting here keeps the config type and the type that
-/// consumes it in one module, so no consumer analyzes `runtime_config.zig`
-/// a second time and ends up with an incompatible `RuntimeConfig`.
-pub const RuntimeConfig = runtime_config_mod.RuntimeConfig;
-
-/// Public for the benchmark harness, which drives the pool request path through
-/// this module so it shares one `RuntimeConfig` type with the pool.
-pub const HandlerPool = @import("runtime_pool.zig").HandlerPool;
+const RuntimeConfig = runtime_config_mod.RuntimeConfig;
 
 const openTraceFile = runtime_config_mod.openTraceFile;
 const applyRuntimeConfig = runtime_config_mod.applyRuntimeConfig;

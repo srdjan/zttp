@@ -133,10 +133,10 @@ pub fn build(b: *std.Build) void {
     // The benchmark harness lives in bench/, outside the product source tree,
     // so it reaches the runtime through a module rather than by relative path
     // (a `../src/...` import is outside the harness module's own path). One
-    // module, rooted at the file that owns `HandlerInstance`, so the harness
-    // and the runtime agree on the `RuntimeConfig` type.
+    // module, rooted at the pool, which also exports `HandlerInstance` and
+    // `RuntimeConfig`, so the harness and the runtime agree on each type.
     const runtime_instance = b.addModule("runtime_instance", .{
-        .root_source_file = b.path("src/handler_instance.zig"),
+        .root_source_file = b.path("src/runtime_pool.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

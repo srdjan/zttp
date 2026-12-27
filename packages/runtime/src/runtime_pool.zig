@@ -1,6 +1,8 @@
 //! Lock-free pool of per-request JS runtimes plus the lifecycle/audit
 //! machinery that decides when to reuse, recycle, or evict a runtime.
-//! `HandlerInstance` itself lives in handler_instance.zig and is reached via back-import.
+//! `HandlerInstance` itself lives in handler_instance.zig.
+//! This file is also the root of the `runtime_instance` module, which the
+//! benchmark harness in `packages/runtime/bench/` imports.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -13,17 +15,17 @@ const embedded_handler = @import("embedded_handler");
 
 const runtime_config_mod = @import("runtime_config.zig");
 const ImportSet = @import("checked_source.zig").ImportSet;
-const RuntimeConfig = runtime_config_mod.RuntimeConfig;
+pub const RuntimeConfig = runtime_config_mod.RuntimeConfig;
 const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").RuntimePolicyGeneration;
 const openTraceFile = runtime_config_mod.openTraceFile;
 
-const HttpRequestView = http_types.HttpRequestView;
+pub const HttpRequestView = http_types.HttpRequestView;
 const HttpResponse = http_types.HttpResponse;
 const HttpRequestOwned = http_types.HttpRequestOwned;
 
 const handler_instance = @import("handler_instance.zig");
 const unchecked = @import("unchecked_bytecode.zig");
-const HandlerInstance = handler_instance.HandlerInstance;
+pub const HandlerInstance = handler_instance.HandlerInstance;
 const PreparedEvalSource = @import("execution_spec.zig").PreparedEvalSource;
 const panic_recovery = @import("panic_recovery.zig");
 

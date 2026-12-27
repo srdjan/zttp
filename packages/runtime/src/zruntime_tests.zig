@@ -52,7 +52,7 @@ const RuntimePolicyGeneration = @import("runtime_policy_generation.zig").Runtime
 const handler_instance = @import("handler_instance.zig");
 const unchecked = @import("unchecked_bytecode.zig");
 const HandlerInstance = handler_instance.HandlerInstance;
-const HandlerPool = handler_instance.HandlerPool;
+const HandlerPool = @import("runtime_pool.zig").HandlerPool;
 const OutboundIo = @import("outbound_io.zig").OutboundIo;
 // ============================================================================
 // Handler Pool (Lock-Free)
