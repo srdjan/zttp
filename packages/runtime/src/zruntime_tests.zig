@@ -723,11 +723,7 @@ test "fromContext returns null for a Context no runtime claimed" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    const gc_state = try allocator.create(zq.GC);
-    gc_state.* = try zq.GC.init(allocator, .{});
-    defer gc_state.deinit();
-
-    const ctx = try zq.Context.init(allocator, gc_state, .{});
+    const ctx = try zq.Context.init(allocator, .{});
     defer ctx.deinit();
 
     try std.testing.expectEqual(@as(?*HandlerInstance, null), HandlerInstance.fromContext(ctx));

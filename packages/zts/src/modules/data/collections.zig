@@ -52,15 +52,12 @@ pub const binding = mb.ModuleBinding{
 
 test "dictFilter rejects a non-boolean predicate result" {
     const testing = std.testing;
-    const gc_mod = @import("../../gc.zig");
     const http_mod = @import("../../http.zig");
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const stub = struct {
@@ -88,14 +85,11 @@ test "a malformed entry names itself rather than a duplicate key" {
     // exist, while the real defect - an entry that is not a two-element pair -
     // was never named.
     const testing = std.testing;
-    const gc_mod = @import("../../gc.zig");
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const good = helpers.createArrayWithPrototype(ctx).?;
@@ -307,11 +301,8 @@ test "dictFromEntries handles sparse array safely without OOB" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("../../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const sparse = try ctx.createArray();
@@ -326,7 +317,6 @@ test "dictFromEntries handles sparse array safely without OOB" {
 // ---------------------------------------------------------------------------
 
 const http_types = @import("../../http.zig");
-const gc_types = @import("../../gc.zig");
 
 /// Counts what a caller asks of the allocator. The growth test reads the
 /// counters before and after one export call and compares two input sizes.
@@ -367,7 +357,6 @@ const CountingAllocator = struct {
 const Harness = struct {
     arena: std.heap.ArenaAllocator,
     counter: CountingAllocator,
-    gc_state: gc_types.GC,
     ctx: *context.Context,
 };
 
@@ -377,15 +366,12 @@ fn newHarness() !*Harness {
     h.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer h.arena.deinit();
     h.counter = .{ .backing = h.arena.allocator() };
-    h.gc_state = try gc_types.GC.init(h.arena.allocator(), .{ .nursery_size = 8192 });
-    errdefer h.gc_state.deinit();
-    h.ctx = try context.Context.init(h.counter.allocator(), &h.gc_state, .{});
+    h.ctx = try context.Context.init(h.counter.allocator(), .{});
     return h;
 }
 
 fn freeHarness(h: *Harness) void {
     h.ctx.deinit();
-    h.gc_state.deinit();
     h.arena.deinit();
     std.testing.allocator.destroy(h);
 }

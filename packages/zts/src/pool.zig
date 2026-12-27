@@ -5,7 +5,6 @@
 const std = @import("std");
 const context = @import("context.zig");
 const builtins = @import("builtins/root.zig");
-const gc = @import("gc.zig");
 const arena_mod = @import("arena.zig");
 const string = @import("string.zig");
 
@@ -13,8 +12,6 @@ const string = @import("string.zig");
 pub const PoolConfig = struct {
     /// Maximum number of runtimes in pool
     max_size: usize = 16,
-    /// GC configuration for each runtime
-    gc_config: gc.GCConfig = .{},
     /// Context configuration
     ctx_config: context.ContextConfig = .{},
     /// Arena configuration for ephemeral request allocations
@@ -95,7 +92,6 @@ pub const LockFreePool = struct {
     pub const Runtime = struct {
         // Persistent state (lives across requests)
         ctx: *context.Context,
-        gc_state: *gc.GC,
         strings: string.StringTable,
 
         /// Owns every runtime-lifetime allocation, so teardown returns whole
@@ -155,11 +151,6 @@ pub const LockFreePool = struct {
             const rt = try allocator.create(Runtime);
             errdefer allocator.destroy(rt);
 
-            const gc_state = try allocator.create(gc.GC);
-            errdefer allocator.destroy(gc_state);
-            gc_state.* = try gc.GC.init(allocator, config.gc_config);
-            errdefer gc_state.deinit();
-
             // Initialize request arena if hybrid allocation enabled.
             //
             // Zig's `errdefer` is scope-bound: an `errdefer arena.deinit()`
@@ -193,7 +184,7 @@ pub const LockFreePool = struct {
                 };
             }
 
-            const ctx = try context.Context.init(allocator, gc_state, config.ctx_config);
+            const ctx = try context.Context.init(allocator, config.ctx_config);
             errdefer ctx.deinit();
             // Module stores outlive requests. They free through `backing`, because
             // a free into the lifetime arena returns nothing until teardown.
@@ -207,7 +198,6 @@ pub const LockFreePool = struct {
 
             rt.* = .{
                 .ctx = ctx,
-                .gc_state = gc_state,
                 .strings = string.StringTable.init(allocator),
                 .lifetime_arena = arena_owner,
                 .backing = backing,
@@ -247,7 +237,6 @@ pub const LockFreePool = struct {
             // Builtin and bytecode teardown may still walk persistent strings
             // owned by this pooled runtime.
             self.ctx.deinit();
-            self.gc_state.deinit();
             if (self.request_arena) |arena| {
                 arena.deinit();
             }

@@ -7,7 +7,6 @@
 const std = @import("std");
 const object = @import("../../object.zig");
 const context = @import("../../context.zig");
-const gc = @import("../../gc.zig");
 const trace = @import("../../trace.zig");
 const mb = @import("../../module_binding.zig");
 const builtin_modules = @import("../../builtin_modules.zig");
@@ -226,9 +225,7 @@ const value = @import("../../value.zig");
 
 test "wrappedExportFn propagates required_capabilities through module_func" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const probe = struct {
@@ -261,9 +258,7 @@ test "wrappedExportFn propagates required_capabilities through module_func" {
 
 test "a capability-free func export still meters cost and runs with empty capabilities" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const native = struct {
@@ -297,9 +292,7 @@ test "adapted SDK module through wrappedExportFn enforces per-export capabilitie
     const sdk = @import("zttp-sdk");
     const adapter = @import("../../module_binding_adapter.zig");
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const sdk_binding = sdk.ModuleBinding{

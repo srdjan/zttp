@@ -19,7 +19,6 @@ const std = @import("std");
 
 pub const value = @import("value.zig");
 pub const heap = @import("heap.zig");
-pub const gc = @import("gc.zig");
 pub const string = @import("string.zig");
 pub const object = @import("object.zig");
 pub const dict = @import("dict.zig");

@@ -27,7 +27,6 @@ const std = @import("std");
 const bytecode = @import("../bytecode.zig");
 const value = @import("../value.zig");
 const context = @import("../context.zig");
-const gc = @import("../gc.zig");
 const interpreter = @import("../interpreter.zig");
 const arena_mod = @import("../arena.zig");
 
@@ -380,9 +379,7 @@ fn runReturnedError(interp: *Interpreter, func: *bytecode.FunctionBytecode) bool
 test "opcode corpus: interpreter returns the expected value for every case" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // The property cases run `new_object`, which in non-hybrid mode allocates
@@ -406,9 +403,7 @@ test "opcode corpus: interpreter returns the expected value for every case" {
 
 test "opcode corpus: a fault makes run() return an error, not a post-fault value" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 1 << 16 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     var interp = Interpreter.init(ctx);
 

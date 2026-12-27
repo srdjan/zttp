@@ -148,7 +148,6 @@ pub const HandlerInstance = struct {
     /// arena and a request builds a response and may run an exchange.
     response_allocator: std.mem.Allocator,
     ctx: *zq.Context,
-    gc_state: *zq.GC,
     interpreter: zq.Interpreter,
     last_opt_stats: zq.OptStats,
     strings: *zq.StringTable,
@@ -226,16 +225,8 @@ pub const HandlerInstance = struct {
         var initialized = false;
         errdefer if (!initialized) allocator.destroy(self);
 
-        // Initialize GC
-        const gc_state = try allocator.create(zq.GC);
-        errdefer if (!initialized) allocator.destroy(gc_state);
-        gc_state.* = try zq.GC.init(allocator, .{
-            .nursery_size = config.nursery_size,
-        });
-        errdefer if (!initialized) gc_state.deinit();
-
         // Initialize context
-        const ctx = try zq.Context.init(allocator, gc_state, .{});
+        const ctx = try zq.Context.init(allocator, .{});
         errdefer if (!initialized) ctx.deinit();
 
         applyRuntimeConfig(ctx, config);
@@ -274,7 +265,6 @@ pub const HandlerInstance = struct {
             .allocator = allocator,
             .response_allocator = allocator,
             .ctx = ctx,
-            .gc_state = gc_state,
             .interpreter = interp,
             .last_opt_stats = .{},
             .strings = undefined,
@@ -320,7 +310,7 @@ pub const HandlerInstance = struct {
     }
 
     /// Initialize a runtime wrapper on top of a pooled zts runtime.
-    /// The pooled runtime owns ctx/gc/heap; this wrapper owns only its own state.
+    /// The pooled runtime owns the context; this wrapper owns only its own state.
     pub fn initFromPool(
         pool_rt: *zq.LockFreePool.Runtime,
         config: RuntimeConfig,
@@ -337,7 +327,6 @@ pub const HandlerInstance = struct {
             .allocator = allocator,
             .response_allocator = pool_rt.backing,
             .ctx = pool_rt.ctx,
-            .gc_state = pool_rt.gc_state,
             .interpreter = interp,
             .last_opt_stats = .{},
             .strings = &pool_rt.strings,
@@ -400,7 +389,6 @@ pub const HandlerInstance = struct {
             // Context teardown walks builtin objects and bytecode constants that may
             // still reference interned unique strings from this runtime.
             self.ctx.deinit();
-            self.gc_state.deinit();
             // Clean up hybrid allocation state after the context has released any
             // arena-backed request allocations it still knows about.
             if (self.arena_state) |a| {
@@ -410,7 +398,6 @@ pub const HandlerInstance = struct {
             if (self.hybrid_state) |h| {
                 self.allocator.destroy(h);
             }
-            self.allocator.destroy(self.gc_state);
             self.request_trace.closeFile(self.allocator);
         }
         self.http_state.deinit(self.allocator);

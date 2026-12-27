@@ -310,11 +310,8 @@ test "Math.PI is stored under its own name and no other name reads it" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     try initBuiltins(ctx);
 

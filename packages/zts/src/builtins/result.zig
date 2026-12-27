@@ -1,5 +1,4 @@
 const std = @import("std");
-const gc = @import("../gc.zig");
 const h = @import("helpers.zig");
 const value = h.value;
 const object = h.object;
@@ -206,10 +205,7 @@ const http = @import("../http.zig");
 test "native Result exposes compatibility fields" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const pool = ctx.hidden_class_pool.?;
@@ -238,10 +234,7 @@ test "native Result exposes compatibility fields" {
 test "native Result map mapErr and andThen use callback support" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const pool = ctx.hidden_class_pool.?;

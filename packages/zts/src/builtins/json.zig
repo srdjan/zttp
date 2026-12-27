@@ -816,12 +816,8 @@ test "JSON.parse number full precision: decimals, large ints, and exponents" {
 
 test "JSON.parse is strict and preserves negative zero" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     try std.testing.expectError(error.InvalidJson, parseJsonValue(ctx, "true false"));
@@ -840,12 +836,8 @@ test "JSON.parse is strict and preserves negative zero" {
 
 test "JSON.parse object duplicate keys use the last value" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const parsed = try parseJsonValue(ctx, "{\"a\":1,\"a\":2}");
@@ -860,11 +852,8 @@ test "JSON.parse object duplicate keys use the last value" {
 
 test "JSON shape cache stays bound to each hidden class pool" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_a = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_a.deinit();
-    const ctx_a = try context.Context.init(allocator, &gc_a, .{});
+    const ctx_a = try context.Context.init(allocator, .{});
     defer ctx_a.deinit();
 
     const atom_a_a = try ctx_a.atoms.intern("a");
@@ -874,9 +863,7 @@ test "JSON shape cache stays bound to each hidden class pool" {
     reversed_class = try pool_a.addProperty(reversed_class, atom_a_a);
 
     {
-        var gc_b = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-        defer gc_b.deinit();
-        const ctx_b = try context.Context.init(allocator, &gc_b, .{});
+        const ctx_b = try context.Context.init(allocator, .{});
         defer ctx_b.deinit();
 
         const atom_a_b = try ctx_b.atoms.intern("a");
@@ -917,12 +904,8 @@ test "JSON shape cache stays bound to each hidden class pool" {
 
 test "JSON.parse unicode escapes combine surrogate pairs and reject lone surrogates" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const grin = try parseJsonValue(ctx, "\"\\uD83D\\uDE00\"");
@@ -945,12 +928,8 @@ test "JSON.parse unicode escapes combine surrogate pairs and reject lone surroga
 
 test "JSON.parse returns null_val for JSON null" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const parsed = try parseJsonValue(ctx, "null");

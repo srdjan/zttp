@@ -4,7 +4,6 @@ const internal = @import("module_binding.zig");
 const object = @import("object.zig");
 const value = @import("value.zig");
 const context = @import("context.zig");
-const gc = @import("gc.zig");
 
 pub const ModuleBinding = internal.ModuleBinding;
 
@@ -181,9 +180,7 @@ test "adapted SDK module invocation reads authorization from its Context" {
     const adapted = comptime adaptModuleBinding(binding);
 
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const wrapped = comptime internal.wrapNativeFnWithCapabilities(
@@ -253,9 +250,7 @@ test "adapted export enforces its declared capabilities at call time" {
     const adapted = comptime adaptModuleBinding(binding);
 
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const wrapped0 = comptime internal.wrapNativeFnWithCapabilities(

@@ -180,12 +180,8 @@ pub fn objectEntries(ctx: *context.Context, this: value.JSValue, args: []const v
 test "Object enumeration orders array indexes before string keys" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const obj = try ctx.createObject(null);
@@ -213,12 +209,8 @@ test "Object enumeration orders array indexes before string keys" {
 test "Object enumeration includes dense array indexes" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const arr = try ctx.createArray();
@@ -241,12 +233,8 @@ test "Object enumeration includes dense array indexes" {
 test "Object enumeration skips array holes and length-only slots" {
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const length_only = try ctx.createArray();

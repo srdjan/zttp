@@ -18,7 +18,6 @@ const compat = @import("zts-base").compat;
 const sqlite_runtime = @import("../sqlite.zig");
 const security_events = @import("../security_events.zig");
 const file_io = @import("../file_io.zig");
-const gc = @import("../gc.zig");
 const module_slots = @import("zts-base").module_slots;
 const module_authorization = @import("zts-base").module_authorization;
 const identifier = @import("zts-base").identifier;
@@ -486,9 +485,7 @@ pub fn allowsSqlWriteChecked(ctx: *context.Context, name: []const u8) error{Capa
 
 test "module call bumps the context cost meter" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const module_fn: ModuleFn = struct {
@@ -512,9 +509,7 @@ test "module call bumps the context cost meter" {
 
 test "wrapNativeFnWithCapabilities activates context for built-in native fns" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const wrapped = comptime wrapNativeFnWithCapabilities(
@@ -536,9 +531,7 @@ test "wrapNativeFnWithCapabilities activates context for built-in native fns" {
 
 test "wrapModuleFnWithCapabilities invocation activates Context authorization" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const Observed = struct {
@@ -582,9 +575,7 @@ test "wrapModuleFnWithCapabilities invocation activates Context authorization" {
 
 test "the env read enforces the allowlist without the optional pre-check" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const Observed = struct {
@@ -621,9 +612,7 @@ test "the env read enforces the allowlist without the optional pre-check" {
 
 test "the guard refuses an identifier no policy entry can hold" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const longest = @as([identifier.max_identifier_bytes]u8, @splat('a'));
@@ -680,14 +669,10 @@ test "the guard refuses an identifier no policy entry can hold" {
 test "active module authorization is scoped to its Context" {
     const allocator = std.testing.allocator;
 
-    var gc_a = try gc.GC.init(allocator, .{});
-    defer gc_a.deinit();
-    const ctx_a = try context.Context.init(allocator, &gc_a, .{});
+    const ctx_a = try context.Context.init(allocator, .{});
     defer ctx_a.deinit();
 
-    var gc_b = try gc.GC.init(allocator, .{});
-    defer gc_b.deinit();
-    const ctx_b = try context.Context.init(allocator, &gc_b, .{});
+    const ctx_b = try context.Context.init(allocator, .{});
     defer ctx_b.deinit();
 
     const handle_a = contextToHandle(ctx_a);
@@ -725,9 +710,7 @@ test "active module authorization is scoped to its Context" {
 
 test "reentrant module calls restore every caller scope" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const Calls = struct {
@@ -783,9 +766,7 @@ test "reentrant module calls restore every caller scope" {
 
 test "module error restores outer scope and clears top level" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const Calls = struct {

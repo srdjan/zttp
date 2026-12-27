@@ -496,7 +496,6 @@ test "semantic descriptors preserve every builtin payload and registration order
 
 const ImmutabilityHarness = struct {
     const context_mod = @import("context.zig");
-    const gc_mod = @import("gc.zig");
     const value_mod = @import("value.zig");
     const object_mod = @import("object.zig");
     const dict_mod = @import("dict.zig");
@@ -511,7 +510,6 @@ const ImmutabilityHarness = struct {
     const Context = context_mod.Context;
 
     arena: std.heap.ArenaAllocator,
-    gc: gc_mod.GC,
     ctx: *Context,
     fetch_calls: usize = 0,
     tmp_dir: ?std.testing.TmpDir = null,
@@ -522,9 +520,7 @@ const ImmutabilityHarness = struct {
         h.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         errdefer h.arena.deinit();
         const allocator = h.arena.allocator();
-        h.gc = try gc_mod.GC.init(allocator, .{ .nursery_size = 64 * 1024 });
-        errdefer h.gc.deinit();
-        h.ctx = try Context.init(allocator, &h.gc, .{});
+        h.ctx = try Context.init(allocator, .{});
         h.fetch_calls = 0;
         h.tmp_dir = null;
         http.setCallFunctionCallback(h.ctx, dispatchCallback);
@@ -534,7 +530,6 @@ const ImmutabilityHarness = struct {
     fn destroy(self: *ImmutabilityHarness) void {
         http.clearCallFunctionCallback(self.ctx);
         self.ctx.deinit();
-        self.gc.deinit();
         self.arena.deinit();
         if (self.tmp_dir) |*tmp| tmp.cleanup();
         std.testing.allocator.destroy(self);

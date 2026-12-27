@@ -718,11 +718,8 @@ pub fn stringConstructor(ctx: *context.Context, this: value.JSValue, args: []con
 
 test "String conversion uses the request arena" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
@@ -742,11 +739,8 @@ test "String conversion uses the request arena" {
 
 test "padStart refuses a target length above the string limit" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
@@ -769,11 +763,8 @@ test "padStart refuses a target length above the string limit" {
 
 test "padEnd refuses a target length above the string limit" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
@@ -796,11 +787,8 @@ test "padEnd refuses a target length above the string limit" {
 
 test "padStart pads a short string below the limit" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const subject = value.JSValue.fromPtr(try string.createString(allocator, "5"));
@@ -817,11 +805,8 @@ test "padStart pads a short string below the limit" {
 
 test "repeat throws RangeError for negative count, Infinity, and overflow" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
@@ -870,11 +855,8 @@ test "repeat throws RangeError for negative count, Infinity, and overflow" {
 
 test "repeat handles zero, NaN, negative zero, one, and positive counts" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
@@ -951,11 +933,8 @@ test "stringCharCodeAt returns UTF-16 code units" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const input = try ctx.createString("Aé😀");
@@ -983,11 +962,8 @@ test "string length/charAt/slice index by UTF-16 code units ENG-utf16" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // .length counts UTF-16 code units, not UTF-8 bytes.
@@ -1068,11 +1044,8 @@ test "stringConstructor converts scalars to strings ENG-String" {
     // ctx-created JSStrings are GC-managed and not freed individually in tests.
     var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = dbg.allocator();
-    const gc_mod = @import("../gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const num = stringConstructor(ctx, value.JSValue.undefined_val, &.{value.JSValue.fromInt(5)});

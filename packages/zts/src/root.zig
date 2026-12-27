@@ -28,9 +28,8 @@
 //! Two tiers are re-exported below:
 //!
 //! - **Stable public surface** - the convenience type and entry-point
-//!   re-exports near the bottom of this file (`JSValue`, `Context`, `GC`,
-//!   `LockFreePool`, `Runtime`, `Interpreter`, `Parser`, `strip`,
-//!   `createContext`, ...). These are the curated surface for embedding the
+//!   re-exports near the bottom of this file (`JSValue`, `Context`,
+//!   `LockFreePool`, `Runtime`, `Interpreter`, `Parser`, `strip`, ...). These are the curated surface for embedding the
 //!   engine and are kept deliberately small and stable.
 //! - **Internal implementation modules** - the `pub const <module> =
 //!   @import("...")` re-exports in the next section. They are exposed only so
@@ -72,7 +71,6 @@ const diagnostic_projection = compiler.diagnostic_projection;
 // ============================================================================
 pub const value = engine.value;
 pub const heap = engine.heap;
-pub const gc = engine.gc;
 pub const string = engine.string;
 pub const object = engine.object;
 pub const context = engine.context;
@@ -151,8 +149,6 @@ pub const module_spec_render = compiler.module_spec_render;
 // ============================================================================
 pub const JSValue = value.JSValue;
 pub const Context = context.Context;
-pub const GC = gc.GC;
-pub const GCConfig = gc.GCConfig;
 pub const LockFreePool = pool.LockFreePool;
 pub const Interpreter = interpreter.Interpreter;
 pub const Opcode = bytecode.Opcode;
@@ -930,26 +926,6 @@ pub const version = struct {
     pub const string = "0.28.0";
 };
 
-/// Create a new standalone context (not pooled)
-pub fn createContext(allocator: std.mem.Allocator, gc_config: GCConfig) !*Context {
-    const gc_state = try allocator.create(GC);
-    errdefer allocator.destroy(gc_state);
-
-    gc_state.* = try GC.init(allocator, gc_config);
-    errdefer gc_state.deinit();
-
-    return try Context.init(allocator, gc_state, .{});
-}
-
-/// Destroy a standalone context
-pub fn destroyContext(ctx: *Context) void {
-    const allocator = ctx.allocator;
-    const gc_state = ctx.gc_state;
-    ctx.deinit();
-    gc_state.deinit();
-    allocator.destroy(gc_state);
-}
-
 // Run all module tests
 test {
     std.testing.refAllDecls(@This());
@@ -989,15 +965,4 @@ test "ContractProof projects proof metadata through the stable surface" {
     contract.properties.?.pure = false;
 
     try std.testing.expectEqual(ContractProof.Level.partial, ContractProof.level(&contract));
-}
-
-test "create and destroy context" {
-    var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer test_arena.deinit();
-
-    const allocator = test_arena.allocator();
-    const ctx = try createContext(allocator, .{ .nursery_size = 4096 });
-    defer destroyContext(ctx);
-
-    try std.testing.expect(ctx.sp == 0);
 }

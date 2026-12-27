@@ -1416,9 +1416,7 @@ test "the egress allowlist rejects a host it does not name" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc = try zq.GC.init(allocator, .{});
-    defer gc.deinit();
-    const ctx = try zq.Context.init(allocator, &gc, .{});
+    const ctx = try zq.Context.init(allocator, .{});
     defer ctx.deinit();
     var state: HttpState = .{};
     defer state.deinit(allocator);
@@ -1439,9 +1437,7 @@ test "the egress allowlist is case-insensitive on the host" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc = try zq.GC.init(allocator, .{});
-    defer gc.deinit();
-    const ctx = try zq.Context.init(allocator, &gc, .{});
+    const ctx = try zq.Context.init(allocator, .{});
     defer ctx.deinit();
     var state: HttpState = .{};
     defer state.deinit(allocator);
@@ -1459,9 +1455,7 @@ test "the endpoint decides, not the host" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc = try zq.GC.init(allocator, .{});
-    defer gc.deinit();
-    const ctx = try zq.Context.init(allocator, &gc, .{});
+    const ctx = try zq.Context.init(allocator, .{});
     defer ctx.deinit();
     var state: HttpState = .{};
     defer state.deinit(allocator);

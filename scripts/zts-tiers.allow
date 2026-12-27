@@ -60,7 +60,6 @@ zts context.zig
 zts cost_meter.zig
 zts file_io.zig
 zts tests/engine_harness.zig
-zts gc.zig
 zts handler_analyzer.zig
 zts handler_policy.zig
 zts heap.zig

@@ -6274,9 +6274,7 @@ test "census C1: every registered builtin has a row and every row names a builti
     var arena_owner = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_owner.deinit();
     const allocator = arena_owner.allocator();
-    var gc_state = try engine.gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try engine.context.Context.init(allocator, &gc_state, .{});
+    const ctx = try engine.context.Context.init(allocator, .{});
     defer ctx.deinit();
     try engine.builtins.initBuiltins(ctx);
 

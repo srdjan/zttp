@@ -9,7 +9,6 @@ const object = @import("../object.zig");
 const value = @import("../value.zig");
 const context = @import("../context.zig");
 const sqlite_runtime = @import("../sqlite.zig");
-const gc = @import("../gc.zig");
 const capabilities = @import("capabilities.zig");
 
 const ModuleHandle = capabilities.ModuleHandle;
@@ -627,10 +626,8 @@ comptime {
 
 test "zttpSdkObjectGet reads own properties and ignores prototype properties" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
 
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const proto = try ctx.createObject(null);

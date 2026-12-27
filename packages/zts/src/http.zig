@@ -778,15 +778,11 @@ fn renderRawChildren(ctx: *context.Context, children: value.JSValue, writer: any
 // ============================================================================
 
 test "createResponse" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const resp = try createResponse(ctx, "Hello", 200, "text/plain");
@@ -804,15 +800,11 @@ test "createResponse" {
 }
 
 test "cached status text matches canonical lookup" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // `HttpCache.statusText` caches exactly these 10 canonical HTTP status codes.
@@ -832,15 +824,11 @@ test "cached status text matches canonical lookup" {
 }
 
 test "Response helpers normalize invalid status" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const init_obj = try ctx.createObject(null);
@@ -874,23 +862,19 @@ test "Response helpers normalize invalid status" {
 
 const ReaderHarness = struct {
     arena: std.heap.ArenaAllocator,
-    gc: @import("gc.zig").GC,
     ctx: *context.Context,
 
     fn deinit(self: *ReaderHarness) void {
         self.ctx.deinit();
-        self.gc.deinit();
         self.arena.deinit();
     }
 };
 
 fn readerHarness() !*ReaderHarness {
-    const gc = @import("gc.zig");
     const rh = try std.testing.allocator.create(ReaderHarness);
     rh.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     const allocator = rh.arena.allocator();
-    rh.gc = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    rh.ctx = try context.Context.init(allocator, &rh.gc, .{});
+    rh.ctx = try context.Context.init(allocator, .{});
     return rh;
 }
 
@@ -1057,15 +1041,11 @@ test "isVoidElement" {
 }
 
 test "valueToJsonString basic" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Integer
@@ -1094,15 +1074,11 @@ test "valueToJsonString basic" {
 }
 
 test "valueToJsonString object with properties" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Create object with two properties: {hello: "world", count: 42}
@@ -1128,15 +1104,11 @@ test "valueToJsonString object with properties" {
 }
 
 test "renderToString with attributes and nested elements" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // props = { href: "/api/health" }
@@ -1170,15 +1142,11 @@ test "renderToString with attributes and nested elements" {
 }
 
 test "h flattens array children" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const child_arr = try ctx.createArray();
@@ -1210,15 +1178,11 @@ test "h flattens array children" {
 }
 
 test "renderToString flattens nested children arrays" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const child_arr = try ctx.createArray();
@@ -1244,15 +1208,11 @@ test "renderToString flattens nested children arrays" {
 }
 
 test "renderToString handles string slices" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const parent = try string.createString(allocator, "hello");
@@ -1272,16 +1232,12 @@ test "renderToString handles string slices" {
 }
 
 test "Hybrid: h and renderToString accept arena values" {
-    const gc = @import("gc.zig");
     const arena_mod = @import("arena.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
@@ -1322,12 +1278,9 @@ fn nestedArray(ctx: *context.Context, levels: u32) !value.JSValue {
 }
 
 test "renderToString refuses nesting past the render limit" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var gc_state = try gc.GC.init(arena.allocator(), .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(arena.allocator(), &gc_state, .{});
+    var ctx = try context.Context.init(arena.allocator(), .{});
     defer ctx.deinit();
     const ctx_ptr: *anyopaque = @ptrCast(@alignCast(ctx));
 
@@ -1336,12 +1289,9 @@ test "renderToString refuses nesting past the render limit" {
 }
 
 test "renderToString renders nesting one below the render limit" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var gc_state = try gc.GC.init(arena.allocator(), .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(arena.allocator(), &gc_state, .{});
+    var ctx = try context.Context.init(arena.allocator(), .{});
     defer ctx.deinit();
     const ctx_ptr: *anyopaque = @ptrCast(@alignCast(ctx));
 
@@ -1351,12 +1301,9 @@ test "renderToString renders nesting one below the render limit" {
 }
 
 test "h refuses children nested past the render limit" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var gc_state = try gc.GC.init(arena.allocator(), .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(arena.allocator(), &gc_state, .{});
+    var ctx = try context.Context.init(arena.allocator(), .{});
     defer ctx.deinit();
     const ctx_ptr: *anyopaque = @ptrCast(@alignCast(ctx));
 
@@ -1366,12 +1313,9 @@ test "h refuses children nested past the render limit" {
 }
 
 test "h flattens children nested one below the render limit" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var gc_state = try gc.GC.init(arena.allocator(), .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(arena.allocator(), &gc_state, .{});
+    var ctx = try context.Context.init(arena.allocator(), .{});
     defer ctx.deinit();
     const ctx_ptr: *anyopaque = @ptrCast(@alignCast(ctx));
 
@@ -1383,12 +1327,9 @@ test "h flattens children nested one below the render limit" {
 }
 
 test "renderToString refuses raw children nested past the render limit" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var gc_state = try gc.GC.init(arena.allocator(), .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(arena.allocator(), &gc_state, .{});
+    var ctx = try context.Context.init(arena.allocator(), .{});
     defer ctx.deinit();
     const ctx_ptr: *anyopaque = @ptrCast(@alignCast(ctx));
 
@@ -1401,13 +1342,10 @@ test "renderToString refuses raw children nested past the render limit" {
 }
 
 test "writeJson escapes object keys, renderToString handles floats/SliceString/reentrancy, and responseConstructor accepts SliceString" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     const ctx_ptr: *anyopaque = @ptrCast(@alignCast(ctx));
 
@@ -1465,15 +1403,11 @@ test "writeJson escapes object keys, renderToString handles floats/SliceString/r
 }
 
 test "valueToJsonString refuses non-string Dict key with NonStringDictKey" {
-    const gc = @import("gc.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const empty = try dict_mod.empty(ctx);

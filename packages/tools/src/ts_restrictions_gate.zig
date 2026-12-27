@@ -763,9 +763,7 @@ fn realRegistry(a: std.mem.Allocator, gpa: std.mem.Allocator) !Registry {
     }
 
     // The runtime registry behind the type checker's member tables.
-    var gc_state = try zts.GC.init(gpa, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try zts.Context.init(gpa, &gc_state, .{});
+    const ctx = try zts.Context.init(gpa, .{});
     defer ctx.deinit();
     try zts.initBuiltins(ctx);
     const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;

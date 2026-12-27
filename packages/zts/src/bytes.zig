@@ -255,7 +255,6 @@ pub fn freeBuffer(allocator: std.mem.Allocator, buf: *ByteBuffer) void {
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
-const gc_mod = @import("gc.zig");
 
 const engine_harness = @import("tests/engine_harness.zig");
 const harness = engine_harness.harness;
@@ -446,10 +445,7 @@ test "a Bytes built in a request arena is reclaimed by the arena reset" {
     // and the reset takes them back.
     const allocator = testing.allocator;
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 64 * 1024 });

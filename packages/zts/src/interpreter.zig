@@ -2274,12 +2274,8 @@ pub const Interpreter = struct {
 
 test "Interpreter basic arithmetic" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2313,12 +2309,8 @@ test "Interpreter basic arithmetic" {
 
 test "Interpreter local variables" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2352,12 +2344,8 @@ test "Interpreter local variables" {
 
 test "Interpreter bitwise operations" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2389,12 +2377,8 @@ test "Interpreter bitwise operations" {
 
 test "Interpreter shift operations" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2428,12 +2412,8 @@ test "Interpreter shift operations" {
 
 test "Interpreter comparison" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2464,12 +2444,8 @@ test "Interpreter comparison" {
 
 test "Interpreter conditional jump" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2504,12 +2480,8 @@ test "Interpreter rejects non-boolean conditional bytecode" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2540,12 +2512,8 @@ test "Interpreter rejects non-boolean logical not bytecode" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2572,12 +2540,8 @@ test "Interpreter rejects non-boolean logical not bytecode" {
 
 test "Interpreter superinstruction get_loc_get_loc_add" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2611,12 +2575,8 @@ test "Interpreter superinstruction get_loc_get_loc_add" {
 
 test "Interpreter division produces float" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2648,12 +2608,8 @@ test "Interpreter division produces float" {
 
 test "Interpreter modulo" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2687,12 +2643,8 @@ test "Interpreter modulo INT_MIN % -1 does not panic" {
     // JS: (-2147483648) % (-1) = -0, treated as 0. Naive @rem(INT_MIN, -1) is
     // LLVM poison (quotient overflows i32); must return 0 without panicking.
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2765,14 +2717,10 @@ test "End-to-end: parse and execute JS" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Test: simple expression parsing and execution
@@ -2815,15 +2763,11 @@ test "Hybrid: reject arena escape to global" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
     const arena_mod = @import("arena.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
@@ -2868,14 +2812,10 @@ test "End-to-end: closure captures local" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var strings = string_mod.StringTable.init(allocator);
@@ -2935,12 +2875,8 @@ test "Interpreter property access" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -2985,12 +2921,8 @@ test "Interpreter property access" {
 
 test "Interpreter global access" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Set a global value
@@ -3029,12 +2961,8 @@ test "Interpreter native function call" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Define a native function that returns 42
@@ -3081,12 +3009,8 @@ test "Interpreter native function with arguments" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Define a native function that adds two numbers
@@ -3138,12 +3062,8 @@ test "Interpreter native function with arguments" {
 
 test "Interpreter bytecode function call" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Create a simple function: function add(a, b) { return a + b; }
@@ -3218,14 +3138,10 @@ test "End-to-end: function declaration" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Test: function declaration and call from another function
@@ -3284,12 +3200,9 @@ fn evalGlobalResult(source: []const u8) !i32 {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     var strings = string_mod.StringTable.init(allocator);
     defer strings.deinit();
@@ -3356,12 +3269,9 @@ fn callOnSecondThread(module_source: []const u8, name: []const u8, arg: i32) !@F
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     var strings = string_mod.StringTable.init(allocator);
     defer strings.deinit();
@@ -3410,12 +3320,8 @@ test "a call on a thread that did not load the module uses the stack floor of it
 
 test "Interpreter refuses string addition in malformed bytecode" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -3462,12 +3368,8 @@ test "Interpreter refuses string addition in malformed bytecode" {
 
 test "Interpreter typeof" {
     const allocator = std.testing.allocator;
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var interp = Interpreter.init(ctx);
@@ -3509,14 +3411,10 @@ test "End-to-end: optional method call short-circuits on nullish receiver" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var strings = string_mod.StringTable.init(allocator);
@@ -3566,12 +3464,8 @@ test "End-to-end: optional method call short-circuits on nullish receiver" {
 
 test "Interpreter unary negation" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push 42, negate it: -42
@@ -3601,12 +3495,8 @@ test "Interpreter unary negation" {
 
 test "Interpreter increment and decrement" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push 10, increment: 11
@@ -3636,12 +3526,8 @@ test "Interpreter increment and decrement" {
 
 test "Interpreter logical not" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // !true = false
@@ -3671,12 +3557,8 @@ test "Interpreter logical not" {
 
 test "Interpreter bitwise not" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // ~0 = -1 (all bits flipped)
@@ -3707,12 +3589,8 @@ test "Interpreter bitwise not" {
 
 test "Interpreter power operator" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // 2 ** 10 = 1024
@@ -3748,12 +3626,8 @@ test "Interpreter new_object" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Create empty object
@@ -3782,12 +3656,8 @@ test "Interpreter new_object" {
 
 test "Interpreter strict equality edge cases" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // null === null should be true
@@ -3818,12 +3688,8 @@ test "Interpreter strict equality edge cases" {
 
 test "Interpreter local variable get and put" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Store 42 in local 0, then return it
@@ -3853,12 +3719,8 @@ test "Interpreter local variable get and put" {
 
 test "Interpreter multiple locals" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Store 10 in local 0, 20 in local 1, add them
@@ -3890,12 +3752,8 @@ test "Interpreter multiple locals" {
 
 test "Interpreter undefined equals undefined" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // undefined === undefined should be true
@@ -3926,12 +3784,8 @@ test "Interpreter undefined equals undefined" {
 
 test "Interpreter null vs undefined strict not equal" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // null === undefined should be false
@@ -3964,12 +3818,8 @@ test "Interpreter typeof operations" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // typeof 42 should return "number"
@@ -3999,12 +3849,8 @@ test "Interpreter typeof operations" {
 
 test "Interpreter modulo operation" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // 10 % 3 = 1
@@ -4034,12 +3880,8 @@ test "Interpreter modulo operation" {
 
 test "Interpreter inc dec roundtrip" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // 5 -> inc -> dec -> should be 5
@@ -4069,12 +3911,8 @@ test "Interpreter inc dec roundtrip" {
 
 test "Interpreter negation" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // -42 should be -42
@@ -4103,12 +3941,8 @@ test "Interpreter negation" {
 
 test "Interpreter dup operation" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push 7, dup, add -> 14
@@ -4138,12 +3972,8 @@ test "Interpreter dup operation" {
 
 test "Interpreter drop operation" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push 5, push 10, drop, ret -> should return 5
@@ -4173,12 +4003,8 @@ test "Interpreter drop operation" {
 
 test "Interpreter swap operation" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push 10, push 3, swap, sub -> 10 - 3 = 7
@@ -4209,12 +4035,8 @@ test "Interpreter swap operation" {
 
 test "Interpreter not operator inverts false" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // !false = true
@@ -4246,12 +4068,8 @@ test "Interpreter new_array" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Create empty array (new_array takes u16 length)
@@ -4285,14 +4103,10 @@ test "End-to-end: computed compound assignment evaluates key once (object)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var strings = string_mod.StringTable.init(allocator);
@@ -4346,14 +4160,10 @@ test "End-to-end: computed compound assignment evaluates key once (array)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var strings = string_mod.StringTable.init(allocator);
@@ -4399,12 +4209,8 @@ test "End-to-end: computed compound assignment evaluates key once (array)" {
 
 test "Interpreter ret_undefined" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const code = [_]u8{
@@ -4431,12 +4237,8 @@ test "Interpreter ret_undefined" {
 
 test "Interpreter push_i16" {
     const allocator = std.testing.allocator;
-    const gc = @import("gc.zig");
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push 1000 (requires i16)
@@ -4581,14 +4383,10 @@ test "End-to-end: polymorphic property access" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const parser_mod = @import("parser/root.zig");
     const string_mod = @import("string.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var strings = string_mod.StringTable.init(allocator);
@@ -4648,11 +4446,8 @@ test "PIC does not alias across modules sharing cache_idx with different atoms" 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const pool = ctx.hidden_class_pool.?;
@@ -4770,12 +4565,9 @@ test "peephole does not miscompile empty inner if followed by outer else" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const bytecode_opt = @import("bytecode_opt.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Bytecode emitted for:
@@ -4847,13 +4639,10 @@ test "130-element array literal preserves indices 128 and 129" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
     const Parser = @import("parser/parse.zig").Parser;
     const CodeGen = @import("parser/codegen.zig").CodeGen;
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 65536 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const source =
@@ -4910,9 +4699,7 @@ fn checkComputedKeyExhaustion(code: []const bytecode.Opcode) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    var gc_state = try @import("gc.zig").GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     var interp = Interpreter.init(ctx);
     const func = bytecode.FunctionBytecode{
@@ -4950,11 +4737,8 @@ test "get_elem and put_elem accept exact non-negative integral floats and frame 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const gc_mod = @import("gc.zig");
 
-    var gc_state = try gc_mod.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-    var ctx = try context.Context.init(allocator, &gc_state, .{});
+    var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const arr = try ctx.createArray();

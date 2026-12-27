@@ -74,14 +74,10 @@ const outer_wrapped = mb.wrapModuleFnWithCapabilities(
 pub fn main() !void {
     const allocator = std.heap.page_allocator;
 
-    var outer_gc = try zts.GC.init(allocator, .{});
-    defer outer_gc.deinit();
-    const outer_context = try zts.Context.init(allocator, &outer_gc, .{});
+    const outer_context = try zts.Context.init(allocator, .{});
     defer outer_context.deinit();
 
-    var inner_gc = try zts.GC.init(allocator, .{});
-    defer inner_gc.deinit();
-    const inner_context = try zts.Context.init(allocator, &inner_gc, .{});
+    const inner_context = try zts.Context.init(allocator, .{});
     var inner_context_owned = true;
     errdefer if (inner_context_owned) inner_context.deinit();
 

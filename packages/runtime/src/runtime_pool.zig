@@ -217,7 +217,6 @@ pub const HandlerPool = struct {
 
         var pool = zq.LockFreePool.init(allocator, .{
             .max_size = max_size,
-            .gc_config = .{ .nursery_size = config.nursery_size },
             .arena_config = .{ .size = config.arena_size },
             .use_hybrid_allocation = config.use_hybrid_allocation,
         }) catch |err| {

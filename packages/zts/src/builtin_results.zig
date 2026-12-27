@@ -476,9 +476,7 @@ test "census: every installed builtin has a result row or a stated reason" {
     var arena_owner = std.heap.ArenaAllocator.init(allocator);
     defer arena_owner.deinit();
     const arena = arena_owner.allocator();
-    var gc_state = try engine.gc.GC.init(arena, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try engine.context.Context.init(arena, &gc_state, .{});
+    const ctx = try engine.context.Context.init(arena, .{});
     defer ctx.deinit();
     try engine.builtins.initBuiltins(ctx);
 

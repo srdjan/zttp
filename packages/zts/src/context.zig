@@ -4,7 +4,6 @@
 
 const std = @import("std");
 const value = @import("value.zig");
-const gc = @import("gc.zig");
 const object = @import("object.zig");
 const atom_table_mod = @import("atom_table.zig");
 const http_cache_mod = @import("http_cache.zig");
@@ -122,8 +121,9 @@ pub const SdkPathAllowList = struct {
 pub const Context = struct {
     /// Allocator for context-owned memory
     allocator: std.mem.Allocator,
-    /// Owner of the closure upvalues
-    gc_state: *gc.GC,
+    /// Owns the upvalues that a closure captures outside a request. Closures can
+    /// share an upvalue, so no closure can free one alone.
+    upvalues: std.heap.ArenaAllocator,
     /// Value stack
     stack: []value.JSValue,
     /// Stack pointer (grows up)
@@ -242,7 +242,7 @@ pub const Context = struct {
     /// type per Context, and clear it before the pointee dies.
     host: ?*anyopaque = null,
 
-    pub fn init(allocator: std.mem.Allocator, gc_state: *gc.GC, config: ContextConfig) !*Context {
+    pub fn init(allocator: std.mem.Allocator, config: ContextConfig) !*Context {
         const ctx = try allocator.create(Context);
         errdefer allocator.destroy(ctx);
 
@@ -268,7 +268,7 @@ pub const Context = struct {
             .allocator = allocator,
             .state_allocator = allocator,
             .sdk_request_allocator = allocator,
-            .gc_state = gc_state,
+            .upvalues = std.heap.ArenaAllocator.init(allocator),
             .stack = stack,
             .sp = 0,
             .fp = 0,
@@ -667,6 +667,7 @@ pub const Context = struct {
         self.atoms.deinit();
         self.json_writer.deinit();
         self.render_writer.deinit();
+        self.upvalues.deinit();
         self.allocator.free(self.call_stack);
         self.allocator.free(self.stack);
         self.allocator.destroy(self);
@@ -901,10 +902,8 @@ test "Context deinit clears module authorization before module state cleanup" {
     };
 
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
 
-    const context = try Context.init(allocator, &gc_state, .{});
+    const context = try Context.init(allocator, .{});
     var state = State{ .context = context };
     context.active_module_scope = .{
         .specifier = "zttp:panic-quarantine",
@@ -923,10 +922,7 @@ pub const AtomTable = atom_table_mod.AtomTable;
 test "Context stack operations" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     try ctx.push(value.JSValue.fromInt(42));
@@ -953,10 +949,7 @@ test "AtomTable interning" {
 test "Context pushFrame and popFrame" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Push a frame
@@ -972,10 +965,7 @@ test "Context pushFrame and popFrame" {
 test "Context exception handling" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Initially no exception
@@ -993,12 +983,9 @@ test "Context exception handling" {
 test "Context stack overflow surfaces typed errors" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
     // Small caps keep the test fast; the bounds-check logic is identical to
     // the production 1MB value stack / 1024-frame call stack defaults.
-    var ctx = try Context.init(allocator, &gc_state, .{
+    var ctx = try Context.init(allocator, .{
         .stack_size = 256, // 256 bytes / 8-byte JSValue = 32 value slots
         .call_stack_size = 4,
     });
@@ -1027,10 +1014,7 @@ test "Context stack overflow surfaces typed errors" {
 test "Context global variables" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     const atom = try ctx.atoms.intern("myVar");
@@ -1050,10 +1034,7 @@ test "Context global variables" {
 test "Hybrid rejects arena value to global" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
@@ -1074,10 +1055,7 @@ test "Hybrid rejects arena value to global" {
 test "Context popFrame on empty returns null" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     // No frames pushed
@@ -1087,10 +1065,7 @@ test "Context popFrame on empty returns null" {
 test "Context index-based hidden class pool" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Pool should be initialized
@@ -1104,10 +1079,7 @@ test "Context index-based hidden class pool" {
 test "Context hidden class pool transitions" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     const pool = ctx.hidden_class_pool.?;
@@ -1133,10 +1105,7 @@ test "Context hidden class pool transitions" {
 test "Context.createArray attaches array_prototype, getString handles SliceString, and setModuleState cleans overwritten slot" {
     const allocator = std.testing.allocator;
 
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-
-    var ctx = try Context.init(allocator, &gc_state, .{});
+    var ctx = try Context.init(allocator, .{});
     defer ctx.deinit();
 
     const fake_proto = try ctx.createObject(null);

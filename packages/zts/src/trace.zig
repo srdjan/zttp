@@ -1390,8 +1390,8 @@ test "provider trace phase is a closed optional transport marker" {
 test "provider trace writes its phase and head status without changing ordinary IO" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const ctx = try testCreateContext(arena.allocator());
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(arena.allocator(), .{});
+    defer ctx.deinit();
     var mutex: TraceMutex = .{};
     var recorder = TraceRecorder.init(std.testing.allocator, -1, &mutex);
     defer recorder.deinit();
@@ -1547,36 +1547,6 @@ test "parseTraceFile rejects response-less traces without a witness tag" {
     );
 }
 
-/// A standalone `Context` for the tests below, built from this file's own
-/// imports rather than from `root.zig`'s `createContext`.
-///
-/// Reaching `root.zig` from here was not free. `root.zig` re-exports every
-/// module in the package, `builtins/helpers.zig` imports this file, and
-/// `builtins/root.zig` imports that - so the four test-only imports made the
-/// engine's built-ins transitively import the flow checker, the type checker,
-/// and the semantics registry. Removing them drops 26 files out of the engine's
-/// import closure. See
-/// pre-rebase:docs/archive/plans/2026-08-07-021-zts-three-module-split-plan.md.
-///
-/// The allocator is expected to be an arena: the GC record is allocated from
-/// it and reclaimed when it is torn down, so only the resources that its
-/// `deinit` owns are released explicitly.
-fn testCreateContext(allocator: std.mem.Allocator) !*context.Context {
-    const gc_mod = @import("gc.zig");
-
-    const gc_state = try allocator.create(gc_mod.GC);
-    gc_state.* = try gc_mod.GC.init(allocator, .{ .nursery_size = 4096 });
-    errdefer gc_state.deinit();
-
-    return try context.Context.init(allocator, gc_state, .{});
-}
-
-fn testDestroyContext(ctx: *context.Context) void {
-    const gc_state = ctx.gc_state;
-    ctx.deinit();
-    gc_state.deinit();
-}
-
 test "parseTraceFile preserves optional absence and recorded undefined" {
     const source =
         "{\"type\":\"witness\",\"property\":\"optional-values\"}\n" ++
@@ -1597,8 +1567,8 @@ test "parseTraceFile preserves optional absence and recorded undefined" {
 
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
-    const ctx = try testCreateContext(test_arena.allocator());
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(test_arena.allocator(), .{});
+    defer ctx.deinit();
     try std.testing.expect(jsonToJSValue(ctx, groups[0].io_calls[1].result_json).isUndefined());
 }
 
@@ -1606,8 +1576,8 @@ test "jsonToJSValue primitives" {
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
     const allocator = test_arena.allocator();
-    const ctx = try testCreateContext(allocator);
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(allocator, .{});
+    defer ctx.deinit();
 
     // null -> undefined
     try std.testing.expect(jsonToJSValue(ctx, "null").isUndefined());
@@ -1639,8 +1609,8 @@ test "jsonToJSValue object" {
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
     const allocator = test_arena.allocator();
-    const ctx = try testCreateContext(allocator);
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(allocator, .{});
+    defer ctx.deinit();
 
     const obj_val = jsonToJSValue(ctx, "{\"ok\":true,\"value\":42}");
     try std.testing.expect(obj_val.isObject());
@@ -1650,8 +1620,8 @@ test "jsonToJSValue array" {
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
     const allocator = test_arena.allocator();
-    const ctx = try testCreateContext(allocator);
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(allocator, .{});
+    defer ctx.deinit();
 
     const arr_val = jsonToJSValue(ctx, "[1,2,3]");
     try std.testing.expect(arr_val.isObject());
@@ -1663,8 +1633,8 @@ fn expectReplayDecodeAllocationDivergence(result_json: []const u8) !void {
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
     var failing = std.testing.FailingAllocator.init(test_arena.allocator(), .{});
-    const ctx = try testCreateContext(failing.allocator());
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(failing.allocator(), .{});
+    defer ctx.deinit();
 
     const io_calls = [_]IoEntry{.{
         .seq = 0,
@@ -1705,8 +1675,8 @@ test "replay rejects trailing recorded input" {
     var state = ReplayState{ .io_calls = &io_calls, .cursor = 0, .divergences = 0 };
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
-    const ctx = try testCreateContext(test_arena.allocator());
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(test_arena.allocator(), .{});
+    defer ctx.deinit();
     ctx.setModuleState(REPLAY_STATE_SLOT, &state, ReplayState.deinitOpaque);
 
     const result = try makeReplayStub("test", "decode")(ctx, value.JSValue.undefined_val, &.{});
@@ -1718,8 +1688,8 @@ test "replay rejects trailing recorded input" {
 test "replay decoder rejects incomplete containers and preserves null values" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const ctx = try testCreateContext(arena.allocator());
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(arena.allocator(), .{});
+    defer ctx.deinit();
     for ([_][]const u8{ "[1", "[1,]", "[1 2]", "{\"a\":1", "{\"a\":1,}", "{\"a\" 1}", "tru", "false true" }) |json| {
         try std.testing.expectError(error.InvalidReplayValue, decodeJsonToJSValue(ctx, json));
     }
@@ -1732,8 +1702,8 @@ test "replay rejects argument serialization allocation failure" {
     var test_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer test_arena.deinit();
     var failing = std.testing.FailingAllocator.init(test_arena.allocator(), .{});
-    const ctx = try testCreateContext(failing.allocator());
-    defer testDestroyContext(ctx);
+    const ctx = try context.Context.init(failing.allocator(), .{});
+    defer ctx.deinit();
 
     const io_calls = [_]IoEntry{.{
         .seq = 0,

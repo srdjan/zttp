@@ -1,5 +1,5 @@
 //! Runtime configuration knobs plus the small helpers that translate
-//! `RuntimeConfig` into GC/heap/capability-policy mutations.
+//! `RuntimeConfig` into memory-limit and capability-policy mutations.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -36,8 +36,6 @@ pub const CostCeilings = struct {
 
 pub const RuntimeConfig = struct {
     memory_limit: usize = 0,
-    /// Passed to `GCConfig.nursery_size`, which no code reads.
-    nursery_size: usize = 64 * 1024,
     use_hybrid_allocation: bool = true,
     arena_size: usize = 1024 * 1024,
     enforce_arena_escape: bool = true,

@@ -20,7 +20,6 @@
 const std = @import("std");
 const value = @import("value.zig");
 const context = @import("context.zig");
-const gc = @import("gc.zig");
 const module_slots = @import("zts-base").module_slots;
 const handler_policy = @import("handler_policy.zig");
 
@@ -256,9 +255,7 @@ test "findDuplicateRequiredCapability ignores unique capabilities" {
 
 test "requireCapability respects active module scope" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     const handle = contextToHandle(ctx);
 
@@ -272,9 +269,7 @@ test "requireCapability respects active module scope" {
 
 test "active module helpers enforce declared capabilities" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const token = pushActiveModuleContext(ctx, "zttp:test", &.{ .clock, .random, .stderr, .crypto });
@@ -297,9 +292,7 @@ test "active module helpers enforce declared capabilities" {
 
 test "active module helpers reject missing capabilities" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const token = pushActiveModuleContext(ctx, "zttp:test", &.{.clock});
@@ -479,9 +472,7 @@ test "validateBindings accepts idempotent_call on write-effect function" {
 // refactor that drops either gate fails closed.
 test "allowsEnvForActiveModule denies when policy enabled and name not in allowlist" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     ctx.capability_policy = .{
@@ -497,9 +488,7 @@ test "allowsEnvForActiveModule denies when policy enabled and name not in allowl
 
 test "allowsEnvForActiveModule allows everything when policy section is disabled" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
     // ctx.capability_policy is default: env.enabled = false → permissive
 
@@ -511,9 +500,7 @@ test "allowsEnvForActiveModule allows everything when policy section is disabled
 
 test "allowsEnvForActiveModule fails closed when active module lacks policy_check" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     // Active module declares clock but not policy_check.
@@ -559,9 +546,7 @@ const SdkStateProbe = struct {
 
 test "SDK module state slots are active-module scoped" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     var ctx_live = true;
     defer if (ctx_live) ctx.deinit();
     const handle = contextToHandle(ctx);
@@ -624,15 +609,11 @@ test "SDK module state slots are active-module scoped" {
 
 test "SDK module state is isolated by Context lifetime" {
     const allocator = std.testing.allocator;
-    var gc_a = try gc.GC.init(allocator, .{});
-    defer gc_a.deinit();
-    const ctx_a = try context.Context.init(allocator, &gc_a, .{});
+    const ctx_a = try context.Context.init(allocator, .{});
     var ctx_a_live = true;
     defer if (ctx_a_live) ctx_a.deinit();
 
-    var gc_b = try gc.GC.init(allocator, .{});
-    defer gc_b.deinit();
-    const ctx_b = try context.Context.init(allocator, &gc_b, .{});
+    const ctx_b = try context.Context.init(allocator, .{});
     var ctx_b_live = true;
     defer if (ctx_b_live) ctx_b.deinit();
 
@@ -669,9 +650,7 @@ test "SDK module state allocation failure preserves caller ownership" {
     const backing_allocator = std.testing.allocator;
     var failing = std.testing.FailingAllocator.init(backing_allocator, .{});
     const allocator = failing.allocator();
-    var gc_state = try gc.GC.init(allocator, .{});
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     var ctx_live = true;
     defer if (ctx_live) ctx.deinit();
 
@@ -701,9 +680,7 @@ test "SDK module state allocation failure preserves caller ownership" {
 
 test "SDK sqlite opens require canonical allowlist entry" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     const token = pushActiveModuleContext(ctx, "zttp:sql", &.{.sqlite});
@@ -717,9 +694,7 @@ test "SDK sqlite opens require canonical allowlist entry" {
 
 test "allowsCacheNamespaceForActiveModule denies namespaces outside the allowlist" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     ctx.capability_policy = .{
@@ -735,9 +710,7 @@ test "allowsCacheNamespaceForActiveModule denies namespaces outside the allowlis
 
 test "allowsSqlQueryForActiveModule denies queries outside the allowlist" {
     const allocator = std.testing.allocator;
-    var gc_state = try gc.GC.init(allocator, .{ .nursery_size = 4096 });
-    defer gc_state.deinit();
-    const ctx = try context.Context.init(allocator, &gc_state, .{});
+    const ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     ctx.capability_policy = .{

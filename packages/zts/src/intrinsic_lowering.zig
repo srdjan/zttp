@@ -891,10 +891,7 @@ test "End-to-end: a match evaluates exactly one arm" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try engine.gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try engine.context.Context.init(allocator, &gc_state, .{});
+    var ctx = try engine.context.Context.init(allocator, .{});
     defer ctx.deinit();
 
     var strings = engine.string.StringTable.init(allocator);
@@ -954,10 +951,7 @@ fn runMatchProgram(source: []const u8, comptime check: fn (*engine.context.Conte
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var gc_state = try engine.gc.GC.init(allocator, .{ .nursery_size = 8192 });
-    defer gc_state.deinit();
-
-    var ctx = try engine.context.Context.init(allocator, &gc_state, .{});
+    var ctx = try engine.context.Context.init(allocator, .{});
     defer ctx.deinit();
     try engine.builtins.initBuiltins(ctx);
 

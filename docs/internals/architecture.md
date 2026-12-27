@@ -104,8 +104,8 @@ example census require that count to stay fixed during steady-state requests.
 
 The engine has no garbage collector. A runtime with the hybrid arena allocator
 puts request objects in the request arena, and the arena reset reclaims them
-(`Context.setHybridAllocator` in `packages/zts/src/context.zig`). `GC` in
-`packages/zts/src/gc.zig` owns the closure upvalues and frees them at teardown.
+(`Context.setHybridAllocator` in `packages/zts/src/context.zig`). The
+context owns the closure upvalues and frees them at teardown.
 
 ## Expert Model Context
 
