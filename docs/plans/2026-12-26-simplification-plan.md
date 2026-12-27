@@ -114,7 +114,8 @@ Behavior differences that the reviews accepted:
 Defects that are older than this plan. The owner approved the repair of each one on 2026-12-26,
 after the plan closed:
 
-- `-m` and `--memory` limit nothing. No request allocation reads the limit.
+- `-m` and `--memory` limited nothing. Repaired: the request arena holds at most that many
+  bytes, and a refused allocation stops the handler with `500`.
 - An import alias of `decodeQuery` or `decodeForm` was classified by its local name, so the
   contract listed its schema as a JSON request body. Repaired: the exported name decides.
 - `req.headers.get("x-client-id")` added a second header parameter with the name `get`.

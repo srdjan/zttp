@@ -35,6 +35,7 @@ pub const CostCeilings = struct {
 };
 
 pub const RuntimeConfig = struct {
+    /// Most bytes that one request allocates for JavaScript values. 0 is no limit.
     memory_limit: usize = 0,
     use_hybrid_allocation: bool = true,
     arena_size: usize = 1024 * 1024,
@@ -96,12 +97,13 @@ pub fn openTraceFile(allocator: std.mem.Allocator, path: []const u8) !std.c.fd_t
 
 pub fn applyRuntimeConfig(ctx: *zq.Context, config: RuntimeConfig) void {
     ctx.enforce_arena_escape = config.enforce_arena_escape;
+}
 
-    if (config.memory_limit > 0) {
-        if (ctx.hybrid) |h| {
-            h.setMemoryLimit(config.memory_limit);
-        }
-    }
+pub fn requestArenaConfig(config: RuntimeConfig) zq.arena.ArenaConfig {
+    return .{
+        .size = config.arena_size,
+        .memory_limit = if (config.memory_limit > 0) config.memory_limit else std.math.maxInt(usize),
+    };
 }
 
 pub fn applyEmbeddedCapabilityPolicy(

@@ -86,7 +86,7 @@ Common `dev` and `serve` flags:
 | `-p`, `--port <port>` | Listen port. |
 | `-h`, `--host <host>` | Listen host. |
 | `-e`, `--eval <code>` | Inline handler source. |
-| `-m`, `--memory <size>` | Per-runtime JS memory ceiling. Unset means unlimited. The ceiling applies to each pooled runtime, not to the process: the pool defaults to twice the CPU count, so `-m 128m` on a 14-core host authorizes roughly 3.5 GB in total. Size the value against the pool, or pin the pool with `-n`. |
+| `-m`, `--memory <size>` | Memory limit for the JavaScript values that one request allocates. Unset or `0` means no limit. A request that reaches the limit gets `500`. The limit does not count the received request bytes, the response bytes, the loaded handler, or module stores such as `zttp:cache`. It applies to each pooled runtime, not to the process: the pool defaults to twice the CPU count, so `-m 128m` on a 14-core host authorizes roughly 3.5 GB in total. Size the value against the pool, or pin the pool with `-n`. |
 | `--max-body-size <size>` | Request body limit (default 1m); oversize returns 413. |
 | `-n`, `--pool <count>` | Runtime pool size. |
 | `-q`, `--quiet` | Disable request access logging. |

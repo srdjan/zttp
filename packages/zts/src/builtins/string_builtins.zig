@@ -725,7 +725,6 @@ test "String conversion uses the request arena" {
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer request_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &request_arena,
     };
     ctx.setHybridAllocator(&hybrid);
@@ -746,7 +745,6 @@ test "padStart refuses a target length above the string limit" {
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &request_arena,
     };
     ctx.setHybridAllocator(&hybrid);
@@ -770,7 +768,6 @@ test "padEnd refuses a target length above the string limit" {
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &request_arena,
     };
     ctx.setHybridAllocator(&hybrid);
@@ -812,7 +809,6 @@ test "repeat throws RangeError for negative count, Infinity, and overflow" {
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &request_arena,
     };
     ctx.setHybridAllocator(&hybrid);
@@ -862,7 +858,6 @@ test "repeat handles zero, NaN, negative zero, one, and positive counts" {
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &request_arena,
     };
     ctx.setHybridAllocator(&hybrid);

@@ -242,21 +242,15 @@ pub const HandlerInstance = struct {
         if (config.use_hybrid_allocation) {
             const arena = try allocator.create(zq.arena.Arena);
             errdefer allocator.destroy(arena);
-            arena.* = try zq.arena.Arena.init(allocator, .{ .size = config.arena_size });
+            arena.* = try zq.arena.Arena.init(allocator, runtime_config_mod.requestArenaConfig(config));
             errdefer arena.deinit();
             arena_state = arena;
 
             const hybrid = try allocator.create(zq.arena.HybridAllocator);
             errdefer allocator.destroy(hybrid);
-            hybrid.* = .{
-                .persistent = allocator,
-                .arena = arena,
-            };
+            hybrid.* = .{ .arena = arena };
             hybrid_state = hybrid;
             ctx.setHybridAllocator(hybrid);
-            if (config.memory_limit > 0) {
-                hybrid.setMemoryLimit(config.memory_limit);
-            }
         }
 
         const interp = zq.Interpreter.init(ctx);
@@ -1267,6 +1261,9 @@ pub const HandlerInstance = struct {
         defer if (tracked) self.active_request_id.store(0, .release);
         var reset_after = self.owns_resources;
         defer if (reset_after) self.resetForNextRequest();
+        errdefer if (!builtin.is_test and self.config.memory_limit > 0 and self.ctx.allocationRefused()) {
+            std.log.err("Request stopped at the memory limit of {d} bytes (-m)", .{self.config.memory_limit});
+        };
         defer self.recordCostFuseIncidents();
 
         // === TRACE RECORDING: Set up per-request recorder ===

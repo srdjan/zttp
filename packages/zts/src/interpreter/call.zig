@@ -86,6 +86,9 @@ pub fn doCall(self: *Interpreter, argc: u8, is_method: bool) InterpreterError!vo
                 };
             },
         };
+        // Most native functions return `undefined` for a failed allocation. The
+        // handler must not continue with that value.
+        if (self.ctx.allocationRefused()) return error.OutOfMemory;
         if (self.ctx.hasException()) {
             return error.NativeFunctionError;
         }

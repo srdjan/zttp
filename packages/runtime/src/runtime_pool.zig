@@ -217,7 +217,7 @@ pub const HandlerPool = struct {
 
         var pool = zq.LockFreePool.init(allocator, .{
             .max_size = max_size,
-            .arena_config = .{ .size = config.arena_size },
+            .arena_config = runtime_config_mod.requestArenaConfig(config),
             .use_hybrid_allocation = config.use_hybrid_allocation,
         }) catch |err| {
             policy_generation.release();

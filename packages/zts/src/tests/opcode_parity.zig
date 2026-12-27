@@ -384,7 +384,7 @@ test "opcode corpus: interpreter returns the expected value for every case" {
     // object at deinit, so `testing.allocator` still flags genuine leaks.
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 8192 });
     defer req_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{ .persistent = allocator, .arena = &req_arena };
+    var hybrid = arena_mod.HybridAllocator{ .arena = &req_arena };
     ctx.setHybridAllocator(&hybrid);
 
     var interp = Interpreter.init(ctx);

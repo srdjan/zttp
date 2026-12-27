@@ -22,6 +22,10 @@ For releases prior to v0.16 see git tags and
   599, a negated status, or a float status gets ZTS203, also in
   `Response.redirect`. Remove the duplicate key, remove or move the covered
   route key, and use an integer status from 100 to 599.
+- `-m` and `--memory` now limit the memory that one request allocates for JavaScript
+  values. A request that reaches the limit gets `500`, and the server log names the
+  limit. Before, the server read the option and limited nothing. Raise the value, or
+  remove the option, if a correct handler needs more memory.
 - `zttp build`, `zttp deploy`, and `zttp compile` refuse a handler that holds a
   `hole()` in any module, and write no binary. The expert veto refuses an edit
   that adds a hole. Fill each hole before you build. `zttp check` and

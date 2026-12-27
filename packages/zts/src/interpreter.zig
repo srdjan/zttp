@@ -2773,7 +2773,6 @@ test "Hybrid: reject arena escape to global" {
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer req_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &req_arena,
     };
     ctx.setHybridAllocator(&hybrid);

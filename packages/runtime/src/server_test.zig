@@ -685,6 +685,66 @@ test "zttp:ratelimit survives the recycle of its runtime" {
     try std.testing.expect(pool.getMetrics().recycles >= 3);
 }
 
+const memory_limit_handler =
+    \\import { rateCheck } from "zttp:ratelimit";
+    \\function handler(req: Request): Response {
+    \\  if (req.url === "/rows") {
+    \\    let rows: string[] = [];
+    \\    for (const i of range(400)) { rows = [...rows, String(i)]; }
+    \\    return Response.json({ rows: rows.length });
+    \\  }
+    \\  if (req.url === "/text") {
+    \\    const text = "x".repeat(200000);
+    \\    const spent = rateCheck("k", 1, 60);
+    \\    return Response.json({ missing: text === undefined, ok: spent.ok });
+    \\  }
+    \\  const first = rateCheck("k", 1, 60);
+    \\  return Response.json({ ok: first.ok });
+    \\}
+;
+
+fn expectBody(pool: *HandlerPool, url: []const u8, body: []const u8) !void {
+    const allocator = std.heap.c_allocator;
+    var req = try getRequest(allocator, url);
+    defer req.deinit(allocator);
+    var resp = try pool.executeHandler(req.asView());
+    defer resp.deinit();
+    try std.testing.expectEqual(@as(u16, 200), resp.status);
+    try std.testing.expectEqualStrings(body, resp.body);
+}
+
+test "a handler that builds more values than the memory limit fails, and the next request succeeds" {
+    const allocator = std.heap.c_allocator;
+    var unlimited = try HandlerPool.init(allocator, .{}, memory_limit_handler, "<server-test>", 1, 0);
+    defer unlimited.deinit();
+    try expectBody(&unlimited, "/rows", "{\"rows\":400}");
+
+    var limited = try HandlerPool.init(allocator, .{ .memory_limit = 128 * 1024 }, memory_limit_handler, "<server-test>", 1, 0);
+    defer limited.deinit();
+    var req = try getRequest(allocator, "/rows");
+    defer req.deinit(allocator);
+    try std.testing.expectError(error.HandlerError, limited.executeHandler(req.asView()));
+    try expectBody(&limited, "/", "{\"ok\":true}");
+}
+
+test "a memory limit above the size of the first arena region admits a request that needs more than the region" {
+    const allocator = std.heap.c_allocator;
+    var pool = try HandlerPool.init(allocator, .{ .memory_limit = 4 * 1024 * 1024, .arena_size = 64 * 1024 }, memory_limit_handler, "<server-test>", 1, 0);
+    defer pool.deinit();
+    try expectBody(&pool, "/rows", "{\"rows\":400}");
+}
+
+test "a native call that the memory limit refuses stops the handler before its next effect" {
+    const allocator = std.heap.c_allocator;
+    var pool = try HandlerPool.init(allocator, .{ .memory_limit = 128 * 1024 }, memory_limit_handler, "<server-test>", 1, 0);
+    defer pool.deinit();
+    var req = try getRequest(allocator, "/text");
+    defer req.deinit(allocator);
+    try std.testing.expectError(error.HandlerError, pool.executeHandler(req.asView()));
+    // The refused request did not reach its `rateCheck`, so the one permit is still free.
+    try expectBody(&pool, "/", "{\"ok\":true}");
+}
+
 test "B3: Server.shutdown() is safe before start" {
     // This structural edge case complements the real SIGTERM socket test in
     // server.zig, which owns the accept loop and in-flight request machinery.

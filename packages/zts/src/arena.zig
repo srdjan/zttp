@@ -24,6 +24,9 @@ pub const ArenaConfig = struct {
     /// reset returns each block to the system. Small freed blocks went to a
     /// per-thread free list instead, and the server kept them (finding F19).
     overflow_block_size: usize = 256 * 1024,
+    /// Most bytes that the region and the overflow blocks hold together. The
+    /// region is no larger than this value.
+    memory_limit: usize = std.math.maxInt(usize),
 };
 
 /// Header of one overflow block. Overflow allocations follow it.
@@ -55,6 +58,9 @@ pub const Arena = struct {
     overflow_bytes: usize,
     /// Allocations served from overflow
     overflow_count: u64,
+    /// The arena refused an allocation after the last reset, because of the
+    /// memory limit or because the backing allocator failed
+    refused: bool,
     /// Backing allocator for arena memory and overflow
     backing: std.mem.Allocator,
     /// Configuration
@@ -62,12 +68,13 @@ pub const Arena = struct {
 
     /// Initialize arena with backing allocator
     pub fn init(backing: std.mem.Allocator, config: ArenaConfig) !Arena {
-        const mem = try backing.alignedAlloc(u8, .@"8", config.size);
+        const size = @min(config.size, config.memory_limit);
+        const mem = try backing.alignedAlloc(u8, .@"8", size);
         return .{
             .base = @ptrCast(mem.ptr),
             .ptr = @ptrCast(mem.ptr),
             .limit = mem.ptr + mem.len,
-            .size = config.size,
+            .size = size,
             .high_watermark = 0,
             .alloc_count = 0,
             .overflow_head = null,
@@ -75,6 +82,7 @@ pub const Arena = struct {
             .overflow_end = 0,
             .overflow_bytes = 0,
             .overflow_count = 0,
+            .refused = false,
             .backing = backing,
             .config = config,
         };
@@ -156,6 +164,7 @@ pub const Arena = struct {
         // Reset bump pointer
         self.ptr = self.base;
         self.alloc_count = 0;
+        self.refused = false;
 
         // Free overflow allocations
         self.freeOverflow();
@@ -266,10 +275,18 @@ pub const Arena = struct {
         // (alignment - 1) bytes of padding after the header.
         const padding = if (alignment > 8) alignment - 1 else 0;
         const needed = node_size + padding + size;
+        const remaining = self.config.memory_limit - self.size - self.overflow_bytes;
+        if (needed > remaining) {
+            self.refused = true;
+            return null;
+        }
         const own_block = needed > self.config.overflow_block_size;
-        const block_size = if (own_block) needed else self.config.overflow_block_size;
+        const block_size = if (own_block) needed else @min(self.config.overflow_block_size, remaining);
 
-        const mem = self.backing.alignedAlloc(u8, .@"8", block_size) catch return null;
+        const mem = self.backing.alignedAlloc(u8, .@"8", block_size) catch {
+            self.refused = true;
+            return null;
+        };
         const base = @intFromPtr(mem.ptr);
         const node: *OverflowNode = @ptrCast(@alignCast(mem.ptr));
         node.* = .{
@@ -351,66 +368,16 @@ pub const ArenaStats = struct {
     overflow_count: u64,
 };
 
-/// Hybrid allocator that routes between persistent and ephemeral allocations
+/// The request arena of a runtime, as `Context.hybrid` holds it. A null
+/// `Context.hybrid` sends each allocation to the lifetime allocator.
 pub const HybridAllocator = struct {
-    /// Standard allocator for persistent objects (bytecode, prototypes, shapes)
-    persistent: std.mem.Allocator,
     /// Arena for ephemeral request-scoped objects
     arena: *Arena,
-    /// Memory limit (0 = no limit)
-    memory_limit: usize = 0,
-    /// Tracked persistent bytes (ephemeral usage tracked via arena stats)
-    persistent_used: usize = 0,
-
-    pub const Kind = enum {
-        /// Lives forever - bytecode, prototypes, hidden classes
-        persistent,
-        /// Dies at request end - objects, strings, floats
-        ephemeral,
-    };
-
-    /// Allocate based on lifetime kind
-    pub fn alloc(self: *HybridAllocator, kind: Kind, size: usize) ?*anyopaque {
-        return switch (kind) {
-            .persistent => blk: {
-                if (!self.withinBudget(size)) return null;
-                const mem = self.persistent.alignedAlloc(u8, .@"8", size) catch return null;
-                self.persistent_used += size;
-                break :blk @ptrCast(mem.ptr);
-            },
-            .ephemeral => blk: {
-                const aligned_size = std.mem.alignForward(usize, size, self.arena.config.alignment);
-                if (!self.withinBudget(aligned_size)) return null;
-                break :blk self.arena.alloc(size);
-            },
-        };
-    }
-
-    /// Allocate with type safety
-    pub fn create(self: *HybridAllocator, kind: Kind, comptime T: type) ?*T {
-        const ptr = self.alloc(kind, @sizeOf(T)) orelse return null;
-        return @ptrCast(@alignCast(ptr));
-    }
-
-    pub fn setMemoryLimit(self: *HybridAllocator, limit: usize) void {
-        self.memory_limit = limit;
-    }
 
     /// Reset ephemeral allocations (O(1) arena reset)
     /// Persistent allocations are untouched
     pub fn resetEphemeral(self: *HybridAllocator) void {
         self.arena.reset();
-    }
-
-    /// Get arena statistics
-    pub fn getArenaStats(self: *const HybridAllocator) ArenaStats {
-        return self.arena.getStats();
-    }
-
-    fn withinBudget(self: *const HybridAllocator, size: usize) bool {
-        if (self.memory_limit == 0) return true;
-        const arena_used = self.arena.usedBytes() + self.arena.overflow_bytes;
-        return self.persistent_used + arena_used + size <= self.memory_limit;
     }
 };
 
@@ -543,6 +510,25 @@ test "Arena overflow returns null and stays consistent when backing OOMs" {
     try std.testing.expectEqual(@as(usize, 0), leak_detector.deinit());
 }
 
+test "Arena counts the region and the overflow blocks against one memory limit" {
+    var arena = try Arena.init(std.testing.allocator, .{ .size = 256, .overflow_block_size = 1024, .memory_limit = 2048 });
+    defer arena.deinit();
+
+    try std.testing.expect(arena.alloc(256) != null);
+    try std.testing.expect(arena.alloc(900) != null);
+    try std.testing.expect(!arena.refused);
+    // The region and the first block hold 1,280 bytes, so 768 remain.
+    try std.testing.expect(arena.alloc(900) == null);
+    try std.testing.expect(arena.refused);
+    try std.testing.expect(arena.alloc(700) != null);
+    try std.testing.expectEqual(@as(usize, 1792), arena.getStats().overflow_bytes);
+    try std.testing.expect(arena.alloc(700) == null);
+
+    arena.reset();
+    try std.testing.expect(!arena.refused);
+    try std.testing.expect(arena.alloc(256) != null);
+}
+
 test "Arena typed allocation" {
     var arena = try Arena.init(std.testing.allocator, .{ .size = 4096 });
     defer arena.deinit();
@@ -583,35 +569,6 @@ test "Arena slice allocation" {
         item.* = @intCast(i * 10);
     }
     try std.testing.expectEqual(@as(u64, 50), slice.?[5]);
-}
-
-test "HybridAllocator routing" {
-    var arena = try Arena.init(std.testing.allocator, .{ .size = 4096 });
-    defer arena.deinit();
-
-    var hybrid = HybridAllocator{
-        .persistent = std.testing.allocator,
-        .arena = &arena,
-    };
-
-    // Ephemeral allocation goes to arena
-    const eph = hybrid.alloc(.ephemeral, 64);
-    try std.testing.expect(eph != null);
-
-    const arena_stats = hybrid.getArenaStats();
-    try std.testing.expect(arena_stats.used >= 64);
-
-    // Persistent allocation goes to backing allocator
-    const pers = hybrid.alloc(.persistent, 64);
-    try std.testing.expect(pers != null);
-    // Must manually free persistent allocations
-    const pers_bytes: []u8 = @as([*]u8, @ptrCast(pers.?))[0..64];
-    std.testing.allocator.rawFree(pers_bytes, .@"8", @returnAddress());
-
-    // Reset only clears ephemeral
-    hybrid.resetEphemeral();
-    const after_stats = hybrid.getArenaStats();
-    try std.testing.expectEqual(@as(usize, 0), after_stats.used);
 }
 
 test "Arena resetWithAudit returns pre-reset snapshot and zeros state" {

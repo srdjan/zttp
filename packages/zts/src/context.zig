@@ -340,6 +340,12 @@ pub const Context = struct {
         self.hybrid = hybrid;
     }
 
+    /// Whether the request arena refused an allocation in this request.
+    pub inline fn allocationRefused(self: *const Context) bool {
+        const h = self.hybrid orelse return false;
+        return h.arena.refused;
+    }
+
     pub fn createObjectWithClass(self: *Context, class_idx: object.HiddenClassIndex, prototype: ?*object.JSObject) !*object.JSObject {
         if (self.hybrid) |h| {
             return object.JSObject.createWithArena(h.arena, class_idx, prototype, self.hidden_class_pool) orelse return error.OutOfMemory;
@@ -1041,7 +1047,6 @@ test "Hybrid rejects arena value to global" {
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer req_arena.deinit();
     var hybrid = arena_mod.HybridAllocator{
-        .persistent = allocator,
         .arena = &req_arena,
     };
     ctx.setHybridAllocator(&hybrid);

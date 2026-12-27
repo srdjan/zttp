@@ -179,7 +179,6 @@ pub const LockFreePool = struct {
                 request_arena = arena_ptr;
 
                 hybrid = arena_mod.HybridAllocator{
-                    .persistent = allocator,
                     .arena = arena_ptr,
                 };
             }
