@@ -1676,8 +1676,8 @@ later.
     has no use that a response can show. This is a restriction candidate
     for the owner.
   - The runtime finds the headers prototype through
-    `packages/runtime/src/runtime_natives.zig#headersPrototype`, which imports
-    `handler_instance.zig` lazily, because the `Headers` global is gone.
+    `packages/runtime/src/handler_instance.zig#headersPrototypeNative`, because
+    the `Headers` global is gone.
   - A loop over a value whose type is only `undefined` or `null` gets
     ZTS218.
   - The CHANGELOG has no [Unreleased] entry for U4d. U6 writes it.

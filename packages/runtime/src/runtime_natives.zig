@@ -1,6 +1,8 @@
 //! Pure native helpers: string-data readout, header-atom routing,
 //! prototype walking, status normalisation, query object construction.
-//! Host callback adapters stay in handler_instance.zig.
+//! Host callback adapters stay in handler_instance.zig. A helper that creates
+//! headers takes the headers prototype, which the runtime installs without a
+//! global name.
 
 const std = @import("std");
 const zq = @import("zts");
@@ -106,13 +108,6 @@ pub fn getNamedGlobalPrototype(ctx: *zq.Context, name: []const u8) ?*zq.JSObject
     return getGlobalPrototype(ctx, atom);
 }
 
-/// The runtime installs the headers prototype without a global name, so the
-/// lookup goes through the runtime that owns the context.
-fn headersPrototype(ctx: *zq.Context) ?*zq.JSObject {
-    const rt = @import("handler_instance.zig").HandlerInstance.fromContext(ctx) orelse return null;
-    return rt.http_state.headers_prototype;
-}
-
 pub fn throwTypeError(ctx: *zq.Context, message: []const u8) zq.JSValue {
     const message_val = ctx.createString(message) catch {
         ctx.throwException(zq.JSValue.exception_val);
@@ -188,8 +183,8 @@ pub fn setHeaderValue(
     try ctx.setPropertyChecked(headers_obj, target_atom, final_value);
 }
 
-pub fn createHeadersObjectDynamic(ctx: *zq.Context) !*zq.JSObject {
-    return ctx.createObject(headersPrototype(ctx));
+pub fn createHeadersObjectDynamic(ctx: *zq.Context, headers_prototype: ?*zq.JSObject) !*zq.JSObject {
+    return ctx.createObject(headers_prototype);
 }
 
 pub fn copyHeadersIntoObject(ctx: *zq.Context, src_val: zq.JSValue, dst_obj: *zq.JSObject) !void {
@@ -274,7 +269,7 @@ pub fn buildQueryObject(ctx: *zq.Context, query_params: []const QueryParam) !*zq
     return query_obj;
 }
 
-pub fn upgradeResponseValue(ctx: *zq.Context, value: zq.JSValue) !zq.JSValue {
+pub fn upgradeResponseValue(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, value: zq.JSValue) !zq.JSValue {
     if (!value.isObject()) return value;
 
     const response_obj = value.toPtr(zq.JSObject);
@@ -283,7 +278,7 @@ pub fn upgradeResponseValue(ctx: *zq.Context, value: zq.JSValue) !zq.JSValue {
     const pool = ctx.hidden_class_pool orelse return value;
     if (response_obj.getProperty(pool, zq.Atom.headers)) |headers_val| {
         if (headers_val.isObject()) {
-            headers_val.toPtr(zq.JSObject).prototype = headersPrototype(ctx);
+            headers_val.toPtr(zq.JSObject).prototype = headers_prototype;
         }
     }
     return value;

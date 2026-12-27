@@ -1485,6 +1485,35 @@ test "request helpers define empty and invalid body semantics" {
 }
 
 // unchecked-bytecode guard: the checker refuses Request and Response called as functions and a missing member (ZTS214, ZTS201); the HTTP model still holds.
+test "headers made by Request() and Response outlive another runtime" {
+    const allocator = std.testing.allocator;
+
+    const rt = try HandlerInstance.init(allocator, .{});
+    defer rt.deinit();
+    const other = try HandlerInstance.init(allocator, .{});
+    other.deinit();
+
+    const handler_code =
+        \\function handler(req: Request): Response {
+        \\  const request = Request("/items", { headers: { "X-Test": "one" } });
+        \\  const response = Response("done", { headers: { "X-Reply": "two" } });
+        \\  return Response.json({
+        \\    request: request.headers.get("x-test"),
+        \\    response: response.headers.get("x-reply"),
+        \\    fromStatic: Response.json({ ok: true }).headers.get("content-type")
+        \\  });
+        \\}
+    ;
+    try unchecked.loadUncheckedForTest(rt, handler_code, &.{ "ZTS214", "ZTS201" });
+
+    var response = try rt.executeHandler(.{ .method = "GET", .url = "/", .headers = .empty, .body = null });
+    defer response.deinit();
+
+    try std.testing.expectEqualStrings(
+        \\{"request":"one","response":"two","fromStatic":"application/json"}
+    , response.body);
+}
+
 test "Request and Response factories share the HTTP model" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

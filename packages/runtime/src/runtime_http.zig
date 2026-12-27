@@ -285,9 +285,10 @@ pub fn headersDeleteNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const 
     return zq.JSValue.undefined_val;
 }
 
-pub fn requestConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
+/// A native that also takes the headers prototype of the runtime that owns `ctx`.
+pub const HeadersNative = fn (*zq.Context, ?*zq.JSObject, zq.JSValue, []const zq.JSValue) anyerror!zq.JSValue;
 
+pub fn requestConstructorNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
     const url = if (args.len > 0) args[0].stringBytes() else null;
     if (url == null or url.?.len == 0) {
         return throwTypeError(ctx, "Request(url, init?) expects a non-empty string url");
@@ -295,7 +296,7 @@ pub fn requestConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []cons
 
     var method: []const u8 = "GET";
     var body: ?[]const u8 = null;
-    const headers_obj = try createHeadersObjectDynamic(ctx);
+    const headers_obj = try createHeadersObjectDynamic(ctx, headers_prototype);
 
     if (args.len > 1 and args[1].isObject()) {
         const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
@@ -341,12 +342,11 @@ pub fn requestConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []cons
     return req_obj.toValue();
 }
 
-pub fn responseConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
+pub fn responseConstructorNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, _: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
     const response_val = try zq.http.responseConstructor(ctx, zq.JSValue.undefined_val, args);
     if (ctx.hasException()) return error.NativeFunctionError;
 
-    const upgraded = try upgradeResponseValue(ctx, response_val);
+    const upgraded = try upgradeResponseValue(ctx, headers_prototype, response_val);
     if (args.len < 2 or !args[1].isObject()) return upgraded;
 
     const pool = ctx.hidden_class_pool orelse return error.NoHiddenClassPool;
@@ -354,7 +354,7 @@ pub fn responseConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []con
     const headers_val = getObjectProperty(ctx, init, pool, zq.Atom.headers, "headers") orelse return upgraded;
 
     const response_obj = upgraded.toPtr(zq.JSObject);
-    const headers_obj = try createHeadersObjectDynamic(ctx);
+    const headers_obj = try createHeadersObjectDynamic(ctx, headers_prototype);
     if (response_obj.getProperty(pool, zq.Atom.headers)) |existing_headers_val| {
         if (existing_headers_val.isObject()) {
             try copyHeadersIntoObject(ctx, existing_headers_val, headers_obj);
@@ -370,37 +370,33 @@ pub fn responseConstructorNative(ctx_ptr: *anyopaque, _: zq.JSValue, args: []con
 
 fn wrapResponseStatic(
     ctx: *zq.Context,
+    headers_prototype: ?*zq.JSObject,
     this: zq.JSValue,
     args: []const zq.JSValue,
     func: *const fn (*anyopaque, zq.JSValue, []const zq.JSValue) anyerror!zq.JSValue,
 ) !zq.JSValue {
     const result = try func(ctx, this, args);
-    return upgradeResponseValue(ctx, result);
+    return upgradeResponseValue(ctx, headers_prototype, result);
 }
 
-pub fn responseJsonStaticNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    return wrapResponseStatic(ctx, this, args, zq.http.responseJson);
+pub fn responseJsonStaticNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
+    return wrapResponseStatic(ctx, headers_prototype, this, args, zq.http.responseJson);
 }
 
-pub fn responseTextStaticNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    return wrapResponseStatic(ctx, this, args, zq.http.responseText);
+pub fn responseTextStaticNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
+    return wrapResponseStatic(ctx, headers_prototype, this, args, zq.http.responseText);
 }
 
-pub fn responseHtmlStaticNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    return wrapResponseStatic(ctx, this, args, zq.http.responseHtml);
+pub fn responseHtmlStaticNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
+    return wrapResponseStatic(ctx, headers_prototype, this, args, zq.http.responseHtml);
 }
 
-pub fn responseRawJsonStaticNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    return wrapResponseStatic(ctx, this, args, zq.http.responseRawJson);
+pub fn responseRawJsonStaticNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
+    return wrapResponseStatic(ctx, headers_prototype, this, args, zq.http.responseRawJson);
 }
 
-pub fn responseRedirectStaticNative(ctx_ptr: *anyopaque, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
-    const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
-    return wrapResponseStatic(ctx, this, args, zq.http.responseRedirect);
+pub fn responseRedirectStaticNative(ctx: *zq.Context, headers_prototype: ?*zq.JSObject, this: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
+    return wrapResponseStatic(ctx, headers_prototype, this, args, zq.http.responseRedirect);
 }
 
 /// Split a slice of headers (any struct with .key/.value) into parallel

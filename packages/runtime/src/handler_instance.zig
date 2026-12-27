@@ -29,13 +29,15 @@ const headersHasNative = http.headersHasNative;
 const headersSetNative = http.headersSetNative;
 const headersAppendNative = http.headersAppendNative;
 const headersDeleteNative = http.headersDeleteNative;
-const requestConstructorNative = http.requestConstructorNative;
-const responseConstructorNative = http.responseConstructorNative;
-const responseJsonStaticNative = http.responseJsonStaticNative;
-const responseTextStaticNative = http.responseTextStaticNative;
-const responseHtmlStaticNative = http.responseHtmlStaticNative;
-const responseRawJsonStaticNative = http.responseRawJsonStaticNative;
-const responseRedirectStaticNative = http.responseRedirectStaticNative;
+
+// These create headers, so each one takes the headers prototype of its runtime.
+const requestConstructorNative = headersPrototypeNative(http.requestConstructorNative);
+const responseConstructorNative = headersPrototypeNative(http.responseConstructorNative);
+const responseJsonStaticNative = headersPrototypeNative(http.responseJsonStaticNative);
+const responseTextStaticNative = headersPrototypeNative(http.responseTextStaticNative);
+const responseHtmlStaticNative = headersPrototypeNative(http.responseHtmlStaticNative);
+const responseRawJsonStaticNative = headersPrototypeNative(http.responseRawJsonStaticNative);
+const responseRedirectStaticNative = headersPrototypeNative(http.responseRedirectStaticNative);
 
 // Bytecode caching for faster cold starts
 const bytecode_cache = zq.bytecode_cache;
@@ -80,6 +82,18 @@ fn credentialOptionGuard(comptime inner: zq.NativeFn) zq.NativeFn {
             return inner(ctx_ptr, this_value, args);
         }
     }.guarded;
+}
+
+/// Give `inner` the headers prototype of the runtime that owns the context.
+/// A context that no runtime claimed gives a null prototype.
+fn headersPrototypeNative(comptime inner: http.HeadersNative) zq.NativeFn {
+    return struct {
+        fn native(ctx_ptr: *anyopaque, this_value: zq.JSValue, args: []const zq.JSValue) anyerror!zq.JSValue {
+            const ctx: *zq.Context = @ptrCast(@alignCast(ctx_ptr));
+            const prototype = if (HandlerInstance.fromContext(ctx)) |rt| rt.http_state.headers_prototype else null;
+            return inner(ctx, prototype, this_value, args);
+        }
+    }.native;
 }
 
 fn bodyTextNative(ctx_ptr: *anyopaque, this: zq.JSValue, _: []const zq.JSValue) anyerror!zq.JSValue {
