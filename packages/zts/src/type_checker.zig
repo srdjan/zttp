@@ -94,7 +94,7 @@ const object = @import("zts-engine").object;
 const status_rule = @import("zts-engine").literal_node;
 const context = @import("zts-engine").context;
 const type_pool_mod = @import("type_pool.zig");
-const strict_checker_mod = @import("strict_checker.zig");
+const function_annotation = @import("function_annotation.zig");
 const type_key = @import("type_key.zig");
 const type_env_mod = @import("type_env.zig");
 const abi_types = @import("abi_types.zig");
@@ -1035,7 +1035,7 @@ pub const TypeChecker = struct {
         if (!self.strict_checker_follows) return false;
         if (self.builtinGlobalName(receiver) != null) return false;
         if (self.verifierReportsAbsentRead(receiver)) return false;
-        if (self.isParameterOfRefusedFunction(receiver)) return false;
+        if (function_annotation.isParameterOfRefusedFunction(self.env, self.ir_view, self.function_stack[0..@min(self.function_depth, max_function_stack)], receiver)) return false;
         if (self.isArrayLiteralWithMember(receiver, member_name)) return false;
         return true;
     }
@@ -1050,39 +1050,6 @@ pub const TypeChecker = struct {
         const pool = self.env.pool;
         const array = pool.addArray(self.allocator, pool.idx_unknown);
         return self.primitiveMemberPresence(array, name) == .present;
-    }
-
-    /// Whether `node` is an identifier bound to a parameter of an enclosing
-    /// function that ZTS601 refuses. A parameter read in its own function has
-    /// kind `argument` and matches the parameter by scope and slot. A read
-    /// from a nested function has kind `upvalue` and matches the nearest
-    /// enclosing function that declares a parameter of that name. A local of
-    /// an intermediate function that shares the name can make this skip a
-    /// read it need not skip; ZTS601 refuses the function either way.
-    fn isParameterOfRefusedFunction(self: *const TypeChecker, node: NodeIndex) bool {
-        if ((self.ir_view.getTag(node) orelse return false) != .identifier) return false;
-        const binding = self.ir_view.getBinding(node) orelse return false;
-        if (binding.kind != .argument and binding.kind != .upvalue) return false;
-        var depth = @min(self.function_depth, max_function_stack);
-        while (depth > 0) {
-            depth -= 1;
-            const fn_node = self.function_stack[depth];
-            const func = self.ir_view.getFunction(fn_node) orelse continue;
-            var i: usize = 0;
-            while (i < func.params_count) : (i += 1) {
-                const param = self.ir_view.getListIndex(func.params_start, @intCast(i));
-                const param_binding = self.ir_view.paramBinding(param) orelse continue;
-                const same = switch (binding.kind) {
-                    .argument => param_binding.scope_id == binding.scope_id and param_binding.slot == binding.slot,
-                    .upvalue => param_binding.name_atom == binding.name_atom,
-                    // exhaustive: the guard above admits only argument and upvalue bindings.
-                    else => false,
-                };
-                if (!same) continue;
-                return strict_checker_mod.functionRefusedForAnnotation(self.env, self.ir_view, fn_node, func);
-            }
-        }
-        return false;
     }
 
     /// The type a function parameter was declared with, or `null_type_idx` for

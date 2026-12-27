@@ -55,6 +55,7 @@ proof_files=(
   packages/zts/src/auth_coverage.zig
   packages/zts/src/behavior_canonical.zig
   packages/zts/src/bool_checker.zig
+  packages/zts/src/function_annotation.zig
   packages/zts/src/contract_builder.zig
   packages/zts/src/contract_diff.zig
   packages/zts/src/effect_inference.zig
