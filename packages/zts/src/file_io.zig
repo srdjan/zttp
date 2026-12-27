@@ -1,6 +1,5 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const module_graph = @import("modules/internal/module_graph.zig");
 
 var temp_file_counter: std.atomic.Value(u64) = .init(0);
 
@@ -262,8 +261,9 @@ pub fn openAppend(allocator: std.mem.Allocator, path: []const u8) !std.c.fd_t {
     ) catch return error.FileOpenFailed;
 }
 
-/// Read a file for ModuleGraph.build() - wraps readFile with ReadFileError mapping.
-pub fn readFileForModuleGraph(allocator: std.mem.Allocator, path: []const u8) module_graph.ReadFileError![]const u8 {
+/// Read a file for ModuleGraph.build(). The error set is a subset of the graph's
+/// `ReadFileError`, so the function coerces to `ReadFileFn`.
+pub fn readFileForModuleGraph(allocator: std.mem.Allocator, path: []const u8) error{ FileNotFound, FileTooBig, OutOfMemory }![]const u8 {
     return readFile(allocator, path, 10 * 1024 * 1024) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.FileTooBig => return error.FileTooBig,
