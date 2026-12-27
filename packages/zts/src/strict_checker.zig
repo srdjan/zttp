@@ -746,7 +746,7 @@ pub const StrictChecker = struct {
                     });
                 }
                 if (decl.init != null_node) {
-                    if (self.isHandlerBinding(decl.binding) and self.isFunctionNode(decl.init)) {
+                    if (self.isHandlerBinding(decl.binding) and self.ir_view.isFunction(decl.init)) {
                         self.checkFunctionAnnotation(decl.init);
                     }
                     self.walkExpr(decl.init);
@@ -1306,7 +1306,7 @@ pub const StrictChecker = struct {
     fn checkExportedDeclaration(self: *StrictChecker, node: NodeIndex) void {
         const tag = self.ir_view.getTag(node) orelse return;
         const decl = self.ir_view.getVarDecl(node) orelse return;
-        if (tag == .function_decl and decl.init != null_node and self.isFunctionNode(decl.init)) {
+        if (tag == .function_decl and decl.init != null_node and self.ir_view.isFunction(decl.init)) {
             self.checkExportedBoundaryTypes(decl.init);
         }
     }
@@ -1876,7 +1876,7 @@ pub const StrictChecker = struct {
             },
             .var_decl => blk: {
                 const decl = self.ir_view.getVarDecl(node) orelse break :blk;
-                if (decl.init == null_node or !self.isFunctionNode(decl.init)) break :blk;
+                if (decl.init == null_node or !self.ir_view.isFunction(decl.init)) break :blk;
                 self.function_valued_bindings.put(self.allocator, bindingKey(decl.binding), {}) catch self.markAllocationFailure();
                 if (self.functionHasAnnotation(decl.init)) {
                     self.annotated_function_bindings.put(self.allocator, bindingKey(decl.binding), {}) catch self.markAllocationFailure();
@@ -1968,11 +1968,6 @@ pub const StrictChecker = struct {
     fn isHandlerBinding(self: *const StrictChecker, binding: ir.BindingRef) bool {
         const name = self.resolveAtomName(binding.name_atom) orelse return false;
         return std.mem.eql(u8, name, "handler");
-    }
-
-    fn isFunctionNode(self: *const StrictChecker, node: NodeIndex) bool {
-        const tag = self.ir_view.getTag(node) orelse return false;
-        return tag == .function_decl or tag == .function_expr or tag == .arrow_function;
     }
 
     fn matchHasDefault(self: *const StrictChecker, match: ir.Node.MatchExpr) bool {

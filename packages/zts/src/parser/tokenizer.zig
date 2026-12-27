@@ -507,7 +507,7 @@ pub const Tokenizer = struct {
             const next_char = self.source[self.pos];
             if (next_char == 'x' or next_char == 'X') {
                 self.pos += 1;
-                return self.numberToken(start, col, line, self.scanDigitRun(isHexDigit));
+                return self.numberToken(start, col, line, self.scanDigitRun(std.ascii.isHex));
             }
             if (next_char == 'b' or next_char == 'B') {
                 self.pos += 1;
@@ -796,10 +796,6 @@ pub const TokenizerState = struct {
 
 fn isDigit(c: u8) bool {
     return c >= '0' and c <= '9';
-}
-
-fn isHexDigit(c: u8) bool {
-    return isDigit(c) or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F');
 }
 
 fn isBinaryDigit(c: u8) bool {

@@ -33,6 +33,7 @@ const parser = @import("parser/root.zig");
 const object = @import("object.zig");
 const atom_table = @import("atom_table.zig");
 const known_types = @import("zts-base").known_types;
+const containsString = @import("zts-base").json_utils.containsString;
 const builtin_modules = @import("builtin_modules.zig");
 
 const type_syntax = parser.type_syntax;
@@ -102,13 +103,6 @@ const TypeImport = struct {
     offset: u32,
 };
 
-fn containsName(names: []const []const u8, name: []const u8) bool {
-    for (names) |candidate| {
-        if (std.mem.eql(u8, candidate, name)) return true;
-    }
-    return false;
-}
-
 /// Whether `name` is a lexer keyword. A keyword cannot name a type or a type parameter.
 fn isKeyword(name: []const u8) bool {
     return parser.keywords.has(name);
@@ -168,7 +162,7 @@ pub fn undeclared(
             }
             continue;
         };
-        if (containsName(binding.type_exports, type_import.imported)) {
+        if (containsString(binding.type_exports, type_import.imported)) {
             try imported.append(allocator, type_import.local);
             try type_bound.append(allocator, type_import.local);
         } else {
@@ -182,9 +176,9 @@ pub fn undeclared(
     }
     for (store.declarations.items) |declaration| {
         const name = declaration.name_span.text(store.source);
-        const kind: RefusalKind = if (containsName(&known_types.ambient, name))
+        const kind: RefusalKind = if (containsString(&known_types.ambient, name))
             .ambient_redeclared
-        else if (containsName(type_bound.items, name))
+        else if (containsString(type_bound.items, name))
             .imported_redeclared
         else if (isKeyword(name))
             .reserved_word_declared
@@ -195,7 +189,7 @@ pub fn undeclared(
     for (store.generic_parameters.items) |parameter| {
         const recognized = parameter.recognized orelse continue;
         const name = recognized.name_span.text(store.source);
-        const kind: RefusalKind = if (containsName(&known_types.ambient, name))
+        const kind: RefusalKind = if (containsString(&known_types.ambient, name))
             .ambient_redeclared
         else if (isKeyword(name))
             .reserved_word_declared
@@ -241,8 +235,8 @@ pub fn undeclared(
         }
         const name = span.text(store.source);
         if (name.len == 0) continue;
-        if (containsName(&known_types.ambient, name)) continue;
-        if (containsName(imported.items, name)) continue;
+        if (containsString(&known_types.ambient, name)) continue;
+        if (containsString(imported.items, name)) continue;
         const written = applied[node_index] orelse 0;
         if (declaredParameterCount(store, name, written)) |expected| {
             if (isTypeParameterInScope(store, name, span)) continue;

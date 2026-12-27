@@ -11,6 +11,7 @@
 const std = @import("std");
 const contract_types = @import("zts-contracts").contract_types;
 const module_binding = @import("zts-engine").module_binding;
+const containsString = @import("zts-base").json_utils.containsString;
 const effect_inference = @import("effect_inference.zig");
 
 const HandlerProperties = contract_types.HandlerProperties;
@@ -672,13 +673,6 @@ fn lookupV1(name: []const u8) ?V1Spec {
         if (std.mem.eql(u8, spec.name, name)) return spec;
     }
     return null;
-}
-
-fn containsString(list: []const []const u8, target: []const u8) bool {
-    for (list) |s| {
-        if (std.mem.eql(u8, s, target)) return true;
-    }
-    return false;
 }
 
 // ---------------------------------------------------------------------------

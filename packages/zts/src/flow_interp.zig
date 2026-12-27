@@ -130,7 +130,7 @@ const runtime_prototype_rows = flow_rules.runtime_prototype_rows;
 const refused_rows = flow_rules.refused_rows;
 const namespace_names = flow_rules.namespace_names;
 const callable_namespaces = flow_rules.callable_namespaces;
-const nameIn = flow_rules.nameIn;
+const containsString = @import("zts-base").json_utils.containsString;
 const findRow = flow_rules.findRow;
 const CallbackShape = flow_rules.CallbackShape;
 const CallbackExport = flow_rules.CallbackExport;
@@ -1760,15 +1760,15 @@ pub const FlowInterp = struct {
             try self.record(node, .identifier, .refused_by_strict);
             return Value.top;
         };
-        if (nameIn(&namespace_names, name)) {
+        if (containsString(&namespace_names, name)) {
             var namespace = Value{ .origins = try self.mem().dupe(SiteKey, &.{builtinSite(atom)}) };
-            namespace.callables_top = nameIn(&callable_namespaces, name);
+            namespace.callables_top = containsString(&callable_namespaces, name);
             return namespace;
         }
         if (findRow(&operation_rows, "global", name) != null or findRow(&refused_rows, "global", name) != null) return self.nativeFunction(atom);
         // The strict checker accepts the other known globals, and no rule
         // models them. Any other name it refuses.
-        const known = nameIn(&known_globals.names, name);
+        const known = containsString(&known_globals.names, name);
         try self.record(node, .identifier, if (known) .no_operation_rule else .refused_by_strict);
         return Value.top;
     }
@@ -1871,7 +1871,7 @@ pub const FlowInterp = struct {
                     // Only a namespace has member rows. Any other shared
                     // object has no rule.
                     const scope = self.heapName(@truncate(site.node)) orelse "";
-                    const found = if (nameIn(&namespace_names, scope))
+                    const found = if (containsString(&namespace_names, scope))
                         findRow(&operation_rows, scope, text) orelse findRow(&refused_rows, scope, text)
                     else
                         null;
@@ -6207,7 +6207,7 @@ fn censusBuiltins(ctx: *engine.context.Context, rows: []const OperationRow) (Bui
         globals += 1;
         if (!value.isCallable()) continue;
         const row_index = rowIndex(rows, "global", name);
-        if (row_index == null and !nameIn(&callable_namespaces, name)) return error.GlobalWithoutRow;
+        if (row_index == null and !containsString(&callable_namespaces, name)) return error.GlobalWithoutRow;
         if (row_index) |i| used[i] = true;
     }
     for (rows, used) |row, was_used| {
@@ -6296,7 +6296,7 @@ test "census C1: every registered builtin has a row and every row names a builti
     // callable namespaces, so removing their global row leaves a census that
     // still holds; every other row is tested.
     for (operation_rows, 0..) |row, skipped| {
-        const global_namespace = std.mem.eql(u8, row.scope, "global") and nameIn(&callable_namespaces, row.name);
+        const global_namespace = std.mem.eql(u8, row.scope, "global") and containsString(&callable_namespaces, row.name);
         if (global_namespace) continue;
         const without = try allocator.alloc(OperationRow, operation_rows.len - 1);
         @memcpy(without[0..skipped], operation_rows[0..skipped]);
@@ -6335,7 +6335,7 @@ test "census C1: every registered builtin has a row and every row names a builti
         if (std.mem.eql(u8, row.reason, callback_reason)) {
             callback_rows += 1;
             try testing.expectEqualStrings("Result.prototype", row.scope);
-            try testing.expect(nameIn(&.{ "map", "mapErr", "andThen", "match" }, row.name));
+            try testing.expect(containsString(&.{ "map", "mapErr", "andThen", "match" }, row.name));
         }
     }
     try testing.expectEqual(@as(usize, 9), without_rule);

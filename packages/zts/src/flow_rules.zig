@@ -419,13 +419,6 @@ pub const namespace_names = [_][]const u8{ "Array", "Date", "JSON", "Math", "Num
 /// The namespaces that are also functions, so a read of the name may be called.
 pub const callable_namespaces = [_][]const u8{ "Number", "Response", "String" };
 
-pub fn nameIn(names: []const []const u8, name: []const u8) bool {
-    for (names) |candidate| {
-        if (std.mem.eql(u8, candidate, name)) return true;
-    }
-    return false;
-}
-
 pub fn findRow(rows: []const OperationRow, scope: []const u8, name: []const u8) ?OperationRow {
     for (rows) |row| {
         // The length rejects most rows without a call.

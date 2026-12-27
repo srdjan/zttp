@@ -664,15 +664,11 @@ fn parseJsonStringWithEscapes(ctx: *context.Context, text: []const u8, pos: *usi
     return error.InvalidJson;
 }
 
-fn isJsonHexDigit(c: u8) bool {
-    return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F');
-}
-
 fn readJsonUnicodeEscape(text: []const u8, pos: *usize) JsonError!u16 {
     if (pos.* + 4 > text.len) return error.InvalidJson;
     const hex = text[pos.*..][0..4];
     for (hex) |c| {
-        if (!isJsonHexDigit(c)) return error.InvalidJson;
+        if (!std.ascii.isHex(c)) return error.InvalidJson;
     }
     pos.* += 4;
     return std.fmt.parseInt(u16, hex, 16) catch return error.InvalidJson;

@@ -858,7 +858,7 @@ pub const Analyzer = struct {
             },
             .var_decl => {
                 const decl = self.ir_view.getVarDecl(node) orelse return;
-                if (decl.init != null_node and self.isFunctionNode(decl.init)) {
+                if (decl.init != null_node and self.ir_view.isFunction(decl.init)) {
                     try self.recordNamedFunction(decl.binding, node, decl.init, exported);
                 }
             },
@@ -1011,7 +1011,7 @@ pub const Analyzer = struct {
                 const decl = self.ir_view.getVarDecl(node) orelse return;
                 // A function-valued initializer is a unit with its own row;
                 // `userFnOf` already resolves a reference to it.
-                if (decl.init == null_node or self.isFunctionNode(decl.init)) return;
+                if (decl.init == null_node or self.ir_view.isFunction(decl.init)) return;
                 const key = packBindingKey(decl.binding.scope_id, decl.binding.slot);
                 const idx = self.module_bindings.items.len;
                 try self.module_bindings.append(self.allocator, .{
@@ -2604,11 +2604,6 @@ pub const Analyzer = struct {
         }
     }
 
-    fn isFunctionNode(self: *const Analyzer, node: NodeIndex) bool {
-        const tag = self.ir_view.getTag(node) orelse return false;
-        return tag == .function_decl or tag == .function_expr or tag == .arrow_function;
-    }
-
     fn identifierName(self: *const Analyzer, node: NodeIndex) ?[]const u8 {
         if (self.ir_view.getTag(node) != .identifier) return null;
         const binding = self.ir_view.getBinding(node) orelse return null;
@@ -2827,7 +2822,7 @@ const ContractProjectionBuilder = struct {
             },
             .var_decl => {
                 const declaration = self.ir_view.getVarDecl(node) orelse return;
-                if (declaration.init != null_node and !self.isFunctionNode(declaration.init)) {
+                if (declaration.init != null_node and !self.ir_view.isFunction(declaration.init)) {
                     try stack.append(self.allocator, declaration.init);
                 }
             },
@@ -3006,11 +3001,6 @@ const ContractProjectionBuilder = struct {
             // An assignment may replace the body that this name runs.
             summary.unknown = true;
         }
-    }
-
-    fn isFunctionNode(self: *const ContractProjectionBuilder, node: NodeIndex) bool {
-        const tag = self.ir_view.getTag(node) orelse return false;
-        return tag == .function_decl or tag == .function_expr or tag == .arrow_function;
     }
 
     fn resolveAtomName(self: *const ContractProjectionBuilder, atom_value: u32) ?[]const u8 {

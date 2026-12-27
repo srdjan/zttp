@@ -5,6 +5,7 @@ const expert_meta = @import("expert_meta.zig");
 const writeJsonString = zts.writeJsonString;
 
 const file_io = zts.file_io;
+const containsString = zts.handler_contract.containsString;
 const builtin_modules = zts.builtin_modules;
 const moduleMetadata = zts.ModuleMetadata;
 
@@ -943,13 +944,6 @@ fn sameCapabilities(
         if (!found) return false;
     }
     return true;
-}
-
-fn containsString(items: []const []const u8, needle: []const u8) bool {
-    for (items) |item| {
-        if (std.mem.eql(u8, item, needle)) return true;
-    }
-    return false;
 }
 
 fn lineNumber(content: []const u8, offset: usize) u32 {

@@ -22,6 +22,7 @@ const engine = @import("zts-engine");
 const flow_rules = @import("flow_rules.zig");
 const abi_types = @import("abi_types.zig");
 const known_globals = @import("zts-base").known_globals;
+const json_utils = @import("zts-base").json_utils;
 
 /// What the runtime reads from one argument position.
 pub const Param = enum {
@@ -436,7 +437,7 @@ fn census(
     for (flow_rules.runtime_prototype_rows) |row| try addMember(&members, allocator, row.scope, row.name);
     // A namespace name is covered by its members. Every other name is a member.
     for (known_globals.names) |name| {
-        if (flow_rules.nameIn(&flow_rules.namespace_names, name)) continue;
+        if (json_utils.containsString(&flow_rules.namespace_names, name)) continue;
         try addMember(&members, allocator, "global", name);
     }
 

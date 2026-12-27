@@ -1365,6 +1365,13 @@ pub const IrView = struct {
         return if (idx < ir.tags.items.len) ir.tags.items[idx] else null;
     }
 
+    /// Whether `idx` is a function declaration, a function expression, or an
+    /// arrow function.
+    pub fn isFunction(self: IrView, idx: NodeIndex) bool {
+        const tag = self.getTag(idx) orelse return false;
+        return tag == .function_decl or tag == .function_expr or tag == .arrow_function;
+    }
+
     /// Remove transparent unary wrappers from an expression.
     /// Malformed or cyclic chains return the original node.
     pub fn unwrapTransparent(self: IrView, node: NodeIndex) NodeIndex {

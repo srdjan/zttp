@@ -157,15 +157,11 @@ const Parser = struct {
         return val;
     }
 
-    fn isHexDigit(c: u8) bool {
-        return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F');
-    }
-
     fn parseHex4(self: *Parser, start: usize) ParseError!u21 {
         if (self.text.len - start < 4) return self.fail(.invalid_syntax, start);
         const slice = self.text[start..][0..4];
         for (slice) |ch| {
-            if (!isHexDigit(ch)) return self.fail(.invalid_syntax, start);
+            if (!std.ascii.isHex(ch)) return self.fail(.invalid_syntax, start);
         }
         return std.fmt.parseInt(u21, slice, 16) catch return self.fail(.invalid_syntax, start);
     }

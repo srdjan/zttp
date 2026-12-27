@@ -562,7 +562,7 @@ fn validateUuid(str: []const u8) bool {
     for (str, 0..) |c, i| {
         if (i == 8 or i == 13 or i == 18 or i == 23) {
             if (c != '-') return false;
-        } else if (!isHexDigit(c)) return false;
+        } else if (!std.ascii.isHex(c)) return false;
     }
     return true;
 }
@@ -632,10 +632,6 @@ fn validateIsoTimeSuffix(suffix: []const u8) bool {
 
 fn isDigit(c: u8) bool {
     return c >= '0' and c <= '9';
-}
-
-fn isHexDigit(c: u8) bool {
-    return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F');
 }
 
 fn validateRecursive(
