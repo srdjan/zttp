@@ -242,6 +242,30 @@ fn statusFromInitObject(ctx: *context.Context, init: *object.JSObject, default_s
     return default_status;
 }
 
+/// The `status` of the init object in `args[1]`, or 200.
+fn statusFromArgs(ctx: *context.Context, args: []const value.JSValue) u16 {
+    if (args.len < 2 or !args[1].isObject()) return 200;
+    return statusFromInitObject(ctx, object.JSObject.fromValue(args[1]), 200);
+}
+
+/// The shared body of the constructors whose first argument is the body text.
+fn stringResponse(
+    ctx_ptr: *anyopaque,
+    args: []const value.JSValue,
+    empty_body: []const u8,
+    content_type: []const u8,
+) anyerror!value.JSValue {
+    const ctx = util.castContext(ctx_ptr);
+
+    if (args.len == 0) {
+        return createResponse(ctx, empty_body, 200, content_type);
+    }
+
+    const body = args[0].stringBytes() orelse "";
+    const status = statusFromArgs(ctx, args);
+    return withInitHeaders(ctx, try createResponse(ctx, body, status, content_type), args);
+}
+
 /// Response.json(data) - Create JSON response
 pub fn responseJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
     const ctx = util.castContext(ctx_ptr);
@@ -253,12 +277,7 @@ pub fn responseJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
     // Serialize the data to JSON
     const data = args[0];
     const json_js = try json_builtin.valueToJsonString(ctx, data);
-
-    var status: u16 = 200;
-    if (args.len > 1 and args[1].isObject()) {
-        const init = object.JSObject.fromValue(args[1]);
-        status = statusFromInitObject(ctx, init, status);
-    }
+    const status = statusFromArgs(ctx, args);
 
     return withInitHeaders(ctx, try createResponseFromString(ctx, json_js, status, "application/json"), args);
 }
@@ -266,58 +285,17 @@ pub fn responseJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.J
 /// Response.rawJson(jsonString) - Create JSON response from pre-serialized string
 /// Bypasses object serialization for maximum performance when JSON is already built.
 pub fn responseRawJson(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
-    const ctx = util.castContext(ctx_ptr);
-
-    if (args.len == 0) {
-        return createResponse(ctx, "{}", 200, "application/json");
-    }
-
-    // Get the pre-serialized JSON string
-    const json_str = args[0].stringBytes() orelse "";
-
-    var status: u16 = 200;
-    if (args.len > 1 and args[1].isObject()) {
-        const init = object.JSObject.fromValue(args[1]);
-        status = statusFromInitObject(ctx, init, status);
-    }
-
-    return withInitHeaders(ctx, try createResponse(ctx, json_str, status, "application/json"), args);
+    return stringResponse(ctx_ptr, args, "{}", "application/json");
 }
 
 /// Response.text(text) - Create text response
 pub fn responseText(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
-    const ctx = util.castContext(ctx_ptr);
-
-    if (args.len == 0) {
-        return createResponse(ctx, "", 200, "text/plain; charset=utf-8");
-    }
-
-    const text = args[0].stringBytes() orelse "";
-    var status: u16 = 200;
-    if (args.len > 1 and args[1].isObject()) {
-        const init = object.JSObject.fromValue(args[1]);
-        status = statusFromInitObject(ctx, init, status);
-    }
-
-    return withInitHeaders(ctx, try createResponse(ctx, text, status, "text/plain; charset=utf-8"), args);
+    return stringResponse(ctx_ptr, args, "", "text/plain; charset=utf-8");
 }
 
 /// Response.html(html) - Create HTML response
 pub fn responseHtml(ctx_ptr: *anyopaque, _: value.JSValue, args: []const value.JSValue) anyerror!value.JSValue {
-    const ctx = util.castContext(ctx_ptr);
-
-    if (args.len == 0) {
-        return createResponse(ctx, "", 200, "text/html; charset=utf-8");
-    }
-
-    const html = args[0].stringBytes() orelse "";
-    var status: u16 = 200;
-    if (args.len > 1 and args[1].isObject()) {
-        const init = object.JSObject.fromValue(args[1]);
-        status = statusFromInitObject(ctx, init, status);
-    }
-
-    return withInitHeaders(ctx, try createResponse(ctx, html, status, "text/html; charset=utf-8"), args);
+    return stringResponse(ctx_ptr, args, "", "text/html; charset=utf-8");
 }
 
 /// Response.redirect(url, status?) - Create redirect response
