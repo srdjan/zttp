@@ -62,6 +62,7 @@ const TypeChecker = type_checker_mod.TypeChecker;
 const TypeEnv = type_env_mod.TypeEnv;
 
 const HandlerContract = contract_types.HandlerContract;
+const eqlOptionalString = contract_types.eqlOptionalString;
 const RouteInfo = contract_types.RouteInfo;
 const SqlQueryInfo = contract_types.SqlQueryInfo;
 const ApiSchemaInfo = contract_types.ApiSchemaInfo;
@@ -2615,12 +2616,6 @@ fn schemaSpecFromCandidate(
         candidate.schema_json,
         candidate.dynamic,
     ).dupeOwned(allocator);
-}
-
-fn eqlOptionalString(a: ?[]const u8, b: ?[]const u8) bool {
-    if (a == null and b == null) return true;
-    if (a == null or b == null) return false;
-    return std.mem.eql(u8, a.?, b.?);
 }
 
 fn lowerAsciiOwned(allocator: std.mem.Allocator, input: []const u8) ![]u8 {

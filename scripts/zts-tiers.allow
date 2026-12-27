@@ -137,6 +137,7 @@ zts-compiler abi_types.zig
 zts-compiler analysis_fuzz.zig
 zts-compiler ambient_names.zig
 zts-compiler api_schema.zig
+zts-compiler api_schema_diff.zig
 zts-compiler auth_coverage.zig
 zts-compiler compiler_root.zig
 zts-compiler legacy_migration.zig

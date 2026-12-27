@@ -377,8 +377,8 @@ packages/zts/src/bool_checker.zig walkStmt catch-poison@4
 # A schema that fails to parse is classified `.breaking`, the most severe
 # change. The catch can raise the classification of an upgrade and can never
 # lower it to `.unchanged`.
-packages/zts/src/contract_diff.zig compareSchemaJson catch-return
-packages/zts/src/contract_diff.zig compareSchemaJson catch-return@2
+packages/zts/src/api_schema_diff.zig compareSchemaJson catch-return
+packages/zts/src/api_schema_diff.zig compareSchemaJson catch-return@2
 
 # formatStatus builds the status text of a counterexample message after the
 # verdict is decided. A u16 has at most five digits and the buffer holds eight,

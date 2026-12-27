@@ -19,6 +19,12 @@ pub fn dupeOptionalString(allocator: std.mem.Allocator, s: ?[]const u8) !?[]cons
     return if (s) |v| try allocator.dupe(u8, v) else null;
 }
 
+pub fn eqlOptionalString(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
 pub const HandlerLoc = struct {
     path: []const u8, // owned
     line: u32,
