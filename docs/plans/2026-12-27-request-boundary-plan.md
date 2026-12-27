@@ -82,5 +82,17 @@ union that holds both `T` and `undefined`, such as `string | undefined` into `st
 
 ## 8. Progress
 
-| Unit | Result |
-|---|---|
+| Unit | Commit | Result |
+|---|---|---|
+| FE-R2b | `33d3f10c` | `?code=007` stays `007`. A header named `get` does not replace the method |
+| FE-R1 | `c9320937` | A function that can return `undefined` against its type is refused (ZTS204, ZTS302). The handler and each route function take a `Request` and return a `Response` |
+| FE-R3 | `028319eb` | The check card has a `Deploy` line with the property, the line, and the cause. The build names the same cause |
+| FE-R2c | `42270281` | A read of `req.query` or `req.headers` has the type `string \| undefined`. The correction of the union rule is at `4fffd499` |
+| Review 1 | `0cf55c10` | The flow analysis follows a `match` arm of an imported file. Before, `zttp build` accepted a handler that returned a secret through such an arm |
+| Review 2 | `839238d7` | A dispatch `found.handler()` with no `Request` is refused (ZTS202, ZTS203). A callback `return` counts at any depth |
+| Review 3 | `a5bcba09` | The example gate compares the line and the cause of a deploy refusal. The documentation names three refusals that only the build reports |
+| Gate corrections | `37e5e94c`, `c64d7a38` | The example gate reads a long refusal without a broken pipe. Three mutant rows prove what they name |
+| FE-R2a | not committed | Waits for the recording of the model corpus. All other checks pass |
+
+A mutant row proves nothing when the mutant does not compile. Two rows of these commits had that defect, and
+one row had a stale text. `scripts/verify.sh` does not run the rows. Run a new row before its commit.

@@ -199,8 +199,13 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   approval, so this graph does not hold them.
 - Ring `FE` is the request boundary plan in
   `docs/plans/2026-12-27-request-boundary-plan.md`. The owner approved all five units on
-  2026-12-27, in the order `FE-R1`, `FE-R3`, `FE-R2a`, `FE-R2b`, `FE-R2c`. `FE-R2a`
-  waits for `FE-R1`. The other units are in work.
+  2026-12-27, in the order `FE-R1`, `FE-R3`, `FE-R2a`, `FE-R2b`, `FE-R2c`. `FE-R2b` is done
+  at `33d3f10c`, `FE-R1` at `c9320937`, `FE-R3` at `028319eb`, and `FE-R2c` at `42270281`.
+  Fable and Codex Astra reviewed the four commits. Their findings are corrected at `0cf55c10`,
+  `839238d7`, and `a5bcba09`.
+- `FE-R2a` is written and not committed. The replay of the recorded case `jwt-auth` fails with
+  it, because the check now accepts an earlier draft of that conversation. Next action, by the
+  owner: record the corpus again (D-012). The lead then publishes the evidence and commits.
 
 ### Queued
 
@@ -234,6 +239,9 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
   `W2-P9a1`, because both can edit `contract_builder.zig`. `W2-D3` needs
   `SI-U6`, because both touch `edit_simulate.zig` (W2-D3 edits a comment that
   names the deleted tool).
+- A10 (applied 2026-12-27): the lead removed the edge from `FE-R2c` to `FE-R2a`. The owner let
+  the lead choose the order of the units. `FE-R2c` needs only a guard for one name, and that
+  guard worked before `FE-R2a`. Its replay passed without a new recording.
 
 ## Rings
 
@@ -320,11 +328,11 @@ Current wave: W2 (Wave 2 window, revision 2); SI-U6, W2-D3, W2-P9a1, W2-P11a, W2
 | 0 | PA-B | Done: PA-B the agent verify operation reads requiredProperties | S | no | none | `packages/tools/src/agent_protocol_verify.zig`, `docs/internals/agent-protocol-v2.md` |
 | 0 | PA-1 | Done: PA-1 the missing tests of the guards of authenticated | 150 calls | no | none | `packages/tools/src/precompile_check_tests.zig`, `packages/tools/src/precompile_mutants.zon`, `tests/corpus/` |
 | 1 | PA-6 | Done: PA-6 a limit on the walk steps | S | no | PA-1 | `packages/zts/src/path_generator.zig`, `docs/proofs-and-receipts.md` |
-| 0 | FE-R1 | Active [sonnet]: FE-R1 returns and the handler signature | S | no | none | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/repair_plan.zig`, `packages/runtime/src/zruntime_tests.zig`, `docs/verification.md` |
-| 0 | FE-R3 | Active [sonnet]: FE-R3 the deploy verdict on the check card | S | no | none | `packages/zts/src/flow_interp.zig`, `packages/zts/src/contract_types.zig`, `packages/tools/src/precompile_check.zig`, `packages/runtime/src/build_command.zig`, `scripts/test-examples.sh`, `examples/README.md` |
-| 1 | FE-R2a | FE-R2a compound guards | S to M | no | FE-R1 | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `docs/typescript.md` |
-| 0 | FE-R2b | Active [sonnet]: FE-R2b request values at run time | S | no | none | `packages/runtime/src/runtime_natives.zig`, `packages/runtime/src/handler_instance.zig` |
-| 2 | FE-R2c | Active [lead]: FE-R2c request values in the check | M | no | FE-R2a, FE-R2b | `packages/zts/src/abi_types.zig`, `packages/zts/src/type_checker.zig`, `docs/user-guide.md`, `docs/proofs-and-receipts.md` |
+| 0 | FE-R1 | Done: FE-R1 returns and the handler signature | S | no | none | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `packages/zts/src/repair_plan.zig`, `packages/runtime/src/zruntime_tests.zig`, `docs/verification.md` |
+| 0 | FE-R3 | Done: FE-R3 the deploy verdict on the check card | S | no | none | `packages/zts/src/flow_interp.zig`, `packages/zts/src/contract_types.zig`, `packages/tools/src/precompile_check.zig`, `packages/runtime/src/build_command.zig`, `scripts/test-examples.sh`, `examples/README.md` |
+| 1 | FE-R2a | Blocked [owner recording]: FE-R2a compound guards | S to M | no | FE-R1 | `packages/zts/src/type_checker.zig`, `packages/zts/src/handler_verifier.zig`, `docs/typescript.md` |
+| 0 | FE-R2b | Done: FE-R2b request values at run time | S | no | none | `packages/runtime/src/runtime_natives.zig`, `packages/runtime/src/handler_instance.zig` |
+| 1 | FE-R2c | Done: FE-R2c request values in the check | M | no | FE-R2b | `packages/zts/src/abi_types.zig`, `packages/zts/src/type_checker.zig`, `docs/user-guide.md`, `docs/proofs-and-receipts.md` |
 | 4 | W2-P10 | Deferred: P10 statement and multi-file repair lane | M | no | W2-P9 | `packages/pi/src/tools/pi_goal_candidate.zig`, `packages/pi/src/tools/pi_apply_repair_plan.zig`, `packages/pi/src/tools/repair_apply.zig`, `packages/pi/src/loop.zig`, `packages/pi/src/eval/standin/defect_seeds.zig` |
 | 4 | W3-R11 | Deferred: R11 green checkpoints | M | no | W2-P9 | |
 | 9 | W3-R12 | Deferred: R12 opt-in signed origin binding in attestation | M | no | FR-V2 | |
