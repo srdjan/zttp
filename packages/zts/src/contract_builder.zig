@@ -2226,6 +2226,8 @@ pub const ContractBuilder = struct {
             try self.appendRequestBodySchemaRef(route, "application/json", schema_ref);
         } else if (std.mem.eql(u8, name, "decodeForm")) {
             try self.appendRequestBodySchemaRef(route, "application/x-www-form-urlencoded", schema_ref);
+        } else if (std.mem.eql(u8, name, "decodeFormMultipart")) {
+            try self.appendRequestBodySchemaRef(route, "multipart/form-data", schema_ref);
         } else if (std.mem.eql(u8, name, "decodeQuery")) {
             try self.appendQueryParamsFromSchema(route, schema_ref);
         }
@@ -3738,4 +3740,30 @@ test "a header method call adds the header that it reads and not the method" {
     try std.testing.expectEqualStrings("x-trace", route.header_params.items[1].name);
     try std.testing.expectEqualStrings("user-agent", route.header_params.items[2].name);
     try std.testing.expect(!route.header_params_dynamic);
+}
+
+test "a multipart decoder records a multipart request body" {
+    const source =
+        \\import { routerMatch } from "zttp:router";
+        \\import { schemaCompile } from "zttp:validate";
+        \\import { decodeFormMultipart } from "zttp:decode";
+        \\schemaCompile("upload", "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"}}}");
+        \\function upload(req) {
+        \\  const form = decodeFormMultipart("upload", req.body ?? "", req.headers["content-type"] ?? "");
+        \\  return Response.json({ form: form.ok });
+        \\}
+        \\const routes = { "POST /upload": upload };
+        \\function handler(req) {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) { return found.handler(req); }
+        \\  return Response.json({ error: "not found" }, { status: 404 });
+        \\}
+    ;
+    var contract = try buildTestContract(source);
+    defer contract.deinit(std.testing.allocator);
+
+    const route = contract.api.routes.items[0];
+    try std.testing.expectEqual(@as(usize, 1), route.request_bodies.items.len);
+    try std.testing.expectEqualStrings("multipart/form-data", route.request_bodies.items[0].content_type.?);
+    try std.testing.expectEqualStrings("upload", route.request_bodies.items[0].schema.schemaRef().?);
 }

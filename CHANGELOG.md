@@ -169,6 +169,8 @@ For releases prior to v0.16 see git tags and
 - The contract lists the schema of a renamed decoder under its true kind. With
   `import { decodeQuery as readQuery } from "zttp:decode"`, the fields are query parameters, and
   a renamed `decodeForm` is a form body. Before, the contract listed both as a JSON request body.
+- The contract lists the body of `decodeFormMultipart` as `multipart/form-data`. Before, it was
+  a JSON request body.
 - The contract lists only the header that `req.headers.get("x-client-id")` or
   `req.headers.has("x-client-id")` reads. Before, it added a header parameter with the name of
   the method, `get` or `has`, and it did not list the header that `has` reads.
