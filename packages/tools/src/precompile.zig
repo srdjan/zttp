@@ -541,7 +541,7 @@ fn compileResolvedHandler(
                 debugPrint("\n", .{});
                 var diag_aw: std.Io.Writer.Allocating = .init(allocator);
                 defer diag_aw.deinit();
-                verifier.formatDiagnostics(diag_view, &diag_aw.writer) catch {};
+                zts.DiagnosticProjection.writeAll(.verifier, diag_view, verifier.getDiagnostics(), verifier.ir_view, &diag_aw.writer) catch {};
                 if (diag_aw.written().len > 0) {
                     debugPrint("{s}", .{diag_aw.written()});
                 }
@@ -1212,6 +1212,10 @@ fn printGraphDiagnostics(
     if (writer.written().len > 0) debugPrint("{s}", .{writer.written()});
 }
 
+fn writeVerifierDiagnostics(verifier: *const zts.HandlerVerifier, view: zts.SourceView, writer: *std.Io.Writer) !void {
+    try zts.DiagnosticProjection.writeAll(.verifier, view, verifier.getDiagnostics(), verifier.ir_view, writer);
+}
+
 /// The format of the refusal of a file import that has no type across modules.
 /// It takes the imported name.
 pub const untyped_import_format = "import '{s}' has no type that can cross modules. Export a non-generic function or a value with a declared type.";
@@ -1545,11 +1549,11 @@ pub fn checkGraphModule(
                 if (s.json_mode) {
                     for (diags) |diag| try s.appendChecker(.verifier, diag, view, module.path, module.source);
                 } else if (diags.len > 0 and !builtin.is_test) {
-                    printGraphDiagnostics(allocator, &checked.verifier, zts.HandlerVerifier.formatDiagnostics, diag_view);
+                    printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
                 }
             } else if (diags.len > 0 and !builtin.is_test) {
                 debugPrint("\n", .{});
-                printGraphDiagnostics(allocator, &checked.verifier, zts.HandlerVerifier.formatDiagnostics, diag_view);
+                printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
                 debugPrint("{d} error(s), {d} warning(s)\n", .{ error_count, diags.len - error_count });
             }
             var mutation_nodes: std.ArrayList(ir.NodeIndex) = .empty;

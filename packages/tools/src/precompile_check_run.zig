@@ -1323,7 +1323,7 @@ fn runCheckOnParsedSource(
             } else {
                 var aw: std.Io.Writer.Allocating = .init(allocator);
                 defer aw.deinit();
-                checked.verifier.formatDiagnostics(diag_view, &aw.writer) catch {};
+                zts.DiagnosticProjection.writeAll(.verifier, diag_view, checked.verifier.getDiagnostics(), checked.verifier.ir_view, &aw.writer) catch {};
                 const written = aw.written();
                 if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
             }
@@ -1373,7 +1373,7 @@ fn runCheckOnParsedSource(
         } else if (flow_diags.len > 0) {
             var aw: std.Io.Writer.Allocating = .init(allocator);
             defer aw.deinit();
-            checked.flow_checker.formatDiagnostics(diag_view, &aw.writer) catch {};
+            zts.DiagnosticProjection.writeAll(.flow, diag_view, flow_diags, checked.flow_checker.ir_view, &aw.writer) catch {};
             const written = aw.written();
             if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
         }

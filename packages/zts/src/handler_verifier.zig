@@ -652,11 +652,6 @@ pub const HandlerVerifier = struct {
         return self.diagnostics.items;
     }
 
-    /// Format diagnostics to a writer. Requires source text for context lines.
-    pub fn formatDiagnostics(self: *const HandlerVerifier, source: SourceView, writer: anytype) !void {
-        try diagnostic_projection.writeAll(.verifier, source, self.diagnostics.items, self.ir_view, writer);
-    }
-
     /// Returns true if there are any error-severity diagnostics.
     pub fn hasErrors(self: *const HandlerVerifier) bool {
         for (self.diagnostics.items) |diag| {
@@ -2466,7 +2461,7 @@ test "diagnostic formatting" {
     var output_buf: std.ArrayList(u8) = .empty;
     defer output_buf.deinit(std.testing.allocator);
     var aw: std.Io.Writer.Allocating = .fromArrayList(std.testing.allocator, &output_buf);
-    try verifier.formatDiagnostics(SourceView.of(source), &aw.writer);
+    try diagnostic_projection.writeAll(.verifier, SourceView.of(source), verifier.getDiagnostics(), verifier.ir_view, &aw.writer);
     output_buf = aw.toArrayList();
     try std.testing.expect(output_buf.items.len > 0);
     try std.testing.expect(std.mem.find(u8, output_buf.items, "verify error[ZTS302]") != null);

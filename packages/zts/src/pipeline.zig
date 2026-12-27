@@ -61,6 +61,7 @@ const source_frontend_mod = @import("zts-engine").source_frontend;
 const string_mod = @import("zts-engine").string;
 const effect_inference = @import("effect_inference.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
+const diagnostic_projection = @import("diagnostic_projection.zig");
 
 pub const validateSourceIntrinsics = intrinsic_lowering.validateSource;
 
@@ -329,7 +330,7 @@ pub const ResolvedModule = struct {
         source: source_diagnostics.SourceView,
         writer: anytype,
     ) !void {
-        try self.bool_checker.formatDiagnostics(source, writer);
+        try diagnostic_projection.writeAll(.boolean, source, self.bool_checker.getDiagnostics(), self.bool_checker.ir_view, writer);
     }
 
     pub fn formatTypeDiagnostics(
@@ -337,7 +338,7 @@ pub const ResolvedModule = struct {
         source: source_diagnostics.SourceView,
         writer: anytype,
     ) !void {
-        if (self.type_checker) |*tc| try tc.formatDiagnostics(source, writer);
+        if (self.type_checker) |*tc| try diagnostic_projection.writeAll(.type, source, tc.getDiagnostics(), tc.ir_view, writer);
     }
 
     pub fn formatStrictDiagnostics(
@@ -345,7 +346,7 @@ pub const ResolvedModule = struct {
         source: source_diagnostics.SourceView,
         writer: anytype,
     ) !void {
-        if (self.strict_checker) |*sc| try sc.formatDiagnostics(source, writer);
+        if (self.strict_checker) |*sc| try diagnostic_projection.writeAll(.strict, source, sc.getDiagnostics(), sc.ir_view, writer);
     }
 };
 

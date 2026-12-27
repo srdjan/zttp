@@ -135,7 +135,7 @@ Typed analyzer tests parse through `JsParser.initAdmission(allocator, type_alloc
 - Binds: packages/zts/src/pipeline.zig, packages/zts/src/type_syntax_lowering.zig, packages/zts/src/diagnostic_projection.zig, packages/zts/src/contract_types.zig
 - Gate: zig build test-contract-golden
 
-The reset removed second copies that could drift. `ModuleAnalysisSession.extractContract` runs the selected flow pass and applies its properties to the contract, so no caller applies flow results in a second step. A standalone type text goes through `type_syntax_lowering.parseTypeText`, the grammar of authored source, and the type pool holds no second parser. The five checkers render diagnostics through `diagnostic_projection.writeAll`. Every list that names a `HandlerProperties` field calls `HandlerProperties.coverageProblem` or `namesCoverageProblem`, so a new property fails the build until each list decides. `zig build test-diagnostic-corpus` holds the diagnostic output.
+The reset removed second copies that could drift. `ModuleAnalysisSession.extractContract` runs the selected flow pass and applies its properties to the contract, so no caller applies flow results in a second step. A standalone type text goes through `type_syntax_lowering.parseTypeText`, the grammar of authored source, and the type pool holds no second parser. Callers render the bool, flow, verifier, strict, and type diagnostics through `diagnostic_projection.writeAll`: these five checkers have no formatter. Every list that names a `HandlerProperties` field calls `HandlerProperties.coverageProblem` or `namesCoverageProblem`, so a new property fails the build until each list decides. `zig build test-diagnostic-corpus` holds the diagnostic output.
 
 ## Model-visible output
 

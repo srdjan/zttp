@@ -5,7 +5,6 @@
 //! normal type/sound passes, and before handler verification/contract work.
 
 const std = @import("std");
-const SourceView = @import("zts-base").source_diagnostics.SourceView;
 const handler_verifier = @import("handler_verifier.zig");
 const diagnostic_projection = @import("diagnostic_projection.zig");
 const ir = @import("zts-engine").parser.ir;
@@ -368,10 +367,6 @@ pub const StrictChecker = struct {
     pub fn seal(self: *StrictChecker) void {
         self.type_env = null;
         self.type_checker = null;
-    }
-
-    pub fn formatDiagnostics(self: *const StrictChecker, source: SourceView, writer: anytype) !void {
-        try diagnostic_projection.writeAll(.strict, source, self.diagnostics.items, self.ir_view, writer);
     }
 
     fn addDiagnostic(self: *StrictChecker, diag: Diagnostic) void {

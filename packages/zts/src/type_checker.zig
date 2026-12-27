@@ -15,11 +15,9 @@
 //! Only annotated values are checked - unannotated code passes through unchecked.
 
 const std = @import("std");
-const SourceView = @import("zts-base").source_diagnostics.SourceView;
 const handler_verifier = @import("handler_verifier.zig");
 const result_use = @import("result_use.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
-const diagnostic_projection = @import("diagnostic_projection.zig");
 const intrinsic_lowering = @import("intrinsic_lowering.zig");
 const ir = @import("zts-engine").parser.ir;
 const ScopeAnalyzer = @import("zts-engine").parser.ScopeAnalyzer;
@@ -1205,14 +1203,6 @@ pub const TypeChecker = struct {
     /// Borrow the completed type environment during a production analysis callback.
     pub fn migrationTypeEnvironment(self: *const TypeChecker) *const TypeEnv {
         return self.env;
-    }
-
-    // -------------------------------------------------------------------
-    // Diagnostic formatting
-    // -------------------------------------------------------------------
-
-    pub fn formatDiagnostics(self: *const TypeChecker, source: SourceView, writer: anytype) !void {
-        try diagnostic_projection.writeAll(.type, source, self.diagnostics.items, self.ir_view, writer);
     }
 
     // -------------------------------------------------------------------

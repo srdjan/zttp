@@ -76,7 +76,7 @@ pub fn reportCompletedFlow(
         debugPrint("\n", .{});
         var flow_aw: std.Io.Writer.Allocating = .init(allocator);
         defer flow_aw.deinit();
-        completed.formatDiagnostics(zts.SourceView.of(""), &flow_aw.writer) catch {};
+        zts.DiagnosticProjection.writeAll(.flow, zts.SourceView.of(""), flow_diags, completed.ir_view, &flow_aw.writer) catch {};
         const written = flow_aw.written();
         if (written.len > 0) debugPrint("{s}", .{written});
         debugPrint("{d} flow error(s), {d} warning(s)\n", .{

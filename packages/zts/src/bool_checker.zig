@@ -12,10 +12,8 @@
 //! interpreter catch those cases at execution time.
 
 const std = @import("std");
-const SourceView = @import("zts-base").source_diagnostics.SourceView;
 const handler_verifier = @import("handler_verifier.zig");
 const diagnostic_catalog = @import("diagnostic_catalog.zig");
-const diagnostic_projection = @import("diagnostic_projection.zig");
 const ir = @import("zts-engine").parser.ir;
 const context = @import("zts-engine").context;
 const module_facts_mod = @import("module_facts.zig");
@@ -245,14 +243,6 @@ pub const BoolChecker = struct {
 
     pub fn getDiagnostics(self: *const BoolChecker) []const Diagnostic {
         return self.diagnostics.items;
-    }
-
-    // -----------------------------------------------------------------------
-    // Diagnostic formatting (mirrors handler_verifier.zig)
-    // -----------------------------------------------------------------------
-
-    pub fn formatDiagnostics(self: *const BoolChecker, source: SourceView, writer: anytype) !void {
-        try diagnostic_projection.writeAll(.boolean, source, self.diagnostics.items, self.ir_view, writer);
     }
 
     // -----------------------------------------------------------------------

@@ -1,8 +1,6 @@
 //! Facade for the heap-aware flow interpreter.
 const std = @import("std");
 const engine = @import("zts-engine");
-const SourceView = @import("zts-base").source_diagnostics.SourceView;
-const diagnostic_projection = @import("diagnostic_projection.zig");
 const evaluator = @import("flow_interp.zig");
 const report_types = @import("flow_report.zig");
 const type_checker = @import("type_checker.zig");
@@ -147,10 +145,6 @@ pub const FlowChecker = struct {
 
     pub fn setTypeChecker(self: *FlowChecker, checker: *type_checker.TypeChecker) void {
         self.type_checker = checker;
-    }
-
-    pub fn formatDiagnostics(self: *const FlowChecker, source: SourceView, writer: anytype) !void {
-        try diagnostic_projection.writeAll(.flow, source, self.diagnostics, self.ir_view, writer);
     }
 
     fn clearEvaluation(self: *FlowChecker) void {
