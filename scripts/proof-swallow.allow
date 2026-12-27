@@ -437,7 +437,6 @@ packages/zts/src/strict_checker.zig collectEntriesDerivedBindings catch-multilin
 # a failed append or format drops presentation only and cannot turn a refusal
 # into a pass.
 packages/tools/src/precompile_check.zig appendCheckAdmissionDiagnostic catch-block
-packages/tools/src/precompile_check_run.zig printStageText catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@2
 packages/tools/src/precompile_check_run.zig runCheckOnParsedSource catch-block@3
@@ -523,13 +522,11 @@ packages/tools/src/precompile_check.zig writeProven catch-return@3
 packages/zts/src/pipeline.zig initWithImportsAndSource catch-block
 packages/zts/src/pipeline.zig validate catch-block
 packages/tools/src/precompile_contract.zig appendPolicyDiagnostics catch-block
-packages/tools/src/precompile_contract.zig reportCompletedFlow catch-block
 
 # Reviewed 2026-11-05 (F18 U2). appendFlowWriteFindings counts the warning
 # before it renders the text, and the join into shares_state happens in
 # flowSharesState in precompile_facts.zig, not here. A failed render drops the printed text of a
 # ZTS310 warning in the non-JSON mode and cannot restore a removed property.
-packages/tools/src/precompile_check_run.zig appendFlowWriteFindings catch-block
 
 # Each of these converts an error into a counted refusal (parse_errors = 1 or
 # policy_errors += 1) or propagates it: an unreadable handler, a strip

@@ -17,6 +17,7 @@ const validateVirtualModuleImports = virtual_imports_mod.validateVirtualModuleIm
 const contract_mod = @import("precompile_contract.zig");
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
+const printDiagnostics = stderr_mod.printDiagnostics;
 const findHandlerFunction = zts.findHandlerFunction;
 
 /// Resolves a call site to a row of the acceptance kernel's guard catalog.
@@ -88,23 +89,6 @@ pub const GraphModuleChecks = struct {
         }
     }
 };
-
-/// Print the text that a checker writes for its diagnostics.
-pub fn printGraphDiagnostics(
-    allocator: std.mem.Allocator,
-    owner: anytype,
-    comptime formatFn: anytype,
-    view: zts.SourceView,
-) void {
-    var writer: std.Io.Writer.Allocating = .init(allocator);
-    defer writer.deinit();
-    formatFn(owner, view, &writer.writer) catch {};
-    if (writer.written().len > 0) debugPrint("{s}", .{writer.written()});
-}
-
-pub fn writeVerifierDiagnostics(verifier: *const zts.HandlerVerifier, view: zts.SourceView, writer: *std.Io.Writer) !void {
-    try zts.DiagnosticProjection.writeAll(.verifier, view, verifier.getDiagnostics(), verifier.ir_view, writer);
-}
 
 /// The reason that `foldProofEvidence` refused a graph, in the words of the build.
 pub fn foldRefusalMessage(buffer: []u8, err: error{ ModuleNotClassified, GraphResultLimit, OutOfMemory, ProgramTooDeep }) []const u8 {
@@ -378,12 +362,12 @@ fn reportModuleSoundness(
         if (s.json_mode) {
             for (bool_diags) |diag| try s.appendChecker(.boolean, diag, view, module.path, module.source);
         } else if (bool_diags.len > 0 and !builtin.is_test) {
-            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatBoolDiagnostics, diag_view);
+            printDiagnostics(allocator, diag_view, .boolean, bool_diags, view);
         }
     } else {
         if (bool_diags.len > 0 and !builtin.is_test) {
             debugPrint("\n", .{});
-            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatBoolDiagnostics, diag_view);
+            printDiagnostics(allocator, diag_view, .boolean, bool_diags, view);
             debugPrint("{d} boolean check error(s), {d} warning(s)\n", .{
                 resolved.bool_error_count,
                 bool_diags.len - resolved.bool_error_count,
@@ -401,11 +385,11 @@ fn reportModuleSoundness(
         if (s.json_mode) {
             for (resolved.typeDiagnostics()) |diag| try s.appendChecker(.type, diag, view, module.path, module.source);
         } else if (resolved.typeDiagnostics().len > 0 and !builtin.is_test) {
-            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatTypeDiagnostics, diag_view);
+            printDiagnostics(allocator, diag_view, .type, resolved.typeDiagnostics(), view);
         }
     } else {
         if (resolved.typeDiagnostics().len > 0 and !builtin.is_test) {
-            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatTypeDiagnostics, diag_view);
+            printDiagnostics(allocator, diag_view, .type, resolved.typeDiagnostics(), view);
         }
         if (resolved.typeErrorCount() > 0) {
             analysis.refuseResolution();
@@ -427,11 +411,11 @@ fn reportModuleSoundness(
                 if (s.json_mode) try s.appendChecker(.strict, diag, view, module.path, module.source);
             }
             if (!s.json_mode and strict_diags.len > 0 and !builtin.is_test) {
-                printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatStrictDiagnostics, diag_view);
+                printDiagnostics(allocator, diag_view, .strict, strict_diags, view);
             }
         } else {
             if (strict_diags.len > 0 and !builtin.is_test) {
-                printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatStrictDiagnostics, diag_view);
+                printDiagnostics(allocator, diag_view, .strict, strict_diags, view);
             }
             if (resolved.strict_error_count > 0) {
                 analysis.refuseResolution();
@@ -486,11 +470,11 @@ fn verifyModule(
             if (s.json_mode) {
                 for (diags) |diag| try s.appendChecker(.verifier, diag, view, module.path, module.source);
             } else if (diags.len > 0 and !builtin.is_test) {
-                printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
+                printDiagnostics(allocator, diag_view, .verifier, diags, view);
             }
         } else if (diags.len > 0 and !builtin.is_test) {
             debugPrint("\n", .{});
-            printGraphDiagnostics(allocator, &checked.verifier, writeVerifierDiagnostics, diag_view);
+            printDiagnostics(allocator, diag_view, .verifier, diags, view);
             debugPrint("{d} error(s), {d} warning(s)\n", .{ error_count, diags.len - error_count });
         }
         var mutation_nodes: std.ArrayList(ir.NodeIndex) = .empty;

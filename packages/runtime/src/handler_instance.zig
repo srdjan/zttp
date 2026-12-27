@@ -927,14 +927,7 @@ pub const HandlerInstance = struct {
             const report_nonblocking = self.config.report_nonblocking_source_diagnostics;
             const bool_diags = resolved.boolDiagnostics();
             if (bool_diags.len > 0 and (report_nonblocking or resolved.bool_error_count > 0)) {
-                var diag_output: std.ArrayList(u8) = .empty;
-                defer diag_output.deinit(self.allocator);
-                var diag_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &diag_output);
-                resolved.formatBoolDiagnostics(diag_view, &diag_aw.writer) catch {};
-                diag_output = diag_aw.toArrayList();
-                if (diag_output.items.len > 0) {
-                    std.log.err("{s}", .{diag_output.items});
-                }
+                logDiagnostics(self.allocator, diag_view, .boolean, bool_diags, parsed.ir_view);
                 std.log.err("{d} boolean check error(s), {d} warning(s)", .{
                     resolved.bool_error_count,
                     bool_diags.len - resolved.bool_error_count,
@@ -947,14 +940,7 @@ pub const HandlerInstance = struct {
             const type_diags = resolved.typeDiagnostics();
             const type_error_count = resolved.typeErrorCount();
             if (type_diags.len > 0 and (report_nonblocking or type_error_count > 0)) {
-                var tc_output: std.ArrayList(u8) = .empty;
-                defer tc_output.deinit(self.allocator);
-                var tc_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &tc_output);
-                resolved.formatTypeDiagnostics(diag_view, &tc_aw.writer) catch {};
-                tc_output = tc_aw.toArrayList();
-                if (tc_output.items.len > 0 and !builtin.is_test) {
-                    std.log.err("{s}", .{tc_output.items});
-                }
+                logDiagnostics(self.allocator, diag_view, .type, type_diags, parsed.ir_view);
             }
             if (type_error_count > 0) {
                 return error.SoundModeViolation;
@@ -962,14 +948,7 @@ pub const HandlerInstance = struct {
 
             const strict_diags = resolved.strictDiagnostics();
             if (strict_diags.len > 0 and (report_nonblocking or resolved.strict_error_count > 0)) {
-                var strict_output: std.ArrayList(u8) = .empty;
-                defer strict_output.deinit(self.allocator);
-                var strict_aw: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &strict_output);
-                resolved.formatStrictDiagnostics(diag_view, &strict_aw.writer) catch {};
-                strict_output = strict_aw.toArrayList();
-                if (strict_output.items.len > 0 and !builtin.is_test) {
-                    std.log.err("{s}", .{strict_output.items});
-                }
+                logDiagnostics(self.allocator, diag_view, .strict, strict_diags, parsed.ir_view);
             }
             if (resolved.strict_error_count > 0) {
                 return error.SoundModeViolation;
@@ -1728,6 +1707,21 @@ pub const HandlerInstance = struct {
         self.last_request_body_len = 0;
     }
 };
+
+/// Log the text of the diagnostics of one checker. A test build logs nothing.
+fn logDiagnostics(
+    allocator: std.mem.Allocator,
+    view: zq.SourceView,
+    comptime source: zq.DiagnosticProjection.Source,
+    diagnostics: anytype,
+    ir_view: zq.IrView,
+) void {
+    if (builtin.is_test) return;
+    var text: std.Io.Writer.Allocating = .init(allocator);
+    defer text.deinit();
+    zq.DiagnosticProjection.writeAll(source, view, diagnostics, ir_view, &text.writer) catch {};
+    if (text.written().len > 0) std.log.err("{s}", .{text.written()});
+}
 
 /// Log the rendered parse errors. A rendering failure falls back to the
 /// position and message, so a parse failure is never logged as nothing.

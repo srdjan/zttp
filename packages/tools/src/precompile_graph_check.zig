@@ -28,6 +28,7 @@ const contract_mod = @import("precompile_contract.zig");
 const facts_mod = @import("precompile_facts.zig");
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
+const printDiagnostics = stderr_mod.printDiagnostics;
 
 const SourceReader = zts.modules.module_graph.SourceReader;
 const ReadFileError = zts.modules.module_graph.ReadFileError;
@@ -384,12 +385,8 @@ pub const GraphCheck = struct {
             var diag_view = zts.SourceView.of(module.source);
             diag_view.name = module.path;
             diag_view.normalize_positions = true;
-            var output_writer: std.Io.Writer.Allocating = .init(self.allocator);
-            defer output_writer.deinit();
             const single = [_]zts.VerifierDiagnostic{diagnostic};
-            zts.DiagnosticProjection.writeAll(.verifier, diag_view, &single, view, &output_writer.writer) catch {};
-            const written = output_writer.written();
-            if (written.len > 0) debugPrint("{s}", .{written});
+            printDiagnostics(self.allocator, diag_view, .verifier, &single, view);
         }
     }
 

@@ -23,6 +23,7 @@ const FlowModuleGraph = imports_mod.FlowModuleGraph;
 const flowModulesForSingleModule = imports_mod.flowModulesForSingleModule;
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
+const printDiagnostics = stderr_mod.printDiagnostics;
 const readFailureReason = stderr_mod.readFailureReason;
 const virtual_imports_mod = @import("precompile_virtual_imports.zig");
 const VirtualImportDiagnostic = virtual_imports_mod.VirtualImportDiagnostic;
@@ -144,13 +145,8 @@ fn appendFlowWriteFindings(
             var projected = (try json_diag.fromCheckerDiagnostic(allocator, .verifier, diagnostic, ir_view, handler_path)) orelse continue;
             errdefer projected.deinit(allocator);
             try result.json_diagnostics.append(allocator, projected);
-        } else if (!builtin.is_test) {
-            var output_writer: std.Io.Writer.Allocating = .init(allocator);
-            defer output_writer.deinit();
-            const single = [_]zts.VerifierDiagnostic{diagnostic};
-            zts.DiagnosticProjection.writeAll(.verifier, diag_view, &single, ir_view, &output_writer.writer) catch {};
-            const written = output_writer.written();
-            if (written.len > 0) debugPrint("{s}", .{written});
+        } else {
+            printDiagnostics(allocator, diag_view, .verifier, &[_]zts.VerifierDiagnostic{diagnostic}, ir_view);
         }
     }
 }
@@ -553,7 +549,7 @@ fn runCheckOnParsedSource(
                 if (!json_mode and !opts.repeat_strict_advisories_in_card and diag.severity == .advisory) continue;
                 try appendCheckerRow(allocator, &result, .strict, diag, ir_view, handler_path);
             }
-            if (!json_mode) printStageText(allocator, .strict, strict_diags, ir_view, diag_view);
+            if (!json_mode) printDiagnostics(allocator, diag_view, .strict, strict_diags, ir_view);
         }
     }
 
@@ -711,21 +707,6 @@ fn appendCheckerRow(
     try result.json_diagnostics.append(allocator, owned);
 }
 
-/// Print the text of the diagnostics of one checker.
-fn printStageText(
-    allocator: std.mem.Allocator,
-    comptime stage: zts.DiagnosticProjection.Source,
-    diagnostics: anytype,
-    ir_view: zts.IrView,
-    view: zts.SourceView,
-) void {
-    var aw: std.Io.Writer.Allocating = .init(allocator);
-    defer aw.deinit();
-    zts.DiagnosticProjection.writeAll(stage, view, diagnostics, ir_view, &aw.writer) catch {};
-    const written = aw.written();
-    if (!builtin.is_test and written.len > 0) debugPrint("{s}", .{written});
-}
-
 /// Report the diagnostics of one checker: a coded row for each in JSON mode,
 /// and the text of the checker otherwise. The caller counts them.
 fn reportStage(
@@ -740,7 +721,7 @@ fn reportStage(
     if (json_mode) {
         for (diagnostics) |diag| try appendCheckerRow(allocator, result, stage, diag, entry.ir_view, entry.handler_path);
     } else {
-        printStageText(allocator, stage, diagnostics, entry.ir_view, entry.diag_view);
+        printDiagnostics(allocator, entry.diag_view, stage, diagnostics, entry.ir_view);
     }
 }
 

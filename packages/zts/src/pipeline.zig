@@ -324,30 +324,6 @@ pub const ResolvedModule = struct {
             self.strict_error_count = sc.dropDiagnostics(covered, Covered.covers);
         }
     }
-
-    pub fn formatBoolDiagnostics(
-        self: *const ResolvedModule,
-        source: source_diagnostics.SourceView,
-        writer: anytype,
-    ) !void {
-        try diagnostic_projection.writeAll(.boolean, source, self.bool_checker.getDiagnostics(), self.bool_checker.ir_view, writer);
-    }
-
-    pub fn formatTypeDiagnostics(
-        self: *const ResolvedModule,
-        source: source_diagnostics.SourceView,
-        writer: anytype,
-    ) !void {
-        if (self.type_checker) |*tc| try diagnostic_projection.writeAll(.type, source, tc.getDiagnostics(), tc.ir_view, writer);
-    }
-
-    pub fn formatStrictDiagnostics(
-        self: *const ResolvedModule,
-        source: source_diagnostics.SourceView,
-        writer: anytype,
-    ) !void {
-        if (self.strict_checker) |*sc| try diagnostic_projection.writeAll(.strict, source, sc.getDiagnostics(), sc.ir_view, writer);
-    }
 };
 
 pub fn resolve(

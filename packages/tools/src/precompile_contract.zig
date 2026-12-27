@@ -15,6 +15,7 @@ const CheckResult = check_mod.CheckResult;
 const findHandlerFunction = zts.findHandlerFunction;
 const stderr_mod = @import("precompile_stderr.zig");
 const debugPrint = stderr_mod.debugPrint;
+const printDiagnostics = stderr_mod.printDiagnostics;
 const sql_mod = @import("precompile_sql.zig");
 const validateSqlContract = sql_mod.validateSqlContract;
 const imports_mod = @import("precompile_imports.zig");
@@ -74,11 +75,7 @@ pub fn reportCompletedFlow(
     const flow_diags = completed.getDiagnostics();
     if (fresh and flow_diags.len > 0 and !builtin.is_test) {
         debugPrint("\n", .{});
-        var flow_aw: std.Io.Writer.Allocating = .init(allocator);
-        defer flow_aw.deinit();
-        zts.DiagnosticProjection.writeAll(.flow, zts.SourceView.of(""), flow_diags, completed.ir_view, &flow_aw.writer) catch {};
-        const written = flow_aw.written();
-        if (written.len > 0) debugPrint("{s}", .{written});
+        printDiagnostics(allocator, zts.SourceView.of(""), .flow, flow_diags, completed.ir_view);
         debugPrint("{d} flow error(s), {d} warning(s)\n", .{
             flow_errors,
             flow_diags.len - flow_errors,
@@ -724,12 +721,8 @@ fn printFlowWrite(
     var diag_view = zts.SourceView.of(module.source);
     diag_view.name = module.path;
     diag_view.normalize_positions = true;
-    var output_writer: std.Io.Writer.Allocating = .init(allocator);
-    defer output_writer.deinit();
     const single = [_]zts.VerifierDiagnostic{facts_mod.flowWriteDiagnostic(site)};
-    try zts.DiagnosticProjection.writeAll(.verifier, diag_view, &single, view, &output_writer.writer);
-    const written = output_writer.written();
-    if (written.len > 0) debugPrint("{s}", .{written});
+    printDiagnostics(allocator, diag_view, .verifier, &single, view);
 }
 
 /// Keep, across the dependencies, the structural facts that every one of them holds.

@@ -88,13 +88,12 @@ const graph_module_mod = @import("precompile_graph_module.zig");
 const CompileOptions = graph_module_mod.CompileOptions;
 const GuardResolver = graph_module_mod.GuardResolver;
 const checkGraphModule = graph_module_mod.checkGraphModule;
-const printGraphDiagnostics = graph_module_mod.printGraphDiagnostics;
-const writeVerifierDiagnostics = graph_module_mod.writeVerifierDiagnostics;
 const foldRefusalMessage = graph_module_mod.foldRefusalMessage;
 const precompile_stderr_mod = @import("precompile_stderr.zig");
 const precompile_contract_mod = @import("precompile_contract.zig");
 const precompile_gen_tests_mod = @import("precompile_gen_tests.zig");
 const debugPrint = precompile_stderr_mod.debugPrint;
+const printDiagnostics = precompile_stderr_mod.printDiagnostics;
 const printParseErrors = precompile_stderr_mod.printParseErrors;
 const debugPrintStripError = precompile_stderr_mod.debugPrintStripError;
 pub const reportSpecErrors = precompile_contract_mod.reportSpecErrors;
@@ -403,8 +402,14 @@ fn compileResolvedHandler(
     diag_view.name = filename;
     diag_view.normalize_positions = true;
     const resolved = try analysis.resolvedForReport();
-
-    try reportSoundness(allocator, analysis, resolved, diag_view, filename);
+    const input: BuildInput = .{
+        .analysis = analysis,
+        .ir_view = ir_view_check,
+        .atoms = atoms,
+        .diag_view = diag_view,
+        .filename = filename,
+    };
+    try reportSoundness(allocator, input, resolved);
 
     // Unified violations list: collects from FlowChecker, HandlerVerifier, and
     // FaultCoverageChecker. Declared here so it spans the verifier block,
@@ -415,13 +420,6 @@ fn compileResolvedHandler(
         all_violations.deinit(allocator);
     }
 
-    const input: BuildInput = .{
-        .analysis = analysis,
-        .ir_view = ir_view_check,
-        .atoms = atoms,
-        .diag_view = diag_view,
-        .filename = filename,
-    };
     var facts: VerifiedFacts = .{};
     const handler_fn = zts.findHandlerFunction(ir_view_check, root);
     const env_public: []const []const u8 = if (policy) |*configured| configured.envPublic() else &.{};
@@ -471,16 +469,17 @@ const BuildInput = struct {
 /// and the first stage with an error refuses the resolution.
 fn reportSoundness(
     allocator: std.mem.Allocator,
-    analysis: *zts.pipeline.ModuleAnalysisSession,
+    input: BuildInput,
     resolved: *zts.pipeline.ResolvedModule,
-    diag_view: zts.SourceView,
-    filename: []const u8,
 ) !void {
+    const analysis = input.analysis;
+    const diag_view = input.diag_view;
+    const filename = input.filename;
     {
         const bool_diags = resolved.boolDiagnostics();
         if (bool_diags.len > 0 and !builtin.is_test) {
             debugPrint("\n", .{});
-            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatBoolDiagnostics, diag_view);
+            printDiagnostics(allocator, diag_view, .boolean, bool_diags, input.ir_view);
             debugPrint("{d} boolean check error(s), {d} warning(s)\n", .{
                 resolved.bool_error_count,
                 bool_diags.len - resolved.bool_error_count,
@@ -495,9 +494,7 @@ fn reportSoundness(
     }
 
     const tc_diags = resolved.typeDiagnostics();
-    if (tc_diags.len > 0 and !builtin.is_test) {
-        printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatTypeDiagnostics, diag_view);
-    }
+    printDiagnostics(allocator, diag_view, .type, tc_diags, input.ir_view);
     if (resolved.typeErrorCount() > 0) {
         analysis.refuseResolution();
         if (!builtin.is_test) debugPrint("\nType check failed for {s}\n", .{filename});
@@ -507,9 +504,7 @@ fn reportSoundness(
 
     if (resolved.strict_checker != null) {
         const strict_diags = resolved.strictDiagnostics();
-        if (strict_diags.len > 0 and !builtin.is_test) {
-            printGraphDiagnostics(allocator, resolved, zts.pipeline.ResolvedModule.formatStrictDiagnostics, diag_view);
-        }
+        printDiagnostics(allocator, diag_view, .strict, strict_diags, input.ir_view);
         if (resolved.strict_error_count > 0) {
             analysis.refuseResolution();
             if (!builtin.is_test) debugPrint("\nStrict check failed for {s}\n", .{filename});
@@ -551,7 +546,7 @@ fn runVerification(
 
     if (diags.len > 0 and !builtin.is_test) {
         debugPrint("\n", .{});
-        printGraphDiagnostics(allocator, verifier, writeVerifierDiagnostics, diag_view);
+        printDiagnostics(allocator, diag_view, .verifier, diags, ir_view_check);
         debugPrint("{d} error(s), {d} warning(s)\n", .{
             error_count,
             diags.len - error_count,
@@ -777,12 +772,8 @@ fn buildContract(
             defer if (flow_shares_state) allocator.free(unreported);
             facts.state_write = precompile_facts_mod.firstWriteCause(ir_view_check, checked.verifierDiagnostics(), unreported, &.{}, null);
             for (unreported) |site| {
-                if (builtin.is_test) continue;
-                var output_writer: std.Io.Writer.Allocating = .init(allocator);
-                defer output_writer.deinit();
                 const flow_write = [_]zts.VerifierDiagnostic{precompile_facts_mod.flowWriteDiagnostic(site)};
-                zts.DiagnosticProjection.writeAll(.verifier, diag_view, &flow_write, ir_view_check, &output_writer.writer) catch {};
-                if (output_writer.written().len > 0) debugPrint("{s}", .{output_writer.written()});
+                printDiagnostics(allocator, diag_view, .verifier, &flow_write, ir_view_check);
             }
         }
     }

@@ -37,6 +37,22 @@ pub fn printParseErrors(
     }
 }
 
+/// Print the text of the diagnostics of one checker. A test build prints nothing.
+/// The caller counts the diagnostics, so a failed write drops text only.
+pub fn printDiagnostics(
+    allocator: std.mem.Allocator,
+    view: zts.SourceView,
+    comptime source: zts.DiagnosticProjection.Source,
+    diagnostics: anytype,
+    ir_view: zts.IrView,
+) void {
+    if (builtin.is_test) return;
+    var text: std.Io.Writer.Allocating = .init(allocator);
+    defer text.deinit();
+    zts.DiagnosticProjection.writeAll(source, view, diagnostics, ir_view, &text.writer) catch {};
+    if (text.written().len > 0) debugPrint("{s}", .{text.written()});
+}
+
 /// Print a TypeScript admission failure with `file:line:column` and a remediation
 /// message when parsing supplied a structured diagnostic, falling back to
 /// the bare error name when it did not (OOM and other location-free failures).
