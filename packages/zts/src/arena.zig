@@ -11,7 +11,6 @@
 //! Thread safety: Not thread-safe. Each Runtime owns one arena.
 
 const std = @import("std");
-const heap = @import("heap.zig");
 
 pub const ArenaConfig = struct {
     /// Total arena size (default 4MB)
@@ -150,20 +149,6 @@ pub const Arena = struct {
         const ptr = self.alloc(@sizeOf(T) * n) orelse return null;
         const typed_ptr: [*]T = @ptrCast(@alignCast(ptr));
         return typed_ptr[0..n];
-    }
-
-    /// Allocate with MemBlockHeader prefix (heap-compatible)
-    pub fn allocTagged(self: *Arena, tag: heap.MemTag, size: usize) ?*anyopaque {
-        const header_size = @sizeOf(heap.MemBlockHeader);
-        const total_size = header_size + size;
-        const ptr = self.alloc(total_size) orelse return null;
-
-        // Initialize header
-        const header: *heap.MemBlockHeader = @ptrCast(@alignCast(ptr));
-        header.* = heap.MemBlockHeader.init(tag, total_size);
-
-        // Return pointer after header
-        return @as([*]u8, @ptrCast(ptr)) + header_size;
     }
 
     /// O(1) reset - reclaim all arena memory instantly
@@ -407,29 +392,6 @@ pub const HybridAllocator = struct {
         return @ptrCast(@alignCast(ptr));
     }
 
-    /// Allocate tagged (with MemBlockHeader) for ephemeral objects
-    pub fn allocTagged(self: *HybridAllocator, kind: Kind, tag: heap.MemTag, size: usize) ?*anyopaque {
-        return switch (kind) {
-            .persistent => blk: {
-                const header_size = @sizeOf(heap.MemBlockHeader);
-                const total = header_size + size;
-                if (!self.withinBudget(total)) return null;
-                const mem = self.persistent.alignedAlloc(u8, .@"8", total) catch return null;
-                const header: *heap.MemBlockHeader = @ptrCast(@alignCast(mem.ptr));
-                header.* = heap.MemBlockHeader.init(tag, total);
-                self.persistent_used += total;
-                break :blk mem.ptr + header_size;
-            },
-            .ephemeral => blk: {
-                const header_size = @sizeOf(heap.MemBlockHeader);
-                const total = header_size + size;
-                const aligned_total = std.mem.alignForward(usize, total, self.arena.config.alignment);
-                if (!self.withinBudget(aligned_total)) return null;
-                break :blk self.arena.allocTagged(tag, size);
-            },
-        };
-    }
-
     pub fn setMemoryLimit(self: *HybridAllocator, limit: usize) void {
         self.memory_limit = limit;
     }
@@ -621,18 +583,6 @@ test "Arena slice allocation" {
         item.* = @intCast(i * 10);
     }
     try std.testing.expectEqual(@as(u64, 50), slice.?[5]);
-}
-
-test "Arena tagged allocation" {
-    var arena = try Arena.init(std.testing.allocator, .{ .size = 4096 });
-    defer arena.deinit();
-
-    const ptr = arena.allocTagged(.object, 64);
-    try std.testing.expect(ptr != null);
-
-    // Verify header is accessible before the returned pointer
-    const header_ptr: *heap.MemBlockHeader = @ptrCast(@alignCast(@as([*]u8, @ptrCast(ptr.?)) - @sizeOf(heap.MemBlockHeader)));
-    try std.testing.expectEqual(heap.MemTag.object, header_ptr.tag);
 }
 
 test "HybridAllocator routing" {
