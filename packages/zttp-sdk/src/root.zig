@@ -58,6 +58,7 @@ pub const getAllocator = context.getAllocator;
 pub const getStateAllocator = context.getStateAllocator;
 pub const getModuleState = context.getModuleState;
 pub const setModuleState = context.setModuleState;
+pub const getOrCreateModuleState = context.getOrCreateModuleState;
 
 pub const Sha256Digest = crypto.Sha256Digest;
 pub const HmacSha256Mac = crypto.HmacSha256Mac;

@@ -98,7 +98,7 @@ pub const RateStore = struct {
         self.entries.deinit();
     }
 
-    fn sdkDeinit(ptr: *anyopaque) callconv(.c) void {
+    pub fn sdkDeinit(ptr: *anyopaque) callconv(.c) void {
         const store: *RateStore = @ptrCast(@alignCast(ptr));
         const allocator = store.allocator;
         store.deinitSelf();
@@ -228,16 +228,6 @@ pub const RateStore = struct {
     }
 };
 
-fn getOrCreateStore(handle: *sdk.ModuleHandle) !*RateStore {
-    if (sdk.getModuleState(handle, RateStore, MODULE_STATE_SLOT)) |store| return store;
-    const allocator = sdk.getStateAllocator(handle);
-    const store = try allocator.create(RateStore);
-    errdefer allocator.destroy(store);
-    store.* = RateStore.init(allocator);
-    try sdk.setModuleState(handle, MODULE_STATE_SLOT, @ptrCast(store), RateStore.sdkDeinit);
-    return store;
-}
-
 fn rateCheckImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JSValue) anyerror!sdk.JSValue {
     // Every failure is an error Result, never a plain `undefined`: the path
     // generator forks a Result on `.ok`, and no fork represents `undefined`.
@@ -258,7 +248,7 @@ fn rateCheckImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JS
     const now_ms = sdk.nowMs(handle) catch return rateErrorResult(handle, "rate_store_unavailable");
     const now_s = @divTrunc(now_ms, 1000);
 
-    const store = getOrCreateStore(handle) catch return rateErrorResult(handle, "rate_store_unavailable");
+    const store = sdk.getOrCreateModuleState(handle, RateStore, MODULE_STATE_SLOT) catch return rateErrorResult(handle, "rate_store_unavailable");
     const result = store.check(key, limit, window_sec, now_s) catch |err| return switch (err) {
         error.RateStoreCapacityExceeded => rateErrorResult(handle, "rate_store_capacity"),
         error.OutOfMemory => rateErrorResult(handle, "rate_store_unavailable"),
@@ -295,7 +285,7 @@ fn rateErrorResult(handle: *sdk.ModuleHandle, tag: []const u8) !sdk.JSValue {
 
 fn rateResetImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JSValue) anyerror!sdk.JSValue {
     const key = (sdk.decodeArgs(&.{.string}, args) orelse return sdk.JSValue.false_val)[0];
-    const store = getOrCreateStore(handle) catch return sdk.JSValue.false_val;
+    const store = sdk.getOrCreateModuleState(handle, RateStore, MODULE_STATE_SLOT) catch return sdk.JSValue.false_val;
     return if (store.reset(key)) sdk.JSValue.true_val else sdk.JSValue.false_val;
 }
 

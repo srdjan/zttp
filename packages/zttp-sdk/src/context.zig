@@ -34,6 +34,19 @@ pub fn getModuleState(handle: *ModuleHandle, comptime T: type, slot: usize) ?*T 
     return @ptrCast(@alignCast(ptr));
 }
 
+/// Get the module state in `slot`, or create it in state memory. `T` has
+/// `init(std.mem.Allocator) T` and `sdkDeinit`, which frees the state and the
+/// `T` itself through the allocator that `init` received.
+pub fn getOrCreateModuleState(handle: *ModuleHandle, comptime T: type, slot: usize) !*T {
+    if (getModuleState(handle, T, slot)) |state| return state;
+    const allocator = getStateAllocator(handle);
+    const state = try allocator.create(T);
+    errdefer allocator.destroy(state);
+    state.* = T.init(allocator);
+    try setModuleState(handle, slot, @ptrCast(state), T.sdkDeinit);
+    return state;
+}
+
 /// Install module state into a slot owned by the current active module with a
 /// cleanup callback. The callback receives the state pointer on context
 /// teardown; modules typically store their own allocator in the state struct

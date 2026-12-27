@@ -124,7 +124,7 @@ pub const SchemaRegistry = struct {
     schemas: std.StringHashMap(*CompiledSchema),
     allocator: std.mem.Allocator,
 
-    fn init(allocator: std.mem.Allocator) SchemaRegistry {
+    pub fn init(allocator: std.mem.Allocator) SchemaRegistry {
         return .{
             .schemas = std.StringHashMap(*CompiledSchema).init(allocator),
             .allocator = allocator,
@@ -141,7 +141,7 @@ pub const SchemaRegistry = struct {
         self.schemas.deinit();
     }
 
-    fn sdkDeinit(ptr: *anyopaque) callconv(.c) void {
+    pub fn sdkDeinit(ptr: *anyopaque) callconv(.c) void {
         const reg: *SchemaRegistry = @ptrCast(@alignCast(ptr));
         const allocator = reg.allocator;
         reg.deinitSelf();
@@ -149,24 +149,10 @@ pub const SchemaRegistry = struct {
     }
 };
 
-pub fn getOrCreateRegistry(handle: *sdk.ModuleHandle) !*SchemaRegistry {
-    return getOrCreateRegistryInSlot(handle, MODULE_STATE_SLOT);
-}
-
-fn getOrCreateRegistryInSlot(handle: *sdk.ModuleHandle, slot: usize) !*SchemaRegistry {
-    if (sdk.getModuleState(handle, SchemaRegistry, slot)) |reg| return reg;
-    const allocator = sdk.getStateAllocator(handle);
-    const reg = try allocator.create(SchemaRegistry);
-    errdefer allocator.destroy(reg);
-    reg.* = SchemaRegistry.init(allocator);
-    try sdk.setModuleState(handle, slot, @ptrCast(reg), SchemaRegistry.sdkDeinit);
-    return reg;
-}
-
 fn schemaCompileImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JSValue) anyerror!sdk.JSValue {
     const name, const schema_json = sdk.decodeArgs(&.{ .string, .string }, args) orelse return sdk.JSValue.false_val;
 
-    const reg = getOrCreateRegistry(handle) catch return sdk.JSValue.false_val;
+    const reg = sdk.getOrCreateModuleState(handle, SchemaRegistry, MODULE_STATE_SLOT) catch return sdk.JSValue.false_val;
     const allocator = reg.allocator;
 
     const parsed = std.json.parseFromSlice(std.json.Value, sdk.getAllocator(handle), schema_json, .{}) catch
@@ -229,7 +215,7 @@ fn decodeValue(
     input: sdk.JSValue,
     coerce: bool,
 ) !sdk.JSValue {
-    const reg = getOrCreateRegistry(handle) catch return sdk.resultErr(handle, "internal error");
+    const reg = sdk.getOrCreateModuleState(handle, SchemaRegistry, MODULE_STATE_SLOT) catch return sdk.resultErr(handle, "internal error");
     const schema = reg.schemas.get(name) orelse return sdk.resultErr(handle, "schema not found");
     const candidate = if (coerce) coerceValue(handle, schema, input) catch return sdk.resultErr(handle, "internal error") else input;
     return validateValueAgainstSchema(handle, schema, candidate, "") catch return sdk.resultErr(handle, "internal error");
@@ -1143,11 +1129,11 @@ test "coerceValue formats large finite floats into strings" {
     try std.testing.expect(sdk.isString(coerced));
 }
 
-test "getOrCreateRegistryInSlot frees registry when setModuleState fails" {
+test "getOrCreateModuleState frees the registry when setModuleState fails" {
     const fake_handle: *sdk.ModuleHandle = @ptrFromInt(8);
     try std.testing.expectError(
         error.OutOfMemory,
-        getOrCreateRegistryInSlot(fake_handle, 999),
+        sdk.getOrCreateModuleState(fake_handle, SchemaRegistry, 999),
     );
 }
 

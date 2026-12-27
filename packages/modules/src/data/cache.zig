@@ -162,7 +162,7 @@ pub const CacheStore = struct {
     max_entries: usize,
     max_bytes: usize,
 
-    fn init(allocator: std.mem.Allocator) CacheStore {
+    pub fn init(allocator: std.mem.Allocator) CacheStore {
         return .{
             .namespaces = std.StringHashMap(*NamespaceCache).init(allocator),
             .allocator = allocator,
@@ -189,7 +189,7 @@ pub const CacheStore = struct {
         self.namespaces.deinit();
     }
 
-    fn sdkDeinit(ptr: *anyopaque) callconv(.c) void {
+    pub fn sdkDeinit(ptr: *anyopaque) callconv(.c) void {
         const store: *CacheStore = @ptrCast(@alignCast(ptr));
         const allocator = store.allocator;
         store.deinitSelf();
@@ -371,16 +371,6 @@ fn cacheEntryByteSize(ns: []const u8, key: []const u8, val: []const u8) !usize {
     return std.math.add(usize, key_and_ns, val.len) catch error.CacheCapacityExceeded;
 }
 
-fn getOrCreateStore(handle: *sdk.ModuleHandle) !*CacheStore {
-    if (sdk.getModuleState(handle, CacheStore, MODULE_STATE_SLOT)) |store| return store;
-    const allocator = sdk.getStateAllocator(handle);
-    const store = try allocator.create(CacheStore);
-    errdefer allocator.destroy(store);
-    store.* = CacheStore.init(allocator);
-    try sdk.setModuleState(handle, MODULE_STATE_SLOT, @ptrCast(store), CacheStore.sdkDeinit);
-    return store;
-}
-
 fn nowSeconds(handle: *sdk.ModuleHandle) !i64 {
     const ms = try sdk.nowMs(handle);
     return @divTrunc(ms, 1000);
@@ -423,7 +413,7 @@ fn cacheGetImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JSV
     const key = sdk.extractString(args[1]) orelse return sdk.JSValue.undefined_val;
 
     const now_s = nowSeconds(handle) catch return sdk.JSValue.undefined_val;
-    const store = getOrCreateStore(handle) catch return sdk.JSValue.undefined_val;
+    const store = sdk.getOrCreateModuleState(handle, CacheStore, MODULE_STATE_SLOT) catch return sdk.JSValue.undefined_val;
     const result = store.get(ns, key, now_s) orelse return sdk.JSValue.undefined_val;
     return sdk.createString(handle, result) catch sdk.JSValue.undefined_val;
 }
@@ -438,7 +428,7 @@ fn cacheSetImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JSV
     const ttl: ?i64 = if (args.len >= 4) extractTtlSeconds(args[3]) else null;
 
     const now_s = nowSeconds(handle) catch return sdk.JSValue.false_val;
-    const store = getOrCreateStore(handle) catch return sdk.JSValue.false_val;
+    const store = sdk.getOrCreateModuleState(handle, CacheStore, MODULE_STATE_SLOT) catch return sdk.JSValue.false_val;
     store.set(ns, key, val_str, ttl, now_s) catch return sdk.JSValue.false_val;
     return sdk.JSValue.true_val;
 }
@@ -449,7 +439,7 @@ fn cacheDeleteImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.
     if (denyIfNamespaceBlocked(handle, ns)) |exc| return exc;
     const key = sdk.extractString(args[1]) orelse return sdk.JSValue.false_val;
 
-    const store = getOrCreateStore(handle) catch return sdk.JSValue.false_val;
+    const store = sdk.getOrCreateModuleState(handle, CacheStore, MODULE_STATE_SLOT) catch return sdk.JSValue.false_val;
     return if (store.delete(ns, key)) sdk.JSValue.true_val else sdk.JSValue.false_val;
 }
 
@@ -467,7 +457,7 @@ fn cacheIncrImpl(handle: *sdk.ModuleHandle, _: sdk.JSValue, args: []const sdk.JS
     const ttl: ?i64 = if (args.len >= 4) extractTtlSeconds(args[3]) else null;
 
     const now_s = nowSeconds(handle) catch return sdk.JSValue.undefined_val;
-    const store = getOrCreateStore(handle) catch return sdk.JSValue.undefined_val;
+    const store = sdk.getOrCreateModuleState(handle, CacheStore, MODULE_STATE_SLOT) catch return sdk.JSValue.undefined_val;
 
     const current_str = store.get(ns, key, now_s) orelse "0";
     const current = std.fmt.parseInt(i64, current_str, 10) catch 0;

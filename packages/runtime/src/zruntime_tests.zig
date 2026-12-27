@@ -2264,7 +2264,7 @@ test "a denied cache namespace never creates the store" {
     }
 
     // A denied one does not, for any of the five operations. The guard runs
-    // before getOrCreateStore, so there is no store to have read, mutated, or
+    // before getOrCreateModuleState, so there is no store to have read, mutated, or
     // counted - a stronger statement than "the deny helper returned false".
     const denied_calls = [_][]const u8{
         "cacheGet(\"blocked\", \"k\")",
