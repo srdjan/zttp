@@ -121,10 +121,6 @@ pub const SdkPathAllowList = struct {
 pub const Context = struct {
     /// Allocator for context-owned memory
     allocator: std.mem.Allocator,
-    /// Every upvalue that a closure captured outside a request. Closures can
-    /// share an upvalue, so no closure can free one alone. Each one is its own
-    /// allocation, so the lifetime guard counts it.
-    upvalues: std.ArrayList(*object.Upvalue),
     /// Value stack
     stack: []value.JSValue,
     /// Stack pointer (grows up)
@@ -192,6 +188,10 @@ pub const Context = struct {
     /// Owns nested FunctionBytecode payloads (codegen does not free these;
     /// see CodeGen.freeOwnedConstantPayloads contract).
     bytecode_functions: std.ArrayList(*object.JSObject),
+    /// Every upvalue that a closure captured outside a request. Closures can
+    /// share an upvalue, so no closure can free one alone. Each one is its own
+    /// allocation, so the lifetime guard counts it.
+    upvalues: std.ArrayList(*object.Upvalue),
     /// Owns heap-allocated script roots loaded from serialized bytecode. Their
     /// nested functions can also be reachable through bytecode_functions;
     /// cached_bytecode marks those function objects as borrowers at teardown.
