@@ -378,14 +378,13 @@ test "opcode corpus: interpreter returns the expected value for every case" {
     var ctx = try context.Context.init(allocator, .{});
     defer ctx.deinit();
 
-    // The property cases run `new_object`, which in non-hybrid mode allocates
+    // The property cases run `new_object`, which without a request arena allocates
     // objects from the raw allocator that this corpus never frees.
     // A request-scoped arena (the production allocation path) reclaims every such
     // object at deinit, so `testing.allocator` still flags genuine leaks.
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 8192 });
     defer req_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{ .arena = &req_arena };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &req_arena;
 
     var interp = Interpreter.init(ctx);
 

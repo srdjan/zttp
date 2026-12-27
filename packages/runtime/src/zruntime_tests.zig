@@ -1340,7 +1340,7 @@ test "constant-envelope arena overflow fuse fires on pooled runtime" {
         allocator,
         .{
             .incident_log_fd = fd,
-            .use_hybrid_allocation = true,
+            .use_request_arena = true,
             .arena_size = 4096,
             .cost_ceilings = .{
                 .total = 10,
@@ -1684,7 +1684,7 @@ test "HTTP body consumption resets for request reuse and pool release" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const rt = try HandlerInstance.init(allocator, .{ .use_hybrid_allocation = false });
+    const rt = try HandlerInstance.init(allocator, .{ .use_request_arena = false });
     defer rt.deinit();
     try unchecked.loadUncheckedForTest(rt, "function handler(req: Request): Response { return req.text(); }", &.{"ZTS204"});
     const request = try rt.createRequestObject(.{ .method = "POST", .url = "/", .headers = .empty, .body = "ping" });

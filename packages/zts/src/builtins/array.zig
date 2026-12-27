@@ -341,8 +341,8 @@ fn writeIntToBuf(buf: []u8, val: i32) usize {
 
 /// Create a string using arena when available, general allocator otherwise.
 fn createStringForJoin(ctx: *context.Context, data: []const u8) ?*string.JSString {
-    if (ctx.hybrid) |hybrid| {
-        return string.createStringWithArena(hybrid.arena, data);
+    if (ctx.request_arena) |arena| {
+        return string.createStringWithArena(arena, data);
     }
     return ctx.createStringPtr(data) catch null;
 }

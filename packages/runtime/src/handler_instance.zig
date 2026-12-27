@@ -177,9 +177,9 @@ pub const HandlerInstance = struct {
     http_state: http.HttpState,
     request_trace: trace_request_recorder.RequestTrace,
     active_request: ?HttpRequestView,
-    // Hybrid allocation support
+    /// The request arena that this runtime owns. Null for a pooled runtime, whose
+    /// pool slot owns the arena.
     arena_state: ?*zq.arena.Arena,
-    hybrid_state: ?*zq.arena.HybridAllocator,
     const Self = @This();
 
     /// Recover the runtime that owns `ctx`. This is the sanctioned way for a
@@ -195,9 +195,9 @@ pub const HandlerInstance = struct {
     }
 
     /// Allocator for temporaries that one request creates and drops: the
-    /// request arena while hybrid allocation is on, otherwise `allocator`.
+    /// request arena when the context has one, otherwise `allocator`.
     fn requestAllocator(self: *Self) std.mem.Allocator {
-        if (self.ctx.hybrid != null) return self.ctx.requestAllocator();
+        if (self.ctx.request_arena != null) return self.ctx.requestAllocator();
         return self.allocator;
     }
 
@@ -235,22 +235,15 @@ pub const HandlerInstance = struct {
         // Install core JS builtins (Array.prototype, Object, Math, JSON, etc.)
         try zq.initBuiltins(ctx);
 
-        // Initialize hybrid allocation if enabled
         var arena_state: ?*zq.arena.Arena = null;
-        var hybrid_state: ?*zq.arena.HybridAllocator = null;
 
-        if (config.use_hybrid_allocation) {
+        if (config.use_request_arena) {
             const arena = try allocator.create(zq.arena.Arena);
             errdefer allocator.destroy(arena);
             arena.* = try zq.arena.Arena.init(allocator, runtime_config_mod.requestArenaConfig(config));
             errdefer arena.deinit();
             arena_state = arena;
-
-            const hybrid = try allocator.create(zq.arena.HybridAllocator);
-            errdefer allocator.destroy(hybrid);
-            hybrid.* = .{ .arena = arena };
-            hybrid_state = hybrid;
-            ctx.setHybridAllocator(hybrid);
+            ctx.request_arena = arena;
         }
 
         const interp = zq.Interpreter.init(ctx);
@@ -278,7 +271,6 @@ pub const HandlerInstance = struct {
             .request_trace = .{},
             .active_request = null,
             .arena_state = arena_state,
-            .hybrid_state = hybrid_state,
         };
         if (self.owned_strings) |*owned| {
             self.strings = owned;
@@ -341,9 +333,7 @@ pub const HandlerInstance = struct {
             .http_state = .{},
             .request_trace = .{},
             .active_request = null,
-            // Pool runtimes manage their own hybrid allocation
             .arena_state = null,
-            .hybrid_state = null,
         };
         // The pooled Context survives a failed wrapper installation. Normal
         // teardown clears its published host without destroying pooled cores.
@@ -383,14 +373,11 @@ pub const HandlerInstance = struct {
             // Context teardown walks builtin objects and bytecode constants that may
             // still reference interned unique strings from this runtime.
             self.ctx.deinit();
-            // Clean up hybrid allocation state after the context has released any
+            // Free the request arena after the context has released any
             // arena-backed request allocations it still knows about.
             if (self.arena_state) |a| {
                 a.deinit();
                 self.allocator.destroy(a);
-            }
-            if (self.hybrid_state) |h| {
-                self.allocator.destroy(h);
             }
             self.request_trace.closeFile(self.allocator);
         }
@@ -812,10 +799,10 @@ pub const HandlerInstance = struct {
         }
         if (try self.resolveModuleImports(&p)) return error.UncheckedBytecodeFileImports;
         // Module init runs without the request arena, as the pool runs it.
-        const saved_hybrid = self.ctx.hybrid;
-        self.ctx.hybrid = null;
+        const saved_arena = self.ctx.request_arena;
+        self.ctx.request_arena = null;
         defer {
-            self.ctx.hybrid = saved_hybrid;
+            self.ctx.request_arena = saved_arena;
         }
         const serialized = try self.emitAndRun(&p, .{ .alloc = out_allocator }, true);
         return if (serialized) |s| @constCast(s) else error.UncheckedBytecodeNotSerialized;
@@ -1165,8 +1152,7 @@ pub const HandlerInstance = struct {
     }
 
     fn activeArena(self: *Self) ?*zq.arena.Arena {
-        if (self.ctx.hybrid) |h| return h.arena;
-        return self.arena_state;
+        return self.ctx.request_arena orelse self.arena_state;
     }
 
     fn arenaHighWatermark(self: *Self) usize {
@@ -1635,8 +1621,7 @@ pub const HandlerInstance = struct {
         self.ctx.cost_meter.reset();
         self.http_state.reset();
 
-        // Reset ephemeral allocations when hybrid allocation is enabled
-        if (self.hybrid_state) |h| h.resetEphemeral();
+        if (self.arena_state) |arena| arena.reset();
 
         // Note: We do NOT clear user globals here. The handler code and all its
         // dependencies (functions, constants, component definitions) are loaded

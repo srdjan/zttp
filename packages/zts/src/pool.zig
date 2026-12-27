@@ -16,8 +16,8 @@ pub const PoolConfig = struct {
     ctx_config: context.ContextConfig = .{},
     /// Arena configuration for ephemeral request allocations
     arena_config: arena_mod.ArenaConfig = .{},
-    /// Use hybrid allocation (arena for request-scoped allocations)
-    use_hybrid_allocation: bool = true,
+    /// Allocate request values from an arena that `reset` clears
+    use_request_arena: bool = true,
 };
 
 /// The runtime-lifetime arena plus a count of its allocations. The struct
@@ -114,11 +114,9 @@ pub const LockFreePool = struct {
 
         // Request-scoped state (reset per request)
         request_arena: ?*arena_mod.Arena,
-        hybrid: ?arena_mod.HybridAllocator,
 
         // Runtime state
         in_use: bool,
-        use_hybrid: bool,
 
         // Diagnostics
         request_count: u64,
@@ -151,8 +149,6 @@ pub const LockFreePool = struct {
             const rt = try allocator.create(Runtime);
             errdefer allocator.destroy(rt);
 
-            // Initialize request arena if hybrid allocation enabled.
-            //
             // Zig's `errdefer` is scope-bound: an `errdefer arena.deinit()`
             // placed inside the `if` block only fires when the function
             // exits via error *while still inside that block*. Once the
@@ -162,13 +158,12 @@ pub const LockFreePool = struct {
             // function-scope errdefer below catches that path via the
             // captured `request_arena` pointer.
             var request_arena: ?*arena_mod.Arena = null;
-            var hybrid: ?arena_mod.HybridAllocator = null;
             errdefer if (request_arena) |a| {
                 a.deinit();
                 allocator.destroy(a);
             };
 
-            if (config.use_hybrid_allocation) {
+            if (config.use_request_arena) {
                 const arena_ptr = try allocator.create(arena_mod.Arena);
                 errdefer allocator.destroy(arena_ptr);
                 arena_ptr.* = try arena_mod.Arena.init(backing, config.arena_config);
@@ -177,10 +172,6 @@ pub const LockFreePool = struct {
                 // From here on, ownership is transferred to `request_arena`
                 // and the function-scope errdefer above handles cleanup.
                 request_arena = arena_ptr;
-
-                hybrid = arena_mod.HybridAllocator{
-                    .arena = arena_ptr,
-                };
             }
 
             const ctx = try context.Context.init(allocator, config.ctx_config);
@@ -192,8 +183,9 @@ pub const LockFreePool = struct {
             ctx.json_writer.allocator = backing;
             ctx.render_writer.allocator = backing;
 
-            // Install builtins before hybrid allocator is attached so they persist across arena resets.
+            // Install builtins before the request arena is attached so they persist across arena resets.
             try builtins.initBuiltins(ctx);
+            ctx.request_arena = request_arena;
 
             rt.* = .{
                 .ctx = ctx,
@@ -201,20 +193,13 @@ pub const LockFreePool = struct {
                 .lifetime_arena = arena_owner,
                 .backing = backing,
                 .request_arena = request_arena,
-                .hybrid = hybrid,
                 .in_use = false,
-                .use_hybrid = config.use_hybrid_allocation,
                 .request_count = 0,
                 .peak_arena_usage = 0,
                 .overflow_count = 0,
                 .user_data = null,
                 .user_deinit = null,
             };
-
-            // Wire up hybrid allocator to context
-            if (rt.hybrid) |*h| {
-                ctx.setHybridAllocator(h);
-            }
 
             return rt;
         }
@@ -248,26 +233,24 @@ pub const LockFreePool = struct {
             backing.destroy(arena_owner);
         }
 
-        /// Reset runtime state for reuse - O(1) with hybrid allocation
+        /// Reset runtime state for reuse - O(1) with a request arena
         pub fn reset(self: *Runtime) void {
             self.ctx.sp = 0;
             self.ctx.call_depth = 0;
             self.ctx.clearException();
 
-            if (self.use_hybrid) {
-                if (self.request_arena) |arena| {
-                    if (self.arena_preaudited) {
-                        self.arena_preaudited = false;
-                    } else {
-                        const stats = arena.getStats();
-                        if (stats.high_watermark > self.peak_arena_usage) {
-                            self.peak_arena_usage = stats.high_watermark;
-                        }
-                        if (stats.overflow_count > 0) {
-                            self.overflow_count += stats.overflow_count;
-                        }
-                        arena.reset();
+            if (self.request_arena) |arena| {
+                if (self.arena_preaudited) {
+                    self.arena_preaudited = false;
+                } else {
+                    const stats = arena.getStats();
+                    if (stats.high_watermark > self.peak_arena_usage) {
+                        self.peak_arena_usage = stats.high_watermark;
                     }
+                    if (stats.overflow_count > 0) {
+                        self.overflow_count += stats.overflow_count;
+                    }
+                    arena.reset();
                 }
             }
 
@@ -276,9 +259,8 @@ pub const LockFreePool = struct {
 
         /// Audit-reset the request arena, update cumulative stats, and mark
         /// the runtime so the next `reset` skips the arena work. Returns null
-        /// when the runtime does not use hybrid allocation.
+        /// when the runtime has no request arena.
         pub fn auditAndResetArena(self: *Runtime) arena_mod.Arena.AuditError!?arena_mod.Arena.AuditSnapshot {
-            if (!self.use_hybrid) return null;
             const arena = self.request_arena orelse return null;
 
             const stats = arena.getStats();
@@ -646,12 +628,12 @@ test "Runtime reset" {
     pool.release(rt);
 }
 
-test "Hybrid runtime reset clears arena allocations" {
+test "runtime reset clears arena allocations" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var pool = try LockFreePool.init(allocator, .{ .max_size = 1, .use_hybrid_allocation = true });
+    var pool = try LockFreePool.init(allocator, .{ .max_size = 1, .use_request_arena = true });
     const rt = try pool.acquire();
 
     try std.testing.expect(rt.request_arena != null);

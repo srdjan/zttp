@@ -48,8 +48,8 @@ fn popStateEx(self: *Interpreter, preserve_exception: bool) void {
 /// lives until the context ends.
 pub fn acquireUpvalue(self: *Interpreter) !*object.Upvalue {
     if (self.ctx.inRequest()) {
-        const h = self.ctx.hybrid orelse return error.OutOfMemory;
-        return h.arena.create(object.Upvalue) orelse error.OutOfMemory;
+        const arena = self.ctx.request_arena orelse return error.OutOfMemory;
+        return arena.create(object.Upvalue) orelse error.OutOfMemory;
     }
     const uv = try self.ctx.allocator.create(object.Upvalue);
     errdefer self.ctx.allocator.destroy(uv);

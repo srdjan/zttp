@@ -711,7 +711,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     const config = RuntimeConfig{
         .memory_limit = 64 * 1024 * 1024, // 64MB for benchmarks
-        .use_hybrid_allocation = true, // Keep arena for performance
+        .use_request_arena = true, // Keep arena for performance
         // Large arena prevents overflow churn in long-running microbenches.
         .arena_size = 32 * 1024 * 1024,
         .enforce_arena_escape = false, // Allow arena escapes - script lifetime matches arena

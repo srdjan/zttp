@@ -368,19 +368,6 @@ pub const ArenaStats = struct {
     overflow_count: u64,
 };
 
-/// The request arena of a runtime, as `Context.hybrid` holds it. A null
-/// `Context.hybrid` sends each allocation to the lifetime allocator.
-pub const HybridAllocator = struct {
-    /// Arena for ephemeral request-scoped objects
-    arena: *Arena,
-
-    /// Reset ephemeral allocations (O(1) arena reset)
-    /// Persistent allocations are untouched
-    pub fn resetEphemeral(self: *HybridAllocator) void {
-        self.arena.reset();
-    }
-};
-
 // =============================================================================
 // Tests
 // =============================================================================

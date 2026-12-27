@@ -995,7 +995,7 @@ pub const Interpreter = struct {
                 if (obj_val.isObject()) {
                     const obj = object.JSObject.fromValue(obj_val);
                     if (obj.class_id == .object) {
-                        if (self.ctx.enforce_arena_escape and self.ctx.hybrid != null and !obj.flags.is_arena and self.ctx.isEphemeralValue(val)) {
+                        if (self.ctx.enforce_arena_escape and self.ctx.request_arena != null and !obj.flags.is_arena and self.ctx.isEphemeralValue(val)) {
                             return error.ArenaObjectEscape;
                         }
                         obj.setSlot(slot_idx, val);
@@ -1135,7 +1135,7 @@ pub const Interpreter = struct {
                 if (obj_val.isObject()) {
                     const obj = object.JSObject.fromValue(obj_val);
                     const pic = &self.pic_cache[cache_idx];
-                    if (self.ctx.enforce_arena_escape and self.ctx.hybrid != null and !obj.flags.is_arena and self.ctx.isEphemeralValue(val)) {
+                    if (self.ctx.enforce_arena_escape and self.ctx.request_arena != null and !obj.flags.is_arena and self.ctx.isEphemeralValue(val)) {
                         return error.ArenaObjectEscape;
                     }
 
@@ -1233,9 +1233,9 @@ pub const Interpreter = struct {
                 if (self.ctx.inRequest()) {
                     // A request-time function is an arena object. It is not
                     // tracked: context teardown must not free arena memory.
-                    const h = self.ctx.hybrid orelse return error.OutOfMemory;
+                    const arena = self.ctx.request_arena orelse return error.OutOfMemory;
                     const func_obj = object.JSObject.createBytecodeFunctionWithArena(
-                        h.arena,
+                        arena,
                         root_class_idx,
                         bc_ptr,
                         @fromBackingInt(@intCast(bc_ptr.name_atom)),
@@ -1280,8 +1280,8 @@ pub const Interpreter = struct {
                 // upvalue boxes it creates all live in the request arena.
                 const in_request = self.ctx.inRequest();
                 const upvalues: []*object.Upvalue = if (in_request) blk: {
-                    const h = self.ctx.hybrid orelse return error.OutOfMemory;
-                    break :blk h.arena.allocSlice(*object.Upvalue, upvalue_count) orelse return error.OutOfMemory;
+                    const arena = self.ctx.request_arena orelse return error.OutOfMemory;
+                    break :blk arena.allocSlice(*object.Upvalue, upvalue_count) orelse return error.OutOfMemory;
                 } else try self.ctx.allocator.alloc(*object.Upvalue, upvalue_count);
                 var upvalues_owned = !in_request;
                 errdefer if (upvalues_owned) self.ctx.allocator.free(upvalues);
@@ -1312,9 +1312,9 @@ pub const Interpreter = struct {
 
                 const root_class_idx = self.ctx.root_class_idx;
                 if (in_request) {
-                    const h = self.ctx.hybrid orelse return error.OutOfMemory;
+                    const arena = self.ctx.request_arena orelse return error.OutOfMemory;
                     const closure_obj = object.JSObject.createClosureWithArena(
-                        h.arena,
+                        arena,
                         root_class_idx,
                         bc_ptr,
                         @fromBackingInt(@intCast(bc_ptr.name_atom)),
@@ -1423,7 +1423,7 @@ pub const Interpreter = struct {
                                     source.getRangeIndex(@intCast(i)) orelse value.JSValue.undefined_val
                                 else
                                     source.getIndex(@intCast(i)) orelse value.JSValue.undefined_val;
-                                if (self.ctx.enforce_arena_escape and self.ctx.hybrid != null and !target.flags.is_arena and self.ctx.isEphemeralValue(elem)) {
+                                if (self.ctx.enforce_arena_escape and self.ctx.request_arena != null and !target.flags.is_arena and self.ctx.isEphemeralValue(elem)) {
                                     return error.ArenaObjectEscape;
                                 }
                                 try self.ctx.setIndexChecked(target, @intCast(idx), elem);
@@ -2261,11 +2261,11 @@ pub const Interpreter = struct {
         return value.JSValue.fromFloat(v);
     }
 
-    /// Create a string using hybrid allocator if available
+    /// Create a string in the request arena when one is set
     /// Ephemeral strings use arena allocation, persistent strings use standard allocator
     pub inline fn createString(self: *Interpreter, s: []const u8) !*string.JSString {
-        if (self.ctx.hybrid) |h| {
-            return string.createStringWithArena(h.arena, s) orelse
+        if (self.ctx.request_arena) |arena| {
+            return string.createStringWithArena(arena, s) orelse
                 return error.OutOfMemory;
         }
         return try string.createString(self.ctx.allocator, s);
@@ -2759,7 +2759,7 @@ test "End-to-end: parse and execute JS" {
     try std.testing.expectEqual(@as(i32, 3), result_value.getInt());
 }
 
-test "Hybrid: reject arena escape to global" {
+test "request arena: reject arena escape to global" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -2772,10 +2772,7 @@ test "Hybrid: reject arena escape to global" {
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer req_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &req_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &req_arena;
 
     var strings = string_mod.StringTable.init(allocator);
     defer strings.deinit();

@@ -162,14 +162,14 @@ pub const Context = struct {
     /// Holds the request allocator that `zttpSdkGetAllocator` hands out by
     /// pointer. The slot outlives the call; the pointee is read at once.
     sdk_request_allocator: std.mem.Allocator,
-    /// Optional hybrid allocator for request-scoped allocation
-    /// When set, ephemeral allocations use arena, persistent use standard allocator
-    hybrid: ?*arena_mod.HybridAllocator,
+    /// Arena for request values, which the owning runtime sets and resets. Null
+    /// sends each allocation to `allocator`.
+    request_arena: ?*arena_mod.Arena,
     /// Whether to enforce arena escape checking (default true for HTTP handlers)
     /// Set to false for scripts/benchmarks where arena lifetime matches script lifetime
     enforce_arena_escape: bool = true,
     /// True while the handler runtime executes one request. A runtime that
-    /// keeps `hybrid` set at handler load must not put load-time function
+    /// keeps `request_arena` set at handler load must not put load-time function
     /// objects in the request arena, so `inRequest` needs both signals.
     request_scope: bool = false,
     /// Set when `hole()` runs. An unfilled expression is not a fault in the
@@ -287,7 +287,7 @@ pub const Context = struct {
             .atoms = AtomTable.init(allocator),
             .exception = value.JSValue.undefined_val,
             .config = config,
-            .hybrid = null,
+            .request_arena = null,
             .enforce_arena_escape = true,
             .json_writer = std.Io.Writer.Allocating.init(allocator),
             .render_writer = std.Io.Writer.Allocating.init(allocator),
@@ -335,20 +335,15 @@ pub const Context = struct {
         return ctx;
     }
 
-    /// Set hybrid allocator (called by Runtime when using hybrid allocation)
-    pub fn setHybridAllocator(self: *Context, hybrid: *arena_mod.HybridAllocator) void {
-        self.hybrid = hybrid;
-    }
-
     /// Whether the request arena refused an allocation in this request.
     pub inline fn allocationRefused(self: *const Context) bool {
-        const h = self.hybrid orelse return false;
-        return h.arena.refused;
+        const arena = self.request_arena orelse return false;
+        return arena.refused;
     }
 
     pub fn createObjectWithClass(self: *Context, class_idx: object.HiddenClassIndex, prototype: ?*object.JSObject) !*object.JSObject {
-        if (self.hybrid) |h| {
-            return object.JSObject.createWithArena(h.arena, class_idx, prototype, self.hidden_class_pool) orelse return error.OutOfMemory;
+        if (self.request_arena) |arena| {
+            return object.JSObject.createWithArena(arena, class_idx, prototype, self.hidden_class_pool) orelse return error.OutOfMemory;
         }
         return try object.JSObject.create(self.allocator, class_idx, prototype, self.hidden_class_pool);
     }
@@ -433,15 +428,15 @@ pub const Context = struct {
     }
 
     // ========================================================================
-    // Hybrid Allocation Helpers
+    // Request Allocation Helpers
     // ========================================================================
 
     /// Allocator for memory that a request allocates and drops. Inside a
     /// request it is the request arena, which frees nothing and cannot grow a
-    /// block in place; outside a request it is `allocator`. It reads `hybrid`
-    /// at each call, because handler load turns `hybrid` off directly.
+    /// block in place; outside a request it is `allocator`. It reads
+    /// `request_arena` at each call, because handler load detaches the arena.
     pub fn requestAllocator(self: *Context) std.mem.Allocator {
-        if (self.hybrid) |h| return h.arena.allocator();
+        if (self.request_arena) |arena| return arena.allocator();
         return self.allocator;
     }
 
@@ -453,19 +448,19 @@ pub const Context = struct {
         return self.state_allocator;
     }
 
-    /// Create a JS object, using arena when hybrid mode is enabled
+    /// Create a JS object, in the request arena when one is set
     pub fn createObject(self: *Context, prototype: ?*object.JSObject) !*object.JSObject {
-        if (self.hybrid) |h| {
-            return object.JSObject.createWithArena(h.arena, self.root_class_idx, prototype, self.hidden_class_pool) orelse
+        if (self.request_arena) |arena| {
+            return object.JSObject.createWithArena(arena, self.root_class_idx, prototype, self.hidden_class_pool) orelse
                 return error.OutOfMemory;
         }
         return try object.JSObject.create(self.allocator, self.root_class_idx, prototype, self.hidden_class_pool);
     }
 
-    /// Create a JS array, using arena when hybrid mode is enabled
+    /// Create a JS array, in the request arena when one is set
     pub fn createArray(self: *Context) !*object.JSObject {
-        const arr = if (self.hybrid) |h|
-            object.JSObject.createArrayWithArena(h.arena, self.root_class_idx) orelse
+        const arr = if (self.request_arena) |arena|
+            object.JSObject.createArrayWithArena(arena, self.root_class_idx) orelse
                 return error.OutOfMemory
         else
             try object.JSObject.createArray(self.allocator, self.root_class_idx);
@@ -473,19 +468,19 @@ pub const Context = struct {
         return arr;
     }
 
-    /// Create a Dict, using arena when hybrid mode is enabled. A Dict built
+    /// Create a Dict, in the request arena when one is set. A Dict built
     /// straight from `self.allocator` inside a request leaks: the request
     /// arena is what reclaims per-request values, and nothing else frees it.
     pub fn createDict(self: *Context) !*object.JSObject {
-        if (self.hybrid) |h| {
-            return object.JSObject.createDictWithArena(h.arena, self.root_class_idx) orelse
+        if (self.request_arena) |arena| {
+            return object.JSObject.createDictWithArena(arena, self.root_class_idx) orelse
                 return error.OutOfMemory;
         }
         return try object.JSObject.createDict(self.allocator, self.root_class_idx);
     }
 
-    /// Create a Bytes over a copy of `octets`, using the arena when hybrid
-    /// mode is enabled. The copy is what makes the value own its octets: a
+    /// Create a Bytes over a copy of `octets`, in the request arena when
+    /// one is set. The copy is what makes the value own its octets: a
     /// Bytes over a caller's slice would outlive whatever produced it.
     pub fn createBytes(self: *Context, octets: []const u8) !*object.JSObject {
         if (octets.len > bytes_mod.MAX_LENGTH) return error.OutOfMemory;
@@ -504,10 +499,10 @@ pub const Context = struct {
     /// buffer at request end or leave the object pointing at a reclaimed one.
     pub fn createBytesUninitialized(self: *Context, len: u32) !*object.JSObject {
         if (len > bytes_mod.MAX_LENGTH) return error.OutOfMemory;
-        if (self.hybrid) |h| {
-            const buffer = bytes_mod.createBufferWithArena(h.arena, len) orelse
+        if (self.request_arena) |arena| {
+            const buffer = bytes_mod.createBufferWithArena(arena, len) orelse
                 return error.OutOfMemory;
-            return object.JSObject.createBytesWithArena(h.arena, self.root_class_idx, value.JSValue.fromPtr(buffer)) orelse
+            return object.JSObject.createBytesWithArena(arena, self.root_class_idx, value.JSValue.fromPtr(buffer)) orelse
                 return error.OutOfMemory;
         }
         const buffer = try bytes_mod.createBuffer(self.allocator, len);
@@ -515,24 +510,24 @@ pub const Context = struct {
         return try object.JSObject.createBytes(self.allocator, self.root_class_idx, value.JSValue.fromPtr(buffer));
     }
 
-    /// Create a JS string pointer, using arena when hybrid mode is enabled
+    /// Create a JS string pointer, in the request arena when one is set
     pub fn createStringPtr(self: *Context, s: []const u8) !*string.JSString {
-        if (self.hybrid) |h| {
-            return string.createStringWithArena(h.arena, s) orelse return error.OutOfMemory;
+        if (self.request_arena) |arena| {
+            return string.createStringWithArena(arena, s) orelse return error.OutOfMemory;
         }
         return try string.createString(self.allocator, s);
     }
 
-    /// Create a JS string value, using arena when hybrid mode is enabled
+    /// Create a JS string value, in the request arena when one is set
     pub fn createString(self: *Context, s: []const u8) !value.JSValue {
         const str = try self.createStringPtr(s);
         return value.JSValue.fromPtr(str);
     }
 
-    /// Create a JS string slice, using arena when hybrid mode is enabled
+    /// Create a JS string slice, in the request arena when one is set
     pub fn createSlicePtr(self: *Context, parent: *string.JSString, offset: u32, len: u32) !*string.SliceString {
-        if (self.hybrid) |h| {
-            return string.createSliceWithArena(h.arena, parent, offset, len) orelse return error.OutOfMemory;
+        if (self.request_arena) |arena| {
+            return string.createSliceWithArena(arena, parent, offset, len) orelse return error.OutOfMemory;
         }
         return try string.createSlice(self.allocator, parent, offset, len);
     }
@@ -546,17 +541,17 @@ pub const Context = struct {
     /// Check if a JSValue points to arena-allocated memory
     pub fn isEphemeralValue(self: *const Context, val: value.JSValue) bool {
         if (!val.isPtr()) return false;
-        if (self.hybrid) |h| {
+        if (self.request_arena) |arena| {
             const ptr: *anyopaque = @ptrCast(val.toPtr(u8));
-            return h.arena.contains(ptr);
+            return arena.contains(ptr);
         }
         return false;
     }
 
-    /// True while a request runs on a hybrid runtime. Request-time function
+    /// True while a request runs on a runtime with a request arena. Request-time function
     /// objects and upvalues live in the request arena only in this state.
     pub fn inRequest(self: *const Context) bool {
-        return self.request_scope and self.hybrid != null;
+        return self.request_scope and self.request_arena != null;
     }
 
     /// Write `val` into a captured variable. Inside a request, a request-arena
@@ -565,8 +560,8 @@ pub const Context = struct {
     /// `setPropertyChecked`.
     pub fn setUpvalueChecked(self: *Context, uv: *object.Upvalue, val: value.JSValue) !void {
         if (self.enforce_arena_escape and self.inRequest() and self.isEphemeralValue(val)) {
-            const h = self.hybrid orelse return error.ArenaObjectEscape;
-            if (!h.arena.contains(@ptrCast(uv))) {
+            const arena = self.request_arena orelse return error.ArenaObjectEscape;
+            if (!arena.contains(@ptrCast(uv))) {
                 self.throwException(value.JSValue.exception_val);
                 return error.ArenaObjectEscape;
             }
@@ -577,7 +572,7 @@ pub const Context = struct {
     /// Set property with arena escape protection (reject-on-escape)
     /// Escape checking can be disabled via enforce_arena_escape for scripts/benchmarks
     pub fn setPropertyChecked(self: *Context, obj: *object.JSObject, name: object.Atom, val: value.JSValue) !void {
-        if (self.enforce_arena_escape and self.hybrid != null and !obj.flags.is_arena and self.isEphemeralValue(val)) {
+        if (self.enforce_arena_escape and self.request_arena != null and !obj.flags.is_arena and self.isEphemeralValue(val)) {
             self.throwException(value.JSValue.exception_val);
             return error.ArenaObjectEscape;
         }
@@ -591,7 +586,7 @@ pub const Context = struct {
     /// Set array index with arena escape protection (reject-on-escape)
     /// Escape checking can be disabled via enforce_arena_escape for scripts/benchmarks
     pub fn setIndexChecked(self: *Context, obj: *object.JSObject, index: u32, val: value.JSValue) !void {
-        if (self.enforce_arena_escape and self.hybrid != null and !obj.flags.is_arena and self.isEphemeralValue(val)) {
+        if (self.enforce_arena_escape and self.request_arena != null and !obj.flags.is_arena and self.isEphemeralValue(val)) {
             self.throwException(value.JSValue.exception_val);
             return error.ArenaObjectEscape;
         }
@@ -1038,7 +1033,7 @@ test "Context global variables" {
     try std.testing.expectEqual(@as(i32, 123), val.?.getInt());
 }
 
-test "Hybrid rejects arena value to global" {
+test "request arena: an arena value to a global is refused" {
     const allocator = std.testing.allocator;
 
     var ctx = try Context.init(allocator, .{});
@@ -1046,10 +1041,7 @@ test "Hybrid rejects arena value to global" {
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer req_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &req_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &req_arena;
 
     const arena_obj = try ctx.createObject(null);
     const atom = try ctx.atoms.intern("ephemeral");

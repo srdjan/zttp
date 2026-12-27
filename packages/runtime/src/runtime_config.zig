@@ -37,7 +37,7 @@ pub const CostCeilings = struct {
 pub const RuntimeConfig = struct {
     /// Most bytes that one request allocates for JavaScript values. 0 is no limit.
     memory_limit: usize = 0,
-    use_hybrid_allocation: bool = true,
+    use_request_arena: bool = true,
     arena_size: usize = 1024 * 1024,
     enforce_arena_escape: bool = true,
     outbound_http_enabled: bool = false,

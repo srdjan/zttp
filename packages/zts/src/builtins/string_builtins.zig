@@ -724,10 +724,7 @@ test "String conversion uses the request arena" {
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer request_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &request_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &request_arena;
 
     const before = request_arena.alloc_count;
     const converted = stringConstructor(ctx, value.JSValue.undefined_val, &.{value.JSValue.fromInt(42)});
@@ -744,10 +741,7 @@ test "padStart refuses a target length above the string limit" {
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &request_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &request_arena;
 
     const subject = value.JSValue.fromPtr(try string.createString(allocator, "a"));
     defer string.freeString(allocator, subject.toPtr(string.JSString));
@@ -767,10 +761,7 @@ test "padEnd refuses a target length above the string limit" {
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &request_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &request_arena;
 
     const subject = value.JSValue.fromPtr(try string.createString(allocator, "a"));
     defer string.freeString(allocator, subject.toPtr(string.JSString));
@@ -808,10 +799,7 @@ test "repeat throws RangeError for negative count, Infinity, and overflow" {
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &request_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &request_arena;
 
     const single = value.JSValue.fromPtr(try string.createString(allocator, "a"));
     defer string.freeString(allocator, single.toPtr(string.JSString));
@@ -857,10 +845,7 @@ test "repeat handles zero, NaN, negative zero, one, and positive counts" {
 
     var request_arena = try arena_mod.Arena.init(allocator, .{ .size = 65536 });
     defer request_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &request_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &request_arena;
 
     const subject = value.JSValue.fromPtr(try string.createString(allocator, "ab"));
     defer string.freeString(allocator, subject.toPtr(string.JSString));

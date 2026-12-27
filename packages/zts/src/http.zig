@@ -1231,7 +1231,7 @@ test "renderToString handles string slices" {
     try std.testing.expectEqualStrings("<div>ell</div>", rendered.toPtr(string.JSString).data());
 }
 
-test "Hybrid: h and renderToString accept arena values" {
+test "request arena: h and renderToString accept arena values" {
     const arena_mod = @import("arena.zig");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1242,10 +1242,7 @@ test "Hybrid: h and renderToString accept arena values" {
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 4096 });
     defer req_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{
-        .arena = &req_arena,
-    };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &req_arena;
 
     const tag_val = try ctx.createString("div");
     const child_val = try ctx.createString("hello");

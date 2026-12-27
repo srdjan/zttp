@@ -220,7 +220,7 @@ pub const HandlerPool = struct {
         var pool = zq.LockFreePool.init(allocator, .{
             .max_size = max_size,
             .arena_config = runtime_config_mod.requestArenaConfig(config),
-            .use_hybrid_allocation = config.use_hybrid_allocation,
+            .use_request_arena = config.use_request_arena,
         }) catch |err| {
             policy_generation.release();
             return err;
@@ -966,14 +966,14 @@ pub const HandlerPool = struct {
     }
 
     fn loadHandlerCached(self: *Self, rt: *HandlerInstance) !void {
-        // Temporarily disable hybrid mode during handler loading.
+        // Detach the request arena during handler loading.
         // Handler function objects must use persistent allocation so they survive
         // arena resets between requests. Without this, closures or function objects
         // could reference arena-allocated memory that gets invalidated.
-        const saved_hybrid = rt.ctx.hybrid;
-        rt.ctx.hybrid = null;
+        const saved_arena = rt.ctx.request_arena;
+        rt.ctx.request_arena = null;
         defer {
-            rt.ctx.hybrid = saved_hybrid;
+            rt.ctx.request_arena = saved_arena;
         }
 
         // Fast path: use embedded bytecode if available (precompiled at build time)

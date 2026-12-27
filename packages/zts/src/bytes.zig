@@ -450,8 +450,7 @@ test "a Bytes built in a request arena is reclaimed by the arena reset" {
 
     var req_arena = try arena_mod.Arena.init(allocator, .{ .size = 64 * 1024 });
     defer req_arena.deinit();
-    var hybrid = arena_mod.HybridAllocator{ .arena = &req_arena };
-    ctx.setHybridAllocator(&hybrid);
+    ctx.request_arena = &req_arena;
 
     try testing.expectEqual(@as(usize, 0), req_arena.usedBytes());
 

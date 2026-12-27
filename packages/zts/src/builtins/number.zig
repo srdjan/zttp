@@ -371,8 +371,8 @@ pub fn globalRange(ctx: *context.Context, _: value.JSValue, args: []const value.
     }
 
     // Create lazy range iterator - values are computed on demand, not pre-allocated
-    const result = if (ctx.hybrid) |hybrid|
-        (object.JSObject.createRangeIteratorWithArena(hybrid.arena, root_class_idx, start, end, step) orelse
+    const result = if (ctx.request_arena) |arena|
+        (object.JSObject.createRangeIteratorWithArena(arena, root_class_idx, start, end, step) orelse
             return value.JSValue.undefined_val)
     else
         (object.JSObject.createRangeIterator(ctx.allocator, root_class_idx, start, end, step) catch

@@ -163,7 +163,7 @@ pub const sdk_bridge = struct {
 
     pub export fn zttpSdkGetAllocator(handle: *ModuleHandle) *const std.mem.Allocator {
         const ctx = handleToContext(handle);
-        // The request allocator depends on `hybrid` at each call, so the slot
+        // The request allocator depends on `request_arena` at each call, so the slot
         // holds the current value and the caller dereferences it at once.
         ctx.sdk_request_allocator = ctx.requestAllocator();
         return &ctx.sdk_request_allocator;

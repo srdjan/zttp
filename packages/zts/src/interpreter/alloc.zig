@@ -1,5 +1,5 @@
 //! Object/array/string allocation helpers used by the dispatch loop.
-//! Each helper picks arena vs heap based on the context's hybrid mode.
+//! Each helper picks arena vs heap based on whether the context has a request arena.
 
 const value = @import("../value.zig");
 const object = @import("../object.zig");
@@ -9,8 +9,8 @@ const Interpreter = interpreter.Interpreter;
 
 pub fn createObject(self: *Interpreter) !*object.JSObject {
     const root_class_idx = self.ctx.root_class_idx;
-    if (self.ctx.hybrid) |h| {
-        return object.JSObject.createWithArena(h.arena, root_class_idx, null, self.ctx.hidden_class_pool) orelse
+    if (self.ctx.request_arena) |arena| {
+        return object.JSObject.createWithArena(arena, root_class_idx, null, self.ctx.hidden_class_pool) orelse
             return error.OutOfMemory;
     }
     return try object.JSObject.create(self.ctx.allocator, root_class_idx, null, self.ctx.hidden_class_pool);
@@ -18,8 +18,8 @@ pub fn createObject(self: *Interpreter) !*object.JSObject {
 
 pub fn createArray(self: *Interpreter) !*object.JSObject {
     const root_class_idx = self.ctx.root_class_idx;
-    if (self.ctx.hybrid) |h| {
-        const obj = object.JSObject.createArrayWithArena(h.arena, root_class_idx) orelse
+    if (self.ctx.request_arena) |arena| {
+        const obj = object.JSObject.createArrayWithArena(arena, root_class_idx) orelse
             return error.OutOfMemory;
         obj.prototype = self.ctx.array_prototype;
         return obj;
@@ -43,8 +43,8 @@ pub fn createBoolError(self: *Interpreter, val: value.JSValue) !value.JSValue {
     @memcpy(buf[prefix.len + type_copy_len ..][0..suffix_len], suffix[0..suffix_len]);
     const msg = buf[0 .. prefix.len + type_copy_len + suffix_len];
     const js_str = blk: {
-        if (self.ctx.hybrid) |h| {
-            break :blk string.createStringWithArena(h.arena, msg) orelse return error.OutOfMemory;
+        if (self.ctx.request_arena) |arena| {
+            break :blk string.createStringWithArena(arena, msg) orelse return error.OutOfMemory;
         }
         break :blk try string.createString(self.ctx.allocator, msg);
     };
