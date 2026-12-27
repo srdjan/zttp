@@ -108,7 +108,8 @@ serve_refuses() {
         command_status=$?
     fi
 
-    if [ "$command_status" -eq 1 ] && echo "$output" | grep -q "$code" && ! echo "$output" | grep -q "Pool ready"; then
+    # `echo | grep -q` can fail on a match: grep stops reading and breaks the pipe.
+    if [ "$command_status" -eq 1 ] && [[ "$output" == *"$code"* && "$output" != *"Pool ready"* ]]; then
         echo "  PASS  $name (serve refuses $code)"
         PASS=$((PASS + 1))
     else
@@ -161,7 +162,7 @@ deploy_matches_card() {
 
     if [ -n "$property" ]; then
         if [ "$verdict" = "REFUSED ($property: line $line, $cause)" ] && [ "$build_status" -ne 0 ] &&
-            echo "$build_output" | grep -qF "requires $property, which this handler does not establish (line $line: $cause)"; then
+            [[ "$build_output" == *"requires $property, which this handler does not establish (line $line: $cause)"* ]]; then
             echo "  PASS  $name (deploy refuses $property)"
             PASS=$((PASS + 1))
             return

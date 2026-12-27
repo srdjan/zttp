@@ -191,14 +191,20 @@ esac
 # accepted when it reports a passing test. The fake refuses the one example
 # whose serve row expects a refusal, and it gives a `Deploy` line and a refused
 # build to the two examples that a deploy refuses. The script also fails when no
-# runtime template is beside the binary.
+# runtime template is beside the binary. Each refusal prints more text than a
+# pipe holds after the line that the gate reads, so a gate that stops at the
+# match and breaks the pipe fails the control.
 mkdir "$work/examples"
 fake="$work/examples/zttp"
 cat > "$fake" <<'STUB'
 #!/bin/sh
+print_context() {
+  yes "  a line of context after the refusal" | head -n 10000
+}
 if [ "$1" = "serve" ]; then
   if [ "$2" = "examples/modules-all/modules_all.ts" ]; then
     echo "error[ZTS400]: secret data flows into response body"
+    print_context
     exit 1
   fi
   echo "Results: $FAKE_PASSED passed, 0 failed, $FAKE_PASSED total"
@@ -207,6 +213,7 @@ probe_cause="code that the flow analysis cannot follow"
 sql_cause="data of unknown origin, such as a cache or SQL read"
 refuse_build() {
   echo "Build refused: production acceptance requires no_secret_leakage, which this handler does not establish ($1); the artifact would refuse to serve."
+  print_context
   exit 1
 }
 case "$1 $2" in
