@@ -30,7 +30,7 @@ The only control flow is: `if`/`else` (forward branching), `match` (exhaustive f
 
 ### 1. Exhaustive Response Returns
 
-Every code path through the handler must return a Response. A helper whose declared return type does not admit `undefined` must also return on every path. A bare `return;` in such a function is ZTS204. The handler and each route function must accept one `Request` and return a `Response` (ZTS203 and ZTS204). The verifier recursively determines whether each statement always, never, or sometimes returns:
+Every code path through the handler must return a Response. A helper whose declared return type does not admit `undefined` must also return on every path. A bare `return;` in such a function is ZTS204. The handler and each route function must accept one `Request` and return a `Response` (ZTS203 and ZTS204). A dispatch `found.handler(...)` must pass the `Request`: a call with no argument is ZTS202, and an argument of another type is ZTS203. The verifier recursively determines whether each statement always, never, or sometimes returns:
 
 - `return` - always returns
 - `if` without `else` - sometimes (even if the then-branch returns)

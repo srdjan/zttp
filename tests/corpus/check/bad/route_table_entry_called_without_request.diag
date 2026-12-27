@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS202","severity":"error","message":"wrong number of arguments: expected 1, got 0","file":"check/bad/route_table_entry_called_without_request.ts","line":9,"column":27,"suggestion":"Pass exactly as many arguments as the function declares parameters.","repair_intent":null}

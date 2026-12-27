@@ -707,3 +707,8 @@ packages/pi/src/change_transaction.zig pathExists catch-switch
 # `parseDigest` returns null on invalid hex, and every caller immediately maps
 # null to `error.CorruptTransactionJournal`.
 packages/pi/src/change_transaction.zig parseDigest catch-return
+
+# `checkRouteDispatchArgs` fails only when the resolver cannot allocate the list of
+# target routes. The catch sets allocation_failed. TypeChecker.ensureHealthy reports
+# OutOfMemory before an unchecked dispatch can support a verdict.
+packages/zts/src/type_checker.zig checkCallArgs catch-poison

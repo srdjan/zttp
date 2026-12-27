@@ -33,6 +33,12 @@ For releases prior to v0.16 see git tags and
   ZTS302, and a callback with no return now has the type `undefined`. Before, these
   passed and gave `500` at run time. Return a `Response`, or add `undefined` to the
   return type.
+- `zttp check` refuses a dispatch `found.handler(...)`, or a call of a route table entry,
+  that does not pass the `Request`. A call with no argument gets ZTS202, and an argument
+  of another type gets ZTS203. Before, the call passed and gave `500` at run time.
+- `zttp check` uses each `return` of a callback body for the return type of the callback.
+  Before, it ignored a `return` inside more than three nested `if` blocks, so
+  `const names: string[] = sizes.map(...)` could hold a number.
 - `zttp check` refuses three more forms. An object literal that names one key
   twice gets ZTS033. A route key that an earlier key of the same route table
   always matches first gets ZTS311. A literal Response status outside 100 to

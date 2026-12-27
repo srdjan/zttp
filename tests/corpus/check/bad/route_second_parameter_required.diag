@@ -1,2 +1,2 @@
 stages: strip,parse,imports,boolean,types,strict
-{"code":"ZTS203","severity":"error","message":"a route function receives one argument, so this parameter is undefined at run time","file":"check/bad/route_second_parameter_required.ts","line":4,"column":31,"suggestion":"remove the parameter, or add undefined to its type","repair_intent":null}
+{"code":"ZTS203","severity":"error","message":"a route function takes one Request, so each further parameter must admit undefined","file":"check/bad/route_second_parameter_required.ts","line":4,"column":31,"suggestion":"set req.params = found.params before the dispatch and read req.params in the route function, or add undefined to the type","repair_intent":null}

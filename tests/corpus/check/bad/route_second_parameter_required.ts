@@ -1,4 +1,4 @@
-// Proves: the runtime passes a route function one argument, so a second required parameter is refused (ZTS203).
+// Proves: a route function takes one Request, so a second parameter that does not admit undefined is refused (ZTS203).
 import { routerMatch } from "zttp:router";
 
 function answer(req: Request, title: string): Response {

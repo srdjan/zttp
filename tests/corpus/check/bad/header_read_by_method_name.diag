@@ -1,0 +1,2 @@
+stages: strip,parse,imports,boolean,types,strict
+{"code":"ZTS201","severity":"error","message":"this key is the name of a method of req.headers, so this read finds no header","file":"check/bad/header_read_by_method_name.ts","line":7,"column":48,"suggestion":"Read a header that has another name. A request header cannot have the name get, has, set, append, or delete.","repair_intent":null}

@@ -961,6 +961,22 @@
             .equivalent = null,
         },
         .{
+            .id = "type-checker-route-dispatch-is-not-compared",
+            .file = "packages/zts/src/type_checker.zig",
+            .old = "                self.checkRouteDispatchArgs(node, call) catch self.markAllocationFailure();\n",
+            .new = "",
+            .killed_by = .{"type_checker.test.a route dispatch passes what the route function takes"},
+            .equivalent = null,
+        },
+        .{
+            .id = "type-checker-header-method-key-is-not-refused",
+            .file = "packages/zts/src/type_checker.zig",
+            .old = "literals.string(self.ir_view, member.computed) orelse",
+            .new = "self.ir_view.getStringLiteral(member.computed) orelse",
+            .killed_by = .{"type_checker.test.an index read of req.headers by the name of a method is refused"},
+            .equivalent = null,
+        },
+        .{
             .id = "type-pool-optional-into-union-ignores-undefined",
             .file = "packages/zts/src/type_pool.zig",
             .old = "                return self.assignableIn(ctx, self.idx_undefined, target) and\n",

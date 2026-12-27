@@ -565,9 +565,12 @@ pub const TypeChecker = struct {
                     .node = parameter,
                     .message = switch (root) {
                         .handler => "the handler receives one argument, so this parameter is undefined at run time",
-                        .route_function => "a route function receives one argument, so this parameter is undefined at run time",
+                        .route_function => "a route function takes one Request, so each further parameter must admit undefined",
                     },
-                    .help = "remove the parameter, or add undefined to its type",
+                    .help = switch (root) {
+                        .handler => "remove the parameter, or add undefined to its type",
+                        .route_function => "set req.params = found.params before the dispatch and read req.params in the route function, or add undefined to the type",
+                    },
                 });
             }
         }
@@ -4628,7 +4631,10 @@ pub const TypeChecker = struct {
         if (raw == null_type_idx) return null_type_idx;
         const pool = self.env.pool;
         var obj = pool.unwrapNominal(self.env.resolveRef(raw));
-        if (abi_types.requestMap(pool, obj)) |map| return self.requestMapReadType(node, map, self.ir_view.getStringLiteral(member.computed) orelse "");
+        if (abi_types.requestMap(pool, obj)) |map| {
+            const literals = @constCast(self).literalIndex() orelse return null_type_idx;
+            return self.requestMapReadType(node, map, literals.string(self.ir_view, member.computed) orelse "");
+        }
         const tag = pool.getTag(obj) orelse return null_type_idx;
         if (tag == .t_record and member.computed != null_node) {
             const key = self.ir_view.getStringLiteral(member.computed) orelse return null_type_idx;
@@ -4698,10 +4704,20 @@ pub const TypeChecker = struct {
     /// value can be absent. The runtime stores a header under its lowercase
     /// name, so a name with an uppercase letter finds no header. A method of
     /// `req.headers` gets no type here: its call has a row in
-    /// `builtin_results`.
+    /// `builtin_results`. An index read of a method gives a function and not a
+    /// header, because the runtime stores no header with the name of a method.
     fn requestMapReadType(self: *const TypeChecker, node: NodeIndex, map: abi_types.RequestMap, name: []const u8) TypeIndex {
         if (map == .headers) {
-            if (builtin_results.find(.call, "Headers.prototype", name) != null) return null_type_idx;
+            if (builtin_results.find(.call, "Headers.prototype", name) != null) {
+                if (self.ir_view.getTag(node) == .computed_access) self.addInferenceDiagnostic(.{
+                    .severity = .err,
+                    .kind = .missing_field,
+                    .node = node,
+                    .message = "this key is the name of a method of req.headers, so this read finds no header",
+                    .help = "Read a header that has another name. A request header cannot have the name get, has, set, append, or delete.",
+                });
+                return null_type_idx;
+            }
             for (name) |byte| {
                 if (!std.ascii.isUpper(byte)) continue;
                 self.addInferenceDiagnostic(.{
@@ -6922,7 +6938,7 @@ pub const TypeChecker = struct {
                 return self.env.pool.addFunctionWithReturn(self.allocator, &.{}, sig.return_type);
             }
         }
-        const returned = self.bodyReturnType(func.body, 0);
+        const returned = self.bodyReturnType(func.body);
         if (returned == null_type_idx) return null_type_idx;
         return self.env.pool.addFunctionWithReturn(self.allocator, &.{}, returned);
     }
@@ -6942,20 +6958,19 @@ pub const TypeChecker = struct {
     /// `e`. A `return` inside a `for...of` or `for...in` body is reached only
     /// when the loop runs at least once, so the loop can also fall through
     /// with no value. See `bodyReturnTypeIn`.
-    fn bodyReturnType(self: *const TypeChecker, node: NodeIndex, depth: u8) TypeIndex {
-        const joined = self.bodyReturnTypeIn(node, depth, false);
+    fn bodyReturnType(self: *const TypeChecker, node: NodeIndex) TypeIndex {
+        const joined = self.bodyReturnTypeIn(node, false);
         if (joined != null_type_idx) return joined;
         // An expression body is one `return`. Only a block body can end with
         // no `return`.
-        if (self.ir_view.getTag(node) != .block or self.holdsReturn(node, depth)) return null_type_idx;
+        if (self.ir_view.getTag(node) != .block or self.holdsReturn(node)) return null_type_idx;
         return self.env.pool.idx_undefined;
     }
 
-    /// True when a statement under `node` can return from this function. Past
-    /// the depth limit the answer is true, so the return type stays unknown.
-    fn holdsReturn(self: *const TypeChecker, node: NodeIndex, depth: u8) bool {
+    /// True when a statement under `node` can return from this function. The
+    /// parser limits the nesting.
+    fn holdsReturn(self: *const TypeChecker, node: NodeIndex) bool {
         if (node == null_node) return false;
-        if (depth > 8) return true;
         const tag = self.ir_view.getTag(node) orelse return false;
         switch (tag) {
             .return_stmt => return true,
@@ -6966,17 +6981,17 @@ pub const TypeChecker = struct {
             .program, .block => {
                 const block = self.ir_view.getBlock(node) orelse return false;
                 for (0..block.stmts_count) |i| {
-                    if (self.holdsReturn(self.ir_view.getListIndex(block.stmts_start, @intCast(i)), depth + 1)) return true;
+                    if (self.holdsReturn(self.ir_view.getListIndex(block.stmts_start, @intCast(i)))) return true;
                 }
                 return false;
             },
             .if_stmt => {
                 const if_s = self.ir_view.getIfStmt(node) orelse return false;
-                return self.holdsReturn(if_s.then_branch, depth + 1) or self.holdsReturn(if_s.else_branch, depth + 1);
+                return self.holdsReturn(if_s.then_branch) or self.holdsReturn(if_s.else_branch);
             },
             .for_of_stmt => {
                 const fi = self.ir_view.getForIter(node) orelse return false;
-                return self.holdsReturn(fi.body, depth + 1);
+                return self.holdsReturn(fi.body);
             },
             // exhaustive: the same statement shapes as `bodyReturnTypeIn`. Any
             // other tag holds no `return` for this function.
@@ -6992,8 +7007,8 @@ pub const TypeChecker = struct {
     /// with no value. An `if` that returns on every path adds nothing. A loop
     /// body is covered, since falling off its end goes back to the loop and not
     /// out of the function.
-    fn bodyReturnTypeIn(self: *const TypeChecker, node: NodeIndex, depth: u8, covered: bool) TypeIndex {
-        if (depth > 8 or node == null_node) return null_type_idx;
+    fn bodyReturnTypeIn(self: *const TypeChecker, node: NodeIndex, covered: bool) TypeIndex {
+        if (node == null_node) return null_type_idx;
         const tag = self.ir_view.getTag(node) orelse return null_type_idx;
         switch (tag) {
             .return_stmt => {
@@ -7018,15 +7033,15 @@ pub const TypeChecker = struct {
                 for (0..block.stmts_count) |i| {
                     const stmt = self.ir_view.getListIndex(block.stmts_start, @intCast(i));
                     const stmt_covered = covered or (if (last_returning) |last| i < last else false);
-                    result = self.joinReturnType(result, self.bodyReturnTypeIn(stmt, depth + 1, stmt_covered));
+                    result = self.joinReturnType(result, self.bodyReturnTypeIn(stmt, stmt_covered));
                 }
                 return result;
             },
             .if_stmt => {
                 const if_s = self.ir_view.getIfStmt(node) orelse return null_type_idx;
-                const then_type = self.bodyReturnTypeIn(if_s.then_branch, depth + 1, covered);
+                const then_type = self.bodyReturnTypeIn(if_s.then_branch, covered);
                 const else_type = if (if_s.else_branch != null_node)
-                    self.bodyReturnTypeIn(if_s.else_branch, depth + 1, covered)
+                    self.bodyReturnTypeIn(if_s.else_branch, covered)
                 else
                     null_type_idx;
                 const branches = self.joinReturnType(then_type, else_type);
@@ -7035,7 +7050,7 @@ pub const TypeChecker = struct {
             },
             .for_of_stmt => {
                 const fi = self.ir_view.getForIter(node) orelse return null_type_idx;
-                const body_type = self.bodyReturnTypeIn(fi.body, depth + 1, true);
+                const body_type = self.bodyReturnTypeIn(fi.body, true);
                 if (body_type == null_type_idx or covered) return body_type;
                 return self.joinReturnType(body_type, self.env.pool.idx_undefined);
             },
@@ -9583,6 +9598,40 @@ pub const TypeChecker = struct {
         } else |_| self.markAllocationFailure();
     }
 
+    /// Compare the arguments of `found.handler(...)` with the parameters of
+    /// each route function that it can call. `found.handler` itself has no type.
+    fn checkRouteDispatchArgs(self: *TypeChecker, node: NodeIndex, call: Node.CallExpr) !void {
+        const member = self.ir_view.getMember(call.callee) orelse return;
+        const name = self.resolveAtomName(member.property) orelse return;
+        if (!std.mem.eql(u8, name, "handler")) return;
+        const facts = self.import_facts orelse
+            if (self.owned_import_facts) |*owned| owned else return;
+        const resolver = route_resolution.Resolver.init(self.ir_view, self.atoms, facts);
+        var routes = try resolver.resolveDispatch(self.allocator, call.callee) orelse return;
+        defer routes.deinit(self.allocator);
+        for (routes.functions.items) |route| {
+            const func = self.ir_view.getFunction(route) orelse continue;
+            const sig = self.sourceFunctionSignature(route) orelse continue;
+            // A signature holds an entry only for an annotated parameter.
+            if (sig.param_count != func.params_count) continue;
+            for (0..sig.param_count) |i| {
+                const declared = sig.param_types[i];
+                if (declared == null_type_idx or self.holdsAliasBreach(declared)) continue;
+                if (i >= call.args_count) {
+                    // `checkRequestRoot` refuses a further parameter that does
+                    // not admit `undefined`.
+                    if (i == 0 and self.excludesUndefined(declared)) self.addArgCountMismatch(node, 1, 0);
+                    return;
+                }
+                const arg = self.ir_view.getListIndex(call.args_start, @intCast(i));
+                const arg_type = self.argumentTypeForChecking(arg);
+                if (arg_type == null_type_idx or self.isExprAssignableTo(arg, arg_type, declared)) continue;
+                self.addArgTypeMismatch(arg, declared, arg_type);
+                return;
+            }
+        }
+    }
+
     fn checkCallArgs(self: *TypeChecker, node: NodeIndex, call: Node.CallExpr) void {
         const callee_tag = self.ir_view.getTag(call.callee) orelse return;
         // Before the branches on the callee tag: `responseConstructorName`
@@ -9599,8 +9648,11 @@ pub const TypeChecker = struct {
             if (self.checkCombinatorCallbackParam(call)) return;
             if (self.checkDictCallbackParams(call)) return;
         }
-        if (callee_tag == .member_access) {
-            if (self.checkArrayCallbackParams(call)) return;
+        if (callee_tag == .member_access or callee_tag == .computed_access) {
+            if (callee_tag == .member_access) {
+                if (self.checkArrayCallbackParams(call)) return;
+                self.checkRouteDispatchArgs(node, call) catch self.markAllocationFailure();
+            }
             const callee_type = self.inferType(call.callee);
             const tag = self.env.pool.getTag(callee_type) orelse return;
             if (tag == .t_function) {
@@ -11715,6 +11767,69 @@ test "a second parameter of a request root admits undefined" {
         \\  return Response.text(req.path);
         \\}
     , .{ .arg_type = 0, .return_type = 0, .ambiguous = 0 });
+}
+
+fn expectDispatchArgs(comptime args: []const u8, expected: ?struct { kind: DiagnosticKind, message: []const u8 }) !void {
+    const allocator = std.testing.allocator;
+    const seen = try typedDiagnostics(allocator,
+        \\import { routerMatch } from "zttp:router";
+        \\function show(req: Request, page: number | undefined): Response {
+        \\  return Response.text(req.path);
+        \\}
+        \\const routes = { "GET /": show };
+        \\function handler(req: Request): Response {
+        \\  const found = routerMatch(routes, req);
+        \\  if (found !== undefined) {
+        \\    return found.handler(
+    ++ args ++
+        \\);
+        \\  }
+        \\  return Response.text("x");
+        \\}
+    , false);
+    defer freeSeenDiagnostics(allocator, seen);
+    const wanted = expected orelse return std.testing.expectEqual(@as(usize, 0), seen.len);
+    try std.testing.expectEqual(@as(usize, 1), seen.len);
+    try std.testing.expectEqual(wanted.kind, seen[0].kind);
+    try std.testing.expectEqualStrings(wanted.message, seen[0].message);
+}
+
+test "a route dispatch passes what the route function takes" {
+    try expectDispatchArgs("", .{
+        .kind = .arg_count_mismatch,
+        .message = "wrong number of arguments: expected 1, got 0",
+    });
+    try expectDispatchArgs("5", .{
+        .kind = .arg_type_mismatch,
+        .message = "argument type does not match parameter type: expected Request, got 5",
+    });
+    try expectDispatchArgs("req, true", .{
+        .kind = .arg_type_mismatch,
+        .message = "argument type does not match parameter type: expected number | undefined, got true",
+    });
+    try expectDispatchArgs("req", null);
+    try expectDispatchArgs("req, 2", null);
+}
+
+test "an index read of req.headers by the name of a method is refused" {
+    try expectOnlyDiagnostic(
+        \\function handler(req: Request): Response {
+        \\  const name = "get";
+        \\  const value: string | undefined = req.headers[name];
+        \\  return Response.json({ present: value !== undefined });
+        \\}
+    , .missing_field);
+}
+
+test "a return under many nested blocks reaches the type of the callback" {
+    try expectOnlyDiagnostic(
+        \\function labels(sizes: number[]): string[] {
+        \\  return sizes.map((size: number) => {
+        \\    if (size > 1) { if (size > 2) { if (size > 3) { if (size > 4) { return 7; } } } }
+        \\    return "none";
+        \\  });
+        \\}
+    , .return_type_mismatch);
 }
 
 /// A `count` function whose `x` is narrowed to `string` before a `for...of`
