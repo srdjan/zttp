@@ -614,6 +614,30 @@ pub fn projectBranchCause(
     };
 }
 
+/// Name the cause of a failed `no_secret_leakage` in the contract: a sink that holds data of
+/// unknown origin, or, when the evaluation was `cleared`, the code that the flow analysis could
+/// not follow. A secret has its own diagnostic, so `origin` is null for it. The contract owns a
+/// copy of the file of a dependency, and frees the one it replaces.
+fn projectUnknownOrigin(
+    allocator: std.mem.Allocator,
+    contract: *HandlerContract,
+    origin: ?flow_checker_mod.BranchCause,
+    cleared: bool,
+) !void {
+    const properties = contract.properties orelse return;
+    if (properties.no_secret_leakage) return;
+    const found = origin orelse return;
+    const file: ?[]const u8 = if (found.file) |path| try allocator.dupe(u8, path) else null;
+    if (contract.owned_unknown_origin_file) |old| allocator.free(old);
+    contract.owned_unknown_origin_file = file;
+    contract.property_provenance.no_secret_leakage = .{
+        .line = found.line,
+        .column = found.column,
+        .snippet = if (cleared) handler_contract_mod.unfollowed_code_snippet else handler_contract_mod.unknown_origin_snippet,
+        .file = file,
+    };
+}
+
 pub const CheckOptions = struct {
     /// Shared import index for this compile. Same lifetime rule as
     /// `ResolveOptions.module_facts`. An options struct rather than a fourth
@@ -1770,6 +1794,7 @@ pub const ModuleAnalysisSession = struct {
         const was_deterministic = if (contract.properties) |held| held.deterministic else false;
         projectFlowProperties(contract, flow.getProperties());
         try projectBranchCause(self.allocator, contract, was_deterministic, flow.deterministicBranch());
+        try projectUnknownOrigin(self.allocator, contract, flow.unknownOrigin(), flow.cleared());
     }
 
     /// Error count of the completed flow pass.

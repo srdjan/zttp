@@ -169,6 +169,8 @@ A handler with no `Proof<T, P>` must prove the full default profile. A handler
 that calls a virtual module does not hold `pure`, so the examples that import a
 module declare the properties they hold. `zttp check`, `zttp test`, and
 `zttp deploy` apply the same rule.
+A deploy also requires some properties that a `Proof` can leave out. When the check card has
+a `Deploy` line, the deploy refuses the handler. See [Deploy And Verify](#deploy-and-verify).
 
 Use `zttp:router` when you need path parameters:
 
@@ -578,6 +580,11 @@ well-known path, checks it against the header digest, and validates the
 signature.
 Use `zttp proofs` to inspect local ledger
 entries and `zttp proofs gate` for pull-request checks.
+
+The check card shows `Deploy ... REFUSED` when a handler has no errors but does not hold a
+property that a deploy requires. The line names the property, and the line and cause when the
+compiler knows them. `zttp build`, `zttp deploy`, and `zttp compile` refuse such a handler, but
+`zttp dev`, `zttp serve`, and `zttp test` still run it.
 
 A deployed artifact carries a proof certificate, and the server checks it with
 an independent kernel before it accepts a request. If the certificate is

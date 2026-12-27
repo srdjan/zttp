@@ -92,6 +92,7 @@ pub fn addIntegration(ctx: Context, bins: artifacts.Binaries, test_step: *std.Bu
     // re-enter the build graph.
     const examples_cmd = b.addSystemCommand(&.{ "/bin/bash", "scripts/test-examples.sh" });
     examples_cmd.addFileArg(bins.cli_exe.getEmittedBin());
+    examples_cmd.addFileArg(bins.runtime_exe.getEmittedBin());
     examples_cmd.has_side_effects = true;
     const examples_test_step = b.step("test-examples", "Run the example handler suites");
     examples_test_step.dependOn(&examples_cmd.step);

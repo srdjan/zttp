@@ -2,23 +2,30 @@
 # Run all example handler tests.
 # Exits with code 1 if any test suite fails.
 #
-# Usage: bash scripts/test-examples.sh [path/to/zttp]
+# Usage: bash scripts/test-examples.sh [path/to/zttp [path/to/zttp-runtime]]
 #
 # With no argument the script builds the tree itself and uses zig-out/bin/zttp,
 # which is how a developer runs it by hand. With a binary path it uses that and
 # builds nothing: `zig build test` wires it that way through addFileArg, and a
 # nested `zig build` inside a running build would re-enter the build graph.
+# The second argument is the runtime template that `zttp compile` puts in an
+# artifact. Without it, the template beside the zttp binary is used.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
 
 ZIG="${ZIG:-zig}"
 PASS=0
 FAIL=0
 
+WORK=""
 cleanup() {
     # `zttp check` writes a zttp.d.ts typings stub into the cwd; drop it.
     rm -f zttp.d.ts
+    if [ -n "$WORK" ]; then
+        rm -rf "$WORK"
+    fi
 }
 trap cleanup EXIT
 
@@ -37,6 +44,18 @@ else
     "$ZIG" build
     echo ""
 fi
+
+# `zttp compile` looks for `zttp-runtime` beside its own binary, so both go
+# into one directory. A missing template fails the run: a skipped build would
+# report a pass for an artifact that nothing made.
+RUNTIME="${2:-$(dirname "$ZTTP")/zttp-runtime}"
+if [ ! -f "$RUNTIME" ]; then
+    echo "error: no runtime template at '$RUNTIME'; pass the path of zttp-runtime as the second argument" >&2
+    exit 1
+fi
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/zttp-examples.XXXXXX")"
+cp "$ZTTP" "$WORK/zttp"
+cp "$RUNTIME" "$WORK/zttp-runtime"
 
 run_tests_with_args() {
     local handler=$1
@@ -115,6 +134,45 @@ check_types() {
     fi
 }
 
+# The handlers that pass `zttp check` and that a deploy refuses. A handler that
+# enters or leaves this set fails the run.
+deploy_refused() {
+    case "$1" in
+        examples/sql/sql-crud.ts) return 0 ;;          # the response holds SQL rows
+        examples/handler/feature-probes.ts) return 0 ;;  # a call that the flow analysis cannot follow
+    esac
+    return 1
+}
+
+# Assert that the check card and the build agree. The card has a `Deploy` line
+# if and only if the build refuses the handler, and both name the property.
+deploy_matches_card() {
+    local handler=$1
+    local card=$2
+    local build_status=$3
+    local build_output=$4
+    local name
+    name=$(echo "$handler" | sed 's|examples/||')
+
+    local property
+    property=$(echo "$card" | sed -n 's/^  Deploy \.* REFUSED (\([a-z_]*\).*/\1/p')
+
+    if deploy_refused "$handler"; then
+        if [ -n "$property" ] && [ "$build_status" -ne 0 ] && echo "$build_output" | grep -qF "requires $property, which"; then
+            echo "  PASS  $name (deploy refuses $property)"
+            PASS=$((PASS + 1))
+            return
+        fi
+    elif [ -z "$property" ] && [ "$build_status" -eq 0 ]; then
+        echo "  PASS  $name (deploy)"
+        PASS=$((PASS + 1))
+        return
+    fi
+    echo "  FAIL  $name (card property '${property:-none}', build exit $build_status)"
+    echo "$build_output" | grep -E "refused|Aborted|error" | head -5 | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+}
+
 echo "Example Handler Tests"
 echo "====================="
 echo ""
@@ -158,9 +216,19 @@ run_tests_with_args "tests/validate/format_handler.ts" "tests/validate/format.te
 # sql/ - a zttp:sql handler needs its schema to type-check; assert it proves
 # clean (this is the example whose one-arg sqlMany("listTodos") regressed when
 # the sql bindings lacked required_arg_count).
-if "$ZTTP" check examples/sql/sql-crud.ts --sql-schema examples/sql/schema.sql >/dev/null 2>&1; then
+if sql_card=$("$ZTTP" check examples/sql/sql-crud.ts --sql-schema examples/sql/schema.sql 2>&1); then
     echo "  PASS  sql/sql-crud.ts (check --sql-schema)"
     PASS=$((PASS + 1))
+    # `compile` takes no --sql-schema, so build it as a project that names one.
+    mkdir "$WORK/sql"
+    cp examples/sql/sql-crud.ts examples/sql/schema.sql "$WORK/sql/"
+    printf '{ "entry": "sql-crud.ts", "sqlite": "schema.sql" }\n' > "$WORK/sql/zttp.json"
+    if build_output=$(cd "$WORK/sql" && "$WORK/zttp" build -o "$WORK/sql/artifact" --no-attest 2>&1 </dev/null); then
+        build_status=0
+    else
+        build_status=$?
+    fi
+    deploy_matches_card "examples/sql/sql-crud.ts" "$sql_card" "$build_status" "$build_output"
 else
     echo "  FAIL  sql/sql-crud.ts (check --sql-schema)"
     "$ZTTP" check examples/sql/sql-crud.ts --sql-schema examples/sql/schema.sql 2>&1 | grep -iE "error|warning" | head -5 | sed 's/^/        /'
@@ -189,7 +257,7 @@ while IFS= read -r -d '' h; do
         continue
     fi
     name=$(echo "$h" | sed 's|examples/||')
-    if "$ZTTP" check "$h" >/dev/null 2>&1; then
+    if card=$("$ZTTP" check "$h" 2>&1); then
         check_status=0
     else
         check_status=$?
@@ -197,6 +265,12 @@ while IFS= read -r -d '' h; do
     if [ "$check_status" -eq 0 ] || [ "$check_status" -eq 2 ]; then
         echo "  PASS  $name (check)"
         PASS=$((PASS + 1))
+        if build_output=$(cd "$WORK" && "$WORK/zttp" compile "$ROOT/$h" -o "$WORK/artifact" --no-attest 2>&1 </dev/null); then
+            build_status=0
+        else
+            build_status=$?
+        fi
+        deploy_matches_card "$h" "$card" "$build_status" "$build_output"
     else
         echo "  FAIL  $name (check, exit $check_status)"
         "$ZTTP" check "$h" 2>&1 | grep -E "\((error)\)|error\[" | head -5 | sed 's/^/        /'
@@ -218,8 +292,9 @@ echo "Suites: $((PASS + FAIL)) total, $PASS passed, $FAIL failed"
 # not a target: it equals the current count, so a deleted suite fails the floor.
 # Adding a suite leaves the run passing; raise the floor by hand to keep it exact.
 # The unfiltered retained example suite measured 33 passing suites in Phase 3; tests/validate added the 34th,
-# and the 28 `zttp check` suites added the rest (34 + 28 = 62).
-MIN_SUITES=62
+# and the 28 `zttp check` suites added more (34 + 28 = 62). Each handler that passes
+# `zttp check` then added a deploy suite, with sql-crud.ts (62 + 29 = 91).
+MIN_SUITES=91
 if [ "$((PASS + FAIL))" -lt "$MIN_SUITES" ]; then
     echo "error: ran $((PASS + FAIL)) suites, fewer than the floor of $MIN_SUITES - this run checked almost nothing and would otherwise report a pass" >&2
     exit 1

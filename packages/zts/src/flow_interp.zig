@@ -1107,8 +1107,8 @@ pub const FlowInterp = struct {
         if (html) try self.observeSink(node, st, .response_html, try self.deepFlow(st, &.{body}));
     }
 
-    /// The position of a control decision, with the file of a dependency. Null when the node
-    /// has no location. The file borrows the module view.
+    /// The position of a site, with the file of a dependency. Null when the node has no
+    /// location. The file borrows the module view.
     fn branchCause(self: *const FlowInterp, site: ?ControlSite) ?report_types.BranchCause {
         const found = site orelse return null;
         const loc = self.sourceView(found.module).getLoc(found.node) orelse return null;
@@ -1133,10 +1133,16 @@ pub const FlowInterp = struct {
         // The smallest branch site among the response events is the branch cause.
         var value_varies = false;
         var branch: ?ControlSite = null;
+        // The smallest sink site that holds data of unknown origin explains `no_secret_leakage`.
+        // A secret has its own diagnostic, and the HTML event repeats the response event.
+        var unknown_sink: ?ControlSite = null;
         for (self.sink_events.items) |event| {
             const labels = event.reached.labels;
             if (labels.secret or labels.unknown) properties.no_secret_leakage = false;
             if (labels.credential or labels.unknown) properties.no_credential_leakage = false;
+            if (event.sink != .response_html and labels.unknown and !labels.secret) {
+                unknown_sink = smallerSite(unknown_sink, .{ .module = event.module, .node = event.source_node });
+            }
             if (event.sink == .response_other and (labels.nondeterministic or labels.unknown)) {
                 properties.deterministic = false;
                 value_varies = true;
@@ -1214,6 +1220,11 @@ pub const FlowInterp = struct {
             if (properties.no_secret_leakage and self.observed_sources.secret) try defended.append(self.mem(), .{ .property = .no_secret_leakage, .safe_form = .never_reached });
             if (properties.no_credential_leakage and self.observed_sources.credential) try defended.append(self.mem(), .{ .property = .no_credential_leakage, .safe_form = .never_reached });
         }
+        // A cleared evaluation proves no property, whatever the sinks hold.
+        if (result.cleared) unknown_sink = if (result.unresolved.len == 0)
+            null
+        else
+            .{ .module = result.unresolved[0].module, .node = result.unresolved[0].node };
         return .{
             .evaluation = result,
             .properties = properties,
@@ -1221,6 +1232,7 @@ pub const FlowInterp = struct {
             .events = try self.sink_events.toOwnedSlice(self.mem()),
             .defended_paths = try defended.toOwnedSlice(self.mem()),
             .deterministic_branch = if (result.cleared or value_varies) null else self.branchCause(branch),
+            .unknown_origin = self.branchCause(unknown_sink),
         };
     }
 

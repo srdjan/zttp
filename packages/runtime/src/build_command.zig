@@ -330,6 +330,8 @@ const ArtifactAcceptanceInput = struct {
     contract_json: ?[]const u8,
     policy_section: []const u8,
     policy_section_digest: [32]u8,
+    /// The contract that `contract_json` serializes. Read for the text of a refusal only.
+    contract: ?*const zts.HandlerContract,
 };
 
 const ArtifactTailCapabilities = struct {
@@ -469,18 +471,36 @@ fn acceptArtifactCapability(
     }, pcc.policy.production);
 
     if (contract_runtime.promote(&validated, assessment, input.policy_section_digest) == null) {
-        if (!builtin.is_test) {
-            if (assessment.rejection()) |rejection| {
-                std.debug.print(
-                    "Build refused: production acceptance failed at {s} ({s}); the artifact would refuse to serve.\n",
-                    .{ rejection.stage.name(), rejection.code.text() },
-                );
-            } else {
-                std.debug.print("Build refused: production acceptance did not complete; the artifact would refuse to serve.\n", .{});
-            }
-        }
+        if (!builtin.is_test) reportAcceptanceRefusal(assessment.rejection(), input.contract);
         return error.ProofAcceptanceFailed;
     }
+}
+
+/// Say why acceptance refused the artifact. A required property that the handler does not hold is
+/// named, with the line that cleared it when the contract has one.
+fn reportAcceptanceRefusal(refusal: ?pcc.verdict.Rejection, contract: ?*const zts.HandlerContract) void {
+    const rejection = refusal orelse {
+        std.debug.print("Build refused: production acceptance did not complete; the artifact would refuse to serve.\n", .{});
+        return;
+    };
+    if (rejection.code != .required_property_not_established or rejection.subject != .property) {
+        std.debug.print(
+            "Build refused: production acceptance failed at {s} ({s}); the artifact would refuse to serve.\n",
+            .{ rejection.stage.name(), rejection.code.text() },
+        );
+        return;
+    }
+    const name = @tagName(rejection.subject.property);
+    std.debug.print("Build refused: production acceptance requires {s}, which this handler does not establish", .{name});
+    const cause = if (contract) |c| c.property_provenance.causeFor(name) else null;
+    if (cause) |found| {
+        if (found.file) |file| {
+            std.debug.print(" ({s}:{d}: {s})", .{ file, found.line, found.snippet });
+        } else {
+            std.debug.print(" (line {d}: {s})", .{ found.line, found.snippet });
+        }
+    }
+    std.debug.print("; the artifact would refuse to serve.\n", .{});
 }
 
 fn reportBuildRefusal(reason: []const u8) void {
@@ -633,6 +653,7 @@ fn writeArtifactTail(
         .contract_json = contract_json,
         .policy_section = policy_section,
         .policy_section_digest = runtime_policy_digest,
+        .contract = input.contract,
     });
 
     try capabilities.create_artifact(

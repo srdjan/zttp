@@ -56,6 +56,7 @@ pub const FlowChecker = struct {
     evaluation_cleared: bool = false,
     persistent_writes: []const evaluator.PersistentWrite = &.{},
     deterministic_branch: ?report_types.BranchCause = null,
+    unknown_origin: ?report_types.BranchCause = null,
 
     pub fn init(allocator: std.mem.Allocator, ir_view: ir.IrView, atoms: ?*engine.atom_table.AtomTable) FlowChecker {
         return .{ .allocator = allocator, .ir_view = ir_view, .atoms = atoms };
@@ -89,6 +90,7 @@ pub const FlowChecker = struct {
         self.evaluation_cleared = result.evaluation.cleared;
         self.persistent_writes = result.evaluation.persistent_writes;
         self.deterministic_branch = result.deterministic_branch;
+        self.unknown_origin = result.unknown_origin;
         // Report storage lives in the evaluator arena, while the temporary
         // capture table is needed only during this analysis.
         analysis.captures = null;
@@ -104,6 +106,13 @@ pub const FlowChecker = struct {
     /// file of a dependency borrows the module views of the analysis.
     pub fn deterministicBranch(self: *const FlowChecker) ?report_types.BranchCause {
         return self.deterministic_branch;
+    }
+
+    /// The position that explains data of unknown origin, when the last `check` found one. When
+    /// `cleared` is true it is the first construct that the analysis could not follow. The file
+    /// of a dependency borrows the module views of the analysis.
+    pub fn unknownOrigin(self: *const FlowChecker) ?report_types.BranchCause {
+        return self.unknown_origin;
     }
 
     pub fn getDiagnostics(self: *const FlowChecker) []const Diagnostic {
@@ -157,6 +166,7 @@ pub const FlowChecker = struct {
         self.defended_paths = &.{};
         self.persistent_writes = &.{};
         self.deterministic_branch = null;
+        self.unknown_origin = null;
     }
 
     fn newEvaluator(self: *const FlowChecker) evaluator.FlowInterp {

@@ -124,6 +124,10 @@ For releases prior to v0.16 see git tags and
 
 ### Added
 
+- The `zttp check` card now has a `Deploy` line when a deploy refuses a handler that has no
+  check error. The line names each required property that the handler does not hold, and the
+  line and cause when the compiler knows them. The refusal of `zttp build`, `zttp deploy`, and
+  `zttp compile` names the property too. ZTS500 for `no_secret_leakage` now names the line.
 - The proof property `authenticated`. It holds when each request that the handler does not
   refuse passed `jwtVerify` or `verifyWebhookSignature`, with a secret key from `env`, the
   body of the request, and a request header. It refuses a success response, a cache or

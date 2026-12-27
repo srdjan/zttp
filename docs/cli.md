@@ -190,7 +190,7 @@ refusals and the limits of the certificate, see
 `zttp check` runs the same checks on every module and reports each refusal with
 a code and the file at fault. ZTS063 names a module graph refusal, and ZTS064
 names a file import with no type that can cross modules. A handler that passes
-`zttp check` passes `zttp build`, with the one exception that
+`zttp check` with no `Deploy` line passes `zttp build`, with the one exception that
 [`zttp check` and the build](verification.md#zttp-check-and-the-build) states.
 
 `zttp deploy` is the project-level verb built on the same path; see below.
@@ -370,7 +370,8 @@ former `ratchet` and `witnesses` commands are gone.
 ## Analyzer Commands
 
 These commands are listed by `zttp help --all` from the shared `zts`
-command registry:
+command registry. When `check` finds no error but the handler does not hold a property
+that a deploy requires, the card has a `Deploy` line that names the property.
 
 ```bash
 zttp check [handler.ts] [--json] [--contract] [--types]

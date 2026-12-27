@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const zts = @import("zts");
+const pcc = @import("zttp_proof_checker");
 const diagnostic_catalog = zts.DiagnosticCatalog;
 
 const handler_contract = zts.handler_contract;
@@ -630,6 +631,7 @@ pub fn formatProofCard(writer: anytype, r: *const CheckResult, filename: []const
         writer.print("  Max I/O depth: {d}\n", .{depth}) catch return;
     }
     writeCostBound(writer, r);
+    writeDeployVerdict(writer, r);
 
     formatFailureSections(writer, r, filename);
 
@@ -763,6 +765,44 @@ fn writeProven(writer: anytype, label: []const u8, proven: bool) void {
     const pad = @min(20 -| label.len, dots.len);
     writer.writeAll(dots[0..pad]) catch return;
     writer.writeAll(if (proven) " PROVEN\n" else " ---\n") catch return;
+}
+
+/// The `Deploy` line: each property that production acceptance requires and that this handler
+/// does not hold, with the cause when the contract has one. No line when nothing is refused. A
+/// check with errors has no line, because it already refuses the handler.
+fn writeDeployVerdict(writer: anytype, r: *const CheckResult) void {
+    if (r.totalErrors() > 0) return;
+    const properties = r.properties orelse return;
+    const contract = if (r.contract) |*c| c else return;
+    var refused = false;
+    inline for (pcc.policy.production.required) |requirement| {
+        const held = switch (requirement.property) {
+            .response_total => r.exhaustive_returns,
+            .results_checked => r.results_safe,
+            .no_secret_leakage => properties.no_secret_leakage,
+            // exhaustive: a requirement with no arm does not compile, so the card cannot omit it.
+            else => @compileError("the check card must learn the production requirement " ++ @tagName(requirement.property)),
+        };
+        if (!held) {
+            if (refused) {
+                writer.writeAll("; ") catch return;
+            } else {
+                writeDotted(writer, "Deploy", 24);
+                writer.writeAll("REFUSED (") catch return;
+                refused = true;
+            }
+            const name = @tagName(requirement.property);
+            writer.writeAll(name) catch return;
+            if (contract.property_provenance.causeFor(name)) |cause| {
+                if (cause.file) |file| {
+                    writer.print(": {s}:{d}, {s}", .{ file, cause.line, cause.snippet }) catch return;
+                } else {
+                    writer.print(": line {d}, {s}", .{ cause.line, cause.snippet }) catch return;
+                }
+            }
+        }
+    }
+    if (refused) writer.writeAll(")\n") catch return;
 }
 
 fn writeCostBound(writer: anytype, r: *const CheckResult) void {

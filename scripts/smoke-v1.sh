@@ -493,6 +493,45 @@ grep -qF -- 'ZTS602' <<<"$policy_out" || fail "test of a computed URL with no po
 printf '{ "entry": "handler.ts", "policy": "policy.json" }\n' > "$TMP_DIR/policy-app/zttp.json"
 (cd "$TMP_DIR/policy-app" && run_captured "zttp test ignored the project policy in the entry file" "$ZTTP" test)
 
+step "negative: a refused artifact names the property and the line that clears it"
+mkdir -p "$TMP_DIR/unknown-origin-app"
+cat > "$TMP_DIR/unknown-origin-app/h.ts" <<'TS'
+import { cacheGet } from "zttp:cache";
+
+function handler(req: Request): Proof<Response, "state_isolated"> {
+  const hit = cacheGet("ns", "k");
+  return Response.text(hit ?? "none");
+}
+TS
+cat > "$TMP_DIR/unknown-origin-app/dep.ts" <<'TS'
+import { cacheGet } from "zttp:cache";
+import { logInfo } from "zttp:log";
+
+export function warm(key: string): Effects<string, "clock" | "stderr" | "policy_check"> {
+  logInfo(cacheGet("ns", key) ?? "miss", {});
+  return key;
+}
+TS
+cat > "$TMP_DIR/unknown-origin-app/imports.ts" <<'TS'
+import { warm } from "./dep.ts";
+
+function handler(req: Request): Proof<Response, "state_isolated"> {
+  return Response.text(warm("k"));
+}
+TS
+origin_case() {
+  origin_entry="$1"
+  origin_place="$2"
+  origin_status=0
+  origin_out=$(cd "$TMP_DIR/unknown-origin-app" && "$ZTTP" compile "$origin_entry" -o origin-bin --no-attest 2>&1 </dev/null) || origin_status=$?
+  [ "$origin_status" -eq 1 ] || fail "compile of $origin_entry exited $origin_status, expected 1: $origin_out"
+  [ ! -e "$TMP_DIR/unknown-origin-app/origin-bin" ] || fail "refused compile of $origin_entry wrote a binary"
+  origin_want="Build refused: production acceptance requires no_secret_leakage, which this handler does not establish ($origin_place: data of unknown origin, such as a cache or SQL read); the artifact would refuse to serve."
+  grep -qxF -- "$origin_want" <<<"$origin_out" || fail "compile of $origin_entry did not print '$origin_want': $origin_out"
+}
+origin_case h.ts "line 5"
+origin_case imports.ts "dep.ts:5"
+
 step "negative: two modules that bind one top-level name are refused by compile and serve"
 mkdir -p "$TMP_DIR/shared-name-app"
 cat > "$TMP_DIR/shared-name-app/a.ts" <<'TS'

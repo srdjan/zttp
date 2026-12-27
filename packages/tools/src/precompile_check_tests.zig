@@ -17196,6 +17196,110 @@ test "ZTS502 names the place of a handler property that a helper function declar
     );
 }
 
+const RefusedCard = struct { source: []const u8, line: []const u8 };
+
+// Each dependency file below is read through this reader, so its path in the card is literal.
+const CacheLogImport = struct {
+    fn read(_: *anyopaque, allocator: std.mem.Allocator, path: []const u8) anyerror![]u8 {
+        if (!std.mem.eql(u8, path, "/virtual/dep.ts")) return error.FileNotFound;
+        return allocator.dupe(u8,
+            \\import { cacheGet } from "zttp:cache";
+            \\import { logInfo } from "zttp:log";
+            \\
+            \\export function warm(key: string): Effects<string, "clock" | "stderr" | "policy_check"> {
+            \\  logInfo(cacheGet("ns", key) ?? "miss", {});
+            \\  return key;
+            \\}
+        );
+    }
+};
+
+const refused_cards = [_]RefusedCard{
+    .{
+        .source =
+        \\import { cacheGet } from "zttp:cache";
+        \\
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  const hit = cacheGet("ns", "k");
+        \\  return Response.text(hit ?? "none");
+        \\}
+        ,
+        .line = "\n  Deploy ................. REFUSED (no_secret_leakage: line 5, data of unknown origin, such as a cache or SQL read)\n",
+    },
+    .{
+        .source =
+        \\import { warm } from "./dep.ts";
+        \\
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  return Response.text(warm("k"));
+        \\}
+        ,
+        .line = "\n  Deploy ................. REFUSED (no_secret_leakage: /virtual/dep.ts:5, data of unknown origin, such as a cache or SQL read)\n",
+    },
+    // The analysis cannot follow a closure that the handler takes out of an array.
+    .{
+        .source =
+        \\function handler(req: Request): Proof<Response, "result_safe"> {
+        \\  const fns = [];
+        \\  for (const i of [0, 1, 2]) {
+        \\    fns.push(() => i);
+        \\  }
+        \\  return Response.json({ first: fns[0]() });
+        \\}
+        ,
+        .line = "\n  Deploy ................. REFUSED (no_secret_leakage: line 6, code that the flow analysis cannot follow)\n",
+    },
+};
+
+test "formatProofCard: a handler that the deploy refuses has one Deploy line with the cause" {
+    const allocator = std.testing.allocator;
+    var context: u8 = 0;
+    for (refused_cards) |row| {
+        var result = try runCheckOnlyFromSourceWithOptions(allocator, row.source, "/virtual/handler.ts", .{
+            .import_reader = .{ .context = &context, .read = CacheLogImport.read },
+        });
+        defer result.deinit(allocator);
+        try std.testing.expectEqual(@as(u32, 0), result.totalErrors());
+
+        var aw: std.Io.Writer.Allocating = .init(allocator);
+        defer aw.deinit();
+        formatProofCard(&aw.writer, &result, "/virtual/handler.ts");
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, aw.written(), "Deploy "));
+        try std.testing.expect(std.mem.find(u8, aw.written(), row.line) != null);
+    }
+}
+
+const UnlinedCard = struct { source: []const u8, errors: u32 };
+
+// A clean handler has nothing to refuse. A handler with errors already fails the check.
+const unlined_cards = [_]UnlinedCard{
+    .{ .source = shared_analysis_clean_source, .errors = 0 },
+    .{
+        .source =
+        \\import { env } from "zttp:env";
+        \\
+        \\function handler(req: Request): Proof<Response, "state_isolated"> {
+        \\  return Response.text(env("API_KEY") ?? "");
+        \\}
+        ,
+        .errors = 1,
+    },
+};
+
+test "formatProofCard: a clean handler and a handler with errors have no Deploy line" {
+    const allocator = std.testing.allocator;
+    for (unlined_cards) |row| {
+        var result = try runCheckOnlyFromSourceWithOptions(allocator, row.source, "handler.ts", .{});
+        defer result.deinit(allocator);
+        try std.testing.expectEqual(row.errors, result.totalErrors());
+
+        var aw: std.Io.Writer.Allocating = .init(allocator);
+        defer aw.deinit();
+        formatProofCard(&aw.writer, &result, "handler.ts");
+        try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, aw.written(), "Deploy "));
+    }
+}
+
 // These suites read every tracked handler. Only `test-precompile` has this file as its root, so
 // they run once in the aggregate. An import in `precompile.zig` runs them in each root that
 // imports the precompiler.

@@ -111,9 +111,10 @@ pub fn propertyTagForKind(kind: DiagnosticKind) ?counterexample.PropertyTag {
     };
 }
 
-/// The control decision that cleared `deterministic` alone, as a position. The file is null
-/// for the entry module, and the path of the file for a dependency. The path borrows the
-/// module view of the analysis.
+/// The position that explains a cleared property: the control decision that cleared
+/// `deterministic` alone, or the sink that cleared `no_secret_leakage` with data of unknown
+/// origin. The file is null for the entry module, and the path of the file for a dependency.
+/// The path borrows the module view of the analysis.
 pub const BranchCause = struct {
     line: u32,
     column: u32,

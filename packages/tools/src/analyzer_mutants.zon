@@ -11,6 +11,14 @@
     .minimum_tests = 3800,
     .rows = .{
         .{
+            .id = "flow-interp-unknown-origin-cause",
+            .file = "packages/zts/src/flow_interp.zig",
+            .old = "                unknown_sink = smallerSite(unknown_sink, .{ .module = event.module, .node = event.source_node });\n",
+            .new = "",
+            .killed_by = .{"pipeline_tests.test.extractContract names the response that holds data of unknown origin"},
+            .equivalent = null,
+        },
+        .{
             .id = "bool-checker-require-boolean-assignable",
             .file = "packages/zts/src/bool_checker.zig",
             .old = "break :blk checker.env.isAssignableTo(inferred, checker.env.pool.idx_boolean);",

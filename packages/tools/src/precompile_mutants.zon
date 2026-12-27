@@ -15,6 +15,17 @@
     .optimize_safe = true,
     .rows = .{
         .{
+            .id = "proof-card-deploy-line-property-check",
+            .file = "packages/tools/src/precompile_check.zig",
+            .old = "        if (!held) {\n",
+            .new = "        if (!held or true) {\n",
+            .killed_by = .{
+                "precompile_check_tests.test.formatProofCard: a handler that the deploy refuses has one Deploy line with the cause",
+                "precompile_check_tests.test.formatProofCard: a clean handler and a handler with errors have no Deploy line",
+            },
+            .equivalent = null,
+        },
+        .{
             .id = "check-run-fault-total-off-by-one",
             .file = "packages/tools/src/precompile_check_run.zig",
             .old = "    result.fault_total = path_analysis.fault_coverage.total_failable;\n",

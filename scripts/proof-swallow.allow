@@ -506,6 +506,14 @@ packages/tools/src/precompile_check.zig formatProofCard catch-return@6
 packages/tools/src/precompile_check.zig formatProofCard catch-return@7
 packages/tools/src/precompile_check.zig formatProofCard catch-return@8
 packages/tools/src/precompile_check.zig formatProofCard catch-return@9
+# writeDeployVerdict writes one card line. It decides no verdict: the exit status
+# comes from CheckResult.totalErrors(), and the build runs its own acceptance.
+packages/tools/src/precompile_check.zig writeDeployVerdict catch-return
+packages/tools/src/precompile_check.zig writeDeployVerdict catch-return@2
+packages/tools/src/precompile_check.zig writeDeployVerdict catch-return@3
+packages/tools/src/precompile_check.zig writeDeployVerdict catch-return@4
+packages/tools/src/precompile_check.zig writeDeployVerdict catch-return@5
+packages/tools/src/precompile_check.zig writeDeployVerdict catch-return@6
 packages/tools/src/precompile_check.zig writeCostBound catch-return
 packages/tools/src/precompile_check.zig writeCostBound catch-return@2
 packages/tools/src/precompile_check.zig writeDotted catch-return

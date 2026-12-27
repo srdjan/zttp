@@ -177,6 +177,10 @@ pub const HandlerReport = struct {
     /// The branch that cleared `deterministic` alone: no varying value reached the response
     /// and the evaluation held. Null when a value cleared it, or when no branch did.
     deterministic_branch: ?report_types.BranchCause = null,
+    /// The first response, log, or egress sink that holds data of unknown origin and no
+    /// secret. When the evaluation was cleared, the first construct that the analysis could
+    /// not follow. Null when neither exists.
+    unknown_origin: ?report_types.BranchCause = null,
 };
 
 /// A handled tag that reaches an evaluator in a position its parent rule does

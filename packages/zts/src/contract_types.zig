@@ -763,11 +763,13 @@ pub const RateLimitInfo = struct {
 /// and the construct that caused the regression.
 ///
 /// A `PropertyCause` value borrows its snippet and its file. The snippet is
-/// typically a static string like "Date.now()". Three holders own an allocated
+/// typically a static string like "Date.now()". Four holders own an allocated
 /// file: `HandlerContract.owned_state_write_file` backs the file of
 /// `property_provenance.state_write`, `HandlerContract.owned_deterministic_branch_file`
 /// backs the file of `property_provenance.deterministic` when a branch in a dependency
-/// is the cause, and `SpecDiagnostic` owns the file of its `cause`. A function that
+/// is the cause, `HandlerContract.owned_unknown_origin_file` backs the file of
+/// `property_provenance.no_secret_leakage` when the sink is in a dependency, and
+/// `SpecDiagnostic` owns the file of its `cause`. A function that
 /// copies a cause into a `SpecDiagnostic` must duplicate a non-null file (see `cloneOwned`).
 pub const PropertyCause = struct {
     line: u32,
@@ -804,6 +806,10 @@ pub const PropertyProvenance = struct {
     /// The first reason that `authenticated` does not hold. The snippet is the
     /// static text of the reason, and the line is zero when it has no place.
     authenticated: ?PropertyCause = null,
+    /// The sink that holds data of unknown origin (`unknown_origin_snippet`), or the code that
+    /// the flow analysis could not follow (`unfollowed_code_snippet`). Null for a leaked secret,
+    /// which has its own diagnostic.
+    no_secret_leakage: ?PropertyCause = null,
     /// The write to module state that removed the shared-state properties.
     /// Null when no driver recorded one. The file is null for a write in the
     /// entry module and names the dependency otherwise. The snippet is a
@@ -825,6 +831,7 @@ pub const PropertyProvenance = struct {
         if (std.mem.eql(u8, field, "deterministic")) return self.deterministic;
         if (std.mem.eql(u8, field, "fault_covered")) return self.fault_covered;
         if (std.mem.eql(u8, field, "authenticated")) return self.authenticated;
+        if (std.mem.eql(u8, field, "no_secret_leakage")) return self.no_secret_leakage;
         return null;
     }
 
@@ -857,6 +864,11 @@ pub const state_write_snippet = "a write to module state";
 /// The snippet of a branch cause of `deterministic`. The cause names the branch by its line;
 /// the text is a fixed string because the flow report holds no source.
 pub const deterministic_branch_snippet = "a branch on a value that varies between requests";
+
+/// The snippets of a cause of `no_secret_leakage`. The cause names the sink or the code by its
+/// line; the texts are fixed strings because the flow report holds no source.
+pub const unknown_origin_snippet = "data of unknown origin, such as a cache or SQL read";
+pub const unfollowed_code_snippet = "code that the flow analysis cannot follow";
 
 /// The snippet of a varying read that the builder does not name by object and property.
 pub const varying_global_snippet = "a varying global read";
@@ -1751,6 +1763,9 @@ pub const HandlerContract = struct {
     /// Backs `property_provenance.deterministic.file` when the branch that cleared
     /// `deterministic` is in a dependency file. Transient and not serialized.
     owned_deterministic_branch_file: ?[]const u8 = null,
+    /// Backs `property_provenance.no_secret_leakage.file` when the sink that holds data of
+    /// unknown origin is in a dependency file. Transient and not serialized.
+    owned_unknown_origin_file: ?[]const u8 = null,
     properties: ?HandlerProperties = null,
     /// True when effect inference resolved every callable that contributed to
     /// `properties`. Transient analysis state; contract JSON does not emit it.
@@ -1760,9 +1775,10 @@ pub const HandlerContract = struct {
     intent: ?IntentInfo = null,
     /// In-memory provenance for demoted properties. Not serialized; populated
     /// during build for the live-reload HUD's "Why" line. Snippets are
-    /// borrowed static strings. The contract owns three allocations that back
-    /// provenance strings: `owned_fault_cause_snippet`, `owned_state_write_file`, and
-    /// `owned_deterministic_branch_file`. `deinit` frees all three and nothing else here.
+    /// borrowed static strings. The contract owns four allocations that back
+    /// provenance strings: `owned_fault_cause_snippet`, `owned_state_write_file`,
+    /// `owned_deterministic_branch_file`, and `owned_unknown_origin_file`. `deinit` frees
+    /// these and nothing else here.
     property_provenance: PropertyProvenance = .{},
     /// Active handler specs. An explicit `Proof<Response, "name" | ...>` on
     /// the handler return type narrows this set; without one, every supported
@@ -1880,6 +1896,7 @@ pub const HandlerContract = struct {
         if (self.owned_fault_cause_snippet) |snippet| allocator.free(snippet);
         if (self.owned_state_write_file) |file| allocator.free(file);
         if (self.owned_deterministic_branch_file) |file| allocator.free(file);
+        if (self.owned_unknown_origin_file) |file| allocator.free(file);
         self.sql.deinit(allocator);
         self.api.deinit(allocator);
         for (self.behaviors.items) |*b| {

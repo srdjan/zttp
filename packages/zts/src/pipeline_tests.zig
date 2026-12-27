@@ -1437,6 +1437,53 @@ test "extractContract serializes a literal env name exactly" {
     );
 }
 
+test "extractContract names the response that holds data of unknown origin" {
+    const source =
+        \\import { cacheGet } from "zttp:cache";
+        \\
+        \\function handler(req: Request): Response {
+        \\  const hit = cacheGet("ns", "k");
+        \\  return Response.text(hit ?? "none");
+        \\}
+    ;
+    var contract = try extractContract(testing.allocator, source, "handler.ts", .{ .strict = false, .flow = true });
+    defer contract.deinit(testing.allocator);
+
+    const cause = contract.property_provenance.causeFor("no_secret_leakage") orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("data of unknown origin, such as a cache or SQL read", cause.snippet);
+    try testing.expectEqual(@as(u32, 5), cause.line);
+    try testing.expectEqual(@as(u32, 23), cause.column);
+    try testing.expect(cause.file == null);
+}
+
+// A session with no flow modules cannot follow a call into an imported file.
+test "ModuleAnalysisSession extraction names the code that the flow analysis cannot follow" {
+    const allocator = testing.allocator;
+    const source =
+        \\import { helper } from "./dep.ts";
+        \\function handler(req: Request): Response {
+        \\  return Response.text(helper());
+        \\}
+    ;
+    var frontend: source_frontend_mod.DirectCheckSource = undefined;
+    try frontend.initCompileInPlace(allocator, allocator, source, "handler.ts");
+    defer frontend.deinit();
+    const accepted = frontend.acceptedCapabilities() orelse return error.TestUnexpectedResult;
+    var parsed = ParsedModule.fromAdmittedParser(&frontend.parser, accepted.root, accepted.atoms, "handler.ts");
+    parsed.scopes = &frontend.parser.scopes;
+
+    var session: ModuleAnalysisSession = .{};
+    try session.initSoundExtraction(allocator, parsed, .{ .strict = false, .flow = true });
+    defer session.deinit();
+    try session.complete();
+    var contract = try session.extractContract("handler.ts");
+    defer contract.deinit(allocator);
+
+    const cause = contract.property_provenance.causeFor("no_secret_leakage") orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("code that the flow analysis cannot follow", cause.snippet);
+    try testing.expectEqual(@as(u32, 1), cause.line);
+}
+
 test "extractContract reads an env name through const links" {
     const source =
         \\import { env } from "zttp:env";

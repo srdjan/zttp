@@ -213,6 +213,10 @@ pub fn suggestionFor(name: []const u8) ?[]const u8 {
 /// to a node with one. The one definition lives with the write-reach closure.
 pub const earlierWrite = effect_inference.earlierWrite;
 
+/// The ZTS500 suggestion for a `no_secret_leakage` that a cause explains: data of unknown origin,
+/// or code that the flow analysis cannot follow.
+const unknown_origin_suggestion = "the check cannot prove that no secret leaves the handler: change the code at the named line, or remove `no_secret_leakage` from the capsule.";
+
 /// The remedy for a property that a write to module state removed.
 pub const state_write_remedy = "copy the value into a local before the write, or move the state to zttp:cache";
 
@@ -566,6 +570,9 @@ fn appendNotDischarged(
         try faultCoveredSuggestion(allocator, own_cause)
     else if (std.mem.eql(u8, name, "authenticated"))
         try authenticatedSuggestion(allocator, own_cause)
+    else if (std.mem.eql(u8, name, "no_secret_leakage") and own_cause != null)
+        // A leaked secret has no cause here: its ZTS400 row carries the remedy.
+        try allocator.dupe(u8, unknown_origin_suggestion)
     else if (suggestionFor(name)) |s|
         try allocator.dupe(u8, s)
     else

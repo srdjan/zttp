@@ -189,7 +189,9 @@ esac
 # even with zero failures. A fake zttp stands in for the real binary, so the
 # probe takes no build and no example input. The control proves the fake is
 # accepted when it reports a passing test. The fake refuses the one example
-# whose serve row expects a refusal.
+# whose serve row expects a refusal, and it gives a `Deploy` line and a refused
+# build to the two examples that a deploy refuses. The script also fails when no
+# runtime template is beside the binary.
 mkdir "$work/examples"
 fake="$work/examples/zttp"
 cat > "$fake" <<'STUB'
@@ -201,9 +203,27 @@ if [ "$1" = "serve" ]; then
   fi
   echo "Results: $FAKE_PASSED passed, 0 failed, $FAKE_PASSED total"
 fi
+refuse_build() {
+  echo "Build refused: production acceptance requires no_secret_leakage, which this handler does not establish"
+  exit 1
+}
+case "$1 $2" in
+  "check examples/sql/sql-crud.ts"|"check examples/handler/feature-probes.ts")
+    echo "  Deploy ................. REFUSED (no_secret_leakage)" ;;
+  "compile "*/examples/handler/feature-probes.ts|"build -o") refuse_build ;;
+esac
 exit 0
 STUB
 chmod +x "$fake"
+
+if no_template_output="$(FAKE_PASSED=1 bash scripts/test-examples.sh "$fake" 2>&1)"; then
+  fail "examples: a run with no runtime template was accepted"
+fi
+case "$no_template_output" in
+  *"error: no runtime template at"*) ;;
+  *) fail "examples: run with no runtime template failed for the wrong reason: $no_template_output" ;;
+esac
+: > "$work/examples/zttp-runtime"
 
 if control_output="$(FAKE_PASSED=1 bash scripts/test-examples.sh "$fake" 2>&1)"; then
   :
