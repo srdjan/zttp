@@ -9,6 +9,7 @@
 const std = @import("std");
 const zts = @import("zts");
 const ui_payload = @import("../ui_payload.zig");
+const sha256_hex = @import("../sha256_hex.zig");
 const json_writer = @import("../providers/json_writer.zig");
 const TextBuffer = @import("../text_buffer.zig").TextBuffer;
 
@@ -1177,13 +1178,13 @@ pub fn readMeta(allocator: std.mem.Allocator, meta_path: []const u8) !Meta {
 
     const policy_hash_value = getRequiredString(obj, "policy_hash") orelse
         return error.InvalidMetaJson;
-    if (!isLowerHexDigest(policy_hash_value)) return error.InvalidMetaJson;
+    if (!sha256_hex.isLower(policy_hash_value)) return error.InvalidMetaJson;
     const policy_hash = try allocator.dupe(u8, policy_hash_value);
     errdefer allocator.free(policy_hash);
 
     const protocol_hash_value = getRequiredString(obj, "protocol_hash") orelse
         return error.InvalidMetaJson;
-    if (!isLowerHexDigest(protocol_hash_value)) return error.InvalidMetaJson;
+    if (!sha256_hex.isLower(protocol_hash_value)) return error.InvalidMetaJson;
     const protocol_hash = try allocator.dupe(u8, protocol_hash_value);
     errdefer allocator.free(protocol_hash);
 
@@ -1220,8 +1221,8 @@ pub fn readMeta(allocator: std.mem.Allocator, meta_path: []const u8) !Meta {
 }
 
 pub fn writeMeta(allocator: std.mem.Allocator, meta_path: []const u8, meta: Meta) !void {
-    if (!isLowerHexDigest(meta.policy_hash)) return error.InvalidPolicyHash;
-    if (!isLowerHexDigest(meta.protocol_hash)) return error.InvalidProtocolHash;
+    if (!sha256_hex.isLower(meta.policy_hash)) return error.InvalidPolicyHash;
+    if (!sha256_hex.isLower(meta.protocol_hash)) return error.InvalidProtocolHash;
     var buf = TextBuffer.init(allocator);
     defer buf.deinit();
 
@@ -1291,14 +1292,6 @@ pub fn freeMeta(allocator: std.mem.Allocator, meta: *Meta) void {
         .protocol_hash = &.{},
         .approval_policy = null,
     };
-}
-
-fn isLowerHexDigest(value: []const u8) bool {
-    if (value.len != 64) return false;
-    for (value) |byte| {
-        if (!(std.ascii.isDigit(byte) or (byte >= 'a' and byte <= 'f'))) return false;
-    }
-    return true;
 }
 
 fn getRequiredString(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {

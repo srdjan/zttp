@@ -258,7 +258,7 @@ pub const Snapshot = struct {
                 else => return err,
             };
             defer if (current) |bytes| allocator.free(bytes);
-            const digest = digestReadState(current);
+            const digest = change_set.digestBaseline(current);
             if (!std.mem.eql(u8, &digest, &entry.sha256)) return error.ProofReadSetChanged;
         }
     }
@@ -407,7 +407,7 @@ fn appendEntry(
         .relative_path = owned_relative,
         .state = state,
         .sha256 = switch (kind) {
-            .file => digestReadState(state.bytes()),
+            .file => change_set.digestBaseline(state.bytes()),
             .sqlite_schema => digestSchema(state.bytes() orelse ""),
         },
         .kind = kind,
@@ -540,23 +540,12 @@ fn writeOwnedFile(allocator: std.mem.Allocator, io: std.Io, target: []const u8, 
     try zts.file_io.writeFile(allocator, target, bytes);
 }
 
-/// Domain-separated from `digestReadState`, so a schema entry never equals a
+/// Domain-separated from `change_set.digestBaseline`, so a schema entry never equals a
 /// byte entry that holds the same text.
 fn digestSchema(text: []const u8) [32]u8 {
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     hasher.update("sqlite-schema\x00");
     hasher.update(text);
-    return hasher.finalResult();
-}
-
-pub fn digestReadState(bytes: ?[]const u8) [32]u8 {
-    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-    if (bytes) |value| {
-        hasher.update("present\x00");
-        hasher.update(value);
-    } else {
-        hasher.update("absent\x00");
-    }
     return hasher.finalResult();
 }
 

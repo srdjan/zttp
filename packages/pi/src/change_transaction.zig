@@ -8,6 +8,7 @@ const std = @import("std");
 const zts = @import("zts");
 const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const change_set = @import("change_set.zig");
+const sha256_hex = @import("sha256_hex.zig");
 const workspace_snapshot = @import("workspace_snapshot.zig");
 const aggregate_proof = @import("aggregate_proof.zig");
 const common = @import("tools/common.zig");
@@ -326,7 +327,7 @@ fn pendingReceiptsLocked(
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
         if (isFinderMetadata(entry)) continue;
-        if (entry.kind != .directory or !isCanonicalProofId(entry.name)) return error.CorruptTransactionDirectory;
+        if (entry.kind != .directory or !sha256_hex.isLower(entry.name)) return error.CorruptTransactionDirectory;
         const transaction_dir = try std.fs.path.resolve(allocator, &.{ root, entry.name });
         defer allocator.free(transaction_dir);
         if (!try markerPresent(allocator, transaction_dir, "prepared") or
@@ -397,7 +398,7 @@ fn markReceiptedLockedWithOptions(
     options: RecoveryOptions,
 ) !void {
     const io = lock.io();
-    if (!isCanonicalProofId(transaction_id)) return error.InvalidTransactionId;
+    if (!sha256_hex.isLower(transaction_id)) return error.InvalidTransactionId;
     const transaction_dir = try transactionPath(allocator, workspace_root, transaction_id);
     defer allocator.free(transaction_dir);
     // The archive fills from `.1` upward, so an id that was ever archived has
@@ -451,7 +452,7 @@ fn recoverAllLockedWithOptions(
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
         if (isFinderMetadata(entry)) continue;
-        if (entry.kind != .directory or !isCanonicalProofId(entry.name)) return error.CorruptTransactionDirectory;
+        if (entry.kind != .directory or !sha256_hex.isLower(entry.name)) return error.CorruptTransactionDirectory;
         const transaction_dir = try std.fs.path.resolve(allocator, &.{ root, entry.name });
         defer allocator.free(transaction_dir);
         if (try recoverOne(io, allocator, transaction_dir, options)) recovered += 1;
@@ -601,7 +602,7 @@ fn recoverOne(
     // record cannot block an acquire.
     if (phase == .committed and try markerPresent(allocator, transaction_dir, "receipted")) {
         const name = std.fs.path.basename(transaction_dir);
-        if (!isCanonicalProofId(name)) return error.CorruptTransactionDirectory;
+        if (!sha256_hex.isLower(name)) return error.CorruptTransactionDirectory;
         try archiveReceiptedTransaction(io, allocator, transaction_dir, name[0..64]);
         return false;
     }
@@ -1131,7 +1132,7 @@ fn loadManifest(allocator: std.mem.Allocator, transaction_dir: []const u8) !std.
         .ignore_unknown_fields = false,
     });
     if (parsed.value.schema_version != journal_schema_version or
-        !isCanonicalProofId(parsed.value.proof_id) or
+        !sha256_hex.isLower(parsed.value.proof_id) or
         parsed.value.changes.len == 0 or
         parsed.value.changes.len > change_set.max_changes)
     {
@@ -1277,12 +1278,6 @@ fn pathExists(io: std.Io, path: []const u8) !bool {
 /// stray entry stays a refusal.
 fn isFinderMetadata(entry: std.Io.Dir.Entry) bool {
     return entry.kind == .file and std.mem.eql(u8, entry.name, ".DS_Store");
-}
-
-fn isCanonicalProofId(value: []const u8) bool {
-    if (value.len != 64) return false;
-    for (value) |byte| if (!std.ascii.isDigit(byte) and !(byte >= 'a' and byte <= 'f')) return false;
-    return true;
 }
 
 fn lockExclusiveNonBlocking(fd: std.c.fd_t) !void {

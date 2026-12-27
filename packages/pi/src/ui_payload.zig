@@ -2,6 +2,7 @@ const std = @import("std");
 const TextBuffer = @import("text_buffer.zig").TextBuffer;
 const json_writer = @import("providers/json_writer.zig");
 const payload_memory = @import("payload_memory.zig");
+const sha256_hex = @import("sha256_hex.zig");
 
 pub const DiagnosticItem = struct {
     code: []u8,
@@ -1006,7 +1007,7 @@ pub fn parse(allocator: std.mem.Allocator, value: std.json.Value) !UiPayload {
             diagnostic_hash,
             read_set_digest,
         };
-        for (hashes) |hash| if (!isLowerHex64(hash)) return error.InvalidUiPayload;
+        for (hashes) |hash| if (!sha256_hex.isLower(hash)) return error.InvalidUiPayload;
 
         const changes = try parseVerifiedChanges(allocator, changes_value.array.items);
         errdefer {
@@ -1094,7 +1095,7 @@ fn parseVerifiedChanges(allocator: std.mem.Allocator, values: []const std.json.V
         const baseline_sha256 = getString(obj, "baseline_sha256") orelse return error.InvalidUiPayload;
         const candidate_sha256 = getString(obj, "candidate_sha256") orelse return error.InvalidUiPayload;
         if ((!std.mem.eql(u8, baseline_state, "present") and !std.mem.eql(u8, baseline_state, "absent")) or
-            !isLowerHex64(baseline_sha256) or !isLowerHex64(candidate_sha256))
+            !sha256_hex.isLower(baseline_sha256) or !sha256_hex.isLower(candidate_sha256))
         {
             return error.InvalidUiPayload;
         }
@@ -1147,7 +1148,7 @@ fn parseVerifiedProofInputs(allocator: std.mem.Allocator, values: []const std.js
         const state_value = getString(obj, "state") orelse return error.InvalidUiPayload;
         const digest_value = getString(obj, "sha256") orelse return error.InvalidUiPayload;
         if ((!std.mem.eql(u8, state_value, "present") and !std.mem.eql(u8, state_value, "absent")) or
-            !isLowerHex64(digest_value))
+            !sha256_hex.isLower(digest_value))
         {
             return error.InvalidUiPayload;
         }
@@ -1160,12 +1161,6 @@ fn parseVerifiedProofInputs(allocator: std.mem.Allocator, values: []const std.js
         inputs[initialized] = .{ .path = path, .state = state, .sha256 = digest };
     }
     return inputs;
-}
-
-fn isLowerHex64(value: []const u8) bool {
-    if (value.len != 64) return false;
-    for (value) |byte| if (!std.ascii.isDigit(byte) and !(byte >= 'a' and byte <= 'f')) return false;
-    return true;
 }
 
 fn writeOptionalStringArray(
