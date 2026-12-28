@@ -42,6 +42,10 @@ packages/zts/src/type_checker.zig extractIsDictGuard catch-return
 packages/zts/src/type_checker.zig extractIsBytesGuard catch-return
 packages/zts/src/type_checker.zig extractDiscriminantGuard catch-return
 
+# A failed scratch header index falls back to the complete record scan.
+# The scan keeps the same field order, exact overrides, and collision checks.
+packages/zts/src/type_checker.zig firstRecordHeaderFault catch-value
+
 # --- Consumer-side acceptance kernel ---
 #
 # markDeclared marks the nodes a certificate DECLARES total rather than proves.

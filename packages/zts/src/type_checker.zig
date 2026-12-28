@@ -7959,6 +7959,104 @@ pub const TypeChecker = struct {
         return null;
     }
 
+    const RecordHeaderNames = struct {
+        const FoldedName = struct {
+            pub fn hash(_: FoldedName, name: []const u8) u64 {
+                // These keys come from the type pool, where name length is a u8.
+                var lower: [std.math.maxInt(u8)]u8 = undefined;
+                return std.hash.Wyhash.hash(0, std.ascii.lowerString(&lower, name));
+            }
+
+            pub fn eql(_: FoldedName, a: []const u8, b: []const u8) bool {
+                return std.ascii.eqlIgnoreCase(a, b);
+            }
+        };
+
+        const Spellings = struct {
+            first: usize,
+            second: ?usize = null,
+        };
+
+        last: std.StringHashMapUnmanaged(usize) = .empty,
+        folded: std.HashMapUnmanaged([]const u8, Spellings, FoldedName, std.hash_map.default_max_load_percentage) = .empty,
+
+        fn deinit(self: *RecordHeaderNames, allocator: std.mem.Allocator) void {
+            // The runtime arena can reclaim the most recent allocation.
+            self.folded.deinit(allocator);
+            self.last.deinit(allocator);
+        }
+    };
+
+    fn indexRecordHeaderNames(self: *const TypeChecker, fields: []const type_pool_mod.RecordField, into: ?Node.ObjectExpr) std.mem.Allocator.Error!RecordHeaderNames {
+        var names: RecordHeaderNames = .{};
+        errdefer names.deinit(self.allocator);
+        try names.last.ensureTotalCapacity(self.allocator, @intCast(fields.len));
+        try names.folded.ensureTotalCapacity(self.allocator, @intCast(fields.len));
+        const pool = self.env.pool;
+        for (fields, 0..) |field, i| {
+            const name = pool.getName(field.name_start, field.name_len);
+            names.last.putAssumeCapacity(name, i);
+            const group = names.folded.getOrPutAssumeCapacity(name);
+            if (!group.found_existing) {
+                group.value_ptr.* = .{ .first = i };
+            } else if (group.value_ptr.second == null and !std.mem.eql(u8, group.key_ptr.*, name)) {
+                group.value_ptr.second = i;
+            }
+        }
+        if (into) |literal| {
+            for (0..literal.properties_count) |i| {
+                const member = self.ir_view.getListIndex(literal.properties_start, @intCast(i));
+                if (self.ir_view.getTag(member) != .object_property) continue;
+                const property = self.ir_view.getProperty(member) orelse continue;
+                const name = self.propertyKeyName(property.key) orelse continue;
+                if (names.last.getPtr(name)) |last| last.* = fields.len;
+            }
+        }
+        return names;
+    }
+
+    fn firstRecordHeaderFault(self: *const TypeChecker, fields: []const type_pool_mod.RecordField, into: ?Node.ObjectExpr, depth: u8) ?HeadersFault {
+        // Keep short header records allocation-free.
+        const scan_limit = 8;
+        var names = if (fields.len > scan_limit) self.indexRecordHeaderNames(fields, into) catch null else null;
+        defer if (names) |*index| index.deinit(self.allocator);
+        const pool = self.env.pool;
+        for (fields, 0..) |field, i| {
+            const name = pool.getName(field.name_start, field.name_len);
+            if (names) |*index| {
+                if (index.last.get(name) != i) continue;
+            } else {
+                if (self.replacedField(fields[i + 1 ..], name)) continue;
+                if (into) |literal| {
+                    if (self.explicitValue(literal, name) != null) continue;
+                }
+            }
+            if (headerNameFault(name)) |fault| return fault;
+
+            const earlier = if (names) |*index| indexed: {
+                // Even shadowed fields supply earlier spellings for collision diagnostics.
+                const group = index.folded.getEntry(name) orelse break :indexed null;
+                const other = if (std.mem.eql(u8, group.key_ptr.*, name))
+                    group.value_ptr.second orelse break :indexed null
+                else
+                    group.value_ptr.first;
+                if (other >= i) break :indexed null;
+                const earlier_field = fields[other];
+                break :indexed pool.getName(earlier_field.name_start, earlier_field.name_len);
+            } else scan: {
+                for (fields[0..i]) |earlier_field| {
+                    const earlier_name = pool.getName(earlier_field.name_start, earlier_field.name_len);
+                    if (!std.mem.eql(u8, earlier_name, name) and std.ascii.eqlIgnoreCase(earlier_name, name)) break :scan earlier_name;
+                }
+                break :scan null;
+            };
+            if (earlier) |first| return .{ .duplicate = .{ .first = first, .second = name } };
+            if (field.optional) return .{ .optional = name };
+            if (self.firstNonStringHeader(field.type_idx, depth + 1)) |got| return .{ .non_string = .{ .name = name, .got = got } };
+        }
+        return null;
+    }
+
     /// The first fault of a type that must be a record of required string
     /// members. Null when the type is such a record or holds an error that
     /// the checker reported already.
@@ -7967,25 +8065,7 @@ pub const TypeChecker = struct {
         const pool = self.env.pool;
         const tag = pool.getTag(idx) orelse return .unresolved;
         return switch (tag) {
-            .t_record => blk: {
-                const fields = pool.getRecordFields(idx);
-                for (fields, 0..) |field, i| {
-                    const name = pool.getName(field.name_start, field.name_len);
-                    if (self.replacedField(fields[i + 1 ..], name)) continue;
-                    if (into) |literal| {
-                        if (self.explicitValue(literal, name) != null) continue;
-                    }
-                    if (headerNameFault(name)) |fault| break :blk fault;
-                    for (fields[0..i]) |earlier| {
-                        const earlier_name = pool.getName(earlier.name_start, earlier.name_len);
-                        if (std.mem.eql(u8, earlier_name, name)) continue;
-                        if (std.ascii.eqlIgnoreCase(earlier_name, name)) break :blk .{ .duplicate = .{ .first = earlier_name, .second = name } };
-                    }
-                    if (field.optional) break :blk .{ .optional = name };
-                    if (self.firstNonStringHeader(field.type_idx, depth + 1)) |got| break :blk .{ .non_string = .{ .name = name, .got = got } };
-                }
-                break :blk null;
-            },
+            .t_record => self.firstRecordHeaderFault(pool.getRecordFields(idx), into, depth),
             .t_union => blk: {
                 for (pool.getUnionMembers(idx)) |member| {
                     if (self.headersTypeFault(member, into, depth + 1)) |fault| break :blk fault;

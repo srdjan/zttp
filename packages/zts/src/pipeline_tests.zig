@@ -7804,6 +7804,16 @@ test "response init: a nested spread takes the last value of an exact header key
     );
 }
 
+test "response init: an overridden header still supplies the first collision spelling" {
+    try expectOneArgMismatchAt(
+        \\export function handler(req: Request): Response {
+        \\    const base = { "X-Mode": 1, "x-mode": "two", "X-MODE": "also", a: "a", b: "b", c: "c", d: "d", e: "e", f: "f" };
+        \\    const headers = { ...base, "X-Mode": "three" };
+        \\    return Response.text("x", { headers: headers });
+        \\}
+    , "Response.text header names 'X-Mode' and 'x-mode' differ only in case", 4, 42);
+}
+
 test "response init: a conditional spread can collide with a header" {
     try expectOneArgMismatchAt(
         \\function handler(req: Request): Response {
