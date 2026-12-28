@@ -598,56 +598,75 @@ pub const Reader = struct {
     }
 
     pub fn next(self: *Reader) !?[]u8 {
-        if (self.offset == self.size) return null;
-        if (self.size - self.offset < frame_header_len + frame_footer_len + 1) {
-            var first: [1]u8 = undefined;
-            try preadExact(self.fd, &first, self.offset);
-            if (self.offset == 0 and first[0] == '{') return error.SchemaVersionUnsupported;
-            return error.IncompleteEventFrame;
+        switch (try readFrame(self.allocator, self.fd, self.offset, self.size)) {
+            .end => return null,
+            .torn_tail => return error.IncompleteEventFrame,
+            .complete => |frame| {
+                self.offset = frame.end_offset;
+                return frame.payload;
+            },
         }
-
-        var header: [frame_header_len]u8 = undefined;
-        try preadExact(self.fd, &header, self.offset);
-        if (!std.mem.eql(u8, header[0..frame_magic.len], frame_magic)) {
-            if (self.offset == 0 and header[0] == '{') return error.SchemaVersionUnsupported;
-            return error.CorruptEventsLog;
-        }
-        const payload_len_u64 = std.mem.readInt(u64, header[frame_magic.len .. frame_magic.len + @sizeOf(u64)], .big);
-        const payload_len = std.math.cast(usize, payload_len_u64) orelse return error.EventTooLarge;
-        if (payload_len > max_frame_payload_bytes) return error.EventTooLarge;
-        const frame_len = std.math.add(
-            u64,
-            frame_header_len + frame_footer_len + 1,
-            payload_len_u64,
-        ) catch return error.EventTooLarge;
-        if (frame_len > self.size - self.offset) return error.IncompleteEventFrame;
-
-        const payload = try self.allocator.alloc(u8, payload_len);
-        errdefer self.allocator.free(payload);
-        try preadExact(self.fd, payload, self.offset + frame_header_len);
-        var footer: [frame_footer_len]u8 = undefined;
-        try preadExact(self.fd, &footer, self.offset + frame_header_len + payload_len_u64);
-        if (std.mem.readInt(u64, footer[0..@sizeOf(u64)], .big) != payload_len_u64 or
-            !std.mem.eql(u8, footer[@sizeOf(u64)..], frame_footer_magic))
-        {
-            return error.CorruptEventsLog;
-        }
-        var terminator: [1]u8 = undefined;
-        try preadExact(
-            self.fd,
-            &terminator,
-            self.offset + frame_header_len + payload_len_u64 + frame_footer_len,
-        );
-        if (terminator[0] != '\n') return error.CorruptEventsLog;
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(payload, &digest, .{});
-        if (!std.mem.eql(u8, &digest, header[frame_magic.len + @sizeOf(u64) ..])) {
-            return error.CorruptEventsLog;
-        }
-        self.offset += frame_len;
-        return payload;
     }
 };
+
+const FrameRead = union(enum) {
+    end,
+    torn_tail,
+    complete: struct {
+        payload: []u8,
+        end_offset: u64,
+    },
+};
+
+/// A torn tail is established from the observed file size. Failed reads
+/// propagate as errors, so recovery can truncate only at a known frame boundary.
+fn readFrame(allocator: std.mem.Allocator, fd: std.c.fd_t, offset: u64, size: u64) !FrameRead {
+    const remaining = size - offset;
+    if (remaining == 0) return .end;
+    const frame_overhead = frame_header_len + frame_footer_len + 1;
+    if (remaining < frame_overhead) {
+        if (offset == 0) {
+            var first: [1]u8 = undefined;
+            try preadExact(fd, &first, 0);
+            if (first[0] == '{') return error.SchemaVersionUnsupported;
+        }
+        return .torn_tail;
+    }
+
+    var header: [frame_header_len]u8 = undefined;
+    try preadExact(fd, &header, offset);
+    if (!std.mem.eql(u8, header[0..frame_magic.len], frame_magic)) {
+        if (offset == 0 and header[0] == '{') return error.SchemaVersionUnsupported;
+        return error.CorruptEventsLog;
+    }
+    const payload_len = std.mem.readInt(u64, header[frame_magic.len .. frame_magic.len + @sizeOf(u64)], .big);
+    if (payload_len > max_frame_payload_bytes) return error.EventTooLarge;
+    const frame_len = frame_overhead + payload_len;
+    if (frame_len > remaining) return .torn_tail;
+
+    const payload_offset = offset + frame_header_len;
+    const footer_offset = payload_offset + payload_len;
+    var footer: [frame_footer_len]u8 = undefined;
+    try preadExact(fd, &footer, footer_offset);
+    if (std.mem.readInt(u64, footer[0..@sizeOf(u64)], .big) != payload_len or
+        !std.mem.eql(u8, footer[@sizeOf(u64)..], frame_footer_magic))
+    {
+        return error.CorruptEventsLog;
+    }
+    var terminator: [1]u8 = undefined;
+    try preadExact(fd, &terminator, footer_offset + frame_footer_len);
+    if (terminator[0] != '\n') return error.CorruptEventsLog;
+
+    const payload = try allocator.alloc(u8, @intCast(payload_len));
+    errdefer allocator.free(payload);
+    try preadExact(fd, payload, payload_offset);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(payload, &digest, .{});
+    if (!std.mem.eql(u8, &digest, header[frame_magic.len + @sizeOf(u64) ..])) {
+        return error.CorruptEventsLog;
+    }
+    return .{ .complete = .{ .payload = payload, .end_offset = offset + frame_len } };
+}
 
 fn preadExact(fd: std.c.fd_t, bytes: []u8, offset: u64) !void {
     var read_total: usize = 0;
@@ -672,54 +691,22 @@ fn recoverTail(
     const fd = try std.posix.openatZ(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDWR }, 0);
     defer std.Io.Threaded.closeFd(fd);
     const size = (try zts.file_io.fstatFd(fd)).size;
-    if (size == 0) return sequence;
-
-    var first: [1]u8 = undefined;
-    try preadExact(fd, &first, 0);
-    if (first[0] == '{') return error.SchemaVersionUnsupported;
 
     var offset: u64 = 0;
     // Returned after the cut, so that a damaged later frame is reported first.
     var sequence_error: ?SequenceError = null;
-    while (offset < size) {
-        if (size - offset < frame_header_len + frame_footer_len + 1) break;
-        var header: [frame_header_len]u8 = undefined;
-        try preadExact(fd, &header, offset);
-        if (!std.mem.eql(u8, header[0..frame_magic.len], frame_magic)) {
-            return error.CorruptEventsLog;
-        }
-        const payload_len = std.mem.readInt(u64, header[frame_magic.len .. frame_magic.len + @sizeOf(u64)], .big);
-        if (payload_len > max_frame_payload_bytes) return error.EventTooLarge;
-        const frame_len = std.math.add(
-            u64,
-            frame_header_len + frame_footer_len + 1,
-            payload_len,
-        ) catch return error.EventTooLarge;
-        if (frame_len > size - offset) break;
-        var footer: [frame_footer_len]u8 = undefined;
-        try preadExact(fd, &footer, offset + frame_header_len + payload_len);
-        if (std.mem.readInt(u64, footer[0..@sizeOf(u64)], .big) != payload_len or
-            !std.mem.eql(u8, footer[@sizeOf(u64)..], frame_footer_magic))
-        {
-            return error.CorruptEventsLog;
-        }
-        var terminator: [1]u8 = undefined;
-        try preadExact(fd, &terminator, offset + frame_header_len + payload_len + frame_footer_len);
-        if (terminator[0] != '\n') return error.CorruptEventsLog;
-        const payload = try allocator.alloc(u8, @intCast(payload_len));
-        defer allocator.free(payload);
-        try preadExact(fd, payload, offset + frame_header_len);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(payload, &digest, .{});
-        if (!std.mem.eql(u8, &digest, header[frame_magic.len + @sizeOf(u64) ..])) {
-            return error.CorruptEventsLog;
-        }
-        var decoded = try decodeEnvelope(allocator, payload, .journal);
+    while (true) {
+        const frame = switch (try readFrame(allocator, fd, offset, size)) {
+            .end, .torn_tail => break,
+            .complete => |frame| frame,
+        };
+        defer allocator.free(frame.payload);
+        var decoded = try decodeEnvelope(allocator, frame.payload, .journal);
         defer decoded.deinit();
         applySequenceTransition(&sequence, &decoded) catch |err| {
             sequence_error = sequence_error orelse err;
         };
-        offset += frame_len;
+        offset = frame.end_offset;
     }
     if (offset != size) {
         if (std.c.ftruncate(fd, @intCast(offset)) != 0) return error.TruncateFailure;

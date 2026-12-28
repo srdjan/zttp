@@ -1,20 +1,18 @@
-//! Manual and automatic compaction of an `AgentSession` transcript, with the
-//! result types.
+//! Manual and automatic compaction of an `AgentSession` transcript and the
+//! request budget shared with normal admission.
 
 const std = @import("std");
 const turn = @import("turn.zig");
 const transcript_mod = @import("transcript.zig");
 const compaction = @import("compaction.zig");
+const context_budget = @import("context_budget.zig");
+const chat_completions = @import("providers/chat_completions.zig");
+const model_request = @import("providers/model_request.zig");
+const models_registry = @import("providers/models.zig");
 const session_events = @import("session/events.zig");
 const agent = @import("agent.zig");
-const agent_admission = @import("agent_admission.zig");
 
 const AgentSession = agent.AgentSession;
-const admitSummaryRequest = agent_admission.admitSummaryRequest;
-const normalRequestBudget = agent_admission.normalRequestBudget;
-const notifyCompaction = agent_admission.notifyCompaction;
-const requestBudgetForConfig = agent_admission.requestBudgetForConfig;
-const requestBudgetForProjection = agent_admission.requestBudgetForProjection;
 
 pub const CompactedDetails = struct {
     reason: session_events.CompactionReason,
@@ -115,9 +113,7 @@ pub fn compactTranscriptDetailed(
     const summarizer = maybe_summarizer orelse return .unavailable;
     const model = session.resolved_model orelse return .unavailable;
 
-    var empty_transcript: transcript_mod.Transcript = .{};
-    defer empty_transcript.deinit(allocator);
-    const fixed_budget = try requestBudgetForProjection(allocator, session, &empty_transcript, null);
+    const fixed_budget = try fixedRequestBudget(allocator, try session.requestConfig());
     const fixed_tokens = fixed_budget.tokens.system +| fixed_budget.tokens.tools;
     const capacity = compaction.deriveCapacity(
         settings,
@@ -307,7 +303,89 @@ fn callSummarizer(
     return response;
 }
 
-pub const ReductionOutcome = enum {
-    compacted,
-    protected_passthrough,
-};
+pub fn notifyCompaction(
+    session: *AgentSession,
+    phase: agent.CompactionPhase,
+    reason: session_events.CompactionReason,
+    result: ?*const CompactResult,
+) void {
+    const observer = session.compaction_observer orelse return;
+    observer.on_event(observer.context, phase, reason, result);
+}
+
+fn fixedRequestBudget(allocator: std.mem.Allocator, config: model_request.Config) !context_budget.RequestBudget {
+    var empty_transcript: transcript_mod.Transcript = .{};
+    defer empty_transcript.deinit(allocator);
+    return requestBudgetForConfig(allocator, config, &empty_transcript, null, null, false);
+}
+
+pub fn normalRequestBudget(
+    allocator: std.mem.Allocator,
+    session: *const AgentSession,
+    transcript: *const transcript_mod.Transcript,
+    extra_user_text: ?[]const u8,
+) !context_budget.RequestBudget {
+    return requestBudgetForConfig(
+        allocator,
+        try session.requestConfig(),
+        transcript,
+        null,
+        extra_user_text,
+        false,
+    );
+}
+
+fn admitSummaryRequest(
+    allocator: std.mem.Allocator,
+    session: *const AgentSession,
+    request: compaction.SummaryRequest,
+) !void {
+    var transcript: transcript_mod.Transcript = .{};
+    defer transcript.deinit(allocator);
+    try transcript.append(allocator, .{ .user_text = request.user_prompt });
+    var config = try session.requestConfig();
+    config.system_prompt = request.system_prompt;
+    config.tools_json = null;
+    config.max_output_tokens = request.max_output_tokens;
+    config.purpose = .summarization;
+    config.cache_policy = .disabled;
+    _ = try requestBudgetForConfig(allocator, config, &transcript, null, null, true);
+}
+
+fn requestBudgetForConfig(
+    allocator: std.mem.Allocator,
+    config: model_request.Config,
+    transcript: *const transcript_mod.Transcript,
+    projection_override: ?model_request.ProjectionOverride,
+    extra_user_text: ?[]const u8,
+    require_hard_admission: bool,
+) !context_budget.RequestBudget {
+    var snapshot = try model_request.createSnapshot(allocator, .{
+        .config = config,
+        .transcript = transcript,
+        .extra_user_text = extra_user_text,
+        .projection_override = projection_override,
+        .use_projection_override = projection_override != null,
+    });
+    defer snapshot.deinit(allocator);
+    const body = try chat_completions.buildRequestBodyFromSnapshot(allocator, &snapshot);
+    defer allocator.free(body);
+    try snapshot.completePreparation(body);
+    if (require_hard_admission) try snapshot.requireHardAdmission();
+    return snapshot.budget orelse error.RequestNotPrepared;
+}
+
+pub fn validateCompactionCapacityForConfig(
+    allocator: std.mem.Allocator,
+    settings: compaction.Settings,
+    model: *const models_registry.Model,
+    config: model_request.Config,
+) !void {
+    const fixed_budget = try fixedRequestBudget(allocator, config);
+    _ = try compaction.deriveCapacity(
+        settings,
+        model,
+        fixed_budget.tokens.system +| fixed_budget.tokens.tools,
+        fixed_budget.tokens.framing,
+    );
+}

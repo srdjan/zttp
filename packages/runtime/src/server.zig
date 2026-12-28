@@ -652,26 +652,18 @@ pub const Server = struct {
         pool_rt_config.runtime_policy_index_required = settings.policy_index_required;
 
         var pool_timer = engine.Timer.start() catch null;
-        self.pool = if (self.config.handler == .prepared_eval)
-            try engine.initPreparedEvalHandlerPool(
-                self.allocator,
-                pool_rt_config,
-                .{ .code = self.handler_code },
-                self.handler_filename,
-                self.config.pool_size,
-                self.config.pool_wait_timeout_ms,
-            )
-        else
-            try engine.initHandlerPool(
-                self.allocator,
-                pool_rt_config,
-                self.handler_code,
-                self.handler_filename,
-                self.config.pool_size,
-                self.config.pool_wait_timeout_ms,
-                self.embedded_bytecode,
-                self.runtime_dep_bytecodes,
-            );
+        self.pool = try engine.initHandlerPool(
+            self.allocator,
+            pool_rt_config,
+            if (self.config.handler == .prepared_eval) .{ .prepared_eval = .{ .code = self.handler_code } } else .{ .regular = .{
+                .code = self.handler_code,
+                .embedded_bytecode = self.embedded_bytecode,
+                .runtime_dep_bytecodes = self.runtime_dep_bytecodes,
+            } },
+            self.handler_filename,
+            self.config.pool_size,
+            self.config.pool_wait_timeout_ms,
+        );
         // The pool generation owns a copy of the policy now. The view borrows
         // the checked contract and policy, which live reload later frees.
         self.config.runtime_config.dev_capability_policy = null;

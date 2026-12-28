@@ -23,10 +23,11 @@ fn validateForwardedServeFlags(allocator: std.mem.Allocator, argv: []const []con
         if (std.mem.eql(u8, arg, "--no-prove")) continue;
         try forwarded.append(allocator, arg);
     }
-    runtime_cli.validateServeFlags(allocator, forwarded.items) catch |err| {
+    var rejected_option: ?[]const u8 = null;
+    runtime_cli.validateServeFlags(allocator, forwarded.items, &rejected_option) catch |err| {
         if (!builtin.is_test) {
             var buf: [256]u8 = undefined;
-            std.debug.print("{s}\n", .{runtime_cli.formatFlagFailure(&buf, "dev", err, forwarded.items)});
+            std.debug.print("{s}\n", .{runtime_cli.formatFlagFailure(&buf, "dev", err, rejected_option)});
         }
         return error.InvalidServeFlags;
     };

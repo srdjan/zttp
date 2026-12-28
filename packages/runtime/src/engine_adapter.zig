@@ -47,39 +47,7 @@ pub fn contractRuntimePolicy(
     return zq.handler_policy.contractToRuntimePolicy(contract, configured);
 }
 
-pub fn initHandlerPool(
-    allocator: std.mem.Allocator,
-    config: RuntimeConfig,
-    handler_code: []const u8,
-    handler_filename: []const u8,
-    pool_size: usize,
-    pool_wait_timeout_ms: u32,
-    embedded_bytecode: ?[]const u8,
-    runtime_dep_bytecodes: ?[]const []const u8,
-) !HandlerPool {
-    return HandlerPool.initWithEmbeddedAndDeps(
-        allocator,
-        config,
-        handler_code,
-        handler_filename,
-        pool_size,
-        pool_wait_timeout_ms,
-        embedded_bytecode,
-        runtime_dep_bytecodes,
-    );
-}
-
-/// Create a pool for the fixed prepared-evaluation source case.
-pub fn initPreparedEvalHandlerPool(
-    allocator: std.mem.Allocator,
-    config: RuntimeConfig,
-    source: @import("execution_spec.zig").PreparedEvalSource,
-    filename: []const u8,
-    pool_size: usize,
-    pool_wait_timeout_ms: u32,
-) !HandlerPool {
-    return HandlerPool.initPreparedEval(allocator, config, source, filename, pool_size, pool_wait_timeout_ms);
-}
+pub const initHandlerPool = HandlerPool.initWithSource;
 
 /// Resolved source location of a handler fault. Re-exported so `server.zig`
 /// can name it without importing the engine directly - it reaches the engine

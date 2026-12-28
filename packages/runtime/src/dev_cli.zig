@@ -205,11 +205,12 @@ fn cmdServe(ctx: cli_help.Ctx) anyerror!void {
     // Convenience: dev CLI can also serve a handler locally for quick testing.
     // Map parse/usage failures to a clean nonzero exit with a hint instead of
     // propagating a raw Zig error (which prints a stack trace).
-    runtime_cli.serveCommandWithEnviron(ctx.allocator, ctx.args, ctx.environ) catch |err| {
+    var rejected_option: ?[]const u8 = null;
+    runtime_cli.serveCommandWithEnviron(ctx.allocator, ctx.args, ctx.environ, &rejected_option) catch |err| {
         // The parse diagnostics are already printed; a usage hint would mislead.
         if (err == error.SourceRefused) std.process.exit(1);
         var buf: [256]u8 = undefined;
-        std.debug.print("{s}\n", .{runtime_cli.formatFlagFailure(&buf, "serve", err, ctx.args)});
+        std.debug.print("{s}\n", .{runtime_cli.formatFlagFailure(&buf, "serve", err, rejected_option)});
         std.process.exit(1);
     };
     return;
@@ -497,7 +498,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     if (user_args.len == 0) {
         if (embedded_handler.bytecode.len > 0) {
-            try runtime_cli.serveCommandWithEnviron(allocator, &.{}, init.environ);
+            try runtime_cli.serveCommandWithEnviron(allocator, &.{}, init.environ, null);
             return;
         }
         try cli_help.printHelp();

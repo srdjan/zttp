@@ -127,7 +127,7 @@ fn serveRefusingSource(
     argv: []const []const u8,
     environ: std.process.Environ,
 ) !void {
-    serveCommandWithEnviron(allocator, argv, environ) catch |err| {
+    serveCommandWithEnviron(allocator, argv, environ, null) catch |err| {
         if (err == error.SourceRefused) std.process.exit(1);
         return err;
     };
@@ -208,7 +208,7 @@ fn appendedCommandNoArgs(argv: []const []const u8, tag: std.meta.Tag(AppendedInv
 }
 
 pub fn serveCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void {
-    return serveCommandWithEnviron(allocator, argv, .empty);
+    return serveCommandWithEnviron(allocator, argv, .empty, null);
 }
 
 /// Parse `--_debug-panic-path`. ReleaseFast and ReleaseSmall builds refuse the
@@ -236,14 +236,15 @@ pub fn serveCommandWithEnviron(
     allocator: std.mem.Allocator,
     argv: []const []const u8,
     environ: std.process.Environ,
+    rejected_option: ?*?[]const u8,
 ) !void {
-    return serveWithReport(allocator, argv, environ, .proof_card);
+    return serveWithReport(allocator, argv, environ, .proof_card, rejected_option);
 }
 
 /// `serve --test`, as `zttp test` runs it: the one check of the command prints
 /// the "Pre-test check failed" report when it refuses.
 pub fn testServeCommand(allocator: std.mem.Allocator, argv: []const []const u8) !void {
-    return serveWithReport(allocator, argv, .empty, .pre_test);
+    return serveWithReport(allocator, argv, .empty, .pre_test, null);
 }
 
 fn serveWithReport(
@@ -251,6 +252,7 @@ fn serveWithReport(
     argv: []const []const u8,
     environ: std.process.Environ,
     report: serve_policy.Report,
+    rejected_option: ?*?[]const u8,
 ) !void {
     const debug_panic_path: ?[]const u8 = if (runtime_config_mod.debug_hooks_enabled)
         environ.getPosix("ZTTP_DEBUG_PANIC_PATH")
@@ -268,7 +270,7 @@ fn serveWithReport(
         }
     }
 
-    var request = parseServeArgs(allocator, argv) catch |err| {
+    var request = parseServeArgs(allocator, argv, rejected_option) catch |err| {
         if (err == error.HelpRequested) return;
         return err;
     };
@@ -521,7 +523,7 @@ fn parseCommonServeFlag(
     return false;
 }
 
-fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !ServeRequest {
+fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8, rejected_option: ?*?[]const u8) !ServeRequest {
     var io_backend = shared.threadedIo(allocator);
     defer io_backend.deinit();
     const io = io_backend.io();
@@ -560,7 +562,7 @@ fn parseServeArgs(allocator: std.mem.Allocator, argv: []const []const u8) !Serve
         .entry_path = if (has_embedded) null else if (project) |*cfg| cfg.entry else null,
     };
     var handler_set = has_embedded or project != null;
-    try applyServeFlags(allocator, argv, &config, &handler_set, &flags, null);
+    try applyServeFlags(allocator, argv, &config, &handler_set, &flags, rejected_option);
 
     if (!handler_set) {
         std.log.err("No handler specified. Use `zttp init`, `zttp serve <file>`, or build with -Dhandler=<path>.", .{});
@@ -671,28 +673,13 @@ fn applyServeFlags(
 /// Check the `serve` flags that `zttp dev` forwards to its serve child, using
 /// the same grammar as `serve`, before any analysis runs. It reads no project
 /// and starts no server. It returns the first flag error `serve` would return.
-pub fn validateServeFlags(allocator: std.mem.Allocator, argv: []const []const u8) !void {
+pub fn validateServeFlags(allocator: std.mem.Allocator, argv: []const []const u8, rejected_option: ?*?[]const u8) !void {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     var config = ServerConfig{ .handler = .{ .inline_code = "" }, .runtime_config = .{} };
     var handler_set = false;
     var flags = ServeFeatureFlags{};
-    try applyServeFlags(arena.allocator(), argv, &config, &handler_set, &flags, null);
-}
-
-/// The flag `serve` refuses as unknown in `argv`, or null. It runs the same
-/// grammar as `validateServeFlags`, so the flag list lives in one place. A
-/// `--help` before the flag would have stopped the original parse, so the
-/// rerun prints nothing that the original run did not.
-pub fn unknownServeFlag(argv: []const []const u8) ?[]const u8 {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    var config = ServerConfig{ .handler = .{ .inline_code = "" }, .runtime_config = .{} };
-    var handler_set = false;
-    var flags = ServeFeatureFlags{};
-    var rejected: ?[]const u8 = null;
-    applyServeFlags(arena.allocator(), argv, &config, &handler_set, &flags, &rejected) catch {};
-    return rejected;
+    try applyServeFlags(arena.allocator(), argv, &config, &handler_set, &flags, rejected_option);
 }
 
 /// Plain-language text for a `serve` flag-parse error. Unlisted errors keep the
@@ -708,12 +695,12 @@ pub fn serveFlagErrorMessage(err: anyerror) []const u8 {
 }
 
 /// The one-line failure for a bad serve flag, as `command` ("serve" or "dev")
-/// reports it. An unknown option is named when `argv` contains it. The text
-/// lives in `buf`. If `buf` is too small, this returns the bare message.
-pub fn formatFlagFailure(buf: []u8, command: []const u8, err: anyerror, argv: []const []const u8) []const u8 {
+/// reports it. The rejected option, if captured during parsing, is borrowed
+/// from the caller's arguments. If `buf` is too small, return the bare message.
+pub fn formatFlagFailure(buf: []u8, command: []const u8, err: anyerror, rejected_option: ?[]const u8) []const u8 {
     const message = serveFlagErrorMessage(err);
     if (err == error.UnknownOption) {
-        if (unknownServeFlag(argv)) |flag| {
+        if (rejected_option) |flag| {
             return std.fmt.bufPrint(
                 buf,
                 "zttp {s}: unknown option '{s}'. Run `zttp {s} --help` for usage.",
@@ -732,40 +719,37 @@ test "formatFlagFailure names the command in both places" {
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings(
         "zttp dev: the port must be a whole number from 0 to 65535 (-p, --port). Run `zttp dev --help` for usage.",
-        formatFlagFailure(&buf, "dev", error.InvalidPort, &.{}),
+        formatFlagFailure(&buf, "dev", error.InvalidPort, null),
     );
     try std.testing.expectEqualStrings(
         "zttp serve: -h and --host need a host name. Run `zttp serve --help` for usage.",
-        formatFlagFailure(&buf, "serve", error.MissingHostValue, &.{}),
+        formatFlagFailure(&buf, "serve", error.MissingHostValue, null),
     );
     try std.testing.expectEqualStrings(
         "zttp dev: OutOfMemory. Run `zttp dev --help` for usage.",
-        formatFlagFailure(&buf, "dev", error.OutOfMemory, &.{}),
+        formatFlagFailure(&buf, "dev", error.OutOfMemory, null),
     );
     try std.testing.expectEqualStrings(
         "zttp serve: unknown option '--bogus'. Run `zttp serve --help` for usage.",
-        formatFlagFailure(&buf, "serve", error.UnknownOption, &.{ "-p", "3000", "handler.ts", "--bogus" }),
-    );
-    // A flag value that looks like an option is not the rejected flag.
-    try std.testing.expectEqualStrings(
-        "zttp dev: unknown option '-x'. Run `zttp dev --help` for usage.",
-        formatFlagFailure(&buf, "dev", error.UnknownOption, &.{ "-h", "-weird-host", "-x" }),
+        formatFlagFailure(&buf, "serve", error.UnknownOption, "--bogus"),
     );
     try std.testing.expectEqualStrings(
         "zttp dev: unknown option. Run `zttp dev --help` for usage.",
-        formatFlagFailure(&buf, "dev", error.UnknownOption, &.{}),
+        formatFlagFailure(&buf, "dev", error.UnknownOption, null),
     );
 }
 
 test "validateServeFlags applies the serve grammar without a project" {
     const a = std.testing.allocator;
-    try validateServeFlags(a, &.{ "-p", "3000", "handler.ts", "--watch", "--prove" });
-    try validateServeFlags(a, &.{});
-    try std.testing.expectError(error.InvalidPort, validateServeFlags(a, &.{ "-p", "abc", "handler.ts" }));
-    try std.testing.expectError(error.InvalidPort, validateServeFlags(a, &.{ "--port", "99999" }));
-    try std.testing.expectError(error.MissingPortValue, validateServeFlags(a, &.{"--port"}));
-    try std.testing.expectError(error.MissingHostValue, validateServeFlags(a, &.{"-h"}));
-    try std.testing.expectError(error.UnknownOption, validateServeFlags(a, &.{"--bogus"}));
+    try validateServeFlags(a, &.{ "-p", "3000", "handler.ts", "--watch", "--prove" }, null);
+    try validateServeFlags(a, &.{}, null);
+    try std.testing.expectError(error.InvalidPort, validateServeFlags(a, &.{ "-p", "abc", "handler.ts" }, null));
+    try std.testing.expectError(error.InvalidPort, validateServeFlags(a, &.{ "--port", "99999" }, null));
+    try std.testing.expectError(error.MissingPortValue, validateServeFlags(a, &.{"--port"}, null));
+    try std.testing.expectError(error.MissingHostValue, validateServeFlags(a, &.{"-h"}, null));
+    var rejected_option: ?[]const u8 = null;
+    try std.testing.expectError(error.UnknownOption, validateServeFlags(a, &.{ "-h", "-weird-host", "-x" }, &rejected_option));
+    try std.testing.expectEqualStrings("-x", rejected_option orelse return error.TestExpectedRejectedOption);
 }
 
 fn watcherThread(live_reload: *live_reload_mod.LiveReloadState) void {
@@ -1026,7 +1010,7 @@ test "parseServeArgs parses internal debug panic path flag" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
 
-    const config = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--_debug-panic-path", "/flag" })).config;
+    const config = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--_debug-panic-path", "/flag" }, null)).config;
     try std.testing.expectEqualStrings("/flag", config.runtime_config.debug_panic_path.?);
 }
 
@@ -1034,7 +1018,7 @@ test "serve outside a project listens on port 3000" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
 
-    const config = (try parseServeArgs(arena.allocator(), &.{"handler.ts"})).config;
+    const config = (try parseServeArgs(arena.allocator(), &.{"handler.ts"}, null)).config;
     try std.testing.expectEqual(@as(u16, 3000), config.port);
 }
 
@@ -1058,7 +1042,7 @@ test "parseServeArgs finds the handler path after --_debug-panic-path" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
 
-    const request = try parseServeArgs(arena.allocator(), &.{ "--_debug-panic-path", "/x", "handler.ts" });
+    const request = try parseServeArgs(arena.allocator(), &.{ "--_debug-panic-path", "/x", "handler.ts" }, null);
     try std.testing.expectEqualStrings("handler.ts", request.flags.entry_path.?);
 }
 
@@ -1084,9 +1068,9 @@ test "parseServeArgs refuses a zero outbound timeout" {
 
     try std.testing.expectError(
         error.InvalidOutboundTimeout,
-        parseServeArgs(arena.allocator(), &.{ "handler.ts", "--outbound-timeout-ms", "0" }),
+        parseServeArgs(arena.allocator(), &.{ "handler.ts", "--outbound-timeout-ms", "0" }, null),
     );
-    const config = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--outbound-timeout-ms", "1" })).config;
+    const config = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--outbound-timeout-ms", "1" }, null)).config;
     try std.testing.expectEqual(@as(u32, 1), config.runtime_config.outbound_timeout_ms);
 }
 
@@ -1094,19 +1078,19 @@ test "parseServeArgs reads the developer flags from flag positions only" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
 
-    const flagged = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--watch", "--prove", "--force-swap" })).flags;
+    const flagged = (try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--watch", "--prove", "--force-swap" }, null)).flags;
     try std.testing.expect(flagged.watch_enabled);
     try std.testing.expect(flagged.prove_enabled);
     try std.testing.expect(flagged.force_swap);
 
-    const valued = try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--host", "--prove", "--static", "--force-swap" });
+    const valued = try parseServeArgs(arena.allocator(), &.{ "handler.ts", "--host", "--prove", "--static", "--force-swap" }, null);
     try std.testing.expectEqualStrings("--prove", valued.config.host);
     try std.testing.expectEqualStrings("--force-swap", valued.config.static_dir.?);
     try std.testing.expect(!valued.flags.watch_enabled);
     try std.testing.expect(!valued.flags.prove_enabled);
     try std.testing.expect(!valued.flags.force_swap);
 
-    try std.testing.expectError(error.InvalidPoolSize, parseServeArgs(arena.allocator(), &.{ "handler.ts", "--pool", "--watch" }));
+    try std.testing.expectError(error.InvalidPoolSize, parseServeArgs(arena.allocator(), &.{ "handler.ts", "--pool", "--watch" }, null));
 }
 
 test "every retired module is refused at startup, directly and through a local dependency" {
@@ -1378,14 +1362,14 @@ test "parseServeArgs frees prepared eval and project without leaking across dupl
 
     // Single -e cleans up cleanly via ServeRequest.deinit.
     {
-        var req = try parseServeArgs(allocator, &.{ "-e", valid_a });
+        var req = try parseServeArgs(allocator, &.{ "-e", valid_a }, null);
         defer req.deinit(allocator);
         try std.testing.expectEqualStrings(valid_a, req.config.handler.prepared_eval.code);
     }
 
     // Duplicate -e must not leak the overwritten buffer.
     {
-        var req = try parseServeArgs(allocator, &.{ "-e", valid_a, "-e", valid_b });
+        var req = try parseServeArgs(allocator, &.{ "-e", valid_a, "-e", valid_b }, null);
         defer req.deinit(allocator);
         try std.testing.expectEqualStrings(valid_b, req.config.handler.prepared_eval.code);
     }
@@ -1406,20 +1390,22 @@ test "parseServeArgs frees prepared eval and project without leaking across dupl
         const handler_path = try tmp.dir.realPathFileAlloc(std.testing.io, "handler.ts", allocator);
         defer allocator.free(handler_path);
 
-        var req = try parseServeArgs(allocator, &.{ "-e", valid_a, handler_path });
+        var req = try parseServeArgs(allocator, &.{ "-e", valid_a, handler_path }, null);
         defer req.deinit(allocator);
         try std.testing.expectEqualStrings(handler_path, req.flags.entry_path.?);
         try std.testing.expect(req.project != null);
     }
 
     // Error after -e must not leak the already-allocated eval buffer.
+    var rejected_option: ?[]const u8 = null;
     try std.testing.expectError(
         error.UnknownOption,
-        parseServeArgs(allocator, &.{ "-e", valid_a, "--unknown-flag" }),
+        serveCommandWithEnviron(allocator, &.{ "-e", valid_a, "--unknown-flag" }, .empty, &rejected_option),
     );
+    try std.testing.expectEqualStrings("--unknown-flag", rejected_option orelse return error.TestExpectedRejectedOption);
     try std.testing.expectError(
         error.SourceRefused,
-        parseServeArgs(allocator, &.{ "-e", valid_a, "-e", refused }),
+        parseServeArgs(allocator, &.{ "-e", valid_a, "-e", refused }, null),
     );
 }
 

@@ -148,6 +148,17 @@ pub const HandlerPool = struct {
         }
     };
 
+    pub const InitSource = union(enum) {
+        regular: Regular,
+        prepared_eval: PreparedEvalSource,
+
+        const Regular = struct {
+            code: []const u8,
+            embedded_bytecode: ?[]const u8 = null,
+            runtime_dep_bytecodes: ?[]const []const u8 = null,
+        };
+    };
+
     pub fn init(
         allocator: std.mem.Allocator,
         config: RuntimeConfig,
@@ -183,7 +194,11 @@ pub const HandlerPool = struct {
         embedded_bytecode: ?[]const u8,
         runtime_dep_bytecodes: ?[]const []const u8,
     ) !Self {
-        return initWithSource(allocator, config, handler_code, handler_filename, max_size, acquire_timeout_ms, embedded_bytecode, runtime_dep_bytecodes, false);
+        return initWithSource(allocator, config, .{ .regular = .{
+            .code = handler_code,
+            .embedded_bytecode = embedded_bytecode,
+            .runtime_dep_bytecodes = runtime_dep_bytecodes,
+        } }, handler_filename, max_size, acquire_timeout_ms);
     }
 
     pub fn initPreparedEval(
@@ -194,21 +209,24 @@ pub const HandlerPool = struct {
         max_size: usize,
         acquire_timeout_ms: u32,
     ) !Self {
-        if (zq.classifySourcePath(filename) != .virtual_typescript) return error.UnsupportedSourceExtension;
-        return initWithSource(allocator, config, source.code, filename, max_size, acquire_timeout_ms, null, null, true);
+        return initWithSource(allocator, config, .{ .prepared_eval = source }, filename, max_size, acquire_timeout_ms);
     }
 
-    fn initWithSource(
+    pub fn initWithSource(
         allocator: std.mem.Allocator,
         config: RuntimeConfig,
-        handler_code: []const u8,
+        source: InitSource,
         handler_filename: []const u8,
         max_size: usize,
         acquire_timeout_ms: u32,
-        embedded_bytecode: ?[]const u8,
-        runtime_dep_bytecodes: ?[]const []const u8,
-        prepared_eval: bool,
     ) !Self {
+        const handler: InitSource.Regular = switch (source) {
+            .regular => |regular| regular,
+            .prepared_eval => |prepared| blk: {
+                if (zq.classifySourcePath(handler_filename) != .virtual_typescript) return error.UnsupportedSourceExtension;
+                break :blk .{ .code = prepared.code };
+            },
+        };
         const source_policy = config.dev_capability_policy orelse embedded_handler.capability_policy;
         const policy_generation = try RuntimePolicyGeneration.create(
             allocator,
@@ -243,9 +261,9 @@ pub const HandlerPool = struct {
         var self = Self{
             .allocator = allocator,
             .config = installed_config,
-            .handler_code = handler_code,
+            .handler_code = handler.code,
             .handler_filename = handler_filename,
-            .prepared_eval = prepared_eval,
+            .prepared_eval = source == .prepared_eval,
             .max_size = max_size,
             .acquire_timeout_ms = acquire_timeout_ms,
             .in_use = std.atomic.Value(usize).init(0),
@@ -263,8 +281,8 @@ pub const HandlerPool = struct {
             .generation_lock = .{},
             .policy_generation = policy_generation,
             .next_policy_generation = 2,
-            .embedded_bytecode = embedded_bytecode,
-            .runtime_dep_bytecodes = runtime_dep_bytecodes,
+            .embedded_bytecode = handler.embedded_bytecode,
+            .runtime_dep_bytecodes = handler.runtime_dep_bytecodes,
             .trace_file = null,
             .trace_mutex = null,
             .debug_panic_path = if (runtime_config_mod.debug_hooks_enabled)
