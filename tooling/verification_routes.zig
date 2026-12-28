@@ -5,8 +5,7 @@ const std = @import("std");
 pub const Route = struct {
     label: []const u8,
     argv: []const []const u8,
-    release_only: bool = false,
-    release_pipeline: bool = false,
+    kind: enum { ordinary, release_only, release_pipeline } = .ordinary,
 };
 
 pub const routes = [_]Route{
@@ -19,12 +18,11 @@ pub const routes = [_]Route{
     .{ .label = "normalization idempotence", .argv = &.{ "bash", "scripts/check-normalize-idempotent.sh" } },
     .{ .label = "installer archive safety", .argv = &.{ "bash", "scripts/test-install-archive-safety.sh" } },
     .{ .label = "strict semantics specification", .argv = &.{ "bash", "scripts/check-semantics-spec.sh" } },
-    .{ .label = "curated release notes", .argv = &.{ "sh", "scripts/test-release-notes.sh" }, .release_only = true },
-    // Release-only checks. Keeping them here makes their executable route and
-    // classification one fact.
-    .{ .label = "getting started smoke", .argv = &.{ "zig", "build", "smoke-getting-started" }, .release_only = true, .release_pipeline = true },
-    .{ .label = "release passport", .argv = &.{ "zig", "build", "release-check", "--", "--json" }, .release_only = true, .release_pipeline = true },
-    .{ .label = "advisory benchmark", .argv = &.{ "zig", "build", "bench-check" }, .release_only = true, .release_pipeline = true },
+    .{ .label = "curated release notes", .argv = &.{ "sh", "scripts/test-release-notes.sh" }, .kind = .release_only },
+    // The release pipeline invokes each of these by task name.
+    .{ .label = "getting started smoke", .argv = &.{ "zig", "build", "smoke-getting-started" }, .kind = .release_pipeline },
+    .{ .label = "release passport", .argv = &.{ "zig", "build", "release-check", "--", "--json" }, .kind = .release_pipeline },
+    .{ .label = "advisory benchmark", .argv = &.{ "zig", "build", "bench-check" }, .kind = .release_pipeline },
     .{ .label = "formatting", .argv = &.{ "zig", "fmt", "--check", "build.zig", "zts_main.zig", "scripts/kernel_safety_gate.zig", "scripts/residual_guard_extract.zig", "build/", "packages/", "tooling/" } },
 };
 
@@ -32,11 +30,11 @@ pub fn validate(items: []const Route) !void {
     var aggregate: usize = 0;
     var runtime: usize = 0;
     for (items) |route| {
-        const ordinary = !route.release_only and !route.release_pipeline;
         if (route.argv.len == 0) return error.EmptyCommand;
+        if (route.kind != .ordinary) continue;
         const task = buildTask(route.argv) orelse continue;
-        if (ordinary and std.mem.eql(u8, task, "test")) aggregate += 1;
-        if (ordinary and std.mem.eql(u8, task, "test-zruntime")) runtime += 1;
+        if (std.mem.eql(u8, task, "test")) aggregate += 1;
+        if (std.mem.eql(u8, task, "test-zruntime")) runtime += 1;
     }
     if (aggregate != 1 or runtime != 1) return error.InvalidVerificationFloor;
 }
@@ -86,11 +84,10 @@ test "mandatory routes cannot be moved out of ordinary verification" {
             (std.mem.eql(u8, task.?, "test") or std.mem.eql(u8, task.?, "test-zruntime")));
         if (!mandatory) continue;
         var changed = routes;
-        changed[index].release_only = true;
+        changed[index].kind = .release_only;
         try std.testing.expectError(error.InvalidVerificationFloor, validate(&changed));
         rejected += 1;
-        changed[index].release_only = false;
-        changed[index].release_pipeline = true;
+        changed[index].kind = .release_pipeline;
         try std.testing.expectError(error.InvalidVerificationFloor, validate(&changed));
         rejected += 1;
     }

@@ -10,19 +10,22 @@ const ledger_path = ".zttp/gate-ledger.jsonl";
 pub fn main(init: std.process.Init) !void {
     try routes.validate(&routes.routes);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const single_release = args.len == 4 and std.mem.eql(u8, args[2], "--release-route");
-    if (!single_release and (args.len < 2 or args.len > 3 or
+    const release_task = if (args.len == 4 and std.mem.eql(u8, args[2], "--release-route")) args[3] else null;
+    if (release_task == null and (args.len < 2 or args.len > 3 or
         (args.len == 3 and !std.mem.eql(u8, args[2], "--release"))))
         std.process.fatal("usage: verify ZIG [--release | --release-route TASK]", .{});
-    const release = args.len == 3 or single_release;
+    const release = args.len == 3;
     const commit = describeCommit(init);
     var executed: usize = 0;
     for (routes.routes) |route| {
-        if (single_release) {
-            if (!route.release_pipeline) continue;
-            if (!std.mem.eql(u8, routes.buildTask(route.argv) orelse continue, args[3])) continue;
-        } else if (route.release_pipeline) continue;
-        if (route.release_only and !release) continue;
+        if (release_task) |task| {
+            if (route.kind != .release_pipeline) continue;
+            if (!std.mem.eql(u8, routes.buildTask(route.argv) orelse continue, task)) continue;
+        } else switch (route.kind) {
+            .ordinary => {},
+            .release_only => if (!release) continue,
+            .release_pipeline => continue,
+        }
         executed += 1;
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(init.arena.allocator(), route.argv);
@@ -44,8 +47,8 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     if (executed == 0) std.process.fatal("no verification route selected", .{});
-    if (single_release) {
-        std.debug.print("\nverify.sh: selected route {s} passed\n", .{args[3]});
+    if (release_task) |task| {
+        std.debug.print("\nverify.sh: selected route {s} passed\n", .{task});
         return;
     }
     std.debug.print("\nverify.sh: all {s}gates passed\n", .{if (release) "per-commit and release " else "per-commit "});

@@ -50,7 +50,7 @@ pub fn classify(b: *std.Build, test_step: *std.Build.Step) []const Classified {
     for (routes.routes) |route| {
         const name = routes.buildTask(route.argv) orelse continue;
         const tls = b.top_level_steps.get(name) orelse @panic("verification route names no live build task");
-        if (!route.release_only and !route.release_pipeline) collectReachable(&tls.step, &base_covered);
+        if (route.kind == .ordinary) collectReachable(&tls.step, &base_covered);
         collectReachable(&tls.step, &covered);
     }
     if (covered.count() < 50) {
@@ -112,7 +112,7 @@ fn unrunCount(own: *StepSet, covered: *StepSet, scripts: ScriptRoutes) usize {
             if (runStepScript(dep)) |script| {
                 var executed = false;
                 for (routes.routes) |route| {
-                    if ((route.release_only or route.release_pipeline) and scripts == .base) continue;
+                    if (scripts == .base and route.kind != .ordinary) continue;
                     const path = routes.script(route.argv) orelse continue;
                     if (std.mem.eql(u8, path, script)) executed = true;
                 }
